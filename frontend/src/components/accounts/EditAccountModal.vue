@@ -186,24 +186,24 @@ const handleSave = async (confirmed = false) => {
 
     <template #footer>
       <div class="flex-1">
-        <button 
+        <button
           type="button"
-          class="ui-btn-danger !px-4 !py-2"
+          class="ui-btn-danger !px-4 !py-2 cursor-pointer"
           @click="$emit('relogin', { name: account?.name || '', apiId: form.api_id, apiHash: form.api_hash })"
         >
           {{ t('editAccount.relogin') }}
         </button>
       </div>
-      <button 
+      <button
         type="button"
-        class="ui-btn-secondary !border-transparent !bg-transparent !px-4 !py-2"
+        class="ui-btn-secondary !px-4 !py-2 cursor-pointer"
         @click="$emit('close')"
       >
         {{ t('common.cancel') }}
       </button>
-      <button 
+      <button
         type="button"
-        class="ui-btn-primary !px-4 !py-2"
+        class="ui-btn-primary !px-4 !py-2 cursor-pointer"
         :disabled="loading"
         @click="handleSave()"
       >

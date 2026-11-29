@@ -154,7 +154,7 @@ defineExpose({ expand, validate })
       {{ t('accountApi.advanced') }}
       <span
         v-if="hasCustomApi"
-        class="ml-1 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:bg-sky-500/15 dark:text-sky-300"
+        class="ml-1 ui-chip-sky px-1.5 py-0.5 text-[10px] font-medium"
       >
         {{ t('accountApi.customBadge') }}
       </span>
@@ -174,7 +174,7 @@ defineExpose({ expand, validate })
           inputmode="numeric"
           autocomplete="off"
           class="ui-input"
-          :class="{ '!border-rose-500 !ring-1 !ring-rose-500': highlightId }"
+          :class="{ '!border-[var(--sp-danger)] !ring-1 !ring-[var(--sp-danger)]': highlightId }"
           :placeholder="idPlaceholder"
           :disabled="disabled"
           @input="emit('update:apiId', ($event.target as HTMLInputElement).value)"
@@ -190,14 +190,14 @@ defineExpose({ expand, validate })
             :type="revealHash ? 'text' : 'password'"
             autocomplete="new-password"
             class="ui-input pr-10"
-            :class="{ '!border-rose-500 !ring-1 !ring-rose-500': highlightHash }"
+            :class="{ '!border-[var(--sp-danger)] !ring-1 !ring-[var(--sp-danger)]': highlightHash }"
             :placeholder="hashPlaceholder"
             :disabled="disabled"
             @input="emit('update:apiHash', ($event.target as HTMLInputElement).value)"
           />
           <button
             type="button"
-            class="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)] dark:hover:text-[var(--sp-text)]"
+            class="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--sp-text-muted)] hover:text-[var(--sp-text)] cursor-pointer"
             :aria-label="revealHash ? t('accountApi.hideSecret') : t('accountApi.showSecret')"
             :disabled="disabled"
             @click="revealHash = !revealHash"
@@ -215,14 +215,14 @@ defineExpose({ expand, validate })
         </p>
       </div>
 
-      <p v-if="pairError" class="text-[11px] text-rose-600 dark:text-rose-400" role="alert">
+      <p v-if="pairError" class="text-[11px] text-[var(--sp-danger)]" role="alert">
         {{ pairError }}
       </p>
 
       <div v-if="hasCustomApi && !reloginMode" class="flex justify-end">
         <button
           type="button"
-          class="text-[11px] text-rose-600 hover:underline disabled:opacity-50 dark:text-rose-400"
+          class="text-[11px] text-[var(--sp-danger)] hover:underline disabled:opacity-50 cursor-pointer"
           :disabled="disabled"
           @click="clearCredentials"
         >
@@ -232,7 +232,7 @@ defineExpose({ expand, validate })
 
       <p
         v-if="showReloginHint"
-        class="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-700 dark:border-amber-800/50 dark:bg-amber-500/10 dark:text-amber-400"
+        class="rounded-[var(--sp-radius)] border border-[var(--sp-warning)]/35 bg-[var(--sp-warning-soft)] px-3 py-2 text-[11px] leading-relaxed text-[var(--sp-warning)]"
       >
         {{ t('accountApi.reloginHint') }}
       </p>

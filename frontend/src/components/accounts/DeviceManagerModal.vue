@@ -305,14 +305,15 @@ onUnmounted(() => {
 
       <div
         v-if="error"
-        class="text-xs text-red-600 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-[var(--sp-radius-lg)] p-3"
+        class="ui-alert-error"
+        role="alert"
       >
         {{ error }}
       </div>
 
       <div
         v-if="successMessage"
-        class="text-xs text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 rounded-[var(--sp-radius-lg)] p-3"
+        class="text-xs text-[var(--sp-success)] bg-[var(--sp-success-soft)] border border-[var(--sp-success)]/35 rounded-[var(--sp-radius)] px-3 py-2"
       >
         {{ successMessage }}
       </div>
@@ -320,7 +321,7 @@ onUnmounted(() => {
       <div class="space-y-4">
         <div>
           <div class="flex items-center justify-between mb-2">
-            <h4 class="text-xs font-semibold text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">
+            <h4 class="text-xs font-semibold text-[var(--sp-text-secondary)]">
               {{ t('accounts.authorizedDevices') }} ({{ devices.length }})
             </h4>
           </div>
@@ -329,13 +330,13 @@ onUnmounted(() => {
             v-if="loading && devices.length === 0"
             class="py-10 text-center text-xs text-[var(--sp-text-muted)]"
           >
-            <RefreshCw class="w-4 h-4 animate-spin mx-auto mb-2 text-primary-500" />
+            <RefreshCw class="w-4 h-4 animate-spin mx-auto mb-2 text-[var(--sp-accent)]" />
             {{ t('accounts.loadingDevices') }}
           </div>
 
           <div
             v-else-if="devices.length === 0"
-            class="py-8 text-center text-xs text-[var(--sp-text-muted)] border border-dashed border-[var(--sp-border)] dark:border-[var(--sp-border)] rounded-[var(--sp-radius-lg)]"
+            class="py-8 text-center text-xs text-[var(--sp-text-muted)] border border-dashed border-[var(--sp-border)] rounded-[var(--sp-radius-lg)]"
           >
             {{ t('accounts.noDevices') }}
           </div>
@@ -344,34 +345,34 @@ onUnmounted(() => {
             <div
               v-for="device in sortedDevices"
               :key="device.hash"
-              class="border rounded-[var(--sp-radius-lg)] p-3 text-xs transition-colors"
+              class="border rounded-[var(--sp-radius)] p-3 text-xs transition-colors"
               :class="
                 device.current
-                  ? 'border-primary-500/40 bg-primary-50/30 dark:bg-primary-950/20'
-                  : 'border-[var(--sp-border)] dark:border-[var(--sp-border)] hover:bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface-muted)]'
+                  ? 'border-[var(--sp-accent)]/50 bg-[var(--sp-accent-soft)]'
+                  : 'border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] hover:border-[var(--sp-border-strong)]'
               "
             >
               <div class="flex items-start justify-between gap-3">
                 <div class="space-y-1 min-w-0 flex-1">
                   <div class="flex items-center gap-2 flex-wrap">
-                    <span class="font-medium text-[var(--sp-text)] dark:text-[var(--sp-text)] truncate">
+                    <span class="font-medium text-[var(--sp-text)] truncate">
                       {{ device.device_model || t('accounts.unknownDevice') }}
                     </span>
                     <span
                       v-if="device.current"
-                      class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-primary-100 text-primary-700 dark:bg-primary-900/60 dark:text-primary-300"
+                      class="ui-badge ui-chip-sky !text-[10px]"
                     >
                       {{ t('accounts.currentDevice') }}
                     </span>
                     <span
                       v-if="device.official_app"
-                      class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-100 text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300"
+                      class="ui-badge ui-badge-success !text-[10px]"
                     >
                       {{ t('accounts.officialApp') }}
                     </span>
                     <span
                       v-if="device.password_pending"
-                      class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-700 dark:bg-amber-900/60 dark:text-amber-300"
+                      class="ui-badge ui-badge-warn !text-[10px]"
                     >
                       {{ t('accounts.passwordPending') }}
                     </span>
@@ -414,8 +415,8 @@ onUnmounted(() => {
 
         <div>
           <div class="flex items-center justify-between mb-2">
-            <h4 class="text-xs font-semibold text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] inline-flex items-center gap-1.5">
-              <ShieldCheck class="w-3.5 h-3.5 text-primary-500" />
+            <h4 class="text-xs font-semibold text-[var(--sp-text-secondary)] inline-flex items-center gap-1.5">
+              <ShieldCheck class="w-3.5 h-3.5 text-[var(--ag-link)]" />
               {{ t('accounts.officialMessagesTitle') }}
             </h4>
             <span class="text-[10px] text-[var(--sp-text-muted)]">{{ t('accounts.officialMessagesHint') }}</span>
@@ -425,7 +426,7 @@ onUnmounted(() => {
             v-if="officialLoading && officialMessages.length === 0"
             class="py-6 text-center text-xs text-[var(--sp-text-muted)]"
           >
-            <RefreshCw class="w-3.5 h-3.5 animate-spin mx-auto mb-1 text-primary-500" />
+            <RefreshCw class="w-3.5 h-3.5 animate-spin mx-auto mb-1 text-[var(--sp-accent)]" />
             {{ t('accounts.loadingOfficialMessages') }}
           </div>
 
@@ -514,7 +515,7 @@ onUnmounted(() => {
             class="ui-btn-primary !px-3 !py-1.5 !text-xs inline-flex items-center gap-1.5"
             @click="copySessionString"
           >
-            <Check v-if="copied" class="w-3.5 h-3.5 text-emerald-400" />
+            <Check v-if="copied" class="w-3.5 h-3.5 text-[var(--ag-accent-fg)]" />
             <Copy v-else class="w-3.5 h-3.5" />
             {{ copied ? t("common.copied") : t("common.copy") }}
           </button>

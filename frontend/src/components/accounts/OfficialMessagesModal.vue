@@ -59,17 +59,17 @@ watch(
 <template>
   <Modal :isOpen="isOpen" :title="title" @close="emit('close')">
     <div class="space-y-4">
-      <div class="flex items-start justify-between gap-3 p-3 bg-sky-50 dark:bg-sky-500/10 border border-sky-100 dark:border-sky-800/40">
+      <div class="flex items-start justify-between gap-3 p-3 rounded-[var(--sp-radius)] bg-[var(--sp-info-soft)] border border-[var(--ag-link)]/30">
         <div class="flex items-start gap-2 min-w-0">
-          <ShieldCheck class="w-4 h-4 text-sky-500 mt-0.5 shrink-0" />
-          <div class="text-xs text-sky-800 dark:text-sky-300 leading-relaxed">
+          <ShieldCheck class="w-4 h-4 text-[var(--ag-link)] mt-0.5 shrink-0" />
+          <div class="text-xs text-[var(--sp-text)] leading-relaxed">
             <div class="font-medium">{{ t('accounts.officialMessagesHintTitle') }}</div>
-            <div class="mt-1 opacity-90">{{ t('accounts.officialMessagesHint') }}</div>
+            <div class="mt-1 text-[var(--sp-text-secondary)]">{{ t('accounts.officialMessagesHint') }}</div>
           </div>
         </div>
         <button
           type="button"
-          class="ui-btn-secondary !px-2 !py-1 !text-xs shrink-0"
+          class="ui-btn-secondary !px-2.5 !py-1 !text-xs shrink-0 cursor-pointer"
           :disabled="loading"
           @click="loadMessages"
         >
