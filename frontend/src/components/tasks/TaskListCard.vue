@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Play, FileText, Edit2, Trash2, Power, Square, Copy } from 'lucide-vue-next'
+import { Play, FileText, Edit2, Trash2, Power, Square, Copy, CheckCircle2, XCircle, AlertTriangle, Clock, Radio } from 'lucide-vue-next'
 import type { TaskUiItem } from '../../lib/types'
 import type { ActiveRunSummary } from '../../lib/api'
 import { useI18n } from '../../composables/useI18n'
@@ -52,12 +52,14 @@ const runTaskBusy = computed(() => Boolean(props.runBusyKey?.startsWith(`${props
 
 <template>
   <div
-    class="ui-card relative flex flex-col gap-3 p-4"
+    class="ui-card relative flex flex-col gap-3 p-4 hover:border-[var(--sp-border-strong)]"
     :class="{
       // content-visibility 的 paint containment 会裁剪溢出卡片底边的账号菜单，菜单打开期间须解除
       'ui-contain-task': !runMenuOpen,
-      'opacity-55': !task.enabled,
-      'ring-1 ring-sky-400/40 border-sky-300/50 dark:border-sky-700/40': selected,
+      'opacity-60': !task.enabled,
+      'ring-1 ring-[var(--sp-accent)]/40 !border-[var(--sp-accent)] bg-[var(--sp-accent-soft)]/25': selected,
+      '!border-l-2 !border-l-[var(--sp-danger)]': !selected && (hasInvalidAccount || task.lastRunSuccess === false),
+      '!border-l-2 !border-l-[var(--sp-accent)]': !selected && !(hasInvalidAccount || task.lastRunSuccess === false) && taskActiveRun && isRunInProgress(taskActiveRun),
     }"
   >
     <div class="flex items-start gap-3 min-w-0">
@@ -72,7 +74,7 @@ const runTaskBusy = computed(() => Boolean(props.runBusyKey?.startsWith(`${props
       </label>
       <div class="w-10 h-10 shrink-0 bg-[var(--sp-surface-muted)] rounded-[var(--sp-radius)] flex items-center justify-center text-[var(--sp-text-muted)] border border-[var(--sp-border)] overflow-hidden">
         <img v-if="task.chatAvatarUrl" :src="task.chatAvatarUrl" class="w-full h-full object-cover" alt="" loading="lazy" decoding="async" />
-        <component v-else :is="task.modeIcon" class="w-5 h-5 opacity-70" />
+        <component v-else :is="task.modeIcon" class="w-5 h-5 opacity-75" />
       </div>
       <div class="flex-1 min-w-0 space-y-1.5">
         <div class="text-sm font-medium text-[var(--sp-text)] truncate" :title="task.name">
@@ -93,7 +95,7 @@ const runTaskBusy = computed(() => Boolean(props.runBusyKey?.startsWith(`${props
           </span>
           <span
             v-if="task.targetCount > 1"
-            class="ui-badge !text-[11px] ui-chip-violet"
+            class="ui-badge !text-[11px] ui-badge-neutral"
             :title="task.targetStr"
           >
             {{ t('tasks.extraTargets', { n: task.targetCount - 1 }) }}
@@ -101,7 +103,7 @@ const runTaskBusy = computed(() => Boolean(props.runBusyKey?.startsWith(`${props
           <span
             v-for="tag in (task.tags || task.raw?.tags || [])"
             :key="tag"
-            class="ui-badge !text-[10px] font-mono bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-300 border border-teal-200 dark:border-teal-800/50 max-w-[8rem] truncate"
+            class="ui-badge !text-[10px] font-mono bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] border border-[var(--sp-border)] max-w-[8rem] truncate"
           >
             #{{ tag }}
           </span>
@@ -112,7 +114,8 @@ const runTaskBusy = computed(() => Boolean(props.runBusyKey?.startsWith(`${props
             :title="t('tasks.hitsBadgeHint')"
             @click.stop="emit('open-logs', task, 'hits')"
           >
-            {{ t('tasks.hitsBadge', { n: task.hitCount }) }}
+            <CheckCircle2 class="w-3 h-3 shrink-0" />
+            <span>{{ t('tasks.hitsBadge', { n: task.hitCount }) }}</span>
           </button>
           <button
             v-if="task.lastRunSuccess === false"
@@ -121,19 +124,23 @@ const runTaskBusy = computed(() => Boolean(props.runBusyKey?.startsWith(`${props
             :title="t('tasks.viewLogs')"
             @click.stop="emit('open-logs', task)"
           >
-            {{ task.lastRunStr }}
+            <XCircle class="w-3 h-3 shrink-0" />
+            <span class="truncate">{{ task.lastRunStr }}</span>
           </button>
           <span
             v-else
             class="ui-badge !text-[11px] max-w-full truncate"
             :title="task.lastRunStr"
             :class="task.isListenMode && task.lastRunSuccess === null
-              ? 'bg-orange-50 text-orange-600 border-orange-200 dark:bg-orange-900/30 dark:text-orange-400 dark:border-orange-800/50'
+              ? 'ui-badge-warn'
               : task.lastRunSuccess === null
                 ? 'ui-badge-neutral'
                 : 'ui-badge-success'"
           >
-            {{ task.lastRunStr }}
+            <Radio v-if="task.isListenMode && task.lastRunSuccess === null" class="w-3 h-3 shrink-0" />
+            <Clock v-else-if="task.lastRunSuccess === null" class="w-3 h-3 shrink-0" />
+            <CheckCircle2 v-else class="w-3 h-3 shrink-0" />
+            <span class="truncate">{{ task.lastRunStr }}</span>
           </span>
           <ToneBadge
             v-if="taskActiveRun && isRunInProgress(taskActiveRun)"
@@ -153,7 +160,8 @@ const runTaskBusy = computed(() => Boolean(props.runBusyKey?.startsWith(`${props
             class="ui-badge ui-badge-error !text-[11px]"
             :title="t('tasks.accountInvalidHint')"
           >
-            {{ t('tasks.accountInvalid') }}
+            <AlertTriangle class="w-3 h-3 shrink-0" />
+            <span>{{ t('tasks.accountInvalid') }}</span>
           </span>
         </div>
       </div>
@@ -209,7 +217,7 @@ const runTaskBusy = computed(() => Boolean(props.runBusyKey?.startsWith(`${props
         </button>
         <div
           v-if="runMenuOpen"
-          class="absolute top-full left-0 mt-1 z-50 min-w-[140px] ui-card shadow-[var(--sp-shadow-md)] py-1"
+          class="absolute top-full left-0 mt-1 z-50 min-w-[140px] ui-dropdown shadow-[var(--sp-shadow-md)] py-1"
         >
           <div class="px-3 py-1.5 text-[10px] text-[var(--sp-text-muted)] font-medium uppercase tracking-wide border-b border-[var(--sp-border)]">
             {{ t('tasks.selectAccount') }}

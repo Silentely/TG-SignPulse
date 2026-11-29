@@ -105,7 +105,7 @@ const hoveredPoint = computed(() => {
     <div class="flex items-center justify-between flex-wrap gap-2">
       <div class="flex items-center gap-2">
         <span class="ui-section-icon">
-          <TrendingUp class="w-3.5 h-3.5 text-[var(--sp-accent)]" stroke-width="2" />
+          <TrendingUp class="w-3.5 h-3.5" stroke-width="2" />
         </span>
         <span class="text-sm font-medium text-[var(--sp-text)]">{{ t('dashboard.trendsTitle') }}</span>
       </div>
@@ -118,7 +118,7 @@ const hoveredPoint = computed(() => {
           type="button"
           class="px-2.5 py-1 rounded-[var(--sp-radius-sm)] font-medium transition-colors cursor-pointer"
           :class="selectedDays === days
-            ? 'bg-[var(--sp-surface)] text-[var(--sp-accent)] shadow-xs'
+            ? 'bg-[var(--sp-accent)] text-[var(--ag-accent-fg)]'
             : 'text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
           :aria-pressed="selectedDays === days"
           @click="selectedDays = days"
@@ -159,7 +159,7 @@ const hoveredPoint = computed(() => {
     </div>
 
     <div v-else-if="loadError" class="ui-empty !py-8" role="status">
-      <p class="ui-empty-desc text-rose-600 dark:text-rose-400">{{ t('dashboard.trendsLoadFailed') }}</p>
+      <p class="ui-empty-desc !text-[var(--sp-danger)]">{{ t('dashboard.trendsLoadFailed') }}</p>
       <button
         type="button"
         data-testid="trends-retry-btn"
@@ -180,13 +180,13 @@ const hoveredPoint = computed(() => {
       <!-- 悬停信息浮层 -->
       <div
         v-if="hoveredPoint"
-        class="absolute top-1 left-1/2 -translate-x-1/2 bg-[var(--sp-terminal-bg)] dark:bg-[var(--sp-surface-muted)] text-white text-[11px] px-3 py-1.5 rounded-[var(--sp-radius)] shadow-lg backdrop-blur-xs flex items-center gap-3 pointer-events-none z-10 font-mono border border-[var(--sp-border)]"
+        class="absolute top-1 left-1/2 -translate-x-1/2 bg-[var(--sp-surface-elevated)] text-[var(--sp-text)] text-[11px] px-3 py-1.5 rounded-[var(--sp-radius)] shadow-[var(--sp-shadow-md)] backdrop-blur-xs flex items-center gap-3 pointer-events-none z-10 font-mono border border-[var(--sp-border-strong)]"
       >
         <span class="text-[var(--sp-text-muted)]">{{ hoveredPoint.date }}</span>
         <span>{{ t('dashboard.trendsExecCount') }}: <b>{{ hoveredPoint.total }}</b></span>
-        <span class="text-emerald-400">{{ t('dashboard.trendsSuccessCount') }}: <b>{{ hoveredPoint.success }}</b></span>
-        <span v-if="hoveredPoint.failed > 0" class="text-rose-400">{{ t('dashboard.trendsFailedCount') }}: <b>{{ hoveredPoint.failed }}</b></span>
-        <span class="text-sky-300">{{ t('dashboard.trendsRateLabel') }}: <b>{{ Math.round(hoveredPoint.success_rate * 100) }}%</b></span>
+        <span class="text-[var(--sp-success)]">{{ t('dashboard.trendsSuccessCount') }}: <b>{{ hoveredPoint.success }}</b></span>
+        <span v-if="hoveredPoint.failed > 0" class="text-[var(--sp-danger)]">{{ t('dashboard.trendsFailedCount') }}: <b>{{ hoveredPoint.failed }}</b></span>
+        <span class="text-[var(--ag-link)]">{{ t('dashboard.trendsRateLabel') }}: <b>{{ Math.round(hoveredPoint.success_rate * 100) }}%</b></span>
       </div>
 
       <!-- SVG 主体 -->
@@ -241,9 +241,10 @@ const hoveredPoint = computed(() => {
             :width="(selectedDays === 30 ? 6 : 12)"
             :height="p.barH"
             class="transition-all duration-200 cursor-pointer"
-            :class="hoveredIndex === idx
-              ? 'fill-sky-500'
-              : 'fill-sky-400/40 dark:fill-sky-500/30'"
+            :style="{
+              fill: hoveredIndex === idx ? 'var(--sp-accent)' : 'var(--ag-link)',
+              opacity: hoveredIndex === idx ? 0.95 : 0.42,
+            }"
             rx="2"
             @mouseenter="hoveredIndex = idx"
           />
@@ -254,7 +255,8 @@ const hoveredPoint = computed(() => {
             :x="p.x"
             :y="svgHeight - 8"
             text-anchor="middle"
-            class="text-[10px] fill-gray-400 font-mono"
+            class="text-[10px] font-mono"
+            style="fill: var(--sp-text-muted)"
           >
             {{ p.shortDate }}
           </text>
@@ -264,7 +266,8 @@ const hoveredPoint = computed(() => {
         <path
           :d="ratePathD"
           fill="none"
-          class="stroke-emerald-500 dark:stroke-emerald-400 transition-all duration-300"
+          class="transition-all duration-300"
+          style="stroke: var(--sp-success)"
           stroke-width="2"
           stroke-linejoin="round"
           stroke-linecap="round"
@@ -278,9 +281,10 @@ const hoveredPoint = computed(() => {
           :cy="p.rateY"
           :r="hoveredIndex === idx ? 4.5 : 2.5"
           class="transition-all duration-200 pointer-events-none"
-          :class="hoveredIndex === idx
-            ? 'fill-emerald-400 stroke-white dark:stroke-gray-900'
-            : 'fill-emerald-500'"
+          :style="{
+            fill: 'var(--sp-success)',
+            stroke: hoveredIndex === idx ? 'var(--sp-surface)' : 'none',
+          }"
           stroke-width="1.5"
         />
       </svg>
@@ -290,11 +294,11 @@ const hoveredPoint = computed(() => {
     <div class="flex items-center justify-between text-[11px] text-[var(--sp-text-muted)] border-t border-[var(--sp-border)] pt-2.5">
       <div class="flex items-center gap-4">
         <div class="flex items-center gap-1.5">
-          <span class="w-2.5 h-2.5 rounded-xs bg-sky-400/60 dark:bg-sky-500/40" />
+          <span class="w-2.5 h-2.5 rounded-xs bg-[var(--sp-accent)]/75" />
           <span>{{ t('dashboard.trendsLegendTotal') }}</span>
         </div>
         <div class="flex items-center gap-1.5">
-          <span class="w-2.5 h-1 rounded-full bg-emerald-500" />
+          <span class="w-2.5 h-1 rounded-full bg-[var(--sp-success)]" />
           <span>{{ t('dashboard.trendsLegendRate') }}</span>
         </div>
       </div>

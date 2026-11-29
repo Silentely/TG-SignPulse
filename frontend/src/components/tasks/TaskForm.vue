@@ -584,11 +584,11 @@ onMounted(() => { loadAccounts() })
           :placeholder="t('taskForm.taskNamePlaceholder')"
           :disabled="!!props.lockTaskName"
           class="ui-input disabled:opacity-50"
-          :class="taskNameError ? '!border-rose-400 dark:!border-rose-500' : ''"
+          :class="taskNameError ? '!border-[var(--sp-danger)]' : ''"
           :aria-invalid="!!taskNameError"
           @blur="validateTaskName"
         />
-        <p v-if="taskNameError" class="text-[11px] text-rose-600 dark:text-rose-400">{{ taskNameError }}</p>
+        <p v-if="taskNameError" class="text-[11px] text-[var(--sp-danger)]">{{ taskNameError }}</p>
       </div>
       <div class="space-y-1.5">
         <label class="ui-label-strong">{{ t('taskForm.linkedAccounts') }}</label>
@@ -600,8 +600,8 @@ onMounted(() => { loadAccounts() })
       </div>
       <div class="space-y-1.5">
         <label class="ui-label-strong" for="task-form-time-range">{{ t('taskForm.timeRange') }}</label>
-        <input id="task-form-time-range" v-model="timeRange" :disabled="scheduleMode === 'listen'" :placeholder="scheduleMode === 'listen' ? t('taskForm.timeRangeListenPlaceholder') : t('taskForm.timeRangePlaceholder')" class="ui-input disabled:opacity-50 disabled:bg-[var(--sp-surface-subtle)] dark:disabled:bg-[var(--sp-terminal-bg)]" :class="timeRangeError ? '!border-rose-400 dark:!border-rose-500' : ''" :aria-invalid="!!timeRangeError" @blur="validateTimeRange" />
-        <p v-if="timeRangeError" class="text-[10px] text-rose-600 dark:text-rose-400" role="alert">{{ timeRangeError }}</p>
+        <input id="task-form-time-range" v-model="timeRange" :disabled="scheduleMode === 'listen'" :placeholder="scheduleMode === 'listen' ? t('taskForm.timeRangeListenPlaceholder') : t('taskForm.timeRangePlaceholder')" class="ui-input disabled:opacity-50 disabled:bg-[var(--sp-surface-subtle)]" :class="timeRangeError ? '!border-[var(--sp-danger)]' : ''" :aria-invalid="!!timeRangeError" @blur="validateTimeRange" />
+        <p v-if="timeRangeError" class="text-[10px] text-[var(--sp-danger)]" role="alert">{{ timeRangeError }}</p>
       </div>
       <div class="space-y-1.5 md:col-span-2">
         <label class="ui-label-strong" for="task-form-tags">{{ t("taskForm.tags") || "分类标签" }}</label>
@@ -616,21 +616,21 @@ onMounted(() => { loadAccounts() })
           />
           <button
             type="button"
-            class="ui-btn-secondary !h-9 !px-3 !text-xs shrink-0"
+            class="ui-btn-secondary !h-9 !px-3 !text-xs shrink-0 cursor-pointer"
             @click="syncTagsFromInput"
           >
             {{ t("common.add") || "添加" }}
           </button>
         </div>
-        <p v-if="tagsError" class="text-[10px] text-rose-600 dark:text-rose-400" role="alert">{{ tagsError }}</p>
+        <p v-if="tagsError" class="text-[10px] text-[var(--sp-danger)]" role="alert">{{ tagsError }}</p>
         <div v-if="taskTags.length > 0" class="flex flex-wrap gap-1.5 pt-1">
           <span
             v-for="(tag, idx) in taskTags"
             :key="tag"
-            class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs bg-teal-50 text-teal-700 dark:bg-teal-950/50 dark:text-teal-300 border border-teal-200 dark:border-teal-800"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--sp-radius-sm)] text-xs font-mono bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] border border-[var(--sp-border)]"
           >
             #{{ tag }}
-            <button type="button" class="hover:text-rose-600 font-bold ml-0.5 cursor-pointer" @click="removeTag(idx)">&times;</button>
+            <button type="button" class="hover:text-[var(--sp-danger)] font-bold ml-0.5 cursor-pointer" @click="removeTag(idx)">&times;</button>
           </span>
         </div>
       </div>

@@ -200,7 +200,7 @@ const handleSave = async () => {
     <div class="space-y-4">
       <div
         v-if="templateId"
-        class="rounded-sm border border-sky-200/80 bg-sky-50/80 dark:border-sky-800/50 dark:bg-sky-950/30 px-3 py-2 text-[11px] text-sky-900 dark:text-sky-200 leading-relaxed"
+        class="ui-alert-info text-[11px] leading-relaxed"
       >
         {{ t('taskModal.templatePrefillHint') }}
       </div>
@@ -211,23 +211,23 @@ const handleSave = async () => {
         :prefer-account="preferAccount"
       />
       <div class="flex flex-wrap gap-4 pt-1">
-        <label class="flex items-center gap-2 text-xs text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] cursor-pointer">
+        <label class="flex items-center gap-2 text-xs text-[var(--sp-text-secondary)] cursor-pointer">
           <input v-model="notifyOnFailure" type="checkbox" class="ui-checkbox" />
           {{ t('taskForm.notifyOnFailure') }}
         </label>
-        <label class="flex items-center gap-2 text-xs text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] cursor-pointer">
+        <label class="flex items-center gap-2 text-xs text-[var(--sp-text-secondary)] cursor-pointer">
           <input v-model="notifyOnSuccess" type="checkbox" class="ui-checkbox" />
           {{ t('taskForm.notifyOnSuccess') }}
         </label>
       </div>
       <p class="text-[10px] text-[var(--sp-text-muted)] leading-relaxed">{{ t('taskForm.notifyChannelHint') }}</p>
-      <p v-if="error" class="text-xs text-rose-600 dark:text-rose-400">{{ error }}</p>
+      <div v-if="error" class="ui-alert-error">{{ error }}</div>
     </div>
     <template #footer>
-      <button type="button" class="ui-btn-secondary !border-transparent !bg-transparent !px-4 !py-2" @click="$emit('close')">
+      <button type="button" class="ui-btn-secondary !px-4 !py-2 cursor-pointer" @click="$emit('close')">
         {{ t('common.cancel') }}
       </button>
-      <button type="button" class="ui-btn-primary !px-4 !py-2" :disabled="loading" @click="handleSave">
+      <button type="button" class="ui-btn-primary !px-4 !py-2 cursor-pointer" :disabled="loading" @click="handleSave">
         {{ loading ? t('common.saving') : t('taskModal.confirmAdd') }}
       </button>
     </template>

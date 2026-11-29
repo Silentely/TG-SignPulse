@@ -123,10 +123,10 @@ onUnmounted(() => document.removeEventListener('click', closeTemplateMenuOnOutsi
       <div class="flex items-center gap-1 shrink-0 text-[11px]">
         <button
           type="button"
-          class="px-2.5 py-1 rounded-[var(--sp-radius-sm)] border transition-colors cursor-pointer"
+          class="px-2.5 py-1 rounded-[var(--sp-radius-sm)] border font-medium transition-colors cursor-pointer"
           :aria-pressed="modeFilter === 'all'"
           :class="modeFilter === 'all'
-            ? 'border-sky-400 text-[var(--sp-accent)] bg-sky-50 dark:bg-sky-950/40 border-[var(--sp-accent)]'
+            ? 'bg-[var(--sp-accent)] text-[var(--ag-accent-fg)] border-[var(--sp-accent)]'
             : 'border-[var(--sp-border)] text-[var(--sp-text-secondary)] hover:border-[var(--sp-border-strong)] hover:bg-[var(--sp-surface-muted)]'"
           @click="emit('update:modeFilter', 'all')"
         >
@@ -134,22 +134,22 @@ onUnmounted(() => document.removeEventListener('click', closeTemplateMenuOnOutsi
         </button>
         <button
           type="button"
-          class="px-2.5 py-1 rounded-[var(--sp-radius-sm)] border transition-colors cursor-pointer"
+          class="px-2.5 py-1 rounded-[var(--sp-radius-sm)] border font-medium transition-colors cursor-pointer"
           :aria-pressed="modeFilter === 'listen'"
           :class="modeFilter === 'listen'
-            ? 'border-orange-400 text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border-amber-400 dark:border-amber-600'
+            ? 'bg-[var(--sp-warning-soft)] text-[var(--sp-warning)] border-[var(--sp-warning)]/45'
             : 'border-[var(--sp-border)] text-[var(--sp-text-secondary)] hover:border-[var(--sp-border-strong)] hover:bg-[var(--sp-surface-muted)]'"
           @click="emit('update:modeFilter', 'listen')"
         >
           {{ t('tasks.filterListen') }}
-          <span v-if="listenTaskCount" class="font-mono opacity-80">({{ listenTaskCount }})</span>
+          <span v-if="listenTaskCount" class="font-mono opacity-85">({{ listenTaskCount }})</span>
         </button>
         <button
           type="button"
-          class="px-2.5 py-1 rounded-[var(--sp-radius-sm)] border transition-colors cursor-pointer"
+          class="px-2.5 py-1 rounded-[var(--sp-radius-sm)] border font-medium transition-colors cursor-pointer"
           :aria-pressed="modeFilter === 'scheduled'"
           :class="modeFilter === 'scheduled'
-            ? 'border-violet-400 text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 border-indigo-400 dark:border-indigo-600'
+            ? 'bg-[var(--sp-accent-soft)] text-[var(--sp-text)] border-[var(--sp-accent)]/50'
             : 'border-[var(--sp-border)] text-[var(--sp-text-secondary)] hover:border-[var(--sp-border-strong)] hover:bg-[var(--sp-surface-muted)]'"
           @click="emit('update:modeFilter', 'scheduled')"
         >
@@ -157,7 +157,7 @@ onUnmounted(() => document.removeEventListener('click', closeTemplateMenuOnOutsi
         </button>
       </div>
       <div v-if="selectedCount" class="flex items-center gap-2 shrink-0">
-        <span class="text-xs font-mono text-[var(--sp-accent)]">
+        <span class="text-xs font-mono text-[var(--ag-link)]">
           {{ t('tasks.selectedCount') }}: {{ selectedCount }}
         </span>
         <button
@@ -202,7 +202,7 @@ onUnmounted(() => document.removeEventListener('click', closeTemplateMenuOnOutsi
             class="w-full text-left px-3 py-2 text-xs hover:bg-[var(--sp-surface-muted)] rounded-[var(--sp-radius-sm)] cursor-pointer"
             @click="emit('pick-template', tpl.id)"
           >
-            <div class="font-medium">{{ t(tpl.nameKey) }}</div>
+            <div class="font-medium text-[var(--sp-text)]">{{ t(tpl.nameKey) }}</div>
             <div class="text-[10px] text-[var(--sp-text-muted)]">{{ t(tpl.descKey) }}</div>
           </button>
         </div>
@@ -221,10 +221,10 @@ onUnmounted(() => document.removeEventListener('click', closeTemplateMenuOnOutsi
         v-for="tag in allTags"
         :key="tag"
         type="button"
-        class="px-2 py-0.5 rounded-[var(--sp-radius-sm)] text-[10px] font-mono transition-colors cursor-pointer"
+        class="px-2 py-0.5 rounded-[var(--sp-radius-sm)] text-[10px] font-mono border transition-colors cursor-pointer"
         :class="selectedTag === tag
-          ? 'bg-teal-600 text-white dark:bg-teal-500 font-medium'
-          : 'bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-300 border border-teal-200 dark:border-teal-800/50 hover:bg-teal-100 dark:hover:bg-teal-900/40'"
+          ? 'bg-[var(--sp-accent)] text-[var(--ag-accent-fg)] border-[var(--sp-accent)] font-medium'
+          : 'bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] border-[var(--sp-border)] hover:border-[var(--sp-border-strong)] hover:text-[var(--sp-text)]'"
         @click="emit('update:selectedTag', selectedTag === tag ? '' : tag)"
       >
         #{{ tag }}
