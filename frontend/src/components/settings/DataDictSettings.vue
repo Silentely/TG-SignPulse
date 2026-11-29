@@ -346,11 +346,11 @@ onMounted(() => {
         aria-controls="builtin-dict-panel"
         @click="toggleBuiltins"
       >
-        <Sparkles class="w-3.5 h-3.5 text-amber-500 shrink-0" />
+        <Sparkles class="w-3.5 h-3.5 text-[var(--sp-warning)] shrink-0" />
         <span class="shrink-0">{{ t('settings.dataDictBuiltin') }}</span>
         <span
           v-if="referencedBuiltinCount > 0"
-          class="px-1.5 py-0.5 text-[10px] rounded-full bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 shrink-0"
+          class="ui-badge ui-badge-success !text-[10px] shrink-0"
         >
           {{ t('settings.dataDictBuiltinReferenced', { count: referencedBuiltinCount }) }}
         </span>
@@ -391,8 +391,8 @@ onMounted(() => {
                 :aria-controls="`builtin-entries-${item.name}`"
                 @click="toggleBuiltinEntries(item.name)"
               >
-                <span class="font-mono font-semibold text-sm text-sky-600 dark:text-sky-400">{{ item.name }}</span>
-                <span class="px-2 py-0.5 text-[11px] rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 shrink-0">
+                <span class="font-mono font-semibold text-sm text-[var(--ag-link)]">{{ item.name }}</span>
+                <span class="ui-badge ui-badge-warn shrink-0">
                   {{ t('settings.dataDictCount', { count: item.count }) }}
                 </span>
                 <span class="hidden sm:inline text-[11px] text-[var(--sp-text-muted)] truncate">{{ item.remark }}</span>
@@ -467,15 +467,15 @@ onMounted(() => {
       >
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 flex-wrap">
-            <span class="font-mono font-semibold text-sm text-sky-600 dark:text-sky-400">
+            <span class="font-mono font-semibold text-sm text-[var(--ag-link)]">
               {{ dict.name }}
             </span>
-            <span class="px-2 py-0.5 text-[11px] rounded-full bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300">
+            <span class="ui-badge ui-badge-accent">
               {{ t('settings.dataDictCount', { count: dict.count }) }}
             </span>
             <span
               v-if="(usageOf(dict.name) ?? 0) > 0"
-              class="px-2 py-0.5 text-[11px] rounded-full bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300"
+              class="ui-badge ui-badge-success"
               :title="t('settings.dataDictStatsDraws')"
             >
               {{ t('settings.dataDictUsage', { count: usageOf(dict.name) }) }}
@@ -501,7 +501,7 @@ onMounted(() => {
         <div class="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
           <button
             type="button"
-            class="ui-btn-secondary !p-1.5 !text-xs text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] hover:text-sky-600 dark:hover:text-sky-400"
+            class="ui-btn-secondary !p-1.5 !text-xs text-[var(--sp-text-secondary)] hover:text-[var(--ag-link)]"
             :title="t('settings.dataDictSample')"
             @click="openSampleModal(dict.name)"
           >
@@ -509,7 +509,7 @@ onMounted(() => {
           </button>
           <button
             type="button"
-            class="ui-btn-secondary !p-1.5 !text-xs text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] hover:text-emerald-600 dark:hover:text-emerald-400"
+            class="ui-btn-secondary !p-1.5 !text-xs text-[var(--sp-text-secondary)] hover:text-[var(--sp-success)]"
             :title="t('settings.dataDictEdit')"
             @click="openEditModal(dict.name)"
           >
@@ -517,7 +517,7 @@ onMounted(() => {
           </button>
           <button
             type="button"
-            class="ui-btn-secondary !p-1.5 !text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+            class="ui-btn-secondary !p-1.5 !text-xs text-[var(--sp-danger)] hover:bg-[var(--sp-danger-soft)] hover:border-[var(--sp-danger)]/40"
             :title="t('tasks.delete')"
             @click="handleDelete(dict.name)"
           >
@@ -551,7 +551,7 @@ onMounted(() => {
           </button>
         </div>
 
-        <div v-if="formError" class="p-2.5 text-xs rounded bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900">
+        <div v-if="formError" class="ui-alert-error text-xs">
           {{ formError }}
         </div>
 
@@ -630,14 +630,14 @@ onMounted(() => {
       <div class="ui-card w-full max-w-md p-6 space-y-4 shadow-xl border border-[var(--sp-border)] dark:border-[var(--sp-border)]">
         <div class="flex items-center justify-between border-b border-[var(--sp-border)] dark:border-[var(--sp-border)] pb-3">
           <div class="flex items-center gap-2">
-            <Sparkles class="w-4 h-4 text-sky-500" />
+            <Sparkles class="w-4 h-4 text-[var(--sp-accent)]" />
             <h3 class="text-sm font-semibold text-[var(--sp-text)] font-semibold">
               {{ t('settings.dataDictSample') }} - {{ sampleDictName }}
             </h3>
           </div>
           <button
             type="button"
-            class="text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)] dark:hover:text-[var(--sp-text)]"
+            class="text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]"
             @click="showSampleModal = false"
           >
             <X class="w-4 h-4" />
@@ -650,7 +650,7 @@ onMounted(() => {
               v-model="sampleMode"
               type="radio"
               value="random"
-              class="accent-sky-500"
+              class="accent-[var(--sp-accent)]"
               @change="runSample"
             >
             <span>{{ t('settings.dataDictSampleRandom') }}</span>
@@ -660,7 +660,7 @@ onMounted(() => {
               v-model="sampleMode"
               type="radio"
               value="round_robin"
-              class="accent-sky-500"
+              class="accent-[var(--sp-accent)]"
               @change="runSample"
             >
             <span>{{ t('settings.dataDictSampleRoundRobin') }}</span>

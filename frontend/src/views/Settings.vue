@@ -95,12 +95,12 @@ watch(
   <div class="max-w-7xl mx-auto pb-10">
     <div
       v-if="isDirty && !pageLoading"
-      class="sticky top-[3.75rem] z-20 mb-4 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-xs border border-amber-500/30 bg-amber-500/10 rounded-[var(--sp-radius)] backdrop-blur-md text-amber-800 dark:text-amber-200 shadow-sm"
+      class="sticky top-[3.75rem] z-20 mb-4 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs border border-[var(--sp-warning)]/40 bg-[var(--sp-warning-soft)] rounded-[var(--sp-radius)] backdrop-blur-md text-[var(--sp-text)] shadow-[var(--sp-shadow-sm)]"
       role="status"
     >
       <div class="min-w-0">
-        <div class="font-medium">{{ t('settings.unsavedBanner') }}</div>
-        <div v-if="dirtyLabels.length" class="mt-0.5 text-[10px] opacity-90">
+        <div class="font-medium text-[var(--sp-warning)]">{{ t('settings.unsavedBanner') }}</div>
+        <div v-if="dirtyLabels.length" class="mt-0.5 text-[10px] text-[var(--sp-text-secondary)]">
           {{ t('settings.dirtySections') }}: {{ dirtyLabels.join(' · ') }}
         </div>
       </div>

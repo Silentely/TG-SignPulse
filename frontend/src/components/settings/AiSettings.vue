@@ -181,17 +181,17 @@ const removeFallbackProvider = (index: number) => {
           </button>
         </div>
         <SettingsFieldHint v-if="aiModelValue.provider === 'cloudflare'" :text="t('settings.cloudflareApiTokenHint')" />
-        <p v-if="keyDecryptFailed" class="text-[11px] text-amber-600 dark:text-amber-400 leading-snug">
+        <p v-if="keyDecryptFailed" class="text-[11px] text-[var(--sp-warning)] leading-snug">
           {{ t('settings.aiKeyDecryptFailed') }}
         </p>
       </div>
       <!-- 备用 AI 节点（故障转移）：主节点失败后按顺序尝试 -->
       <div class="pt-4 border-t border-[var(--sp-border)] space-y-2.5">
         <div>
-          <h3 class="text-sm font-medium text-[var(--sp-text)] font-semibold">{{ t('settings.fallbackProviders') }}</h3>
+          <h3 class="text-sm font-semibold text-[var(--sp-text)]">{{ t('settings.fallbackProviders') }}</h3>
           <p class="text-[10px] text-[var(--sp-text-muted)] mt-1">{{ t('settings.fallbackProvidersDesc') }}</p>
         </div>
-        <div v-for="(p, idx) in fallbackProviders()" :key="idx" class="p-3 bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.02] border border-[var(--sp-border)] rounded-[var(--sp-radius-md)] space-y-2">
+        <div v-for="(p, idx) in fallbackProviders()" :key="idx" class="p-3 bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)] rounded-[var(--sp-radius)] space-y-2">
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <input
               :value="p.base_url"
@@ -220,7 +220,7 @@ const removeFallbackProvider = (index: number) => {
             </div>
             <button
               type="button"
-              class="shrink-0 p-1.5 text-[var(--sp-text-muted)] hover:text-red-500"
+              class="ui-icon-btn shrink-0 hover:!text-[var(--sp-danger)] hover:!bg-[var(--sp-danger-soft)] cursor-pointer"
               :aria-label="t('settings.removeFallbackProvider')"
               @click="removeFallbackProvider(idx)"
             >

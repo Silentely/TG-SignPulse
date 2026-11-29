@@ -74,10 +74,10 @@ const onInput = (key: keyof TgFormState, e: Event) => {
           {{ t('settings.apiHashStoredHint') }}
         </p>
       </div>
-      <div class="p-3 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-800/50 text-xs text-amber-700 dark:text-amber-400 leading-relaxed">
+      <div class="p-3 rounded-[var(--sp-radius)] bg-[var(--sp-warning-soft)] border border-[var(--sp-warning)]/35 text-xs text-[var(--sp-warning)] leading-relaxed">
         <p>
           {{ t('settings.apiWarning') }}
-          <a href="https://my.telegram.org/auth" target="_blank" rel="noopener noreferrer" class="underline hover:text-amber-900 dark:hover:text-amber-300 font-medium">my.telegram.org</a>
+          <a href="https://my.telegram.org/auth" target="_blank" rel="noopener noreferrer" class="underline text-[var(--ag-link)] hover:opacity-85 font-medium">my.telegram.org</a>
         </p>
       </div>
       <div class="pt-2">

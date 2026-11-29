@@ -96,16 +96,16 @@ const onCheckbox = (key: keyof SettingsFormState, e: Event) => {
       </div>
       <div class="flex flex-wrap gap-x-6 gap-y-3 pt-2">
         <label class="flex items-center gap-2 cursor-pointer group">
-          <input :checked="modelValue.botLoginNotify" @change="onCheckbox('botLoginNotify', $event)" type="checkbox" class="w-4 h-4 accent-sky-500 bg-[var(--sp-surface-muted)] border-[var(--sp-border-strong)] rounded focus:ring-0 dark:bg-[var(--sp-surface-muted)] dark:border-[var(--sp-border)]">
-          <span class="text-sm text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] group-hover:text-[var(--sp-text)] dark:group-hover:text-[var(--sp-text)] transition-colors">{{ t('settings.loginFailNotify') }}</span>
+          <input :checked="modelValue.botLoginNotify" @change="onCheckbox('botLoginNotify', $event)" type="checkbox" class="ui-checkbox">
+          <span class="text-sm text-[var(--sp-text-secondary)] group-hover:text-[var(--sp-text)] transition-colors">{{ t('settings.loginFailNotify') }}</span>
         </label>
         <label class="flex items-center gap-2 cursor-pointer group">
-          <input :checked="modelValue.botTaskFailure" @change="onCheckbox('botTaskFailure', $event)" type="checkbox" class="w-4 h-4 accent-sky-500 bg-[var(--sp-surface-muted)] border-[var(--sp-border-strong)] rounded focus:ring-0 dark:bg-[var(--sp-surface-muted)] dark:border-[var(--sp-border)]">
-          <span class="text-sm text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] group-hover:text-[var(--sp-text)] dark:group-hover:text-[var(--sp-text)] transition-colors">{{ t('settings.taskFailNotify') }}</span>
+          <input :checked="modelValue.botTaskFailure" @change="onCheckbox('botTaskFailure', $event)" type="checkbox" class="ui-checkbox">
+          <span class="text-sm text-[var(--sp-text-secondary)] group-hover:text-[var(--sp-text)] transition-colors">{{ t('settings.taskFailNotify') }}</span>
         </label>
         <label class="flex items-center gap-2 cursor-pointer group">
-          <input :checked="modelValue.botTaskSuccess" @change="onCheckbox('botTaskSuccess', $event)" type="checkbox" class="w-4 h-4 accent-sky-500 bg-[var(--sp-surface-muted)] border-[var(--sp-border-strong)] rounded focus:ring-0 dark:bg-[var(--sp-surface-muted)] dark:border-[var(--sp-border)]">
-          <span class="text-sm text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] group-hover:text-[var(--sp-text)] dark:group-hover:text-[var(--sp-text)] transition-colors">{{ t('settings.taskSuccessNotify') }}</span>
+          <input :checked="modelValue.botTaskSuccess" @change="onCheckbox('botTaskSuccess', $event)" type="checkbox" class="ui-checkbox">
+          <span class="text-sm text-[var(--sp-text-secondary)] group-hover:text-[var(--sp-text)] transition-colors">{{ t('settings.taskSuccessNotify') }}</span>
         </label>
       </div>
       <div class="p-3.5 bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] rounded-[var(--sp-radius-sm)] space-y-3">

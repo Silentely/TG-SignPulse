@@ -133,59 +133,59 @@ const formatEngineSource = (source?: string) => {
         <p v-else-if="versionLoading" class="text-xs text-[var(--sp-text-muted)]">{{ t('common.processing') }}</p>
 
         <!-- 运行状态 (7项) -->
-        <div v-if="runtimeStatus" class="p-3 border border-[var(--sp-border)] rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)] text-xs space-y-1.5">
-          <div class="font-medium text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] mb-1">{{ t('settings.runtimeStatus') }}</div>
-          <div class="text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] flex items-center gap-1.5">
+        <div v-if="runtimeStatus" class="p-3.5 border border-[var(--sp-border)] rounded-[var(--sp-radius)] bg-[var(--sp-surface-muted)] text-xs space-y-1.5">
+          <div class="font-medium text-[var(--sp-text)] mb-1">{{ t('settings.runtimeStatus') }}</div>
+          <div class="text-[var(--sp-text-secondary)] flex items-center gap-1.5">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.serviceStatus') }}:</span>
-            <span class="inline-flex items-center gap-1 font-medium" :class="runtimeStatus.ready ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'">
-              <span class="w-1.5 h-1.5 rounded-full" :class="runtimeStatus.ready ? 'bg-emerald-500' : 'bg-amber-500'"></span>
+            <span class="inline-flex items-center gap-1 font-medium" :class="runtimeStatus.ready ? 'text-[var(--sp-success)]' : 'text-[var(--sp-warning)]'">
+              <span class="w-1.5 h-1.5 rounded-full" :class="runtimeStatus.ready ? 'bg-[var(--sp-success)]' : 'bg-[var(--sp-warning)]'"></span>
               {{ runtimeStatus.ready ? t('settings.serviceReady') : t('settings.serviceNotReady') }}
             </span>
           </div>
-          <div class="text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">
+          <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.uptime') }}:</span>
-            <span class="ml-1 font-medium text-[var(--sp-text-secondary)] dark:text-[var(--sp-text)]">{{ formatUptime(runtimeStatus.uptime_seconds) }}</span>
+            <span class="ml-1 font-medium text-[var(--sp-text)]">{{ formatUptime(runtimeStatus.uptime_seconds) }}</span>
           </div>
-          <div class="text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">
+          <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.schedulerRole') }}:</span>
-            <span class="ml-1 font-medium" :class="runtimeStatus.scheduler_lock_held ? 'text-emerald-600 dark:text-emerald-400' : 'text-blue-600 dark:text-blue-400'">
+            <span class="ml-1 font-medium" :class="runtimeStatus.scheduler_lock_held ? 'text-[var(--sp-success)]' : 'text-[var(--ag-link)]'">
               {{ runtimeStatus.scheduler_lock_held ? t('settings.rolePrimary') : t('settings.roleReplica') }}
             </span>
           </div>
-          <div class="text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">
+          <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.schedulerLock') }}:</span>
-            <span class="ml-1" :class="runtimeStatus.scheduler_lock_held ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'">
+            <span class="ml-1" :class="runtimeStatus.scheduler_lock_held ? 'text-[var(--sp-success)]' : 'text-[var(--sp-warning)]'">
               {{ runtimeStatus.scheduler_lock_held ? t('settings.lockHeld') : t('settings.lockNotHeld') }}
             </span>
           </div>
-          <div class="text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">
+          <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.dbLabel') }}:</span>
             <span class="ml-1">{{ runtimeStatus.database_is_sqlite ? t('settings.dbSqlite') : t('settings.dbExternal') }}</span>
             <span v-if="runtimeStatus.monitor_shard"> · {{ t('settings.monitorShard', { shard: runtimeStatus.monitor_shard }) }}</span>
             <span v-if="runtimeStatus.monitor_allowlist" class="text-[10px] text-[var(--sp-text-muted)]"> ({{ runtimeStatus.monitor_allowlist }})</span>
           </div>
-          <div class="text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] flex items-center gap-1.5 flex-wrap">
+          <div class="text-[var(--sp-text-secondary)] flex items-center gap-1.5 flex-wrap">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.memoryRss') }}:</span>
-            <span class="ml-1 font-medium" :class="memoryStats?.stats?.in_alert ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]'">
+            <span class="ml-1 font-medium" :class="memoryStats?.stats?.in_alert ? 'text-[var(--sp-danger)] font-semibold' : 'text-[var(--sp-text-secondary)]'">
               {{ formatMemoryRss() }}
             </span>
             <span v-if="memoryStats?.stats?.threshold_mb" class="text-[10px] text-[var(--sp-text-muted)]">
               ({{ t('settings.memoryThreshold') }} {{ memoryStats.stats.threshold_mb }} MB)
             </span>
-            <span v-if="memoryStats?.stats?.in_alert" class="px-1 py-0.2 rounded text-[10px] bg-rose-100 dark:bg-rose-950 text-rose-600 dark:text-rose-400">
+            <span v-if="memoryStats?.stats?.in_alert" class="ui-badge ui-badge-error !text-[10px]">
               {{ t('common.warning') }}
             </span>
           </div>
-          <div class="text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">
+          <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.memoryHealth') }}:</span>
-            <span class="ml-1" :class="memoryStats?.stats?.in_alert ? 'text-rose-600 dark:text-rose-400 font-medium' : 'text-emerald-600 dark:text-emerald-400'">
+            <span class="ml-1" :class="memoryStats?.stats?.in_alert ? 'text-[var(--sp-danger)] font-medium' : 'text-[var(--sp-success)]'">
               {{ memoryHealthText }}
             </span>
           </div>
-          <div class="text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] flex items-center gap-1.5 flex-wrap">
+          <div class="text-[var(--sp-text-secondary)] flex items-center gap-1.5 flex-wrap">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.executionEngine') }}:</span>
-            <span class="inline-flex items-center gap-1 font-medium font-sans" :class="runtimeStatus.execution_engine === 'v4' ? 'text-indigo-600 dark:text-indigo-400 font-semibold' : 'text-[var(--sp-text-secondary)]'">
-              <span class="w-1.5 h-1.5 rounded-full" :class="runtimeStatus.execution_engine === 'v4' ? 'bg-indigo-500' : 'bg-slate-400'"></span>
+            <span class="inline-flex items-center gap-1 font-medium font-sans" :class="runtimeStatus.execution_engine === 'v4' ? 'text-[var(--ag-link)] font-semibold' : 'text-[var(--sp-text-secondary)]'">
+              <span class="w-1.5 h-1.5 rounded-full" :class="runtimeStatus.execution_engine === 'v4' ? 'bg-[var(--sp-accent)]' : 'bg-[var(--sp-text-muted)]'"></span>
               {{ runtimeStatus.execution_engine_name || (runtimeStatus.execution_engine === 'v4' ? 'PulseFlow (v4)' : 'Classic (v3)') }}
               <span class="text-[10px] text-[var(--sp-text-muted)] font-normal">({{ formatEngineSource(runtimeStatus.execution_engine_source) }})</span>
             </span>
@@ -197,9 +197,9 @@ const formatEngineSource = (source?: string) => {
         v-if="versionBanner"
         class="text-xs rounded-[var(--sp-radius)] px-3 py-2 border"
         :class="{
-          'border-sky-300/80 bg-sky-50 text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-100': versionBanner.kind === 'update' || versionBanner.kind === 'info',
-          'border-emerald-300/80 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-100': versionBanner.kind === 'latest',
-          'border-amber-300/80 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100': versionBanner.kind === 'error',
+          'border-[var(--ag-link)]/35 bg-[var(--sp-info-soft)] text-[var(--sp-text)]': versionBanner.kind === 'update' || versionBanner.kind === 'info',
+          'border-[var(--sp-success)]/35 bg-[var(--sp-success-soft)] text-[var(--sp-success)]': versionBanner.kind === 'latest',
+          'border-[var(--sp-warning)]/35 bg-[var(--sp-warning-soft)] text-[var(--sp-warning)]': versionBanner.kind === 'error',
         }"
       >
         <div class="font-medium">{{ versionBanner.text }}</div>
