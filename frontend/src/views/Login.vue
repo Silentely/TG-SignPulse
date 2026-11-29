@@ -132,17 +132,23 @@ const openGithub = () => {
 </script>
 
 <template>
-  <div class="min-h-screen flex flex-col items-center justify-center font-sans px-4 py-10">
-    <div class="w-full max-w-sm ui-card shadow-[var(--sp-shadow-md)] px-8 py-10">
-      <div class="mb-8 text-center">
-        <div class="ui-brand-mark w-12 h-12 mx-auto text-lg mb-4">TG</div>
-        <h1 class="text-xl font-medium text-[var(--sp-text)] font-semibold tracking-[0.2em]">SIGNPULSE</h1>
+  <div class="relative min-h-screen flex flex-col items-center justify-center bg-[var(--sp-bg)] text-[var(--sp-text)] font-sans px-4 py-10 overflow-hidden">
+    <!-- 克制的 Antigravity 顶部冷蓝氛围光 -->
+    <div
+      class="pointer-events-none absolute inset-x-0 top-0 h-80 bg-[radial-gradient(ellipse_55%_60%_at_50%_0%,var(--sp-accent-soft),transparent_72%)]"
+      aria-hidden="true"
+    />
+
+    <div class="relative w-full max-w-[400px] ui-card shadow-[var(--sp-shadow-md)] px-7 sm:px-8 py-9">
+      <div class="mb-7 text-center">
+        <div class="ui-brand-mark w-11 h-11 mx-auto text-base mb-4">TG</div>
+        <h1 class="text-lg font-semibold text-[var(--sp-text)] font-mono tracking-[0.16em]">SIGNPULSE</h1>
         <p class="text-xs text-[var(--sp-text-muted)] mt-2 leading-relaxed">{{ t('login.subtitle') }}</p>
       </div>
 
       <form class="space-y-4" @submit.prevent="handleLogin">
         <div v-show="!showTotp">
-          <label class="block text-xs text-[var(--sp-text-muted)] mb-1.5" for="login-username">{{ t('login.username') }}</label>
+          <label class="ui-label mb-1.5" for="login-username">{{ t('login.username') }}</label>
           <input
             id="login-username"
             ref="usernameInput"
@@ -157,7 +163,7 @@ const openGithub = () => {
           >
         </div>
         <div v-show="!showTotp">
-          <label class="block text-xs text-[var(--sp-text-muted)] mb-1.5" for="login-password">{{ t('login.password') }}</label>
+          <label class="ui-label mb-1.5" for="login-password">{{ t('login.password') }}</label>
           <div class="relative">
             <input
               id="login-password"
@@ -171,7 +177,7 @@ const openGithub = () => {
             >
             <button
               type="button"
-              class="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--sp-text-muted)] hover:text-[var(--sp-text)] rounded-[var(--sp-radius-sm)] cursor-pointer"
+              class="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--sp-text-muted)] hover:text-[var(--sp-text)] rounded-[var(--sp-radius-sm)] transition-colors cursor-pointer"
               :aria-label="showPassword ? t('login.hidePassword') : t('login.showPassword')"
               @click="showPassword = !showPassword"
             >
@@ -181,12 +187,12 @@ const openGithub = () => {
           </div>
         </div>
 
-        <p v-if="showTotp" id="login-totp-hint" role="status" class="text-xs text-[var(--sp-text-muted)] leading-relaxed">
+        <p v-if="showTotp" id="login-totp-hint" role="status" class="ui-alert-info leading-relaxed">
           {{ t('login.totpRequired') }}
         </p>
 
         <div v-if="showTotp">
-          <label class="block text-xs text-[var(--sp-text-muted)] mb-1.5" for="login-totp">{{ t('login.totpCode') }}</label>
+          <label class="ui-label mb-1.5" for="login-totp">{{ t('login.totpCode') }}</label>
           <input
             id="login-totp"
             ref="totpInput"
@@ -203,7 +209,7 @@ const openGithub = () => {
             required
             aria-required="true"
             :placeholder="t('login.totpPlaceholder')"
-            class="ui-input tracking-[0.35em] text-center font-mono"
+            class="ui-input tracking-[0.35em] text-center font-mono text-base"
             @input="handleTotpInput"
           >
         </div>
@@ -211,7 +217,7 @@ const openGithub = () => {
         <div
           v-if="errorMsg"
           role="alert"
-          class="text-xs p-2.5 border rounded-[var(--sp-radius-sm)] text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/10 border-rose-200 dark:border-rose-800/40"
+          class="ui-alert-error"
         >
           {{ errorMsg }}
         </div>
@@ -236,35 +242,37 @@ const openGithub = () => {
         </button>
       </form>
 
-      <div class="flex items-center justify-center gap-2 mt-7 pt-5 border-t border-[var(--sp-border)]">
-        <button
-          type="button"
-          class="ui-icon-btn cursor-pointer"
-          :title="t('common.github')"
-          :aria-label="t('common.github')"
-          @click="openGithub"
-        >
-          <Github class="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          class="ui-icon-btn cursor-pointer"
-          :title="locale === 'zh' ? t('language.switchToEn') : t('language.switchToZh')"
-          :aria-label="t('common.changeLanguage')"
-          @click="toggleLanguage"
-        >
-          <Globe class="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          class="ui-icon-btn cursor-pointer"
-          :title="isDark ? t('common.lightMode') : t('common.darkMode')"
-          :aria-label="isDark ? t('common.lightMode') : t('common.darkMode')"
-          @click="toggleTheme($event)"
-        >
-          <Moon v-if="!isDark" class="w-4 h-4" />
-          <Sun v-else class="w-4 h-4" />
-        </button>
+      <div class="flex items-center justify-center mt-7 pt-5 border-t border-[var(--sp-border-subtle)]">
+        <div class="inline-flex items-center gap-1 p-0.5 rounded-[var(--sp-radius-md)] border border-[var(--sp-border-subtle)] bg-[var(--sp-surface-subtle)]">
+          <button
+            type="button"
+            class="ui-icon-btn cursor-pointer"
+            :title="t('common.github')"
+            :aria-label="t('common.github')"
+            @click="openGithub"
+          >
+            <Github class="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            class="ui-icon-btn cursor-pointer"
+            :title="locale === 'zh' ? t('language.switchToEn') : t('language.switchToZh')"
+            :aria-label="t('common.changeLanguage')"
+            @click="toggleLanguage"
+          >
+            <Globe class="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            class="ui-icon-btn cursor-pointer"
+            :title="isDark ? t('common.lightMode') : t('common.darkMode')"
+            :aria-label="isDark ? t('common.lightMode') : t('common.darkMode')"
+            @click="toggleTheme($event)"
+          >
+            <Moon v-if="!isDark" class="w-4 h-4" />
+            <Sun v-else class="w-4 h-4" />
+          </button>
+        </div>
       </div>
     </div>
   </div>

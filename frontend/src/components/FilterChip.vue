@@ -23,12 +23,12 @@ const emit = defineEmits<{
 <template>
   <button
     type="button"
-    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--sp-radius-sm)] text-[11px] cursor-pointer"
+    class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-[var(--sp-radius-sm)] text-[11px] font-medium transition-opacity hover:opacity-85 cursor-pointer"
     :class="[`ui-chip-${tone || 'sky'}`, truncate ? 'max-w-[12rem]' : '']"
     :title="title"
     @click="emit('clear')"
   >
     <span :class="truncate ? 'truncate' : ''"><slot /></span>
-    <X class="w-3 h-3 shrink-0 opacity-70" />
+    <X class="w-3 h-3 shrink-0 opacity-75" />
   </button>
 </template>

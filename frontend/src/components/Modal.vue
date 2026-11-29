@@ -199,7 +199,7 @@ onUnmounted(() => {
           @click="emit('close')"
         />
 
-        <!-- Modal Panel (Linear / SST Elevation) -->
+        <!-- Modal Panel (Antigravity Elevated Surface) -->
         <div
           ref="panelRef"
           role="dialog"
@@ -207,14 +207,14 @@ onUnmounted(() => {
           tabindex="-1"
           :aria-label="title"
           :class="[
-            'relative w-full ui-card shadow-[var(--sp-shadow-lg)] overflow-hidden flex flex-col max-h-[90vh]',
+            'relative w-full ui-card !bg-[var(--sp-surface-elevated)] shadow-[var(--sp-shadow-lg)] overflow-hidden flex flex-col max-h-[90vh]',
             maxWidthClass,
           ]"
         >
           <!-- Header -->
-          <div class="flex items-center justify-between px-5 h-13 min-h-[3.25rem] border-b border-[var(--sp-border)] bg-[var(--sp-surface-muted)]/50 shrink-0">
+          <div class="flex items-center justify-between px-5 h-13 min-h-[3.25rem] border-b border-[var(--sp-border-subtle)] bg-[var(--sp-surface-elevated)] shrink-0">
             <div class="flex items-center gap-3 min-w-0">
-              <h3 class="text-sm font-medium text-[var(--sp-text)] truncate">{{ title }}</h3>
+              <h3 class="text-[15px] font-medium text-[var(--sp-text)] tracking-tight truncate">{{ title }}</h3>
               <slot name="header-extra" />
             </div>
             <button
@@ -235,7 +235,7 @@ onUnmounted(() => {
           <!-- Footer -->
           <div
             v-if="$slots.footer"
-            class="px-5 py-3.5 border-t border-[var(--sp-border)] bg-[var(--sp-surface-muted)]/50 flex justify-end gap-3 shrink-0"
+            class="px-5 py-3.5 border-t border-[var(--sp-border-subtle)] bg-[var(--sp-surface-subtle)] flex justify-end gap-2.5 shrink-0"
           >
             <slot name="footer" />
           </div>

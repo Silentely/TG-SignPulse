@@ -212,7 +212,7 @@ const hasValue = computed(() => {
             <span class="truncate">{{ opt.label }}</span>
             <Check v-if="modelValue === opt.value && !opt.disabled" class="w-3.5 h-3.5 shrink-0 text-[var(--sp-accent)]" />
           </button>
-          <div v-if="!options.length" class="px-3 py-2.5 text-sm text-[var(--sp-text-muted)]">{{ t('common.noOptions') }}</div>
+          <div v-if="!options.length" class="px-3 py-2.5 text-xs text-[var(--sp-text-muted)] text-center">{{ t('common.noOptions') }}</div>
         </div>
       </Transition>
     </Teleport>
@@ -222,11 +222,11 @@ const hasValue = computed(() => {
 <style scoped>
 .dropdown-enter-active,
 .dropdown-leave-active {
-  transition: opacity 0.12s ease, transform 0.12s ease;
+  transition: opacity 0.14s cubic-bezier(0.2, 0, 0, 1), transform 0.14s cubic-bezier(0.2, 0, 0, 1);
 }
 .dropdown-enter-from,
 .dropdown-leave-to {
   opacity: 0;
-  transform: translateY(-4px);
+  transform: translateY(-4px) scale(0.99);
 }
 </style>

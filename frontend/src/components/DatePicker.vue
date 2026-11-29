@@ -234,7 +234,7 @@ const displayValue = computed(() => {
     <Transition name="dropdown">
       <div
         v-if="isOpen"
-        class="absolute z-[60] mt-1 ui-card shadow-[var(--sp-shadow-md)] p-3 w-[272px] right-0"
+        class="absolute z-[60] mt-1.5 ui-card !bg-[var(--sp-surface-elevated)] !rounded-[var(--sp-radius-md)] shadow-[var(--sp-shadow-md)] p-3 w-[272px] right-0"
         role="dialog"
         :aria-label="monthLabel"
       >
@@ -272,8 +272,8 @@ const displayValue = computed(() => {
             class="h-8 w-8 mx-auto flex items-center justify-center text-xs rounded-[var(--sp-radius-sm)] transition-colors cursor-pointer"
             :class="[
               !item.day ? 'invisible' : '',
-              item.isSelected ? 'bg-sky-500 text-white font-medium shadow-sm' : '',
-              item.isToday && !item.isSelected ? 'border border-sky-400/60 text-sky-700 dark:text-sky-300' : '',
+              item.isSelected ? 'bg-[var(--sp-accent)] text-[var(--ag-accent-fg)] font-medium shadow-xs' : '',
+              item.isToday && !item.isSelected ? 'border border-[var(--sp-accent)] text-[var(--sp-accent)] bg-[var(--sp-accent-soft)] font-medium' : '',
               !item.isSelected && !item.isToday && item.day ? 'text-[var(--sp-text-secondary)] hover:bg-[var(--sp-surface-muted)] hover:text-[var(--sp-text)]' : '',
             ]"
             @click="selectDate(item.date)"
@@ -283,7 +283,7 @@ const displayValue = computed(() => {
           </button>
         </div>
 
-        <div class="mt-2.5 pt-2 border-t border-[var(--sp-border)] flex justify-end">
+        <div class="mt-2.5 pt-2 border-t border-[var(--sp-border-subtle)] flex justify-end">
           <button
             type="button"
             class="text-[11px] text-[var(--sp-accent)] hover:underline cursor-pointer font-medium"
@@ -300,11 +300,11 @@ const displayValue = computed(() => {
 <style scoped>
 .dropdown-enter-active,
 .dropdown-leave-active {
-  transition: opacity 0.12s ease, transform 0.12s ease;
+  transition: opacity 0.14s cubic-bezier(0.2, 0, 0, 1), transform 0.14s cubic-bezier(0.2, 0, 0, 1);
 }
 .dropdown-enter-from,
 .dropdown-leave-to {
   opacity: 0;
-  transform: translateY(-4px);
+  transform: translateY(-4px) scale(0.99);
 }
 </style>

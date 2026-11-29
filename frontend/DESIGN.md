@@ -1,271 +1,205 @@
 # TG-SignPulse Design System Specification (`DESIGN.md`)
 
-> **Authoritative Design Guide for TG-SignPulse Web UI**
-> Sourced and refined from Refero visual systems:
-> - **Dark Mode & General Shell**: Linear (*Midnight Precision Instrument*)
-> - **Light Mode**: SST (*Code Terminal in a Gallery / Ink on Paper*)
-> - **Console & Execution Logs**: Warp (*Obsidian Command Center*)
+> **权威视觉规范 — Google Antigravity IDE 风格体系**
+> 本规范将 Google Antigravity IDE（反重力 IDE）的桌面端智能体工作台审美转译为 TG-SignPulse Web 控制台的设计契约。
+> 规范中每一项均明确标注来源：**[查证]**（基于公开资料检索确认）或 **[推断]**（结合 Material Design 3 与现代桌面 IDE 工程实践补全）。
 
 ---
 
-## 1. Core Principles & Philosophy
+## 1. 核心设计原则（Design Principles）
 
-1. **Precision Instrument Over Flash**:
-   TG-SignPulse is a mission-critical Telegram automated management console. UI elements prioritize operational density, hairline structural clarity (0.5px–1px borders), and zero visual distractions.
+1. **沉静理性的智能体工作台（Calm Agentic Workbench）** `[查证]`
+   - Antigravity IDE 以深邃低眩光的冷调炭黑（`#121317`）与高可读性纯白/浅灰双主题为核心，服务于长时间代码管理与多任务编排。
+   - TG-SignPulse 作为 Telegram 自动化任务控制中心，延续同样的低干扰、高信息密度与清晰层级，不堆砌炫目霓虹或重度渐变。
 
-2. **Strict Color Semantics**:
-   - **Accent / Interaction**: Telegram Cyan / Sky (`#0ea5e9` light, `#38bdf8` dark).
-   - **Success**: Emerald (`#10b981` light, `#34d399` dark).
-   - **Warning**: Amber (`#f59e0b` light, `#fbbf24` dark).
-   - **Destructive**: Rose (`#e11d48` light, `#fb7185` dark).
-   - **Neutral**: Slate / Zinc tones for dividers, disabled states, and auxiliary badges.
+2. **色调阶梯分层优先于重阴影（Tonal Surface Elevation Over Heavy Shadows）** `[查证]`
+   - 面板、侧栏、卡片与输入控件之间主要依靠**色调明度阶梯（Tonal Stepping）**与 **1px 发丝边框（Hairline Borders）**建立层级，而非厚重的模糊投影。
+   - 仅浮层（弹窗 Modal、下拉菜单 Dropdown、日历弹出层、全局 Toast）使用克制的环境阴影。
 
-3. **Surface & Elevation Strategy**:
-   - Elevation is communicated primarily through **hairline borders (1px) and stepped surface lightness**, not heavy blurry box-shadows.
-   - Light mode canvas is pristine `#ffffff` with subtle tinted surface layers (`#f8f9fb` / `#f1f3f7`).
-   - Dark mode canvas is void black `#08090a` with carbon `#0f1011` cards and obsidian `#161718` elevated overlays.
+3. **Google Blue 交互语义与严格状态分离（Semantic Clarity）** `[查证]`
+   - 交互主色采用 Google 体系蓝色（浅色 `#1a73e8`、深色 `#8ab4f8`），与成功（绿）、警告/人工复核（琥珀）、错误/危险（红）、中性（灰）严格分离，确保任务状态一眼可辨。
 
-4. **Domain Partitioning**:
-   - **Shell & Pages**: Follows Linear Dark / SST Light clean card & table aesthetics.
-   - **Runtime Logs & Console**: Follows Warp Obsidian Terminal aesthetics (stepped charcoal `#121212` / `#1e1e1d` containers, monospaced metadata, subtle colored status indicators) in both light and dark modes.
+4. **双主题几何一致与向后兼容（Unified Geometry & Token Continuity）** `[推断]`
+   - 明/暗两套主题共享完全一致的间距栅格（4px 基准）、圆角阶梯、字号层级与组件高度。
+   - 所有 `--ag-*` 新令牌均完整映射到既有 `--sp-*` 变量，保证全部既有视图与测试零回归。
 
----
-
-## 2. Token Definitions
-
-### 2.1 CSS Custom Properties & Semantic Mappings
-
-All tokens are defined under `:root` (Light mode) and `.dark` (Dark mode) in `frontend/src/style.css`. Legacy `--sp-*` names are fully preserved as direct semantic mappings to guarantee backward compatibility with existing components and tests.
-
-```css
-:root {
-  /* Surfaces */
-  --sp-canvas: #ffffff;
-  --sp-bg: #f8f9fb;
-  --sp-surface: #ffffff;
-  --sp-surface-subtle: #f8f9fb;
-  --sp-surface-muted: #f3f4f8;
-  --sp-surface-elevated: #ffffff;
-  --sp-surface-raised: var(--sp-surface-elevated);
-  --sp-surface-overlay: #ffffff;
-  --sp-bg-elevated: #ffffff;
-  --sp-bg-elevated-2: #f8f9fc;
-  --sp-bg-muted: #f3f4f8;
-
-  /* Borders & Dividers */
-  --sp-border: #e6e8ec;
-  --sp-border-subtle: #eeeff3;
-  --sp-border-strong: #d0d4dc;
-  --sp-border-focus: var(--sp-accent);
-
-  /* Typography */
-  --sp-text-primary: #1e2029; /* SST Ink tone */
-  --sp-text-secondary: #4b5262;
-  --sp-text-muted: #747c8c;
-  --sp-text-disabled: #a5abba;
-  --sp-fg: var(--sp-text-primary);
-  --sp-fg-secondary: var(--sp-text-secondary);
-  --sp-fg-muted: var(--sp-text-muted);
-  --sp-fg-disabled: var(--sp-text-disabled);
-  --sp-text: var(--sp-text-primary);
-
-  /* Brand & Accents */
-  --sp-accent: #0284c7; /* Sky 600 / Telegram Cyan */
-  --sp-accent-hover: #0369a1;
-  --sp-accent-soft: rgba(2, 132, 199, 0.08);
-
-  /* Status Colors */
-  --sp-success: #059669;
-  --sp-success-soft: rgba(5, 150, 105, 0.09);
-  --sp-warning: #d97706;
-  --sp-warning-soft: rgba(217, 119, 6, 0.10);
-  --sp-danger: #e11d48;
-  --sp-danger-soft: rgba(225, 29, 72, 0.09);
-  --sp-info: #0284c7;
-  --sp-info-soft: rgba(2, 132, 199, 0.09);
-  --sp-violet: #7c3aed;
-
-  /* Radii */
-  --sp-radius-sm: 4px;
-  --sp-radius: 6px;
-  --sp-radius-md: 6px;
-  --sp-radius-lg: 10px;
-  --sp-radius-xl: 12px;
-  --sp-radius-pill: 9999px;
-
-  /* Elevation (Hairline + Micro-diffuse) */
-  --sp-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.03);
-  --sp-shadow-md: 0 4px 16px rgba(15, 23, 42, 0.05);
-  --sp-shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.08);
-
-  /* Warp Console */
-  --sp-terminal-bg: #101216;
-  --sp-terminal-surface: #181b20;
-  --sp-terminal-border: #262b33;
-  --sp-terminal-text: #f3f4f6;
-  --sp-terminal-muted: #8b92a0;
-}
-
-.dark {
-  /* Surfaces */
-  --sp-canvas: #08090a; /* Linear Void */
-  --sp-bg: #08090a;
-  --sp-surface: #0f1011; /* Linear Carbon */
-  --sp-surface-subtle: #0c0d0f;
-  --sp-surface-muted: #141517;
-  --sp-surface-elevated: #161718; /* Linear Obsidian */
-  --sp-surface-raised: var(--sp-surface-elevated);
-  --sp-surface-overlay: #1b1d20;
-  --sp-bg-elevated: #0f1011;
-  --sp-bg-elevated-2: #161718;
-  --sp-bg-muted: #141517;
-
-  /* Borders & Dividers */
-  --sp-border: #23252a; /* Linear Graphite */
-  --sp-border-subtle: #1a1b1e;
-  --sp-border-strong: #383b3f; /* Linear Smoke */
-  --sp-border-focus: var(--sp-accent);
-
-  /* Typography */
-  --sp-text-primary: #ffffff;
-  --sp-text-secondary: #d0d6e0;
-  --sp-text-muted: #8a8f98;
-  --sp-text-disabled: #62666d;
-  --sp-fg: var(--sp-text-primary);
-  --sp-fg-secondary: var(--sp-text-secondary);
-  --sp-fg-muted: var(--sp-text-muted);
-  --sp-fg-disabled: var(--sp-text-disabled);
-  --sp-text: var(--sp-text-primary);
-
-  /* Brand & Accents */
-  --sp-accent: #38bdf8; /* Sky 400 */
-  --sp-accent-hover: #7dd3fc;
-  --sp-accent-soft: rgba(56, 189, 248, 0.14);
-
-  /* Status Colors */
-  --sp-success: #34d399;
-  --sp-success-soft: rgba(52, 211, 153, 0.12);
-  --sp-warning: #fbbf24;
-  --sp-warning-soft: rgba(251, 191, 36, 0.12);
-  --sp-danger: #fb7185;
-  --sp-danger-soft: rgba(251, 113, 133, 0.12);
-  --sp-info: #38bdf8;
-  --sp-info-soft: rgba(56, 189, 248, 0.14);
-  --sp-violet: #a78bfa;
-
-  /* Elevation */
-  --sp-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --sp-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.5);
-  --sp-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.65);
-
-  /* Warp Console */
-  --sp-terminal-bg: #090a0d;
-  --sp-terminal-surface: #121418;
-  --sp-terminal-border: #1f232b;
-  --sp-terminal-text: #faf9f6;
-  --sp-terminal-muted: #868684;
-}
-```
+5. **控制台领域隔离（Integrated Terminal Integrity）** `[推断]`
+   - 运行日志与终端输出区（`.ui-terminal` / `.ui-terminal-block`）在明/暗模式下均保持统一的深色集成终端表面，维持等宽日志扫描体验。
 
 ---
 
-## 3. UI Primitives Specifications
+## 2. 颜色令牌系统（Color Tokens）
 
-### 3.1 App Shell (`Layout.vue`)
-- **Sidebar (`.ui-sidebar`)**:
-  - Light mode: crisp translucent white background with hairline right border (`--sp-border`).
-  - Dark mode: void/carbon background (`rgba(10, 11, 14, 0.96)`), 1px solid `--sp-border`.
-  - Active Nav (`.ui-nav-active`): subtle tinted background pill, vertical accent pip on the left border, font-medium text.
-  - Brand Mark (`.ui-brand-mark`): 28px x 28px square mark with 6px border radius, high-contrast dark indigo/white gradient.
-- **Top Header (`.ui-header-glass`)**:
-  - 56px (3.5rem) height, backdrop blur (12px), hairline bottom border.
-  - Icon buttons (`.ui-icon-btn`): 32px x 32px rounded-md ghost buttons with responsive hover feedback.
+所有令牌定义于 `frontend/src/style.css` 的 `:root`（Light）与 `.dark`（Dark）作用域。新增 `--ag-*` 作为 Antigravity 语义源令牌，并保留全部既有 `--sp-*` 变量映射到对应语义。
 
-### 3.2 Cards (`.ui-card`)
-- Border-radius: `10px` or `12px` (outer containers).
-- Background: `--sp-surface` (Carbon in dark mode, clean white in light mode).
-- Border: `1px solid var(--sp-border)`.
-- Interactive hover (`.ui-card-hover`): smooth border color transition to `--sp-border-strong` with minimal `translateY(-1px)`.
+### 2.1 浅色主题（Light Mode）
 
-### 3.3 Buttons
-- **Primary (`.ui-btn-primary`)**:
-  - High-contrast solid fill: Deep ink `#0f172a` in light mode, high-contrast `#f8fafc` in dark mode (Linear style).
-  - Radius: `6px`. Font weight: `500`.
-  - Focused state: 2px outline with accent color.
-- **Secondary (`.ui-btn-secondary`)**:
-  - Surface muted background with 1px border.
-  - Radius: `6px`.
-- **Danger (`.ui-btn-danger`)**:
-  - Ghost/tinted background with rose outline and text.
-- **Table Row Actions (`.ui-row-action`)**:
-  - Compact height (`32px`), inline icon + text or stacked layout (`.ui-row-action--stack`), muted by default, color on hover.
+| 语义角色 | `--ag-*` 令牌 | `--sp-*` 映射 | 色值 | 来源 |
+| :--- | :--- | :--- | :--- | :--- |
+| 纯净画布 | `--ag-canvas` | `--sp-canvas` | `#ffffff` | `[查证]` |
+| 应用底色 | `--ag-bg` | `--sp-bg` | `#f6f8fc` | `[推断]` |
+| 卡片表面 | `--ag-surface` | `--sp-surface` / `--sp-bg-elevated` | `#ffffff` | `[查证]` |
+| 微弱表面 | `--ag-surface-subtle` | `--sp-surface-subtle` / `--sp-bg-elevated-2` | `#f8f9fc` | `[推断]` |
+| 静音填充（输入/悬停） | `--ag-surface-muted` | `--sp-surface-muted` / `--sp-bg-muted` | `#eef2f7` | `[推断]` |
+| 浮层表面（弹窗/菜单） | `--ag-surface-elevated` | `--sp-surface-elevated` / `--sp-surface-raised` / `--sp-surface-overlay` | `#ffffff` | `[推断]` |
+| 标准边框 | `--ag-border` | `--sp-border` | `#e1e5ed` | `[推断]` |
+| 微弱分割线 | `--ag-border-subtle` | `--sp-border-subtle` | `#edf0f5` | `[推断]` |
+| 强调/悬停边框 | `--ag-border-strong` | `--sp-border-strong` | `#c5ccd8` | `[推断]` |
+| 主文字 | `--ag-text-primary` | `--sp-text-primary` / `--sp-text` / `--sp-fg` | `#121317` | `[查证]` |
+| 次级文字 | `--ag-text-secondary` | `--sp-text-secondary` / `--sp-fg-secondary` | `#45474d` | `[查证]` |
+| 辅助/元信息文字 | `--ag-text-muted` | `--sp-text-muted` / `--sp-fg-muted` | `#5f6368` | `[推断]` |
+| 禁用文字 | `--ag-text-disabled` | `--sp-text-disabled` / `--sp-fg-disabled` | `#9aa0a6` | `[推断]` |
+| 主交互强调色 | `--ag-accent` | `--sp-accent` / `--sp-info` | `#1a73e8` | `[查证]` |
+| 主交互悬停 | `--ag-accent-hover` | `--sp-accent-hover` | `#1557b0` | `[推断]` |
+| 主交互柔底 | `--ag-accent-soft` | `--sp-accent-soft` / `--sp-info-soft` | `rgba(26, 115, 232, 0.10)` | `[推断]` |
+| 成功语义 | `--ag-success` | `--sp-success` | `#137333` | `[推断]` |
+| 成功柔底 | `--ag-success-soft` | `--sp-success-soft` | `rgba(19, 115, 51, 0.10)` | `[推断]` |
+| 警告语义 | `--ag-warning` | `--sp-warning` | `#b06000` | `[推断]` |
+| 警告柔底 | `--ag-warning-soft` | `--sp-warning-soft` | `rgba(176, 96, 0, 0.11)` | `[推断]` |
+| 危险/错误语义 | `--ag-danger` | `--sp-danger` | `#c5221f` | `[推断]` |
+| 危险柔底 | `--ag-danger-soft` | `--sp-danger-soft` | `rgba(197, 34, 31, 0.10)` | `[推断]` |
+| 紫色辅助 | `--ag-violet` | `--sp-violet` | `#7c3aed` | `[推断]` |
 
-### 3.4 Form Inputs (`.ui-input`, `.ui-select-trigger`)
-- Height: `36px` to `38px`.
-- Radius: `6px`.
-- Background: `--sp-surface-muted`.
-- Focus: hairline border color shift to `--sp-accent` and subtle ring (`box-shadow: 0 0 0 3px var(--sp-accent-soft)`).
+### 2.2 深色主题（Dark Mode，IDE 默认美学）
 
-### 3.5 Status Badges & Chips (`.ui-badge`, `.ui-chip-*`)
-- Height: `20px` to `22px`.
-- Radius: `4px` (Linear badge standard).
-- Visual format: Subtle background tint, 1px matching border, crisp foreground label, and an optional 5px indicator dot (`.ui-badge-dot` or pulsing dot `.ui-pulse-dot`).
+| 语义角色 | `--ag-*` 令牌 | `--sp-*` 映射 | 色值 | 来源 |
+| :--- | :--- | :--- | :--- | :--- |
+| 深色基准画布 | `--ag-canvas` | `--sp-canvas` / `--sp-bg` | `#121317` | `[查证]` |
+| 卡片表面 (+1 阶) | `--ag-surface` | `--sp-surface` / `--sp-bg-elevated` | `#181a20` | `[推断]` |
+| 微弱表面 | `--ag-surface-subtle` | `--sp-surface-subtle` | `#15171c` | `[推断]` |
+| 静音填充（输入/槽位） | `--ag-surface-muted` | `--sp-surface-muted` / `--sp-bg-muted` | `#1f222a` | `[推断]` |
+| 浮层表面 (+2 阶) | `--ag-surface-elevated` | `--sp-surface-elevated` / `--sp-surface-raised` / `--sp-bg-elevated-2` | `#232630` | `[推断]` |
+| 最高浮层 | `--ag-surface-overlay` | `--sp-surface-overlay` | `#282c37` | `[推断]` |
+| 标准边框 | `--ag-border` | `--sp-border` | `#2a2e39` | `[推断]` |
+| 微弱分割线 | `--ag-border-subtle` | `--sp-border-subtle` | `#20232c` | `[推断]` |
+| 强调/悬停边框 | `--ag-border-strong` | `--sp-border-strong` | `#3c4150` | `[推断]` |
+| 主文字 | `--ag-text-primary` | `--sp-text-primary` / `--sp-text` / `--sp-fg` | `#f1f3f4` | `[推断]` |
+| 次级文字 | `--ag-text-secondary` | `--sp-text-secondary` / `--sp-fg-secondary` | `#c4c7cf` | `[推断]` |
+| 辅助/元信息文字 | `--ag-text-muted` | `--sp-text-muted` / `--sp-fg-muted` | `#8e93a0` | `[推断]` |
+| 禁用文字 | `--ag-text-disabled` | `--sp-text-disabled` / `--sp-fg-disabled` | `#5c616e` | `[推断]` |
+| 主交互强调色 | `--ag-accent` | `--sp-accent` / `--sp-info` | `#8ab4f8` | `[查证/推断]` |
+| 主交互悬停 | `--ag-accent-hover` | `--sp-accent-hover` | `#aecbfa` | `[推断]` |
+| 主交互柔底 | `--ag-accent-soft` | `--sp-accent-soft` / `--sp-info-soft` | `rgba(138, 180, 248, 0.14)` | `[推断]` |
+| 成功语义 | `--ag-success` | `--sp-success` | `#81c995` | `[推断]` |
+| 成功柔底 | `--ag-success-soft` | `--sp-success-soft` | `rgba(129, 201, 149, 0.14)` | `[推断]` |
+| 警告语义 | `--ag-warning` | `--sp-warning` | `#fdd663` | `[推断]` |
+| 警告柔底 | `--ag-warning-soft` | `--sp-warning-soft` | `rgba(253, 214, 99, 0.14)` | `[推断]` |
+| 危险/错误语义 | `--ag-danger` | `--sp-danger` | `#f28b82` | `[推断]` |
+| 危险柔底 | `--ag-danger-soft` | `--sp-danger-soft` | `rgba(242, 139, 130, 0.14)` | `[推断]` |
+| 紫色辅助 | `--ag-violet` | `--sp-violet` | `#c58af9` | `[推断]` |
 
-### 3.6 Warp Console & Logs (`.ui-terminal`, `.ui-terminal-block`)
-- Dedicated to log viewers, terminal traces, and realtime SSE runs.
-- Always renders on a deeply dark, stepped canvas (`#090a0d` to `#121418`) regardless of app theme, ensuring developer clarity and readability.
-- Hairline borders separating execution steps (`#1f232b`).
-- Monospace font stack: `ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`.
-- Semantic line tones: emerald for successes, rose for exceptions, amber for timeouts/retries, muted gray for timestamps.
+### 2.3 集成终端表面（Terminal / Logs，全主题固定深色） `[推断]`
+- `--sp-terminal-bg`: `#0d0f13`
+- `--sp-terminal-surface`: `#14171e`
+- `--sp-terminal-border`: `#262a34`
+- `--sp-terminal-text`: `#e8eaed`
+- `--sp-terminal-muted`: `#8e93a0`
 
 ---
 
-## 4. Do's and Don'ts
+## 3. 字体与字号层级（Typography）
 
-### Do
-- Always use CSS variables (`var(--sp-*)`) or utility classes referencing them rather than ad-hoc arbitrary hex codes.
-- Maintain equal vertical rhythm and 4px grid spacing throughout the interface.
-- Keep hairline borders 1px and clean; rely on surface color steps for layered hierarchy.
-- Preserve accessibility attributes (`role="dialog"`, `aria-label`, `tabindex`, keyboard traps) on all interactive overlays.
+### 3.1 字体栈
+- **UI 无衬线（`--ag-font-sans`）** `[查证]`:
+  `'Google Sans Flex', 'Google Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif`
+- **代码与等宽（`--ag-font-mono`）** `[查证]`:
+  `'Google Sans Code', 'JetBrains Mono', 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`
+- 不强制依赖外部字体 CDN 阻塞首屏，系统已安装对应字体时自动生效，否则平滑降级到几何无衬线 / 系统等宽栈 `[推断]`。
 
-### Don't
-- Do not introduce heavy drop shadows, neon multi-colored glows, or garish gradients.
-- Do not override or alter Pinia stores, Vue Router paths, or API query parameters.
-- Do not make the entire application a terminal—reserve the Warp aesthetic strictly for console and log surfaces.
-- Do not remove or alter existing CSS class names (`.ui-card`, `.ui-btn-primary`, `.ui-badge`, etc.) to prevent breaking components or Vitest unit tests.
+### 3.2 字号与字重层级 `[推断]`
+| 层级 | 字号 / 行高 | 字重 | 字距 | 适用场景 |
+| :--- | :--- | :--- | :--- | :--- |
+| 页面标题 | `16px / 24px` (`1rem`) | `500`–`600` | `-0.01em` | 顶栏标题、登录主标题 (`20px`) |
+| 区块标题 | `14px / 20px` (`0.875rem`) | `500`–`600` | `0` | 弹窗标题、卡片标题 |
+| 正文与表单 | `14px / 20px` (`0.875rem`) | `400` | `0` | 表单输入、按钮、正文描述 |
+| 导航与次级 | `13px / 18px` (`0.8125rem`) | `400`–`500` | `0.005em` | 侧栏导航项、工具栏标签 |
+| 辅助与说明 | `12px / 18px` (`0.75rem`) | `400`–`500` | `0.01em` | 表单标签、提示文案、行内操作 |
+| 微标与分区签 | `11px / 16px` (`0.6875rem`) | `600` | `0.06em` | `.ui-section-label`、徽章、表格列头 |
+
 ---
 
-## 5. 新组件与设置子页开发约束 (Component & View Development Guidelines)
+## 4. 间距与圆角（Spacing & Radii） `[推断]`
 
-后续新增任何页面、设置子选项卡（如 Settings 中的新 Tab）、弹窗或子组件时，**必须统一遵从以下约束，杜绝散落硬编码颜色**：
+- **间距基准**: 严格遵循 4px 栅格（`4 / 8 / 12 / 16 / 20 / 24 / 32px`）。
+- **应用壳尺寸**:
+  - 顶栏高度 `--sp-header-h`: `3.5rem` (`56px`)
+  - 侧栏宽度 `--sp-sidebar-w`: `16rem` (`256px`)
+- **圆角阶梯（偏几何圆润的现代 Google 桌面规范）**:
+  - `--sp-radius-sm`: `6px` (`0.375rem`) — 状态徽章、筛选 Chip、行内紧凑操作
+  - `--sp-radius`: `8px` (`0.5rem`) — 按钮、输入框、下拉触发器、侧栏导航项
+  - `--sp-radius-md`: `10px` (`0.625rem`) — 下拉菜单面板、日历弹出层、全局 Toast
+  - `--sp-radius-lg`: `12px` (`0.75rem`) — 嵌套子面板、通用大容器
+  - `--sp-radius-card`: `14px` (`0.875rem`) — 主内容卡片、弹窗面板、登录卡片
+  - `--sp-radius-pill`: `9999px` — 开关、脉动点、FAB 按钮
 
-### 5.1 容器与表面规范 (Containers & Surfaces)
-- **卡片容器**：统一使用 `.ui-card` 类，禁止手写 `bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg`。
-- **次级容器 / 嵌套背景**：统一使用 `bg-[var(--sp-surface-muted)]` 或 `bg-[var(--sp-surface-elevated)]`。
-- **分割线与边框**：统一使用 `border-[var(--sp-border)]` 或 `border-[var(--sp-border-subtle)]`，禁止使用 `border-gray-100` / `border-gray-200` / `border-gray-700` / `border-gray-800` 等非语义 Tailwind 类。
+---
 
-### 5.2 文本与排版规范 (Typography)
-- **主标题与正文**：统一使用 `text-[var(--sp-text)]`。
-- **次级文本**：统一使用 `text-[var(--sp-text-secondary)]`。
-- **说明文案 / 占位符 / 时间戳**：统一使用 `text-[var(--sp-text-muted)]`。
-- **分区大写标签**：统一使用 `.ui-section-label`。
+## 5. 边框与阴影（Borders & Elevation） `[查证/推断]`
 
-### 5.3 操作按钮规范 (Actions & Buttons)
-- **主要操作**（保存、创建、确认）：统一使用 `.ui-btn-primary`。
-- **次要操作**（取消、返回、刷新、重置）：统一使用 `.ui-btn-secondary`。
-- **危险操作**（删除、清空、注销）：统一使用 `.ui-btn-danger`。
-- **表格与卡片内行内操作**：统一使用 `.ui-row-action`（可选修饰符 `.ui-row-action--positive`、`.ui-row-action--danger`、`.ui-row-action--stack`）。
-- **小图标按钮**：统一使用 `.ui-icon-btn`。
+- **边框**: 统一 `1px solid var(--sp-border)`；微弱内部分割用 `--sp-border-subtle`；悬停/强调边框用 `--sp-border-strong`；聚焦态用 `--sp-accent` + `0 0 0 3px var(--sp-accent-soft)`。
+- **阴影**:
+  - Light:
+    - `--sp-shadow-sm`: `0 1px 2px rgba(18, 19, 23, 0.04)`
+    - `--sp-shadow-md`: `0 6px 20px rgba(18, 19, 23, 0.07), 0 1px 3px rgba(18, 19, 23, 0.04)`
+    - `--sp-shadow-lg`: `0 16px 40px rgba(18, 19, 23, 0.12), 0 4px 12px rgba(18, 19, 23, 0.06)`
+  - Dark:
+    - `--sp-shadow-sm`: `0 1px 2px rgba(0, 0, 0, 0.35)`
+    - `--sp-shadow-md`: `0 8px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.03)`
+    - `--sp-shadow-lg`: `0 20px 48px rgba(0, 0, 0, 0.60), 0 0 0 1px rgba(255, 255, 255, 0.04)`
 
-### 5.4 表单控件规范 (Form Controls)
-- **文本输入与文本域**：统一使用 `.ui-input`。
-- **下拉选择器**：统一使用 `<CustomSelect>` 组件或 `.ui-select-trigger` / `.ui-dropdown`。
-- **复选框**：统一使用 `.ui-checkbox`。
-- **开关切换**：统一使用 `.ui-switch` 与 `.ui-switch-knob`。
-- **状态徽章**：统一使用 `.ui-badge`（搭配 `.ui-badge-success` / `.ui-badge-error` / `.ui-badge-warn` / `.ui-badge-neutral`）或 `.ui-chip-*`。
+---
 
-### 5.5 审查与自查 Checklist
-在提交任何前端改动或 PR 前，运行以下自查：
-1. 检查组件 template 是否包含未语义化的 `gray-`、`slate-`、`zinc-` 颜色类（特别是 `border-gray-*`、`bg-gray-*`、`text-gray-*`）；
-2. 确认在浅色模式与深色模式下均已通过对比度测试，无双深或双浅对比度失真；
-3. 运行 `pnpm run typecheck && pnpm test && pnpm run build` 确保无测试与构建回归。
+## 6. 组件规范（Component Specifications） `[推断]`
+
+### 6.1 应用壳（`Layout.vue`）
+- **左侧导航轨（`.ui-sidebar`）**: 浅色为纯白半透 + 发丝右边框，深色为 `#15171c` 阶梯表面 + `#2a2e39` 边框，模拟 Antigravity Agent Rail 的安静分区感。
+- **激活导航项（`.ui-nav-active`）**: 采用 `--sp-accent-soft` 柔色胶囊底 + 左侧 3px 圆角强调条 + `--sp-accent` 图标/高对比文字。
+- **顶部命令栏（`.ui-header-glass`）**: 56px 粘性毛玻璃顶栏，左侧展示当前视图标题与移动端菜单按钮，右侧集中放置 GitHub / 语言 / 主题图标按钮。
+
+### 6.2 按钮与表单控件
+- **主按钮（`.ui-btn-primary`）**: 使用 `--sp-accent` 实心填充（浅色白字、深色 `#121317` 深墨字，保证高对比度），圆角 `8px`。
+- **次要按钮（`.ui-btn-secondary`）**: `--sp-surface-muted` 底 + 1px `--sp-border`，悬停升阶至 `--sp-surface-elevated` + `--sp-border-strong`。
+- **危险按钮（`.ui-btn-danger`）**: 透明底 + `--sp-danger` 文字与柔和危险描边，悬停切入 `--sp-danger-soft`。
+- **输入框 / 选择器（`.ui-input` / `.ui-select-trigger`）**: 圆角 `8px`，高 `38px`，聚焦切入 `--sp-surface` 底色 + `--sp-accent` 边框与 3px 柔环。
+- **下拉菜单（`.ui-dropdown`）**: `--sp-surface-elevated` 背景 + `4px` 内边距 + 圆角子项，选中项高亮 `--sp-accent-soft`。
+
+### 6.3 浮层与反馈组件
+- **弹窗（`Modal.vue` / `ConfirmDialog.vue`）**: 使用 `--sp-surface-elevated` 表面、`14px` 圆角、清晰 1px 顶底分割，支持嵌套弹窗栈、焦点陷阱与 Esc 顶层关闭。
+- **全局提示（`GlobalToast.vue`）**: 圆角 `10px` 浮层卡片，按 `info / success / warning / error` 区分语义边框与图标，支持悬停/触摸暂停自动关闭。
+- **筛选与空态（`FilterChip.vue` / `FilterEmptyState.vue` / `ToneBadge.vue` / `PageRetry.vue`）**: 全部消费语义令牌与 `.ui-*` 原语，杜绝硬编码无语义灰阶。
+
+### 6.4 登录页（`Login.vue`）
+- 居中工作台认证卡片（`max-w-[400px]`），背景叠加极克制的冷蓝径向氛围光，保留完整的用户名/密码、密码显隐、TOTP 两步验证与快捷工具栏。
+
+---
+
+## 7. 动效规范（Motion） `[推断]`
+
+- **标准交互过渡**: `150ms cubic-bezier(0.2, 0, 0, 1)`（Material 3 Standard Easing）。
+- **弹窗与浮层入场**: `180ms cubic-bezier(0.16, 1, 0.3, 1)`，伴随 `4px–6px` 纵向位移与 `0.98 → 1` 微缩放；离场 `120ms ease-in`。
+- **路由切换**: `120ms` 淡入微上浮，不阻塞高频页面切换。
+- **减少动效偏好**: 全局响应 `@media (prefers-reduced-motion: reduce)`，将动画/过渡压缩为瞬时并禁用脉动/骨架微光。
+
+---
+
+## 8. 可访问性规范（Accessibility） `[查证/推断]`
+
+- **对比度**: 主文字与背景对比度 ≥ 7:1（AAA），次级文字与强调按钮对比度 ≥ 4.5:1（AA）。
+- **键盘导航**: 全局 `:focus-visible` 显示 `2px solid var(--sp-accent)` 外轮廓；下拉与多选实现 `aria-controls` + `aria-activedescendant`；日历实现 roving `tabindex` 方向键导航；弹窗实现焦点陷阱与关闭焦点归还。
+- **读屏语义**: 移动端抽屉关闭时自动 `aria-hidden` + `inert`；Toast 区分 `role="alert"` (`assertive`) 与 `role="status"` (`polite`) 且保持 `aria-atomic="true"`。
+
+---
+
+## 9. 响应式断点（Responsive） `[推断]`
+
+- **移动端（`< 640px`，参考 `390×844`）**: 侧栏转为左侧滑出抽屉 + 遮罩；顶栏显示汉堡菜单；内容区水平内边距 `16px`；登录页自适应单列全宽卡片。
+- **平板端（`640px–1023px`）**: 仍保持抽屉侧栏，内容区水平内边距 `24px`。
+- **桌面端（`≥ 1024px`，参考 `1440×900`）**: 侧栏固定 `256px` 展示，主内容区自动左偏移 `256px`，水平内边距 `32px`。
+
+---
+
+## 10. 开发约束（Guardrails）
+
+- 禁止删除或重命名任何既有 `--sp-*` CSS 变量与 `.ui-*` 类名。
+- 新增页面与组件优先使用 `var(--sp-*)` / `var(--ag-*)` 语义令牌，避免新增硬编码 `gray-*` / `slate-*` / `zinc-*` 类。
+- 提交前必须通过 `npm run typecheck && npm run build && npm run test`。
