@@ -92,19 +92,19 @@ const copyLogs = async () => {
   }
 }
 
-/** 实时/原始行着色 (Warp 终端调色规范) */
+/** 实时/原始行着色（Onyx 集成终端固定深色表面查证状态色） */
 function lineTone(text: string): string {
   const s = text.toLowerCase()
   if (/失败|错误|exception|error|failed|traceback/.test(s)) {
-    return 'text-rose-400 font-medium'
+    return 'text-[#DE5555] font-medium'
   }
   if (/成功|完成|success|done|ok\b/.test(s)) {
-    return 'text-emerald-400'
+    return 'text-[#7AAE66]'
   }
   if (/警告|warning|warn|超时|timeout|retry|重试/.test(s)) {
-    return 'text-amber-400'
+    return 'text-[#F3C949]'
   }
-  return 'text-[var(--sp-text-muted)]'
+  return 'text-[var(--sp-terminal-muted)]'
 }
 </script>
 
@@ -133,31 +133,31 @@ function lineTone(text: string): string {
       </div>
     </div>
 
-    <!-- 结构化流程 (Warp Stepped Obsidian Terminal) -->
+    <!-- 结构化流程 (Onyx Integrated Dark Terminal) -->
     <div v-if="viewModel.blocks.length > 0 || (lines && lines.length > 0)">
       <div class="flex items-center justify-between mb-1.5">
         <div class="ui-section-label">{{ t('taskLogs.logDetail') }}</div>
         <button
           v-if="showCopy && copyText"
           type="button"
-          class="inline-flex items-center gap-1 text-[11px] text-[var(--sp-text-muted)] hover:text-[var(--sp-text)] transition-colors px-2 py-0.5 rounded-[var(--sp-radius-sm)] hover:bg-[var(--sp-surface-muted)] cursor-pointer"
+          class="ui-btn-secondary !px-2 !py-1 !text-[11px] !gap-1 cursor-pointer"
           @click="copyLogs"
         >
-          <Check v-if="copied" class="w-3 h-3 text-emerald-500" />
+          <Check v-if="copied" class="w-3 h-3 text-[var(--sp-success)]" />
           <Copy v-else class="w-3 h-3" />
           {{ copied ? t('logs.copied') : t('logs.copy') }}
         </button>
       </div>
 
       <div
-        class="ui-terminal space-y-2.5"
+        class="ui-terminal space-y-2.5 overflow-x-auto"
         :class="compact ? 'text-[11px] !max-h-48' : ''"
       >
         <template v-if="viewModel.blocks.length > 0">
           <div v-for="(block, bi) in viewModel.blocks" :key="bi">
             <div
               v-if="block.kind === 'line'"
-              class="leading-relaxed break-all"
+              class="leading-relaxed break-words whitespace-pre-wrap"
               :class="lineTone(block.text)"
             >
               {{ block.text }}
@@ -166,17 +166,17 @@ function lineTone(text: string): string {
             <div v-else class="ui-terminal-block">
               <div class="flex items-center gap-2 px-3 py-1.5 border-b border-[var(--sp-terminal-border)] bg-[var(--sp-terminal-surface)]">
                 <span
-                  class="inline-flex items-center justify-center w-4 h-4 text-[10px] font-mono font-semibold rounded-[var(--sp-radius-sm)] bg-sky-500/15 text-sky-300 border border-sky-500/30 shrink-0"
+                  class="inline-flex items-center justify-center w-4 h-4 text-[10px] font-mono font-semibold rounded-[var(--sp-radius-sm)] bg-[#2F71E333] text-[#6A9FCB] border border-[#2F71E3]/40 shrink-0"
                 >
                   {{ block.label }}
                 </span>
-                <span class="text-[var(--sp-text)] text-[11px] font-medium truncate">{{ block.title }}</span>
+                <span class="text-[var(--sp-terminal-text)] text-[11px] font-medium truncate">{{ block.title }}</span>
               </div>
               <div class="px-3 py-2 space-y-1">
                 <div
                   v-for="(item, ii) in block.items"
                   :key="`${bi}-${ii}-${item.slice(0, 64)}`"
-                  class="leading-relaxed break-all pl-2 border-l border-[var(--sp-border)]"
+                  class="leading-relaxed break-words whitespace-pre-wrap pl-2.5 border-l border-[var(--sp-terminal-border)]"
                   :class="lineTone(item)"
                 >
                   {{ item }}
@@ -190,14 +190,14 @@ function lineTone(text: string): string {
           <div
             v-for="(line, i) in lines || []"
             :key="`${i}-${String(line).slice(0, 64)}`"
-            class="leading-relaxed break-all whitespace-pre-wrap"
+            class="leading-relaxed break-words whitespace-pre-wrap"
             :class="lineTone(String(line))"
           >
             {{ line }}
           </div>
         </template>
 
-        <div v-if="truncated" class="text-[var(--sp-text-muted)] italic pt-1.5 border-t border-[var(--sp-terminal-border)]">
+        <div v-if="truncated" class="text-[var(--sp-terminal-muted)] italic pt-1.5 border-t border-[var(--sp-terminal-border)]">
           {{ t('taskLogs.truncated') }}
         </div>
       </div>

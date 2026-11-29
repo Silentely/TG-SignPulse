@@ -153,7 +153,7 @@ defineExpose({
 
     <div
       v-if="lines.length === 0 && emptyText"
-      class="text-[var(--sp-text-muted)] italic py-2 text-center"
+      class="text-[var(--sp-terminal-muted)] italic py-2 text-center"
     >
       {{ emptyText }}
     </div>
