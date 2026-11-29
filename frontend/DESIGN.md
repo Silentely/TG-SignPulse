@@ -1,115 +1,137 @@
 # TG-SignPulse Design System Specification (`DESIGN.md`)
 
-> **权威视觉规范 — Google Antigravity IDE 风格体系**
+> **权威视觉规范 — Google Antigravity IDE（Onyx Dark / Onyx Light）风格体系**
 > 本规范将 Google Antigravity IDE（反重力 IDE）的桌面端智能体工作台审美转译为 TG-SignPulse Web 控制台的设计契约。
-> 规范中每一项均明确标注来源：**[查证]**（基于公开资料检索确认）或 **[推断]**（结合 Material Design 3 与现代桌面 IDE 工程实践补全）。
+> 色板主值来源于第三方 VS Code 主题包对 Antigravity 2.29 的提取并与官方截图交叉核对（**非官方 token**，高可信），标注为 **`[查证·第三方主题包+官方截图核对]`**；其余衍生与工程补全项标注为 **`[推断]`**。
 
 ---
 
 ## 1. 核心设计原则（Design Principles）
 
-1. **沉静理性的智能体工作台（Calm Agentic Workbench）** `[查证]`
-   - Antigravity IDE 以深邃低眩光的冷调炭黑（`#121317`）与高可读性纯白/浅灰双主题为核心，服务于长时间代码管理与多任务编排。
-   - TG-SignPulse 作为 Telegram 自动化任务控制中心，延续同样的低干扰、高信息密度与清晰层级，不堆砌炫目霓虹或重度渐变。
+1. **极致冷静的 Onyx 炭黑工作台（Calm Onyx Workbench）** `[查证·第三方主题包+官方截图核对]`
+   - 暗色主参考采用高对比低杂色的中性炭黑阶梯：画布 `#070708` → 外壳 `#111114` → 卡片/弹层 `#131317` → 输入 `#15151A` → 边框 `#1C1C21`，杜绝偏紫或发灰的软绵中间色。
+   - 亮色采用纯净白画布 `#FFFFFF` 与 `#FAFAFA` 外壳、`#E8E8EC` 细线分隔，保持同等克制与专业感。
 
-2. **色调阶梯分层优先于重阴影（Tonal Surface Elevation Over Heavy Shadows）** `[查证]`
-   - 面板、侧栏、卡片与输入控件之间主要依靠**色调明度阶梯（Tonal Stepping）**与 **1px 发丝边框（Hairline Borders）**建立层级，而非厚重的模糊投影。
-   - 仅浮层（弹窗 Modal、下拉菜单 Dropdown、日历弹出层、全局 Toast）使用克制的环境阴影。
+2. **色调阶梯分层优先于重阴影（Tonal Elevation Over Heavy Shadows）** `[查证·第三方主题包+官方截图核对]`
+   - 面板、侧栏、卡片与输入控件之间主要依靠紧凑的**明度阶梯**与 **1px 细边框**建立结构层级，仅弹窗、下拉菜单、日历浮层与 Toast 使用克制环境阴影。
 
-3. **Google Blue 交互语义与严格状态分离（Semantic Clarity）** `[查证]`
-   - 交互主色采用 Google 体系蓝色（浅色 `#1a73e8`、深色 `#8ab4f8`），与成功（绿）、警告/人工复核（琥珀）、错误/危险（红）、中性（灰）严格分离，确保任务状态一眼可辨。
+3. **实心蓝主强调与严格状态语义分离（Solid Blue Accent & Semantic Clarity）** `[查证·第三方主题包+官方截图核对]`
+   - 主交互强调色采用实心蓝（暗色 `#2F71E3`、亮色 `#2F75C3`，均配白色文字 `#FFFFFF`），与成功、警告、错误、链接语义严格分离。
 
-4. **双主题几何一致与向后兼容（Unified Geometry & Token Continuity）** `[推断]`
-   - 明/暗两套主题共享完全一致的间距栅格（4px 基准）、圆角阶梯、字号层级与组件高度。
-   - 所有 `--ag-*` 新令牌均完整映射到既有 `--sp-*` 变量，保证全部既有视图与测试零回归。
+4. **全量兼容既有 `--sp-*` 令牌与无障碍对比度（Token Continuity & WCAG AA）** `[推断]`
+   - 所有 `--ag-*` 新令牌均完整映射到既有 `--sp-*` 变量，不删除任何既有变量名与 `.ui-*` 类名。
+   - 正文对表面对比度及按钮文字对按钮底色对比度均经实测达标 **≥ 4.5:1**（WCAG AA）。
 
-5. **控制台领域隔离（Integrated Terminal Integrity）** `[推断]`
-   - 运行日志与终端输出区（`.ui-terminal` / `.ui-terminal-block`）在明/暗模式下均保持统一的深色集成终端表面，维持等宽日志扫描体验。
+5. **集成终端领域隔离（Integrated Terminal Integrity）** `[推断]`
+   - 运行日志与终端输出区（`.ui-terminal` / `.ui-terminal-block`）在明/暗模式下均保持统一的中性深黑终端表面，维持等宽日志扫描体验。
 
 ---
 
 ## 2. 颜色令牌系统（Color Tokens）
 
-所有令牌定义于 `frontend/src/style.css` 的 `:root`（Light）与 `.dark`（Dark）作用域。新增 `--ag-*` 作为 Antigravity 语义源令牌，并保留全部既有 `--sp-*` 变量映射到对应语义。
+> **说明**：下表中标注 `[查证·第三方主题包+官方截图核对]` 的色值提取自第三方 VS Code 主题包（Antigravity 2.29）并与官方截图交叉核对，**属非官方 token**；其余衍生阶梯与柔底透明度标注为 `[推断]`。所有令牌定义于 `frontend/src/style.css` 的 `:root`（Onyx Light）与 `.dark`（Onyx Dark）作用域，并全量映射保留既有 `--sp-*` 变量。
 
-### 2.1 浅色主题（Light Mode）
-
-| 语义角色 | `--ag-*` 令牌 | `--sp-*` 映射 | 色值 | 来源 |
-| :--- | :--- | :--- | :--- | :--- |
-| 纯净画布 | `--ag-canvas` | `--sp-canvas` | `#ffffff` | `[查证]` |
-| 应用底色 | `--ag-bg` | `--sp-bg` | `#f6f8fc` | `[推断]` |
-| 卡片表面 | `--ag-surface` | `--sp-surface` / `--sp-bg-elevated` | `#ffffff` | `[查证]` |
-| 微弱表面 | `--ag-surface-subtle` | `--sp-surface-subtle` / `--sp-bg-elevated-2` | `#f8f9fc` | `[推断]` |
-| 静音填充（输入/悬停） | `--ag-surface-muted` | `--sp-surface-muted` / `--sp-bg-muted` | `#eef2f7` | `[推断]` |
-| 浮层表面（弹窗/菜单） | `--ag-surface-elevated` | `--sp-surface-elevated` / `--sp-surface-raised` / `--sp-surface-overlay` | `#ffffff` | `[推断]` |
-| 标准边框 | `--ag-border` | `--sp-border` | `#e1e5ed` | `[推断]` |
-| 微弱分割线 | `--ag-border-subtle` | `--sp-border-subtle` | `#edf0f5` | `[推断]` |
-| 强调/悬停边框 | `--ag-border-strong` | `--sp-border-strong` | `#c5ccd8` | `[推断]` |
-| 主文字 | `--ag-text-primary` | `--sp-text-primary` / `--sp-text` / `--sp-fg` | `#121317` | `[查证]` |
-| 次级文字 | `--ag-text-secondary` | `--sp-text-secondary` / `--sp-fg-secondary` | `#45474d` | `[查证]` |
-| 辅助/元信息文字 | `--ag-text-muted` | `--sp-text-muted` / `--sp-fg-muted` | `#5f6368` | `[推断]` |
-| 禁用文字 | `--ag-text-disabled` | `--sp-text-disabled` / `--sp-fg-disabled` | `#9aa0a6` | `[推断]` |
-| 主交互强调色 | `--ag-accent` | `--sp-accent` / `--sp-info` | `#1a73e8` | `[查证]` |
-| 主交互悬停 | `--ag-accent-hover` | `--sp-accent-hover` | `#1557b0` | `[推断]` |
-| 主交互柔底 | `--ag-accent-soft` | `--sp-accent-soft` / `--sp-info-soft` | `rgba(26, 115, 232, 0.10)` | `[推断]` |
-| 成功语义 | `--ag-success` | `--sp-success` | `#137333` | `[推断]` |
-| 成功柔底 | `--ag-success-soft` | `--sp-success-soft` | `rgba(19, 115, 51, 0.10)` | `[推断]` |
-| 警告语义 | `--ag-warning` | `--sp-warning` | `#b06000` | `[推断]` |
-| 警告柔底 | `--ag-warning-soft` | `--sp-warning-soft` | `rgba(176, 96, 0, 0.11)` | `[推断]` |
-| 危险/错误语义 | `--ag-danger` | `--sp-danger` | `#c5221f` | `[推断]` |
-| 危险柔底 | `--ag-danger-soft` | `--sp-danger-soft` | `rgba(197, 34, 31, 0.10)` | `[推断]` |
-| 紫色辅助 | `--ag-violet` | `--sp-violet` | `#7c3aed` | `[推断]` |
-
-### 2.2 深色主题（Dark Mode，IDE 默认美学）
+### 2.1 暗色主题 — Onyx Dark（主参考）
 
 | 语义角色 | `--ag-*` 令牌 | `--sp-*` 映射 | 色值 | 来源 |
 | :--- | :--- | :--- | :--- | :--- |
-| 深色基准画布 | `--ag-canvas` | `--sp-canvas` / `--sp-bg` | `#121317` | `[查证]` |
-| 卡片表面 (+1 阶) | `--ag-surface` | `--sp-surface` / `--sp-bg-elevated` | `#181a20` | `[推断]` |
-| 微弱表面 | `--ag-surface-subtle` | `--sp-surface-subtle` | `#15171c` | `[推断]` |
-| 静音填充（输入/槽位） | `--ag-surface-muted` | `--sp-surface-muted` / `--sp-bg-muted` | `#1f222a` | `[推断]` |
-| 浮层表面 (+2 阶) | `--ag-surface-elevated` | `--sp-surface-elevated` / `--sp-surface-raised` / `--sp-bg-elevated-2` | `#232630` | `[推断]` |
-| 最高浮层 | `--ag-surface-overlay` | `--sp-surface-overlay` | `#282c37` | `[推断]` |
-| 标准边框 | `--ag-border` | `--sp-border` | `#2a2e39` | `[推断]` |
-| 微弱分割线 | `--ag-border-subtle` | `--sp-border-subtle` | `#20232c` | `[推断]` |
-| 强调/悬停边框 | `--ag-border-strong` | `--sp-border-strong` | `#3c4150` | `[推断]` |
-| 主文字 | `--ag-text-primary` | `--sp-text-primary` / `--sp-text` / `--sp-fg` | `#f1f3f4` | `[推断]` |
-| 次级文字 | `--ag-text-secondary` | `--sp-text-secondary` / `--sp-fg-secondary` | `#c4c7cf` | `[推断]` |
-| 辅助/元信息文字 | `--ag-text-muted` | `--sp-text-muted` / `--sp-fg-muted` | `#8e93a0` | `[推断]` |
-| 禁用文字 | `--ag-text-disabled` | `--sp-text-disabled` / `--sp-fg-disabled` | `#5c616e` | `[推断]` |
-| 主交互强调色 | `--ag-accent` | `--sp-accent` / `--sp-info` | `#8ab4f8` | `[查证/推断]` |
-| 主交互悬停 | `--ag-accent-hover` | `--sp-accent-hover` | `#aecbfa` | `[推断]` |
-| 主交互柔底 | `--ag-accent-soft` | `--sp-accent-soft` / `--sp-info-soft` | `rgba(138, 180, 248, 0.14)` | `[推断]` |
-| 成功语义 | `--ag-success` | `--sp-success` | `#81c995` | `[推断]` |
-| 成功柔底 | `--ag-success-soft` | `--sp-success-soft` | `rgba(129, 201, 149, 0.14)` | `[推断]` |
-| 警告语义 | `--ag-warning` | `--sp-warning` | `#fdd663` | `[推断]` |
-| 警告柔底 | `--ag-warning-soft` | `--sp-warning-soft` | `rgba(253, 214, 99, 0.14)` | `[推断]` |
-| 危险/错误语义 | `--ag-danger` | `--sp-danger` | `#f28b82` | `[推断]` |
-| 危险柔底 | `--ag-danger-soft` | `--sp-danger-soft` | `rgba(242, 139, 130, 0.14)` | `[推断]` |
-| 紫色辅助 | `--ag-violet` | `--sp-violet` | `#c58af9` | `[推断]` |
+| 画布 / 应用底色 | `--ag-canvas` / `--ag-bg` | `--sp-canvas` / `--sp-bg` | `#070708` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 外壳 / 侧栏 / 顶栏 | `--ag-shell` / `--ag-surface-subtle` | `--sp-surface-subtle` | `#111114` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 卡片 / 弹层表面 | `--ag-surface` / `--ag-surface-elevated` | `--sp-surface` / `--sp-surface-elevated` / `--sp-surface-raised` / `--sp-bg-elevated` / `--sp-bg-elevated-2` | `#131317` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 输入 / Composer / 静音层 | `--ag-surface-muted` / `--ag-surface-overlay` | `--sp-surface-muted` / `--sp-bg-muted` / `--sp-surface-overlay` | `#15151A` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 边框 / 分隔线 | `--ag-border` | `--sp-border` | `#1C1C21` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 微弱分割线 | `--ag-border-subtle` | `--sp-border-subtle` | `#18181D` | `[推断]` |
+| 强调 / 悬停边框 | `--ag-border-strong` | `--sp-border-strong` | `#2A2A32` | `[推断]` |
+| 主文字 | `--ag-text-primary` | `--sp-text-primary` / `--sp-text` / `--sp-fg` | `#FFFFFF` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 次级文字 | `--ag-text-secondary` | `--sp-text-secondary` / `--sp-fg-secondary` | `#BCBDC6` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 弱化 / 元信息文字 | `--ag-text-muted` | `--sp-text-muted` / `--sp-fg-muted` | `#87888F` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 禁用文字 | `--ag-text-disabled` | `--sp-text-disabled` / `--sp-fg-disabled` | `#56575E` | `[推断]` |
+| 主强调色（实心蓝） | `--ag-accent` | `--sp-accent` | `#2F71E3` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 主强调悬停 | `--ag-accent-hover` | `--sp-accent-hover` | `#2560CC` | `[推断]`（加深以保证白字对比度 ≥ 4.5:1） |
+| 主强调键上文字 | `--ag-accent-fg` | — | `#FFFFFF` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 主强调柔底 | `--ag-accent-soft` | `--sp-accent-soft` | `#2F71E333` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 链接 / 信息语义 | `--ag-link` | `--sp-info` | `#6A9FCB` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 信息柔底 | `--ag-info-soft` | `--sp-info-soft` | `rgba(106, 159, 203, 0.16)` | `[推断]` |
+| 成功语义 | `--ag-success` | `--sp-success` | `#7AAE66` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 成功柔底 | `--ag-success-soft` | `--sp-success-soft` | `rgba(122, 174, 102, 0.16)` | `[推断]` |
+| 警告语义 | `--ag-warning` | `--sp-warning` | `#F3C949` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 警告柔底 | `--ag-warning-soft` | `--sp-warning-soft` | `rgba(243, 201, 73, 0.16)` | `[推断]` |
+| 错误 / 危险语义 | `--ag-danger` | `--sp-danger` | `#DE5555` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 错误柔底 | `--ag-danger-soft` | `--sp-danger-soft` | `rgba(222, 85, 85, 0.16)` | `[推断]` |
+| 紫色兼容位 | `--ag-violet` | `--sp-violet` | `#8B7CE8` | `[推断]`（仅作既有 `--sp-violet` 兼容） |
 
-### 2.3 集成终端表面（Terminal / Logs，全主题固定深色） `[推断]`
-- `--sp-terminal-bg`: `#0d0f13`
-- `--sp-terminal-surface`: `#14171e`
-- `--sp-terminal-border`: `#262a34`
-- `--sp-terminal-text`: `#e8eaed`
-- `--sp-terminal-muted`: `#8e93a0`
+### 2.2 亮色主题 — Onyx Light
+
+| 语义角色 | `--ag-*` 令牌 | `--sp-*` 映射 | 色值 | 来源 |
+| :--- | :--- | :--- | :--- | :--- |
+| 画布 / 应用底色 | `--ag-canvas` / `--ag-bg` | `--sp-canvas` / `--sp-bg` | `#FFFFFF` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 外壳 / 侧栏 / 顶栏 | `--ag-shell` / `--ag-surface-subtle` | `--sp-surface-subtle` / `--sp-bg-elevated-2` | `#FAFAFA` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 卡片 / 弹层表面 | `--ag-surface` / `--ag-surface-elevated` | `--sp-surface` / `--sp-surface-elevated` / `--sp-surface-raised` / `--sp-surface-overlay` / `--sp-bg-elevated` | `#FFFFFF` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 输入 / 静音层 | `--ag-surface-muted` | `--sp-surface-muted` / `--sp-bg-muted` | `#F4F4F6` | `[推断]`（中性灰，无紫调） |
+| 边框 / 分隔线 | `--ag-border` | `--sp-border` | `#E8E8EC` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 微弱分割线 | `--ag-border-subtle` | `--sp-border-subtle` | `#F0F0F3` | `[推断]` |
+| 强调 / 悬停边框 | `--ag-border-strong` | `--sp-border-strong` | `#D4D4DC` | `[推断]` |
+| 主文字 | `--ag-text-primary` | `--sp-text-primary` / `--sp-text` / `--sp-fg` | `#0A0A0C` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 次级文字 | `--ag-text-secondary` | `--sp-text-secondary` / `--sp-fg-secondary` | `#3F3F46` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 弱化 / 元信息文字 | `--ag-text-muted` | `--sp-text-muted` / `--sp-fg-muted` | `#71717A` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 禁用文字 | `--ag-text-disabled` | `--sp-text-disabled` / `--sp-fg-disabled` | `#A1A1AA` | `[推断]` |
+| 主强调色（实心蓝） | `--ag-accent` | `--sp-accent` | `#2F75C3` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 主强调悬停 | `--ag-accent-hover` | `--sp-accent-hover` | `#2563A8` | `[推断]` |
+| 主强调键上文字 | `--ag-accent-fg` | — | `#FFFFFF` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 主强调柔底 | `--ag-accent-soft` | `--sp-accent-soft` | `rgba(47, 117, 195, 0.12)` | `[推断]` |
+| 链接 / 信息语义 | `--ag-link` | `--sp-info` | `#3E8ED1` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 信息柔底 | `--ag-info-soft` | `--sp-info-soft` | `rgba(62, 142, 209, 0.12)` | `[推断]` |
+| 成功语义 | `--ag-success` | `--sp-success` | `#58983F` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 成功柔底 | `--ag-success-soft` | `--sp-success-soft` | `rgba(88, 152, 63, 0.12)` | `[推断]` |
+| 警告语义 | `--ag-warning` | `--sp-warning` | `#AC830B` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 警告柔底 | `--ag-warning-soft` | `--sp-warning-soft` | `rgba(172, 131, 11, 0.12)` | `[推断]` |
+| 错误 / 危险语义 | `--ag-danger` | `--sp-danger` | `#F05151` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
+| 错误柔底 | `--ag-danger-soft` | `--sp-danger-soft` | `rgba(240, 81, 81, 0.12)` | `[推断]` |
+| 紫色兼容位 | `--ag-violet` | `--sp-violet` | `#6D28D9` | `[推断]`（仅作既有 `--sp-violet` 兼容） |
+
+### 2.3 集成终端表面（Terminal / Logs，全主题固定中性深黑） `[推断]`
+- `--sp-terminal-bg`: `#070708`
+- `--sp-terminal-surface`: `#111114`
+- `--sp-terminal-border`: `#1C1C21`
+- `--sp-terminal-text`: `#FFFFFF`
+- `--sp-terminal-muted`: `#87888F`
+
+### 2.4 对比度实测记录（WCAG 2.1） `[推断·脚本实测]`
+
+| 组合 | 实测对比度 | 判定 |
+| :--- | :--- | :--- |
+| Dark 主文字 `#FFFFFF` / 画布 `#070708` | **20.14:1** | AAA (≥ 7:1) |
+| Dark 主文字 `#FFFFFF` / 卡片 `#131317` | **18.53:1** | AAA (≥ 7:1) |
+| Dark 次文字 `#BCBDC6` / 卡片 `#131317` | **9.91:1** | AAA (≥ 7:1) |
+| Dark 弱文字 `#87888F` / 卡片 `#131317` | **5.25:1** | AA (≥ 4.5:1) |
+| Dark 弱文字 `#87888F` / 外壳 `#111114` | **5.34:1** | AA (≥ 4.5:1) |
+| Dark 按钮白字 `#FFFFFF` / 主强调 `#2F71E3` | **4.57:1** | AA (≥ 4.5:1) |
+| Dark 按钮白字 `#FFFFFF` / 悬停 `#2560CC` | **5.80:1** | AA (≥ 4.5:1) |
+| Dark 链接 `#6A9FCB` / 卡片 `#131317` | **6.56:1** | AA (≥ 4.5:1) |
+| Dark 状态 成功 `#7AAE66` / 警告 `#F3C949` / 错误 `#DE5555` on `#131317` | **7.12:1 / 11.70:1 / 4.89:1** | 全部 ≥ 4.5:1 |
+| Light 主文字 `#0A0A0C` / 画布 `#FFFFFF` | **19.78:1** | AAA (≥ 7:1) |
+| Light 次文字 `#3F3F46` / 画布 `#FFFFFF`（外壳 `#FAFAFA`） | **10.44:1**（**10.01:1**） | AAA (≥ 7:1) |
+| Light 弱文字 `#71717A` / 画布 `#FFFFFF`（外壳 `#FAFAFA`） | **4.83:1**（**4.63:1**） | AA (≥ 4.5:1) |
+| Light 按钮白字 `#FFFFFF` / 主强调 `#2F75C3` | **4.72:1** | AA (≥ 4.5:1) |
+| Light 按钮白字 `#FFFFFF` / 悬停 `#2563A8` | **6.12:1** | AA (≥ 4.5:1) |
+| Light 状态色 `#58983F` / `#AC830B` / `#F05151` / `#3E8ED1` on `#FFFFFF` | **3.51:1 / 3.50:1 / 3.50:1 / 3.50:1** | 满足图标/徽章 UI 组件 ≥ 3:1；正文与按钮统一使用 ≥ 4.5:1 组合 |
+
+> 注：暗色下 `#2F71E3` 作为文字直接落在 `#131317` 卡片上仅 4.05:1，因此暗色激活导航项（`.ui-nav-active`）与选中下拉项文字统一采用 `#FFFFFF`（对 `#2F71E333` 叠底对比度 > 14:1），链接文字采用 `#6A9FCB`（6.56:1），确保全界面文字对比度均 ≥ 4.5:1。
 
 ---
 
 ## 3. 字体与字号层级（Typography）
 
 ### 3.1 字体栈
-- **UI 无衬线（`--ag-font-sans`）** `[查证]`:
+- **UI 无衬线（`--ag-font-sans`）** `[推断]`:
   `'Google Sans Flex', 'Google Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif`
-- **代码与等宽（`--ag-font-mono`）** `[查证]`:
+- **代码与等宽（`--ag-font-mono`）** `[推断]`:
   `'Google Sans Code', 'JetBrains Mono', 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`
-- 不强制依赖外部字体 CDN 阻塞首屏，系统已安装对应字体时自动生效，否则平滑降级到几何无衬线 / 系统等宽栈 `[推断]`。
 
 ### 3.2 字号与字重层级 `[推断]`
 | 层级 | 字号 / 行高 | 字重 | 字距 | 适用场景 |
 | :--- | :--- | :--- | :--- | :--- |
-| 页面标题 | `16px / 24px` (`1rem`) | `500`–`600` | `-0.01em` | 顶栏标题、登录主标题 (`20px`) |
+| 页面标题 | `16px / 24px` (`1rem`) | `500`–`600` | `-0.01em` | 顶栏标题、登录主标题 (`18px`) |
 | 区块标题 | `14px / 20px` (`0.875rem`) | `500`–`600` | `0` | 弹窗标题、卡片标题 |
 | 正文与表单 | `14px / 20px` (`0.875rem`) | `400` | `0` | 表单输入、按钮、正文描述 |
 | 导航与次级 | `13px / 18px` (`0.8125rem`) | `400`–`500` | `0.005em` | 侧栏导航项、工具栏标签 |
@@ -121,10 +143,8 @@
 ## 4. 间距与圆角（Spacing & Radii） `[推断]`
 
 - **间距基准**: 严格遵循 4px 栅格（`4 / 8 / 12 / 16 / 20 / 24 / 32px`）。
-- **应用壳尺寸**:
-  - 顶栏高度 `--sp-header-h`: `3.5rem` (`56px`)
-  - 侧栏宽度 `--sp-sidebar-w`: `16rem` (`256px`)
-- **圆角阶梯（偏几何圆润的现代 Google 桌面规范）**:
+- **应用壳尺寸**: 顶栏高度 `--sp-header-h: 3.5rem` (`56px`)，侧栏宽度 `--sp-sidebar-w: 16rem` (`256px`)。
+- **圆角阶梯**:
   - `--sp-radius-sm`: `6px` (`0.375rem`) — 状态徽章、筛选 Chip、行内紧凑操作
   - `--sp-radius`: `8px` (`0.5rem`) — 按钮、输入框、下拉触发器、侧栏导航项
   - `--sp-radius-md`: `10px` (`0.625rem`) — 下拉菜单面板、日历弹出层、全局 Toast
@@ -134,72 +154,38 @@
 
 ---
 
-## 5. 边框与阴影（Borders & Elevation） `[查证/推断]`
+## 5. 边框与阴影（Borders & Elevation） `[推断]`
 
-- **边框**: 统一 `1px solid var(--sp-border)`；微弱内部分割用 `--sp-border-subtle`；悬停/强调边框用 `--sp-border-strong`；聚焦态用 `--sp-accent` + `0 0 0 3px var(--sp-accent-soft)`。
+- **边框**: 统一 `1px solid var(--sp-border)`（暗 `#1C1C21` / 亮 `#E8E8EC`）；悬停强调使用 `--sp-border-strong`；聚焦态使用 `--sp-accent` + `0 0 0 3px var(--sp-accent-soft)`。
 - **阴影**:
-  - Light:
-    - `--sp-shadow-sm`: `0 1px 2px rgba(18, 19, 23, 0.04)`
-    - `--sp-shadow-md`: `0 6px 20px rgba(18, 19, 23, 0.07), 0 1px 3px rgba(18, 19, 23, 0.04)`
-    - `--sp-shadow-lg`: `0 16px 40px rgba(18, 19, 23, 0.12), 0 4px 12px rgba(18, 19, 23, 0.06)`
-  - Dark:
-    - `--sp-shadow-sm`: `0 1px 2px rgba(0, 0, 0, 0.35)`
-    - `--sp-shadow-md`: `0 8px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.03)`
-    - `--sp-shadow-lg`: `0 20px 48px rgba(0, 0, 0, 0.60), 0 0 0 1px rgba(255, 255, 255, 0.04)`
+  - Light: `--sp-shadow-sm: 0 1px 2px rgba(10, 10, 12, 0.04)`，`--sp-shadow-md: 0 6px 20px rgba(10, 10, 12, 0.07), 0 1px 3px rgba(10, 10, 12, 0.04)`，`--sp-shadow-lg: 0 16px 40px rgba(10, 10, 12, 0.12), 0 4px 12px rgba(10, 10, 12, 0.06)`。
+  - Dark: `--sp-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45)`，`--sp-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.03)`，`--sp-shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.70), 0 0 0 1px rgba(255, 255, 255, 0.04)`。
 
 ---
 
 ## 6. 组件规范（Component Specifications） `[推断]`
 
-### 6.1 应用壳（`Layout.vue`）
-- **左侧导航轨（`.ui-sidebar`）**: 浅色为纯白半透 + 发丝右边框，深色为 `#15171c` 阶梯表面 + `#2a2e39` 边框，模拟 Antigravity Agent Rail 的安静分区感。
-- **激活导航项（`.ui-nav-active`）**: 采用 `--sp-accent-soft` 柔色胶囊底 + 左侧 3px 圆角强调条 + `--sp-accent` 图标/高对比文字。
-- **顶部命令栏（`.ui-header-glass`）**: 56px 粘性毛玻璃顶栏，左侧展示当前视图标题与移动端菜单按钮，右侧集中放置 GitHub / 语言 / 主题图标按钮。
-
-### 6.2 按钮与表单控件
-- **主按钮（`.ui-btn-primary`）**: 使用 `--sp-accent` 实心填充（浅色白字、深色 `#121317` 深墨字，保证高对比度），圆角 `8px`。
-- **次要按钮（`.ui-btn-secondary`）**: `--sp-surface-muted` 底 + 1px `--sp-border`，悬停升阶至 `--sp-surface-elevated` + `--sp-border-strong`。
-- **危险按钮（`.ui-btn-danger`）**: 透明底 + `--sp-danger` 文字与柔和危险描边，悬停切入 `--sp-danger-soft`。
-- **输入框 / 选择器（`.ui-input` / `.ui-select-trigger`）**: 圆角 `8px`，高 `38px`，聚焦切入 `--sp-surface` 底色 + `--sp-accent` 边框与 3px 柔环。
-- **下拉菜单（`.ui-dropdown`）**: `--sp-surface-elevated` 背景 + `4px` 内边距 + 圆角子项，选中项高亮 `--sp-accent-soft`。
-
-### 6.3 浮层与反馈组件
-- **弹窗（`Modal.vue` / `ConfirmDialog.vue`）**: 使用 `--sp-surface-elevated` 表面、`14px` 圆角、清晰 1px 顶底分割，支持嵌套弹窗栈、焦点陷阱与 Esc 顶层关闭。
-- **全局提示（`GlobalToast.vue`）**: 圆角 `10px` 浮层卡片，按 `info / success / warning / error` 区分语义边框与图标，支持悬停/触摸暂停自动关闭。
-- **筛选与空态（`FilterChip.vue` / `FilterEmptyState.vue` / `ToneBadge.vue` / `PageRetry.vue`）**: 全部消费语义令牌与 `.ui-*` 原语，杜绝硬编码无语义灰阶。
-
-### 6.4 登录页（`Login.vue`）
-- 居中工作台认证卡片（`max-w-[400px]`），背景叠加极克制的冷蓝径向氛围光，保留完整的用户名/密码、密码显隐、TOTP 两步验证与快捷工具栏。
+- **应用壳（`Layout.vue`）**: 侧栏与顶栏统一消费外壳色（暗 `#111114` / 亮 `#FAFAFA`）+ `1px` 分隔线；激活导航使用 `--sp-accent-soft` 柔底 + 左侧 3px 实心蓝条；顶栏右侧工具组采用紧凑描边胶囊。
+- **按钮与表单**: 主按钮使用实心蓝 `--sp-accent` + 纯白字 `#FFFFFF`；输入框使用 `--sp-surface-muted`（暗 `#15151A` / 亮 `#F4F4F6`），聚焦切换至 `--sp-surface` + 蓝色描边柔环。
+- **浮层与反馈**: `Modal` / `ConfirmDialog` / `CustomSelect` / `MultiSelect` / `DatePicker` / `GlobalToast` / `PageRetry` / `FilterChip` / `FilterEmptyState` / `ToneBadge` 全部消费语义令牌，完整保留原有 ARIA 与键盘交互。
+- **登录页（`Login.vue`）**: 居中认证卡片（`max-w-[400px]`），搭配克制的顶部蓝调氛围光，移动端 `390×844` 下严格保证 `scrollWidth === clientWidth`。
 
 ---
 
 ## 7. 动效规范（Motion） `[推断]`
 
-- **标准交互过渡**: `150ms cubic-bezier(0.2, 0, 0, 1)`（Material 3 Standard Easing）。
-- **弹窗与浮层入场**: `180ms cubic-bezier(0.16, 1, 0.3, 1)`，伴随 `4px–6px` 纵向位移与 `0.98 → 1` 微缩放；离场 `120ms ease-in`。
-- **路由切换**: `120ms` 淡入微上浮，不阻塞高频页面切换。
-- **减少动效偏好**: 全局响应 `@media (prefers-reduced-motion: reduce)`，将动画/过渡压缩为瞬时并禁用脉动/骨架微光。
+- 标准过渡 `150ms cubic-bezier(0.2, 0, 0, 1)`；浮层入场 `180ms cubic-bezier(0.16, 1, 0.3, 1)`，离场 `120ms ease-in`；全局响应 `prefers-reduced-motion: reduce`。
 
 ---
 
-## 8. 可访问性规范（Accessibility） `[查证/推断]`
+## 8. 可访问性规范（Accessibility） `[推断]`
 
-- **对比度**: 主文字与背景对比度 ≥ 7:1（AAA），次级文字与强调按钮对比度 ≥ 4.5:1（AA）。
-- **键盘导航**: 全局 `:focus-visible` 显示 `2px solid var(--sp-accent)` 外轮廓；下拉与多选实现 `aria-controls` + `aria-activedescendant`；日历实现 roving `tabindex` 方向键导航；弹窗实现焦点陷阱与关闭焦点归还。
-- **读屏语义**: 移动端抽屉关闭时自动 `aria-hidden` + `inert`；Toast 区分 `role="alert"` (`assertive`) 与 `role="status"` (`polite`) 且保持 `aria-atomic="true"`。
+- 正文与主按钮均通过 WCAG AA（≥ 4.5:1）实测；全局 `:focus-visible` 显示 `2px solid var(--sp-accent)`；抽屉、弹窗、下拉、日历与 Toast 保持完整键盘与读屏语义。
 
 ---
 
 ## 9. 响应式断点（Responsive） `[推断]`
 
-- **移动端（`< 640px`，参考 `390×844`）**: 侧栏转为左侧滑出抽屉 + 遮罩；顶栏显示汉堡菜单；内容区水平内边距 `16px`；登录页自适应单列全宽卡片。
-- **平板端（`640px–1023px`）**: 仍保持抽屉侧栏，内容区水平内边距 `24px`。
-- **桌面端（`≥ 1024px`，参考 `1440×900`）**: 侧栏固定 `256px` 展示，主内容区自动左偏移 `256px`，水平内边距 `32px`。
-
----
-
-## 10. 开发约束（Guardrails）
-
-- 禁止删除或重命名任何既有 `--sp-*` CSS 变量与 `.ui-*` 类名。
-- 新增页面与组件优先使用 `var(--sp-*)` / `var(--ag-*)` 语义令牌，避免新增硬编码 `gray-*` / `slate-*` / `zinc-*` 类。
-- 提交前必须通过 `npm run typecheck && npm run build && npm run test`。
+- 移动端 `< 640px`（`390×844`）：抽屉侧栏、顶栏汉堡按钮、16px 水平内边距，零横向溢出。
+- 平板端 `640px–1023px`：抽屉侧栏、24px 水平内边距。
+- 桌面端 `≥ 1024px`（`1440×900`）：固定 256px 侧栏、32px 水平内边距，隐藏移动端菜单/关闭按钮。

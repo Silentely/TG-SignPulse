@@ -1,60 +1,62 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* ── 设计令牌：TG-SignPulse × Google Antigravity IDE ────────────────────
-   权威规范见 frontend/DESIGN.md
+/* ── 设计令牌：TG-SignPulse × Google Antigravity IDE (Onyx) ──────────────
+   权威规范与对比度实测见 frontend/DESIGN.md
    - 新增 --ag-* 语义源令牌，并保留全部既有 --sp-* 变量映射以确保完全向后兼容
-   - Dark Mode: Antigravity Obsidian (#121317 canvas, #181a20 surface, #232630 elevated, #8ab4f8 Google Blue)
-   - Light Mode: Crisp Gallery (#ffffff canvas, #f6f8fc app bg, #eef2f7 muted, #1a73e8 Google Blue)
-   - Terminal/Console: Integrated Dark Terminal (#0d0f13 / #14171e)
+   - Onyx Dark:  画布 #070708 / 外壳 #111114 / 卡片 #131317 / 输入 #15151A / 边框 #1C1C21 / 强调 #2F71E3
+   - Onyx Light: 画布 #FFFFFF / 外壳 #FAFAFA / 卡片 #FFFFFF / 输入 #F4F4F6 / 边框 #E8E8EC / 强调 #2F75C3
+   - Terminal/Console: 中性深黑集成终端 (#070708 / #111114 / #1C1C21)
 ────────────────────────────────────────────────────────────────────────── */
 :root {
   /* Typography */
   --ag-font-sans: 'Google Sans Flex', 'Google Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --ag-font-mono: 'Google Sans Code', 'JetBrains Mono', 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Antigravity Light Surfaces */
-  --ag-canvas: #ffffff;
-  --ag-bg: #f6f8fc;
-  --ag-surface: #ffffff;
-  --ag-surface-subtle: #f8f9fc;
-  --ag-surface-muted: #eef2f7;
-  --ag-surface-elevated: #ffffff;
-  --ag-surface-overlay: #ffffff;
+  /* Onyx Light Surfaces */
+  --ag-canvas: #FFFFFF;
+  --ag-bg: #FFFFFF;
+  --ag-shell: #FAFAFA;
+  --ag-surface: #FFFFFF;
+  --ag-surface-subtle: #FAFAFA;
+  --ag-surface-muted: #F4F4F6;
+  --ag-surface-elevated: #FFFFFF;
+  --ag-surface-overlay: #FFFFFF;
 
-  /* Antigravity Light Borders */
-  --ag-border: #e1e5ed;
-  --ag-border-subtle: #edf0f5;
-  --ag-border-strong: #c5ccd8;
+  /* Onyx Light Borders */
+  --ag-border: #E8E8EC;
+  --ag-border-subtle: #F0F0F3;
+  --ag-border-strong: #D4D4DC;
 
-  /* Antigravity Light Typography */
-  --ag-text-primary: #121317;
-  --ag-text-secondary: #45474d;
-  --ag-text-muted: #5f6368;
-  --ag-text-disabled: #9aa0a6;
+  /* Onyx Light Typography */
+  --ag-text-primary: #0A0A0C;
+  --ag-text-secondary: #3F3F46;
+  --ag-text-muted: #71717A;
+  --ag-text-disabled: #A1A1AA;
 
-  /* Antigravity Light Brand & Semantic */
-  --ag-accent: #1a73e8;
-  --ag-accent-hover: #1557b0;
-  --ag-accent-soft: rgba(26, 115, 232, 0.10);
-  --ag-accent-fg: #ffffff;
+  /* Onyx Light Brand & Semantic */
+  --ag-accent: #2F75C3;
+  --ag-accent-hover: #2563A8;
+  --ag-accent-soft: rgba(47, 117, 195, 0.12);
+  --ag-accent-fg: #FFFFFF;
+  --ag-link: #3E8ED1;
 
-  --ag-success: #137333;
-  --ag-success-soft: rgba(19, 115, 51, 0.10);
-  --ag-danger: #c5221f;
-  --ag-danger-soft: rgba(197, 34, 31, 0.10);
-  --ag-warning: #b06000;
-  --ag-warning-soft: rgba(176, 96, 0, 0.11);
-  --ag-info: #1a73e8;
-  --ag-info-soft: rgba(26, 115, 232, 0.10);
-  --ag-violet: #7c3aed;
+  --ag-success: #58983F;
+  --ag-success-soft: rgba(88, 152, 63, 0.12);
+  --ag-danger: #F05151;
+  --ag-danger-soft: rgba(240, 81, 81, 0.12);
+  --ag-warning: #AC830B;
+  --ag-warning-soft: rgba(172, 131, 11, 0.12);
+  --ag-info: #3E8ED1;
+  --ag-info-soft: rgba(62, 142, 209, 0.12);
+  --ag-violet: #6D28D9;
 
-  /* Antigravity Light Elevation */
-  --ag-shadow-sm: 0 1px 2px rgba(18, 19, 23, 0.04);
-  --ag-shadow-md: 0 6px 20px rgba(18, 19, 23, 0.07), 0 1px 3px rgba(18, 19, 23, 0.04);
-  --ag-shadow-lg: 0 16px 40px rgba(18, 19, 23, 0.12), 0 4px 12px rgba(18, 19, 23, 0.06);
+  /* Onyx Light Elevation */
+  --ag-shadow-sm: 0 1px 2px rgba(10, 10, 12, 0.04);
+  --ag-shadow-md: 0 6px 20px rgba(10, 10, 12, 0.07), 0 1px 3px rgba(10, 10, 12, 0.04);
+  --ag-shadow-lg: 0 16px 40px rgba(10, 10, 12, 0.12), 0 4px 12px rgba(10, 10, 12, 0.06);
 
-  /* Antigravity Radii Geometry */
+  /* Radii Geometry */
   --ag-radius-sm: 0.375rem;   /* 6px */
   --ag-radius: 0.5rem;        /* 8px */
   --ag-radius-md: 0.625rem;   /* 10px */
@@ -62,7 +64,7 @@
   --ag-radius-card: 0.875rem; /* 14px */
   --ag-radius-pill: 9999px;
 
-  /* Antigravity Motion */
+  /* Motion */
   --ag-ease: cubic-bezier(0.2, 0, 0, 1);
 
   /* ── --sp-* 兼容语义映射（全量保留） ─────────────────────────────── */
@@ -122,57 +124,59 @@
   --sp-header-h: 3.5rem;
   --sp-sidebar-w: 16rem;
 
-  /* Integrated Terminal Stepped Surfaces */
-  --sp-terminal-bg: #0d0f13;
-  --sp-terminal-surface: #14171e;
-  --sp-terminal-border: #262a34;
-  --sp-terminal-text: #e8eaed;
-  --sp-terminal-muted: #8e93a0;
+  /* Integrated Terminal Stepped Surfaces (Onyx Neutral) */
+  --sp-terminal-bg: #070708;
+  --sp-terminal-surface: #111114;
+  --sp-terminal-border: #1C1C21;
+  --sp-terminal-text: #FFFFFF;
+  --sp-terminal-muted: #87888F;
 
   color-scheme: light;
 }
 
 .dark {
-  /* Antigravity Dark Surfaces (#121317 primary base) */
-  --ag-canvas: #121317;
-  --ag-bg: #121317;
-  --ag-surface: #181a20;
-  --ag-surface-subtle: #15171c;
-  --ag-surface-muted: #1f222a;
-  --ag-surface-elevated: #232630;
-  --ag-surface-overlay: #282c37;
+  /* Onyx Dark Surfaces */
+  --ag-canvas: #070708;
+  --ag-bg: #070708;
+  --ag-shell: #111114;
+  --ag-surface: #131317;
+  --ag-surface-subtle: #111114;
+  --ag-surface-muted: #15151A;
+  --ag-surface-elevated: #131317;
+  --ag-surface-overlay: #15151A;
 
-  /* Antigravity Dark Borders */
-  --ag-border: #2a2e39;
-  --ag-border-subtle: #20232c;
-  --ag-border-strong: #3c4150;
+  /* Onyx Dark Borders */
+  --ag-border: #1C1C21;
+  --ag-border-subtle: #18181D;
+  --ag-border-strong: #2A2A32;
 
-  /* Antigravity Dark Typography */
-  --ag-text-primary: #f1f3f4;
-  --ag-text-secondary: #c4c7cf;
-  --ag-text-muted: #8e93a0;
-  --ag-text-disabled: #5c616e;
+  /* Onyx Dark Typography */
+  --ag-text-primary: #FFFFFF;
+  --ag-text-secondary: #BCBDC6;
+  --ag-text-muted: #87888F;
+  --ag-text-disabled: #56575E;
 
-  /* Antigravity Dark Brand & Semantic */
-  --ag-accent: #8ab4f8;
-  --ag-accent-hover: #aecbfa;
-  --ag-accent-soft: rgba(138, 180, 248, 0.14);
-  --ag-accent-fg: #121317;
+  /* Onyx Dark Brand & Semantic */
+  --ag-accent: #2F71E3;
+  --ag-accent-hover: #2560CC;
+  --ag-accent-soft: #2F71E333;
+  --ag-accent-fg: #FFFFFF;
+  --ag-link: #6A9FCB;
 
-  --ag-success: #81c995;
-  --ag-success-soft: rgba(129, 201, 149, 0.14);
-  --ag-danger: #f28b82;
-  --ag-danger-soft: rgba(242, 139, 130, 0.14);
-  --ag-warning: #fdd663;
-  --ag-warning-soft: rgba(253, 214, 99, 0.14);
-  --ag-info: #8ab4f8;
-  --ag-info-soft: rgba(138, 180, 248, 0.14);
-  --ag-violet: #c58af9;
+  --ag-success: #7AAE66;
+  --ag-success-soft: rgba(122, 174, 102, 0.16);
+  --ag-danger: #DE5555;
+  --ag-danger-soft: rgba(222, 85, 85, 0.16);
+  --ag-warning: #F3C949;
+  --ag-warning-soft: rgba(243, 201, 73, 0.16);
+  --ag-info: #6A9FCB;
+  --ag-info-soft: rgba(106, 159, 203, 0.16);
+  --ag-violet: #8B7CE8;
 
-  /* Antigravity Dark Elevation */
-  --ag-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --ag-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.03);
-  --ag-shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.60), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  /* Onyx Dark Elevation */
+  --ag-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --ag-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.03);
+  --ag-shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.70), 0 0 0 1px rgba(255, 255, 255, 0.04);
 
   /* --sp-* 兼容映射（显式保持一致） */
   --sp-bg-elevated: var(--ag-surface);
@@ -180,11 +184,11 @@
   --sp-bg-muted: var(--ag-surface-muted);
 
   /* Integrated Terminal Stepped Surfaces */
-  --sp-terminal-bg: #0c0e12;
-  --sp-terminal-surface: #13161d;
-  --sp-terminal-border: #232732;
-  --sp-terminal-text: #e8eaed;
-  --sp-terminal-muted: #8e93a0;
+  --sp-terminal-bg: #070708;
+  --sp-terminal-surface: #111114;
+  --sp-terminal-border: #1C1C21;
+  --sp-terminal-text: #FFFFFF;
+  --sp-terminal-muted: #87888F;
 
   color-scheme: dark;
 }
@@ -231,7 +235,7 @@ body {
   scrollbar-color: var(--sp-border-strong) transparent;
 }
 .dark * {
-  scrollbar-color: rgba(142, 147, 160, 0.35) transparent;
+  scrollbar-color: rgba(135, 136, 143, 0.35) transparent;
 }
 
 ::-webkit-scrollbar {
@@ -249,10 +253,10 @@ body {
   background: var(--sp-text-muted);
 }
 .dark ::-webkit-scrollbar-thumb {
-  background: rgba(142, 147, 160, 0.32);
+  background: rgba(135, 136, 143, 0.32);
 }
 .dark ::-webkit-scrollbar-thumb:hover {
-  background: rgba(142, 147, 160, 0.55);
+  background: rgba(135, 136, 143, 0.55);
 }
 
 /* Native select dark mode */
@@ -269,7 +273,7 @@ select option {
   color: var(--sp-text-muted);
 }
 
-/* 键盘焦点可见环（Antigravity Google Blue 精准轮廓） */
+/* 键盘焦点可见环 */
 :focus:not(:focus-visible) {
   outline: none;
 }
@@ -280,7 +284,7 @@ select option {
 
 /* ── 共享 UI primitives ───────────────────────────────────────────── */
 
-/* 表面卡片 (Antigravity 14px 倒角，1px 柔和边框，色调阶梯分层) */
+/* 表面卡片 (Onyx 14px 倒角，1px 边框) */
 .ui-card {
   background: var(--sp-surface);
   border: 1px solid var(--sp-border);
@@ -292,15 +296,15 @@ select option {
               background-color 0.15s var(--ag-ease);
 }
 
-/* 侧边栏（Antigravity Agent Rail 分区表面） */
+/* 侧边栏（Onyx 外壳表面：亮 #FAFAFA / 暗 #111114） */
 .ui-sidebar {
-  background: rgba(255, 255, 255, 0.96);
+  background: rgba(250, 250, 250, 0.96);
   border-right: 1px solid var(--sp-border);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
 }
 .dark .ui-sidebar {
-  background: rgba(21, 23, 28, 0.96);
+  background: rgba(17, 17, 20, 0.96);
   border-right: 1px solid var(--sp-border);
 }
 
@@ -325,7 +329,7 @@ select option {
   color: var(--sp-text-muted);
 }
 
-/* 主按钮：Antigravity Google Blue 实心按钮 */
+/* 主按钮：Onyx 实心蓝 + 纯白字（暗 #2F71E3 4.57:1 / 亮 #2F75C3 4.72:1） */
 .ui-btn-primary {
   display: inline-flex;
   align-items: center;
@@ -342,7 +346,7 @@ select option {
 }
 .ui-btn-primary:hover:not(:disabled) {
   background: var(--sp-accent-hover);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--sp-accent) 26%, transparent);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--sp-accent) 30%, transparent);
 }
 .ui-btn-primary:disabled {
   opacity: 0.45;
@@ -387,7 +391,7 @@ select option {
   gap: 0.5rem;
   background: transparent;
   color: var(--sp-danger);
-  border: 1px solid color-mix(in srgb, var(--sp-danger) 35%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sp-danger) 40%, transparent);
   border-radius: var(--sp-radius);
   padding: 0.5rem 1rem;
   font-size: 0.875rem;
@@ -396,7 +400,7 @@ select option {
 }
 .ui-btn-danger:hover:not(:disabled) {
   background: var(--sp-danger-soft);
-  border-color: color-mix(in srgb, var(--sp-danger) 55%, transparent);
+  border-color: color-mix(in srgb, var(--sp-danger) 60%, transparent);
 }
 .ui-btn-danger:disabled {
   opacity: 0.45;
@@ -561,9 +565,9 @@ select option {
   font-weight: 700;
   font-family: var(--ag-font-mono);
   letter-spacing: 0.04em;
-  color: var(--sp-accent);
+  color: var(--ag-link);
   background: var(--sp-accent-soft);
-  border: 1px solid color-mix(in srgb, var(--sp-accent) 28%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sp-accent) 32%, transparent);
   border-radius: var(--sp-radius-sm);
 }
 .ui-form-step-title {
@@ -593,8 +597,8 @@ textarea.ui-input {
   height: 1.75rem;
   flex-shrink: 0;
   background: var(--sp-accent-soft);
-  color: var(--sp-accent);
-  border: 1px solid color-mix(in srgb, var(--sp-accent) 24%, transparent);
+  color: var(--ag-link);
+  border: 1px solid color-mix(in srgb, var(--sp-accent) 28%, transparent);
   border-radius: var(--sp-radius-sm);
 }
 
@@ -621,7 +625,7 @@ textarea.ui-input {
   background: rgba(255, 255, 255, 0.07);
 }
 
-/* 表单输入 (Antigravity 8px 几何圆角与柔和聚焦环) */
+/* 表单输入 (Onyx Composer/Input #15151A / #F4F4F6) */
 .ui-input {
   width: 100%;
   background: var(--sp-surface-muted);
@@ -635,7 +639,7 @@ textarea.ui-input {
 }
 .ui-input::placeholder {
   color: var(--sp-text-muted);
-  opacity: 0.75;
+  opacity: 0.85;
 }
 .ui-input:hover:not(:disabled):not(:focus) {
   border-color: var(--sp-border-strong);
@@ -673,7 +677,7 @@ textarea.ui-input {
   transform: scale(0.95);
 }
 
-/* 状态徽章 (Antigravity 紧凑语义徽章) */
+/* 状态徽章 */
 .ui-badge {
   display: inline-flex;
   align-items: center;
@@ -695,7 +699,7 @@ textarea.ui-input {
 .ui-badge-success {
   background: var(--sp-success-soft);
   color: var(--sp-success);
-  border-color: color-mix(in srgb, var(--sp-success) 26%, transparent);
+  border-color: color-mix(in srgb, var(--sp-success) 28%, transparent);
 }
 .ui-badge-success .ui-badge-dot {
   background: var(--sp-success);
@@ -704,7 +708,7 @@ textarea.ui-input {
 .ui-badge-error {
   background: var(--sp-danger-soft);
   color: var(--sp-danger);
-  border-color: color-mix(in srgb, var(--sp-danger) 26%, transparent);
+  border-color: color-mix(in srgb, var(--sp-danger) 28%, transparent);
 }
 .ui-badge-error .ui-badge-dot {
   background: var(--sp-danger);
@@ -712,7 +716,7 @@ textarea.ui-input {
 .ui-badge-warn {
   background: var(--sp-warning-soft);
   color: var(--sp-warning);
-  border-color: color-mix(in srgb, var(--sp-warning) 28%, transparent);
+  border-color: color-mix(in srgb, var(--sp-warning) 30%, transparent);
 }
 .ui-badge-warn .ui-badge-dot {
   background: var(--sp-warning);
@@ -728,21 +732,21 @@ textarea.ui-input {
 
 /* 彩色信息徽标配色 */
 .ui-chip-sky {
-  background: var(--sp-accent-soft);
-  color: var(--sp-accent);
-  border: 1px solid color-mix(in srgb, var(--sp-accent) 24%, transparent);
+  background: var(--sp-info-soft);
+  color: var(--ag-link);
+  border: 1px solid color-mix(in srgb, var(--ag-link) 28%, transparent);
   border-radius: var(--sp-radius-sm);
 }
 .ui-chip-violet {
-  background: color-mix(in srgb, var(--sp-violet) 10%, transparent);
+  background: color-mix(in srgb, var(--sp-violet) 12%, transparent);
   color: var(--sp-violet);
-  border: 1px solid color-mix(in srgb, var(--sp-violet) 24%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sp-violet) 26%, transparent);
   border-radius: var(--sp-radius-sm);
 }
 .ui-chip-emerald {
   background: var(--sp-success-soft);
   color: var(--sp-success);
-  border: 1px solid color-mix(in srgb, var(--sp-success) 24%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sp-success) 26%, transparent);
   border-radius: var(--sp-radius-sm);
 }
 .ui-chip-orange {
@@ -759,13 +763,13 @@ textarea.ui-input {
 .ui-chip-amber {
   background: var(--sp-warning-soft);
   color: var(--sp-warning);
-  border: 1px solid color-mix(in srgb, var(--sp-warning) 26%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sp-warning) 28%, transparent);
   border-radius: var(--sp-radius-sm);
 }
 .ui-chip-rose {
   background: var(--sp-danger-soft);
   color: var(--sp-danger);
-  border: 1px solid color-mix(in srgb, var(--sp-danger) 24%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sp-danger) 28%, transparent);
   border-radius: var(--sp-radius-sm);
 }
 .ui-chip-teal {
@@ -850,36 +854,30 @@ textarea.ui-input {
   background: rgba(255, 255, 255, 0.04);
 }
 
-/* 顶栏毛玻璃 */
+/* 顶栏毛玻璃（Onyx 外壳表面：亮 #FAFAFA / 暗 #111114） */
 .ui-header-glass {
-  background: rgba(246, 248, 252, 0.82);
-  backdrop-filter: blur(14px) saturate(1.2);
-  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  background: rgba(250, 250, 250, 0.88);
+  backdrop-filter: blur(14px) saturate(1.15);
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
   border-bottom: 1px solid var(--sp-border);
   transform: translateZ(0);
 }
 .dark .ui-header-glass {
-  background: rgba(18, 19, 23, 0.84);
+  background: rgba(17, 17, 20, 0.88);
   border-bottom: 1px solid var(--sp-border);
 }
 
-/* 品牌角标（Antigravity 几何微标：深墨/蓝微光边框） */
+/* 品牌角标（Onyx 实心蓝 + 纯白字） */
 .ui-brand-mark {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #1a73e8 0%, #1557b0 100%);
-  color: #ffffff;
+  background: var(--sp-accent);
+  color: var(--ag-accent-fg);
   font-weight: 700;
   letter-spacing: -0.04em;
   border-radius: var(--sp-radius);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 1px 3px rgba(26, 115, 232, 0.28);
-}
-.dark .ui-brand-mark {
-  background: linear-gradient(135deg, #8ab4f8 0%, #4285f4 100%);
-  color: #121317;
-  border-radius: var(--sp-radius);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 2px 8px rgba(66, 133, 244, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 3px color-mix(in srgb, var(--sp-accent) 32%, transparent);
 }
 
 /* 统计卡片强调条 */
@@ -930,12 +928,15 @@ textarea.ui-input {
   }
 }
 
-/* 导航激活条 (Antigravity 柔色胶囊 + 左侧指示条) */
+/* 导航激活条 (Onyx 柔蓝底 + 左侧实心蓝条；暗色白字保证 ≥ 14:1 对比度) */
 .ui-nav-active {
   position: relative;
   background: var(--sp-accent-soft);
   color: var(--sp-accent);
   border-radius: var(--sp-radius);
+}
+.dark .ui-nav-active {
+  color: #FFFFFF;
 }
 .ui-nav-active::before {
   content: "";
@@ -1015,6 +1016,9 @@ textarea.ui-input {
   background: var(--sp-accent-soft);
   font-weight: 500;
 }
+.dark .ui-dropdown-item-active {
+  color: #FFFFFF;
+}
 .ui-dropdown-item-focus {
   box-shadow: inset 0 0 0 1px var(--sp-accent);
 }
@@ -1061,15 +1065,15 @@ textarea.ui-input {
   font-size: 0.75rem;
   color: var(--sp-danger);
   background: var(--sp-danger-soft);
-  border: 1px solid color-mix(in srgb, var(--sp-danger) 28%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sp-danger) 30%, transparent);
   border-radius: var(--sp-radius);
   padding: 0.5rem 0.75rem;
 }
 .ui-alert-info {
   font-size: 0.75rem;
-  color: var(--sp-accent);
+  color: var(--ag-link);
   background: var(--sp-info-soft);
-  border: 1px solid color-mix(in srgb, var(--sp-info) 28%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ag-link) 30%, transparent);
   border-radius: var(--sp-radius);
   padding: 0.5rem 0.75rem;
 }
@@ -1095,12 +1099,9 @@ textarea.ui-input {
   width: 0.875rem;
   transform: translateX(0.25rem);
   border-radius: 999px;
-  background: #ffffff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  background: #FFFFFF;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
   transition: transform 0.15s var(--ag-ease);
-}
-.dark .ui-switch-on .ui-switch-knob {
-  background: #121317;
 }
 .ui-switch-on .ui-switch-knob {
   transform: translateX(1rem);
@@ -1114,7 +1115,7 @@ textarea.ui-input {
   background: var(--sp-surface-subtle);
 }
 .ui-form-section-accent {
-  border-color: color-mix(in srgb, var(--sp-accent) 28%, transparent);
+  border-color: color-mix(in srgb, var(--sp-accent) 32%, transparent);
   background: var(--sp-accent-soft);
 }
 
@@ -1154,7 +1155,7 @@ textarea.ui-input {
 }
 
 /* ── 集成终端与日志 Console ─────────────────────────────────────────────
-   在任何主题下均使用统一的深色终端表面
+   在任何主题下均使用统一的 Onyx 中性深黑终端表面
 ────────────────────────────────────────────────────────────────────────── */
 .ui-terminal {
   background: var(--sp-terminal-bg);
@@ -1166,7 +1167,7 @@ textarea.ui-input {
   max-height: 18rem;
   overflow-y: auto;
   color: var(--sp-terminal-text);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45);
 }
 .ui-terminal-block {
   border: 1px solid var(--sp-terminal-border);
@@ -1225,7 +1226,7 @@ textarea.ui-input {
   scrollbar-color: var(--sp-border-strong) transparent;
 }
 .dark .custom-scrollbar {
-  scrollbar-color: rgba(142, 147, 160, 0.35) transparent;
+  scrollbar-color: rgba(135, 136, 143, 0.35) transparent;
 }
 .custom-scrollbar::-webkit-scrollbar {
   width: 6px;
@@ -1239,7 +1240,7 @@ textarea.ui-input {
   border-radius: 999px;
 }
 .dark .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(142, 147, 160, 0.35);
+  background: rgba(135, 136, 143, 0.35);
 }
 
 @keyframes ui-fade-in {
