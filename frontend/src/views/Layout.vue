@@ -189,7 +189,7 @@ const handleNavClick = () => {
             <button
               v-if="sidebarVersion"
               type="button"
-              class="inline-flex items-center px-1.5 py-0.5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)] text-[var(--sp-text-muted)] font-mono hover:text-[var(--sp-accent)] transition-colors cursor-pointer"
+              class="inline-flex items-center px-1.5 py-0.5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)] text-[var(--sp-text-muted)] font-mono hover:text-[var(--sp-accent-text)] transition-colors cursor-pointer"
               :title="t('settings.aboutTitle')"
               @click="goSettingsAbout"
             >{{ sidebarVersion }}</button>

@@ -391,7 +391,7 @@ onMounted(() => {
                 :aria-controls="`builtin-entries-${item.name}`"
                 @click="toggleBuiltinEntries(item.name)"
               >
-                <span class="font-mono font-semibold text-sm text-[var(--ag-link)]">{{ item.name }}</span>
+                <span class="font-mono font-semibold text-sm text-[var(--sp-info-text)]">{{ item.name }}</span>
                 <span class="ui-badge ui-badge-warn shrink-0">
                   {{ t('settings.dataDictCount', { count: item.count }) }}
                 </span>
@@ -467,7 +467,7 @@ onMounted(() => {
       >
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 flex-wrap">
-            <span class="font-mono font-semibold text-sm text-[var(--ag-link)]">
+            <span class="font-mono font-semibold text-sm text-[var(--sp-info-text)]">
               {{ dict.name }}
             </span>
             <span class="ui-badge ui-badge-accent">
@@ -501,7 +501,7 @@ onMounted(() => {
         <div class="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
           <button
             type="button"
-            class="ui-btn-secondary !p-1.5 !text-xs text-[var(--sp-text-secondary)] hover:text-[var(--ag-link)]"
+            class="ui-btn-secondary !p-1.5 !text-xs text-[var(--sp-text-secondary)] hover:text-[var(--sp-info-text)]"
             :title="t('settings.dataDictSample')"
             @click="openSampleModal(dict.name)"
           >
@@ -509,7 +509,7 @@ onMounted(() => {
           </button>
           <button
             type="button"
-            class="ui-btn-secondary !p-1.5 !text-xs text-[var(--sp-text-secondary)] hover:text-[var(--sp-success)]"
+            class="ui-btn-secondary !p-1.5 !text-xs text-[var(--sp-text-secondary)] hover:text-[var(--sp-success-text)]"
             :title="t('settings.dataDictEdit')"
             @click="openEditModal(dict.name)"
           >
@@ -517,7 +517,7 @@ onMounted(() => {
           </button>
           <button
             type="button"
-            class="ui-btn-secondary !p-1.5 !text-xs text-[var(--sp-danger)] hover:bg-[var(--sp-danger-soft)] hover:border-[var(--sp-danger)]/40"
+            class="ui-btn-secondary !p-1.5 !text-xs text-[var(--sp-danger-text)] hover:bg-[var(--sp-danger-soft)] hover:border-[var(--sp-danger)]/40"
             :title="t('tasks.delete')"
             @click="handleDelete(dict.name)"
           >

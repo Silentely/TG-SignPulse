@@ -137,7 +137,7 @@ const formatEngineSource = (source?: string) => {
           <div class="font-medium text-[var(--sp-text)] mb-1">{{ t('settings.runtimeStatus') }}</div>
           <div class="text-[var(--sp-text-secondary)] flex items-center gap-1.5">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.serviceStatus') }}:</span>
-            <span class="inline-flex items-center gap-1 font-medium" :class="runtimeStatus.ready ? 'text-[var(--sp-success)]' : 'text-[var(--sp-warning)]'">
+            <span class="inline-flex items-center gap-1 font-medium" :class="runtimeStatus.ready ? 'text-[var(--sp-success-text)]' : 'text-[var(--sp-warning-text)]'">
               <span class="w-1.5 h-1.5 rounded-full" :class="runtimeStatus.ready ? 'bg-[var(--sp-success)]' : 'bg-[var(--sp-warning)]'"></span>
               {{ runtimeStatus.ready ? t('settings.serviceReady') : t('settings.serviceNotReady') }}
             </span>
@@ -148,13 +148,13 @@ const formatEngineSource = (source?: string) => {
           </div>
           <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.schedulerRole') }}:</span>
-            <span class="ml-1 font-medium" :class="runtimeStatus.scheduler_lock_held ? 'text-[var(--sp-success)]' : 'text-[var(--ag-link)]'">
+            <span class="ml-1 font-medium" :class="runtimeStatus.scheduler_lock_held ? 'text-[var(--sp-success-text)]' : 'text-[var(--sp-info-text)]'">
               {{ runtimeStatus.scheduler_lock_held ? t('settings.rolePrimary') : t('settings.roleReplica') }}
             </span>
           </div>
           <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.schedulerLock') }}:</span>
-            <span class="ml-1" :class="runtimeStatus.scheduler_lock_held ? 'text-[var(--sp-success)]' : 'text-[var(--sp-warning)]'">
+            <span class="ml-1" :class="runtimeStatus.scheduler_lock_held ? 'text-[var(--sp-success-text)]' : 'text-[var(--sp-warning-text)]'">
               {{ runtimeStatus.scheduler_lock_held ? t('settings.lockHeld') : t('settings.lockNotHeld') }}
             </span>
           </div>
@@ -166,7 +166,7 @@ const formatEngineSource = (source?: string) => {
           </div>
           <div class="text-[var(--sp-text-secondary)] flex items-center gap-1.5 flex-wrap">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.memoryRss') }}:</span>
-            <span class="ml-1 font-medium" :class="memoryStats?.stats?.in_alert ? 'text-[var(--sp-danger)] font-semibold' : 'text-[var(--sp-text-secondary)]'">
+            <span class="ml-1 font-medium" :class="memoryStats?.stats?.in_alert ? 'text-[var(--sp-danger-text)] font-semibold' : 'text-[var(--sp-text-secondary)]'">
               {{ formatMemoryRss() }}
             </span>
             <span v-if="memoryStats?.stats?.threshold_mb" class="text-[10px] text-[var(--sp-text-muted)]">
@@ -178,13 +178,13 @@ const formatEngineSource = (source?: string) => {
           </div>
           <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.memoryHealth') }}:</span>
-            <span class="ml-1" :class="memoryStats?.stats?.in_alert ? 'text-[var(--sp-danger)] font-medium' : 'text-[var(--sp-success)]'">
+            <span class="ml-1" :class="memoryStats?.stats?.in_alert ? 'text-[var(--sp-danger-text)] font-medium' : 'text-[var(--sp-success-text)]'">
               {{ memoryHealthText }}
             </span>
           </div>
           <div class="text-[var(--sp-text-secondary)] flex items-center gap-1.5 flex-wrap">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.executionEngine') }}:</span>
-            <span class="inline-flex items-center gap-1 font-medium font-sans" :class="runtimeStatus.execution_engine === 'v4' ? 'text-[var(--ag-link)] font-semibold' : 'text-[var(--sp-text-secondary)]'">
+            <span class="inline-flex items-center gap-1 font-medium font-sans" :class="runtimeStatus.execution_engine === 'v4' ? 'text-[var(--sp-info-text)] font-semibold' : 'text-[var(--sp-text-secondary)]'">
               <span class="w-1.5 h-1.5 rounded-full" :class="runtimeStatus.execution_engine === 'v4' ? 'bg-[var(--sp-accent)]' : 'bg-[var(--sp-text-muted)]'"></span>
               {{ runtimeStatus.execution_engine_name || (runtimeStatus.execution_engine === 'v4' ? 'PulseFlow (v4)' : 'Classic (v3)') }}
               <span class="text-[10px] text-[var(--sp-text-muted)] font-normal">({{ formatEngineSource(runtimeStatus.execution_engine_source) }})</span>
@@ -198,8 +198,8 @@ const formatEngineSource = (source?: string) => {
         class="text-xs rounded-[var(--sp-radius)] px-3 py-2 border"
         :class="{
           'border-[var(--ag-link)]/35 bg-[var(--sp-info-soft)] text-[var(--sp-text)]': versionBanner.kind === 'update' || versionBanner.kind === 'info',
-          'border-[var(--sp-success)]/35 bg-[var(--sp-success-soft)] text-[var(--sp-success)]': versionBanner.kind === 'latest',
-          'border-[var(--sp-warning)]/35 bg-[var(--sp-warning-soft)] text-[var(--sp-warning)]': versionBanner.kind === 'error',
+          'border-[var(--sp-success)]/35 bg-[var(--sp-success-soft)] text-[var(--sp-success-text)]': versionBanner.kind === 'latest',
+          'border-[var(--sp-warning)]/35 bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)]': versionBanner.kind === 'error',
         }"
       >
         <div class="font-medium">{{ versionBanner.text }}</div>

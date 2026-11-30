@@ -215,14 +215,14 @@ defineExpose({ expand, validate })
         </p>
       </div>
 
-      <p v-if="pairError" class="text-[11px] text-[var(--sp-danger)]" role="alert">
+      <p v-if="pairError" class="text-[11px] text-[var(--sp-danger-text)]" role="alert">
         {{ pairError }}
       </p>
 
       <div v-if="hasCustomApi && !reloginMode" class="flex justify-end">
         <button
           type="button"
-          class="text-[11px] text-[var(--sp-danger)] hover:underline disabled:opacity-50 cursor-pointer"
+          class="text-[11px] text-[var(--sp-danger-text)] hover:underline disabled:opacity-50 cursor-pointer"
           :disabled="disabled"
           @click="clearCredentials"
         >
@@ -232,7 +232,7 @@ defineExpose({ expand, validate })
 
       <p
         v-if="showReloginHint"
-        class="rounded-[var(--sp-radius)] border border-[var(--sp-warning)]/35 bg-[var(--sp-warning-soft)] px-3 py-2 text-[11px] leading-relaxed text-[var(--sp-warning)]"
+        class="rounded-[var(--sp-radius)] border border-[var(--sp-warning)]/35 bg-[var(--sp-warning-soft)] px-3 py-2 text-[11px] leading-relaxed text-[var(--sp-warning-text)]"
       >
         {{ t('accountApi.reloginHint') }}
       </p>

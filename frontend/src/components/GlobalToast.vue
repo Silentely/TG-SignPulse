@@ -39,15 +39,15 @@ const { t } = useI18n()
         >
           <CheckCircle2
             v-if="toast.type === 'success'"
-            class="w-4 h-4 shrink-0 mt-0.5 text-[var(--sp-success)]"
+            class="w-4 h-4 shrink-0 mt-0.5 text-[var(--sp-success-text)]"
           />
           <AlertCircle
             v-else-if="toast.type === 'error'"
-            class="w-4 h-4 shrink-0 mt-0.5 text-[var(--sp-danger)]"
+            class="w-4 h-4 shrink-0 mt-0.5 text-[var(--sp-danger-text)]"
           />
           <AlertTriangle
             v-else-if="toast.type === 'warning'"
-            class="w-4 h-4 shrink-0 mt-0.5 text-[var(--sp-warning)]"
+            class="w-4 h-4 shrink-0 mt-0.5 text-[var(--sp-warning-text)]"
           />
           <Info
             v-else

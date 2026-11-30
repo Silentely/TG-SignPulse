@@ -137,7 +137,7 @@ onUnmounted(() => document.removeEventListener('click', closeTemplateMenuOnOutsi
           class="px-2.5 py-1 rounded-[var(--sp-radius-sm)] border font-medium transition-colors cursor-pointer"
           :aria-pressed="modeFilter === 'listen'"
           :class="modeFilter === 'listen'
-            ? 'bg-[var(--sp-warning-soft)] text-[var(--sp-warning)] border-[var(--sp-warning)]/45'
+            ? 'bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)] border-[var(--sp-warning)]/45'
             : 'border-[var(--sp-border)] text-[var(--sp-text-secondary)] hover:border-[var(--sp-border-strong)] hover:bg-[var(--sp-surface-muted)]'"
           @click="emit('update:modeFilter', 'listen')"
         >
@@ -157,7 +157,7 @@ onUnmounted(() => document.removeEventListener('click', closeTemplateMenuOnOutsi
         </button>
       </div>
       <div v-if="selectedCount" class="flex items-center gap-2 shrink-0">
-        <span class="text-xs font-mono text-[var(--ag-link)]">
+        <span class="text-xs font-mono text-[var(--sp-info-text)]">
           {{ t('tasks.selectedCount') }}: {{ selectedCount }}
         </span>
         <button

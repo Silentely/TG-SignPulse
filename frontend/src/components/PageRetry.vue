@@ -17,7 +17,7 @@ const { t } = useI18n()
     role="alert"
   >
     <div class="flex-1 min-w-0">
-      <p class="text-sm text-[var(--sp-warning)] font-medium">
+      <p class="text-sm text-[var(--sp-warning-text)] font-medium">
         {{ message || t('common.loadFailed') }}
       </p>
       <p class="text-xs text-[var(--sp-text-secondary)] mt-0.5">

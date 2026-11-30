@@ -313,7 +313,7 @@ onUnmounted(() => {
 
       <div
         v-if="successMessage"
-        class="text-xs text-[var(--sp-success)] bg-[var(--sp-success-soft)] border border-[var(--sp-success)]/35 rounded-[var(--sp-radius)] px-3 py-2"
+        class="text-xs text-[var(--sp-success-text)] bg-[var(--sp-success-soft)] border border-[var(--sp-success)]/35 rounded-[var(--sp-radius)] px-3 py-2"
       >
         {{ successMessage }}
       </div>

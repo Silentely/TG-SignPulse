@@ -99,7 +99,7 @@ watch(
       role="status"
     >
       <div class="min-w-0">
-        <div class="font-medium text-[var(--sp-warning)]">{{ t('settings.unsavedBanner') }}</div>
+        <div class="font-medium text-[var(--sp-warning-text)]">{{ t('settings.unsavedBanner') }}</div>
         <div v-if="dirtyLabels.length" class="mt-0.5 text-[10px] text-[var(--sp-text-secondary)]">
           {{ t('settings.dirtySections') }}: {{ dirtyLabels.join(' · ') }}
         </div>

@@ -212,7 +212,7 @@ const selectedLabel = computed(() => {
       <span
         class="truncate"
         :class="allMode
-          ? 'text-[var(--sp-accent)] font-medium'
+          ? 'text-[var(--sp-accent-text)] font-medium'
           : modelValue.length === 0 ? 'text-[var(--sp-text-muted)]' : ''"
       >{{ selectedLabel }}</span>
       <ChevronDown class="w-4 h-4 text-[var(--sp-text-muted)] transition-transform duration-200 shrink-0" :class="isOpen ? 'rotate-180' : ''" />

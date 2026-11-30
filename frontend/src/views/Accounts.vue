@@ -370,7 +370,7 @@ const goTasks = (name: string) => {
             v-if="batchChecking && batchJob"
             class="flex flex-col items-end gap-0.5 min-w-0 sm:min-w-[7rem]"
           >
-            <span class="text-[11px] font-mono text-[var(--ag-link)] whitespace-nowrap">
+            <span class="text-[11px] font-mono text-[var(--sp-info-text)] whitespace-nowrap">
               {{ t('accounts.batchCheckProgress', {
                 done: batchJob.progress?.done ?? 0,
                 total: batchJob.progress?.total ?? accounts.length,

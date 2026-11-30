@@ -181,7 +181,7 @@ const removeFallbackProvider = (index: number) => {
           </button>
         </div>
         <SettingsFieldHint v-if="aiModelValue.provider === 'cloudflare'" :text="t('settings.cloudflareApiTokenHint')" />
-        <p v-if="keyDecryptFailed" class="text-[11px] text-[var(--sp-warning)] leading-snug">
+        <p v-if="keyDecryptFailed" class="text-[11px] text-[var(--sp-warning-text)] leading-snug">
           {{ t('settings.aiKeyDecryptFailed') }}
         </p>
       </div>
@@ -220,7 +220,7 @@ const removeFallbackProvider = (index: number) => {
             </div>
             <button
               type="button"
-              class="ui-icon-btn shrink-0 hover:!text-[var(--sp-danger)] hover:!bg-[var(--sp-danger-soft)] cursor-pointer"
+              class="ui-icon-btn shrink-0 hover:!text-[var(--sp-danger-text)] hover:!bg-[var(--sp-danger-soft)] cursor-pointer"
               :aria-label="t('settings.removeFallbackProvider')"
               @click="removeFallbackProvider(idx)"
             >

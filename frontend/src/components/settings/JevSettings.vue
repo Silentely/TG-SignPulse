@@ -403,8 +403,8 @@ defineExpose({
         v-if="testResult"
         class="p-2.5 rounded-[var(--sp-radius)] text-xs flex items-center gap-2 border"
         :class="testResult.type === 'success'
-          ? 'bg-[var(--sp-success-soft)] text-[var(--sp-success)] border-[var(--sp-success)]/30'
-          : 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger)] border-[var(--sp-danger)]/35'"
+          ? 'bg-[var(--sp-success-soft)] text-[var(--sp-success-text)] border-[var(--sp-success)]/30'
+          : 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)] border-[var(--sp-danger)]/35'"
         role="status"
       >
         <span class="font-medium font-mono text-xs">{{ testResult.text }}</span>

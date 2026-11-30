@@ -586,7 +586,7 @@ onUnmounted(() => {
 
       <!-- Common Fields -->
       <div class="space-y-1.5">
-        <label class="ui-label" for="add-account-name">{{ t('addAccount.accountName') }} <span class="text-[var(--sp-danger)]">*</span></label>
+        <label class="ui-label" for="add-account-name">{{ t('addAccount.accountName') }} <span class="text-[var(--sp-danger-text)]">*</span></label>
         <input 
           id="add-account-name"
           v-model="form.account_name"
@@ -611,7 +611,7 @@ onUnmounted(() => {
       <!-- Code specific fields -->
       <template v-if="loginMethod === 'code'">
         <div class="space-y-1.5">
-          <label class="ui-label" for="add-account-phone">{{ t('addAccount.phone') }} <span class="text-[var(--sp-danger)]">*</span></label>
+          <label class="ui-label" for="add-account-phone">{{ t('addAccount.phone') }} <span class="text-[var(--sp-danger-text)]">*</span></label>
           <input 
             id="add-account-phone"
             v-model="form.phone_number"
@@ -622,7 +622,7 @@ onUnmounted(() => {
           >
         </div>
         <div class="space-y-1.5">
-          <label class="ui-label" for="add-account-code">{{ t('addAccount.verifyCode') }} <span class="text-[var(--sp-danger)]">*</span></label>
+          <label class="ui-label" for="add-account-code">{{ t('addAccount.verifyCode') }} <span class="text-[var(--sp-danger-text)]">*</span></label>
           <div class="flex gap-2">
             <input 
               id="add-account-code"
@@ -662,7 +662,7 @@ onUnmounted(() => {
 
           <!-- File Upload -->
           <div v-if="importSubtype === 'file'" class="space-y-1.5">
-            <label class="ui-label" for="add-account-file-btn">{{ t('addAccount.sessionFile') }} <span class="text-[var(--sp-danger)]">*</span></label>
+            <label class="ui-label" for="add-account-file-btn">{{ t('addAccount.sessionFile') }} <span class="text-[var(--sp-danger-text)]">*</span></label>
             <div class="flex items-center gap-3">
               <label id="add-account-file-btn" class="ui-btn-secondary !px-4 !py-2 cursor-pointer whitespace-nowrap">
                 {{ t('addAccount.selectFile') }}
@@ -695,7 +695,7 @@ onUnmounted(() => {
 
           <!-- StringSession Input -->
           <div v-else class="space-y-1.5">
-            <label class="ui-label" for="add-account-session-string">{{ t('addAccount.sessionString') }} <span class="text-[var(--sp-danger)]">*</span></label>
+            <label class="ui-label" for="add-account-session-string">{{ t('addAccount.sessionString') }} <span class="text-[var(--sp-danger-text)]">*</span></label>
             <textarea
               id="add-account-session-string"
               v-model="form.session_content"
@@ -778,7 +778,7 @@ onUnmounted(() => {
             <button
               v-if="qrLoadFailed"
               type="button"
-              class="text-xs text-[var(--ag-link)] hover:underline cursor-pointer"
+              class="text-xs text-[var(--sp-info-text)] hover:underline cursor-pointer"
               :disabled="loading"
               @click="handleGetQr"
             >

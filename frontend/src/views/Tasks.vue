@@ -416,7 +416,7 @@ const openLogs = (task: TaskUiItem, tab: 'history' | 'hits' | null = null, accou
         </div>
         <button
           type="button"
-          class="inline-flex items-center gap-1 text-[11px] text-[var(--ag-link)] hover:underline shrink-0 cursor-pointer"
+          class="inline-flex items-center gap-1 text-[11px] text-[var(--sp-info-text)] hover:underline shrink-0 cursor-pointer"
           @click="clearAccountFilter"
         >
           <X class="w-3 h-3" />

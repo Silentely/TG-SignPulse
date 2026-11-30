@@ -19,7 +19,7 @@ defineEmits<{ close: []; apply: [] }>()
       </dl>
       <ul
         v-if="plan.warnings && plan.warnings.length"
-        class="rounded-[var(--sp-radius)] border border-[var(--sp-warning)]/35 bg-[var(--sp-warning-soft)] text-[var(--sp-warning)] px-3 py-2 space-y-1 text-xs"
+        class="rounded-[var(--sp-radius)] border border-[var(--sp-warning)]/35 bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)] px-3 py-2 space-y-1 text-xs"
       >
         <li v-for="warning in plan.warnings" :key="warning">{{ warning }}</li>
       </ul>

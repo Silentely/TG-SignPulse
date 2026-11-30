@@ -39,15 +39,20 @@
   --ag-accent-hover: #2563A8;
   --ag-accent-soft: rgba(47, 117, 195, 0.12);
   --ag-accent-fg: #FFFFFF;
+  --ag-accent-text: #1F5AA6;
   --ag-link: #3E8ED1;
 
   --ag-success: #58983F;
+  --ag-success-text: #2E6B2B;
   --ag-success-soft: rgba(88, 152, 63, 0.12);
   --ag-danger: #F05151;
+  --ag-danger-text: #B3261E;
   --ag-danger-soft: rgba(240, 81, 81, 0.12);
   --ag-warning: #AC830B;
+  --ag-warning-text: #7A5200;
   --ag-warning-soft: rgba(172, 131, 11, 0.12);
   --ag-info: #3E8ED1;
+  --ag-info-text: #1565C0;
   --ag-info-soft: rgba(62, 142, 209, 0.12);
   --ag-violet: #6D28D9;
 
@@ -98,14 +103,19 @@
   --sp-accent: var(--ag-accent);
   --sp-accent-hover: var(--ag-accent-hover);
   --sp-accent-soft: var(--ag-accent-soft);
+  --sp-accent-text: var(--ag-accent-text);
 
   --sp-success: var(--ag-success);
+  --sp-success-text: var(--ag-success-text);
   --sp-success-soft: var(--ag-success-soft);
   --sp-danger: var(--ag-danger);
+  --sp-danger-text: var(--ag-danger-text);
   --sp-danger-soft: var(--ag-danger-soft);
   --sp-warning: var(--ag-warning);
+  --sp-warning-text: var(--ag-warning-text);
   --sp-warning-soft: var(--ag-warning-soft);
   --sp-info: var(--ag-info);
+  --sp-info-text: var(--ag-info-text);
   --sp-info-soft: var(--ag-info-soft);
   --sp-violet: var(--ag-violet);
 
@@ -161,15 +171,20 @@
   --ag-accent-hover: #2560CC;
   --ag-accent-soft: #2F71E333;
   --ag-accent-fg: #FFFFFF;
+  --ag-accent-text: #6A9FCB;
   --ag-link: #6A9FCB;
 
   --ag-success: #7AAE66;
+  --ag-success-text: #7AAE66;
   --ag-success-soft: rgba(122, 174, 102, 0.16);
   --ag-danger: #DE5555;
+  --ag-danger-text: #E87A7A;
   --ag-danger-soft: rgba(222, 85, 85, 0.16);
   --ag-warning: #F3C949;
+  --ag-warning-text: #F3C949;
   --ag-warning-soft: rgba(243, 201, 73, 0.16);
   --ag-info: #6A9FCB;
+  --ag-info-text: #6A9FCB;
   --ag-info-soft: rgba(106, 159, 203, 0.16);
   --ag-violet: #8B7CE8;
 
@@ -390,7 +405,7 @@ select option {
   justify-content: center;
   gap: 0.5rem;
   background: transparent;
-  color: var(--sp-danger);
+  color: var(--sp-danger-text);
   border: 1px solid color-mix(in srgb, var(--sp-danger) 40%, transparent);
   border-radius: var(--sp-radius);
   padding: 0.5rem 1rem;
@@ -447,11 +462,11 @@ select option {
 
 /* 积极态：启用中 / 成功向 */
 .ui-row-action--positive {
-  color: var(--sp-success);
+  color: var(--sp-success-text);
 }
 .ui-row-action--positive:hover:not(:disabled) {
   background: var(--sp-success-soft);
-  color: var(--sp-success);
+  color: var(--sp-success-text);
 }
 
 /* 危险态：删除 / 取消运行 */
@@ -459,17 +474,17 @@ select option {
   color: var(--sp-text-secondary);
 }
 .ui-row-action--danger:hover:not(:disabled) {
-  color: var(--sp-danger);
+  color: var(--sp-danger-text);
   background: var(--sp-danger-soft);
 }
 
 /* 危险强调 */
 .ui-row-action--danger-strong {
-  color: var(--sp-danger);
+  color: var(--sp-danger-text);
 }
 .ui-row-action--danger-strong:hover:not(:disabled) {
   background: var(--sp-danger-soft);
-  color: var(--sp-danger);
+  color: var(--sp-danger-text);
 }
 
 /* Accounts 竖排：图标在上、文案在下 */
@@ -491,7 +506,7 @@ select option {
   background: rgba(255, 255, 255, 0.06);
 }
 .ui-row-action--stack.ui-row-action--danger:hover:not(:disabled) {
-  color: var(--sp-danger);
+  color: var(--sp-danger-text);
   background: var(--sp-danger-soft);
 }
 
@@ -565,7 +580,7 @@ select option {
   font-weight: 700;
   font-family: var(--ag-font-mono);
   letter-spacing: 0.04em;
-  color: var(--ag-link);
+  color: var(--sp-accent-text);
   background: var(--sp-accent-soft);
   border: 1px solid color-mix(in srgb, var(--sp-accent) 32%, transparent);
   border-radius: var(--sp-radius-sm);
@@ -597,7 +612,7 @@ textarea.ui-input {
   height: 1.75rem;
   flex-shrink: 0;
   background: var(--sp-accent-soft);
-  color: var(--ag-link);
+  color: var(--sp-accent-text);
   border: 1px solid color-mix(in srgb, var(--sp-accent) 28%, transparent);
   border-radius: var(--sp-radius-sm);
 }
@@ -698,7 +713,7 @@ textarea.ui-input {
 }
 .ui-badge-success {
   background: var(--sp-success-soft);
-  color: var(--sp-success);
+  color: var(--sp-success-text);
   border-color: color-mix(in srgb, var(--sp-success) 28%, transparent);
 }
 .ui-badge-success .ui-badge-dot {
@@ -707,7 +722,7 @@ textarea.ui-input {
 }
 .ui-badge-error {
   background: var(--sp-danger-soft);
-  color: var(--sp-danger);
+  color: var(--sp-danger-text);
   border-color: color-mix(in srgb, var(--sp-danger) 28%, transparent);
 }
 .ui-badge-error .ui-badge-dot {
@@ -715,11 +730,16 @@ textarea.ui-input {
 }
 .ui-badge-warn {
   background: var(--sp-warning-soft);
-  color: var(--sp-warning);
+  color: var(--sp-warning-text);
   border-color: color-mix(in srgb, var(--sp-warning) 30%, transparent);
 }
 .ui-badge-warn .ui-badge-dot {
   background: var(--sp-warning);
+}
+.ui-badge-accent {
+  background: var(--sp-accent-soft);
+  color: var(--sp-accent-text);
+  border-color: color-mix(in srgb, var(--sp-accent) 28%, transparent);
 }
 .ui-badge-neutral {
   background: var(--sp-surface-muted);
@@ -733,8 +753,8 @@ textarea.ui-input {
 /* 彩色信息徽标配色 */
 .ui-chip-sky {
   background: var(--sp-info-soft);
-  color: var(--ag-link);
-  border: 1px solid color-mix(in srgb, var(--ag-link) 28%, transparent);
+  color: var(--sp-info-text);
+  border: 1px solid color-mix(in srgb, var(--sp-info) 28%, transparent);
   border-radius: var(--sp-radius-sm);
 }
 .ui-chip-violet {
@@ -745,7 +765,7 @@ textarea.ui-input {
 }
 .ui-chip-emerald {
   background: var(--sp-success-soft);
-  color: var(--sp-success);
+  color: var(--sp-success-text);
   border: 1px solid color-mix(in srgb, var(--sp-success) 26%, transparent);
   border-radius: var(--sp-radius-sm);
 }
@@ -762,13 +782,13 @@ textarea.ui-input {
 }
 .ui-chip-amber {
   background: var(--sp-warning-soft);
-  color: var(--sp-warning);
+  color: var(--sp-warning-text);
   border: 1px solid color-mix(in srgb, var(--sp-warning) 28%, transparent);
   border-radius: var(--sp-radius-sm);
 }
 .ui-chip-rose {
   background: var(--sp-danger-soft);
-  color: var(--sp-danger);
+  color: var(--sp-danger-text);
   border: 1px solid color-mix(in srgb, var(--sp-danger) 28%, transparent);
   border-radius: var(--sp-radius-sm);
 }
@@ -932,7 +952,7 @@ textarea.ui-input {
 .ui-nav-active {
   position: relative;
   background: var(--sp-accent-soft);
-  color: var(--sp-accent);
+  color: var(--sp-accent-text);
   border-radius: var(--sp-radius);
 }
 .dark .ui-nav-active {
@@ -1012,7 +1032,7 @@ textarea.ui-input {
   color: var(--sp-text);
 }
 .ui-dropdown-item-active {
-  color: var(--sp-accent);
+  color: var(--sp-accent-text);
   background: var(--sp-accent-soft);
   font-weight: 500;
 }
@@ -1063,7 +1083,7 @@ textarea.ui-input {
 /* 错误与信息提示 */
 .ui-alert-error {
   font-size: 0.75rem;
-  color: var(--sp-danger);
+  color: var(--sp-danger-text);
   background: var(--sp-danger-soft);
   border: 1px solid color-mix(in srgb, var(--sp-danger) 30%, transparent);
   border-radius: var(--sp-radius);
@@ -1071,9 +1091,9 @@ textarea.ui-input {
 }
 .ui-alert-info {
   font-size: 0.75rem;
-  color: var(--ag-link);
+  color: var(--sp-info-text);
   background: var(--sp-info-soft);
-  border: 1px solid color-mix(in srgb, var(--ag-link) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sp-info) 30%, transparent);
   border-radius: var(--sp-radius);
   padding: 0.5rem 0.75rem;
 }

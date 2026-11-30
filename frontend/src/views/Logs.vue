@@ -93,7 +93,7 @@ const {
         </button>
         <button
           type="button"
-          class="ui-icon-btn hover:!text-[var(--sp-danger)] hover:!bg-[var(--sp-danger-soft)] disabled:opacity-50 cursor-pointer"
+          class="ui-icon-btn hover:!text-[var(--sp-danger-text)] hover:!bg-[var(--sp-danger-soft)] disabled:opacity-50 cursor-pointer"
           :title="t('logs.clear')"
           :aria-label="t('logs.clear')"
           :disabled="clearing || pageLoading"
@@ -243,7 +243,7 @@ const {
               </span>
               <span
                 class="truncate flex-1 min-w-0 font-mono text-[11px] leading-relaxed"
-                :class="log.status === 'success' ? 'text-[var(--sp-text-secondary)]' : 'text-[var(--sp-danger)]'"
+                :class="log.status === 'success' ? 'text-[var(--sp-text-secondary)]' : 'text-[var(--sp-danger-text)]'"
                 :title="log.text"
               >
                 {{ log.text }}
@@ -301,7 +301,7 @@ const {
               </span>
               <span
                 class="truncate flex-1 font-mono text-[11px] leading-relaxed"
-                :class="log.status === 'success' ? 'text-[var(--sp-text-secondary)]' : 'text-[var(--sp-danger)]'"
+                :class="log.status === 'success' ? 'text-[var(--sp-text-secondary)]' : 'text-[var(--sp-danger-text)]'"
               >
                 {{ log.text }}
               </span>

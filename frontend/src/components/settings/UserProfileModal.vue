@@ -236,7 +236,7 @@ onUnmounted(() => {
     <div v-if="error" class="ui-alert-error mb-4">
       {{ error }}
     </div>
-    <div v-if="successMessage" class="mb-4 text-xs text-[var(--sp-success)] bg-[var(--sp-success-soft)] p-2.5 rounded-[var(--sp-radius)] border border-[var(--sp-success)]/30">
+    <div v-if="successMessage" class="mb-4 text-xs text-[var(--sp-success-text)] bg-[var(--sp-success-soft)] p-2.5 rounded-[var(--sp-radius)] border border-[var(--sp-success)]/30">
       {{ successMessage }}
     </div>
 
@@ -283,7 +283,7 @@ onUnmounted(() => {
       <div v-if="totpEnabled" class="space-y-4">
         <div class="flex items-center gap-2 p-3 rounded-[var(--sp-radius)] bg-[var(--sp-success-soft)] border border-[var(--sp-success)]/35">
           <div class="w-2 h-2 rounded-full bg-[var(--sp-success)] shrink-0"></div>
-          <p class="text-sm text-[var(--sp-success)] font-medium">{{ t('profile.totpEnabled') }}</p>
+          <p class="text-sm text-[var(--sp-success-text)] font-medium">{{ t('profile.totpEnabled') }}</p>
         </div>
         <p class="text-xs text-[var(--sp-text-muted)]">{{ t('profile.totpDisableHint') }}</p>
         <label class="ui-label" for="profile-totp-code">{{ t('profile.totpCode') }}</label>
@@ -301,14 +301,14 @@ onUnmounted(() => {
       <div v-else class="space-y-4">
         <div class="flex items-center gap-2 p-3 rounded-[var(--sp-radius)] bg-[var(--sp-warning-soft)] border border-[var(--sp-warning)]/35">
           <div class="w-2 h-2 rounded-full bg-[var(--sp-warning)] shrink-0"></div>
-          <p class="text-sm text-[var(--sp-warning)] font-medium">{{ t('profile.totpDisabled') }}</p>
+          <p class="text-sm text-[var(--sp-warning-text)] font-medium">{{ t('profile.totpDisabled') }}</p>
         </div>
         <p class="text-xs text-[var(--sp-text-muted)]">{{ t('profile.totpScanHint') }}</p>
         <div v-if="qrUrl" class="flex justify-center p-4 bg-white mx-auto w-max rounded-[var(--sp-radius)] border border-[var(--sp-border)]">
           <img :src="qrUrl" :alt="t('profile.totpQrAlt')" class="w-36 h-36" />
         </div>
         <div v-else-if="qrLoadFailed" class="flex flex-col items-center gap-2 py-4">
-          <p class="text-xs text-[var(--sp-danger)]" role="alert">{{ t('profile.qrLoadFailed') }}</p>
+          <p class="text-xs text-[var(--sp-danger-text)]" role="alert">{{ t('profile.qrLoadFailed') }}</p>
           <button type="button" class="ui-btn-secondary !px-3 !py-1.5 !text-xs cursor-pointer" @click="checkTOTP">
             <RefreshCw class="w-3 h-3" /> {{ t('common.retry') }}
           </button>

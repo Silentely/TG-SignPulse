@@ -588,7 +588,7 @@ onMounted(() => { loadAccounts() })
           :aria-invalid="!!taskNameError"
           @blur="validateTaskName"
         />
-        <p v-if="taskNameError" class="text-[11px] text-[var(--sp-danger)]">{{ taskNameError }}</p>
+        <p v-if="taskNameError" class="text-[11px] text-[var(--sp-danger-text)]">{{ taskNameError }}</p>
       </div>
       <div class="space-y-1.5">
         <label class="ui-label-strong">{{ t('taskForm.linkedAccounts') }}</label>
@@ -601,7 +601,7 @@ onMounted(() => { loadAccounts() })
       <div class="space-y-1.5">
         <label class="ui-label-strong" for="task-form-time-range">{{ t('taskForm.timeRange') }}</label>
         <input id="task-form-time-range" v-model="timeRange" :disabled="scheduleMode === 'listen'" :placeholder="scheduleMode === 'listen' ? t('taskForm.timeRangeListenPlaceholder') : t('taskForm.timeRangePlaceholder')" class="ui-input disabled:opacity-50 disabled:bg-[var(--sp-surface-subtle)]" :class="timeRangeError ? '!border-[var(--sp-danger)]' : ''" :aria-invalid="!!timeRangeError" @blur="validateTimeRange" />
-        <p v-if="timeRangeError" class="text-[10px] text-[var(--sp-danger)]" role="alert">{{ timeRangeError }}</p>
+        <p v-if="timeRangeError" class="text-[10px] text-[var(--sp-danger-text)]" role="alert">{{ timeRangeError }}</p>
       </div>
       <div class="space-y-1.5 md:col-span-2">
         <label class="ui-label-strong" for="task-form-tags">{{ t("taskForm.tags") || "分类标签" }}</label>
@@ -622,7 +622,7 @@ onMounted(() => { loadAccounts() })
             {{ t("common.add") || "添加" }}
           </button>
         </div>
-        <p v-if="tagsError" class="text-[10px] text-[var(--sp-danger)]" role="alert">{{ tagsError }}</p>
+        <p v-if="tagsError" class="text-[10px] text-[var(--sp-danger-text)]" role="alert">{{ tagsError }}</p>
         <div v-if="taskTags.length > 0" class="flex flex-wrap gap-1.5 pt-1">
           <span
             v-for="(tag, idx) in taskTags"
@@ -630,7 +630,7 @@ onMounted(() => { loadAccounts() })
             class="inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--sp-radius-sm)] text-xs font-mono bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] border border-[var(--sp-border)]"
           >
             #{{ tag }}
-            <button type="button" class="hover:text-[var(--sp-danger)] font-bold ml-0.5 cursor-pointer" @click="removeTag(idx)">&times;</button>
+            <button type="button" class="hover:text-[var(--sp-danger-text)] font-bold ml-0.5 cursor-pointer" @click="removeTag(idx)">&times;</button>
           </span>
         </div>
       </div>

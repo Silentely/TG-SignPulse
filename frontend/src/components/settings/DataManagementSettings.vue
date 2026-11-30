@@ -207,7 +207,7 @@ const copyRestoreCommand = async () => {
       <!-- 快速灾难恢复指引入口 -->
       <button
         type="button"
-        class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[var(--sp-accent)] bg-[var(--sp-accent-soft)] hover:opacity-90 rounded-[var(--sp-radius-lg)] transition-colors border border-[var(--sp-accent)]/30 shrink-0"
+        class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[var(--sp-accent-text)] bg-[var(--sp-accent-soft)] hover:opacity-90 rounded-[var(--sp-radius-lg)] transition-colors border border-[var(--sp-accent)]/30 shrink-0"
         @click="showRestoreModal = true"
       >
         <HelpCircle class="w-3.5 h-3.5" />
@@ -220,7 +220,7 @@ const copyRestoreCommand = async () => {
       <button
         type="button"
         class="pb-2.5 flex items-center gap-1.5 border-b-2 transition-colors"
-        :class="activeTab === 'remote' ? 'border-[var(--sp-accent)] text-[var(--sp-accent)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+        :class="activeTab === 'remote' ? 'border-[var(--sp-accent)] text-[var(--sp-accent-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
         @click="activeTab = 'remote'"
       >
         <Cloud class="w-3.5 h-3.5" />
@@ -229,7 +229,7 @@ const copyRestoreCommand = async () => {
       <button
         type="button"
         class="pb-2.5 flex items-center gap-1.5 border-b-2 transition-colors"
-        :class="activeTab === 'auto' ? 'border-[var(--sp-accent)] text-[var(--sp-accent)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+        :class="activeTab === 'auto' ? 'border-[var(--sp-accent)] text-[var(--sp-accent-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
         @click="activeTab = 'auto'"
       >
         <Clock class="w-3.5 h-3.5" />
@@ -238,7 +238,7 @@ const copyRestoreCommand = async () => {
       <button
         type="button"
         class="pb-2.5 flex items-center gap-1.5 border-b-2 transition-colors"
-        :class="activeTab === 'migrate' ? 'border-[var(--sp-accent)] text-[var(--sp-accent)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+        :class="activeTab === 'migrate' ? 'border-[var(--sp-accent)] text-[var(--sp-accent-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
         @click="activeTab = 'migrate'"
       >
         <FileJson class="w-3.5 h-3.5" />
@@ -255,14 +255,14 @@ const copyRestoreCommand = async () => {
             <HardDrive class="w-3.5 h-3.5 text-[var(--sp-text-muted)] shrink-0" />
             {{ backupStatus.data_dir }}
             <span class="text-[var(--sp-text-muted)]">· {{ backupStatus.size_human }}</span>
-            <span :class="backupStatus.writable ? 'text-[var(--sp-success)]' : 'text-[var(--sp-warning)]'">
+            <span :class="backupStatus.writable ? 'text-[var(--sp-success-text)]' : 'text-[var(--sp-warning-text)]'">
               ({{ backupStatus.writable ? t('settings.backupWritable') : t('settings.backupReadonly') }})
             </span>
           </span>
           <div class="flex items-center gap-2 text-[11px]">
             <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--sp-surface-muted)]">
               WebDAV:
-              <span :class="backupStatus.webdav_configured ? 'text-[var(--sp-success)] font-medium' : 'text-[var(--sp-text-muted)]'">
+              <span :class="backupStatus.webdav_configured ? 'text-[var(--sp-success-text)] font-medium' : 'text-[var(--sp-text-muted)]'">
                 {{ backupStatus.webdav_configured ? t('settings.webdavConfiguredYes') : t('settings.webdavConfiguredNo') }}
               </span>
             </span>
@@ -291,7 +291,7 @@ const copyRestoreCommand = async () => {
               v-for="preset in webdavPresets"
               :key="preset.id"
               type="button"
-              class="px-2.5 py-1 text-[11px] rounded-[var(--sp-radius)] font-medium transition-colors bg-[var(--sp-surface)] text-[var(--sp-text-secondary)] hover:text-[var(--sp-accent)] hover:border-[var(--sp-accent)] hover:bg-[var(--sp-accent-soft)] border border-[var(--sp-border)]"
+              class="px-2.5 py-1 text-[11px] rounded-[var(--sp-radius)] font-medium transition-colors bg-[var(--sp-surface)] text-[var(--sp-text-secondary)] hover:text-[var(--sp-accent-text)] hover:border-[var(--sp-accent)] hover:bg-[var(--sp-accent-soft)] border border-[var(--sp-border)]"
               @click="applyWebdavPreset(preset)"
             >
               {{ t(preset.labelKey) }}
@@ -700,7 +700,7 @@ const copyRestoreCommand = async () => {
           </p>
 
           <!-- 停服警告提示 -->
-          <div class="p-2.5 rounded-[var(--sp-radius)] bg-[var(--sp-warning-soft)] border border-[var(--sp-warning)]/30 text-xs text-[var(--sp-warning)] flex items-start gap-2">
+          <div class="p-2.5 rounded-[var(--sp-radius)] bg-[var(--sp-warning-soft)] border border-[var(--sp-warning)]/30 text-xs text-[var(--sp-warning-text)] flex items-start gap-2">
             <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
             <div class="space-y-1">
               <p class="font-medium">{{ t('settings.restoreGuideStep1') }}</p>
@@ -713,7 +713,7 @@ const copyRestoreCommand = async () => {
             <button
               type="button"
               class="pb-1.5 font-medium transition-colors border-b-2"
-              :class="restoreEnvTab === 'docker' ? 'border-[var(--sp-accent)] text-[var(--sp-accent)]' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+              :class="restoreEnvTab === 'docker' ? 'border-[var(--sp-accent)] text-[var(--sp-accent-text)]' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
               @click="restoreEnvTab = 'docker'"
             >
               {{ t('settings.restoreGuideTabDocker') }}
@@ -721,7 +721,7 @@ const copyRestoreCommand = async () => {
             <button
               type="button"
               class="pb-1.5 font-medium transition-colors border-b-2"
-              :class="restoreEnvTab === 'host' ? 'border-[var(--sp-accent)] text-[var(--sp-accent)]' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+              :class="restoreEnvTab === 'host' ? 'border-[var(--sp-accent)] text-[var(--sp-accent-text)]' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
               @click="restoreEnvTab = 'host'"
             >
               {{ t('settings.restoreGuideTabHost') }}

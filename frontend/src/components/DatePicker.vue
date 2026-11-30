@@ -273,7 +273,7 @@ const displayValue = computed(() => {
             :class="[
               !item.day ? 'invisible' : '',
               item.isSelected ? 'bg-[var(--sp-accent)] text-[var(--ag-accent-fg)] font-medium shadow-xs' : '',
-              item.isToday && !item.isSelected ? 'border border-[var(--sp-accent)] text-[var(--sp-accent)] bg-[var(--sp-accent-soft)] font-medium' : '',
+              item.isToday && !item.isSelected ? 'border border-[var(--sp-accent)] text-[var(--sp-accent-text)] bg-[var(--sp-accent-soft)] font-medium' : '',
               !item.isSelected && !item.isToday && item.day ? 'text-[var(--sp-text-secondary)] hover:bg-[var(--sp-surface-muted)] hover:text-[var(--sp-text)]' : '',
             ]"
             @click="selectDate(item.date)"
@@ -286,7 +286,7 @@ const displayValue = computed(() => {
         <div class="mt-2.5 pt-2 border-t border-[var(--sp-border-subtle)] flex justify-end">
           <button
             type="button"
-            class="text-[11px] text-[var(--sp-accent)] hover:underline cursor-pointer font-medium"
+            class="text-[11px] text-[var(--sp-accent-text)] hover:underline cursor-pointer font-medium"
             @click="goToday"
           >
             {{ t('datePicker.today') }}

@@ -19,7 +19,7 @@ const { t } = useI18n()
     <div class="flex gap-3.5 items-start">
       <div
         v-if="state.danger"
-        class="shrink-0 w-9 h-9 rounded-[var(--sp-radius)] flex items-center justify-center border border-[var(--sp-danger)]/30 bg-[var(--sp-danger-soft)] text-[var(--sp-danger)]"
+        class="shrink-0 w-9 h-9 rounded-[var(--sp-radius)] flex items-center justify-center border border-[var(--sp-danger)]/30 bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)]"
         aria-hidden="true"
       >
         <AlertTriangle class="w-4 h-4" />

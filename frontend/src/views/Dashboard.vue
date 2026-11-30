@@ -207,11 +207,11 @@ const loadRunbookDiagnosis = async () => {
       class="rounded-[var(--sp-radius-md)] border border-[var(--sp-danger)]/40 bg-[var(--sp-danger-soft)] p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-[var(--sp-text)]"
     >
       <div class="flex items-center gap-2.5">
-        <span class="p-1.5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-danger)]/15 text-[var(--sp-danger)] shrink-0">
+        <span class="p-1.5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-danger)]/15 text-[var(--sp-danger-text)] shrink-0">
           <ShieldAlert class="w-4 h-4" />
         </span>
         <div class="text-xs sm:text-sm">
-          <span class="font-medium text-[var(--sp-danger)]">{{ t('dashboard.jevBreakerTitle') }}</span>
+          <span class="font-medium text-[var(--sp-danger-text)]">{{ t('dashboard.jevBreakerTitle') }}</span>
           <span class="text-[var(--sp-text-secondary)] ml-1.5">
             {{ t('dashboard.jevBreakerDesc', { count: jevStatus.consecutiveFailures }) }}
           </span>
@@ -276,9 +276,9 @@ const loadRunbookDiagnosis = async () => {
             !jevStatus.enabled
               ? 'border-[var(--sp-border)] text-[var(--sp-text-muted)] bg-[var(--sp-surface)]'
               : jevStatus.breakerState === 'open' || jevStatus.breakerState === 'half_open'
-                ? 'border-[var(--sp-danger)]/40 text-[var(--sp-danger)] bg-[var(--sp-danger-soft)] animate-pulse'
+                ? 'border-[var(--sp-danger)]/40 text-[var(--sp-danger-text)] bg-[var(--sp-danger-soft)] animate-pulse'
                 : jevStatus.breakerState === 'closed' && jevStatus.runtimeAvailable
-                  ? 'border-[var(--sp-success)]/35 text-[var(--sp-success)] bg-[var(--sp-success-soft)]'
+                  ? 'border-[var(--sp-success)]/35 text-[var(--sp-success-text)] bg-[var(--sp-success-soft)]'
                   : 'border-[var(--sp-border)] text-[var(--sp-text-muted)] bg-[var(--sp-surface)]'
           "
           :title="t('dashboard.jevStatusTooltip')"
@@ -338,7 +338,7 @@ const loadRunbookDiagnosis = async () => {
             {{ runbookLoading ? t('common.loading') : t('dashboard.runbookDiagnose') }}
           </button>
         </div>
-        <p v-if="runbookError" class="text-xs text-[var(--sp-danger)]" role="status">{{ runbookError }}</p>
+        <p v-if="runbookError" class="text-xs text-[var(--sp-danger-text)]" role="status">{{ runbookError }}</p>
         <div v-else-if="runbookDiagnosis" class="text-xs text-[var(--sp-text-muted)] space-y-1">
           <div class="font-mono text-[var(--sp-text-secondary)]">{{ runbookDiagnosis.account_name }} / {{ runbookDiagnosis.task_name }}</div>
           <div>{{ t('dashboard.runbookConfidence') }}: {{ runbookDiagnosis.confidence }}</div>
@@ -355,7 +355,7 @@ const loadRunbookDiagnosis = async () => {
           <span>{{ t('dashboard.runStatusAndRecent') }}</span>
           <button
             type="button"
-            class="text-[11px] font-medium text-[var(--ag-link)] hover:underline cursor-pointer normal-case tracking-normal"
+            class="text-[11px] font-medium text-[var(--sp-info-text)] hover:underline cursor-pointer normal-case tracking-normal"
             @click="router.push({ name: 'tasks' })"
           >
             {{ t('dashboard.goTasks') }}
@@ -425,7 +425,7 @@ const loadRunbookDiagnosis = async () => {
           <span>{{ t('dashboard.upcomingRuns') }}</span>
           <button
             type="button"
-            class="text-[11px] font-medium text-[var(--ag-link)] hover:underline cursor-pointer normal-case tracking-normal"
+            class="text-[11px] font-medium text-[var(--sp-info-text)] hover:underline cursor-pointer normal-case tracking-normal"
             @click="router.push({ name: 'tasks' })"
           >
             {{ t('dashboard.viewTasks') }}
@@ -478,7 +478,7 @@ const loadRunbookDiagnosis = async () => {
           <span>{{ t('dashboard.failureBreakdown') }}</span>
           <button
             type="button"
-            class="text-[11px] font-medium text-[var(--ag-link)] hover:underline cursor-pointer normal-case tracking-normal"
+            class="text-[11px] font-medium text-[var(--sp-info-text)] hover:underline cursor-pointer normal-case tracking-normal"
             @click="router.push({ name: 'logs' })"
           >
             {{ t('dashboard.goLogs') }}
@@ -486,7 +486,7 @@ const loadRunbookDiagnosis = async () => {
         </div>
         <div v-if="failureBreakdown.length === 0" class="ui-empty !py-8 flex flex-col items-center gap-1.5">
           <CheckCircle2 class="w-6 h-6 text-[var(--sp-success)]" />
-          <p class="ui-empty-desc !text-[var(--sp-success)] font-medium">{{ t('dashboard.noFailures') }}</p>
+          <p class="ui-empty-desc !text-[var(--sp-success-text)] font-medium">{{ t('dashboard.noFailures') }}</p>
         </div>
         <div v-else class="flex flex-wrap gap-2">
           <button
@@ -509,7 +509,7 @@ const loadRunbookDiagnosis = async () => {
           <span>{{ t('dashboard.accountHealth') }}</span>
           <button
             type="button"
-            class="text-[11px] font-medium text-[var(--ag-link)] hover:underline cursor-pointer normal-case tracking-normal"
+            class="text-[11px] font-medium text-[var(--sp-info-text)] hover:underline cursor-pointer normal-case tracking-normal"
             @click="router.push({ name: 'accounts' })"
           >
             {{ t('dashboard.goAccounts') }}
@@ -536,13 +536,13 @@ const loadRunbookDiagnosis = async () => {
         </div>
         <div v-else-if="invalidAccounts.length === 0" class="ui-empty !py-6 flex flex-col items-center gap-1.5">
           <CheckCircle2 class="w-6 h-6 text-[var(--sp-success)]" />
-          <p class="ui-empty-desc !text-[var(--sp-success)] font-medium">
+          <p class="ui-empty-desc !text-[var(--sp-success-text)] font-medium">
             {{ t('dashboard.allAccountsHealthy') }}
           </p>
         </div>
         <div v-else class="space-y-2">
           <template v-if="reloginAccounts.length > 0">
-            <div class="text-[11px] font-medium text-[var(--sp-danger)] flex items-center gap-1.5 mb-1">
+            <div class="text-[11px] font-medium text-[var(--sp-danger-text)] flex items-center gap-1.5 mb-1">
               <AlertTriangle class="w-3.5 h-3.5 shrink-0" />
               <span>{{ t('dashboard.accountsNeedingRelogin') }}</span>
             </div>
@@ -559,7 +559,7 @@ const loadRunbookDiagnosis = async () => {
               </div>
               <button
                 type="button"
-                class="text-[11px] font-medium text-[var(--sp-danger)] hover:underline shrink-0 cursor-pointer"
+                class="text-[11px] font-medium text-[var(--sp-danger-text)] hover:underline shrink-0 cursor-pointer"
                 @click="router.push({ name: 'accounts', query: { account: acc.name } })"
               >
                 {{ t('dashboard.reloginAction') }}
@@ -568,7 +568,7 @@ const loadRunbookDiagnosis = async () => {
           </template>
 
           <template v-if="retryAccounts.length > 0">
-            <div class="text-[11px] font-medium text-[var(--sp-warning)] flex items-center gap-1.5 mb-1">
+            <div class="text-[11px] font-medium text-[var(--sp-warning-text)] flex items-center gap-1.5 mb-1">
               <Clock class="w-3.5 h-3.5 shrink-0" />
               <span>{{ t('dashboard.accountsNeedingRetry') }}</span>
             </div>
@@ -585,7 +585,7 @@ const loadRunbookDiagnosis = async () => {
               </div>
               <button
                 type="button"
-                class="text-[11px] font-medium text-[var(--sp-warning)] hover:underline shrink-0 cursor-pointer"
+                class="text-[11px] font-medium text-[var(--sp-warning-text)] hover:underline shrink-0 cursor-pointer"
                 @click="router.push({ name: 'accounts', query: { account: acc.name } })"
               >
                 {{ t('dashboard.retryAction') }}
@@ -619,7 +619,7 @@ const loadRunbookDiagnosis = async () => {
         <button
           v-if="partialLoad"
           type="button"
-          class="inline-flex items-center gap-1 text-[11px] text-[var(--ag-link)] hover:underline shrink-0 cursor-pointer normal-case tracking-normal"
+          class="inline-flex items-center gap-1 text-[11px] text-[var(--sp-info-text)] hover:underline shrink-0 cursor-pointer normal-case tracking-normal"
           :title="t('common.retry')"
           @click="reloadData"
         >
@@ -669,7 +669,7 @@ const loadRunbookDiagnosis = async () => {
             </button>
             <span
               class="truncate flex-1 min-w-0 font-mono text-[11px]"
-              :class="log.status === 'success' ? 'text-[var(--sp-text-secondary)]' : 'text-[var(--sp-danger)]'"
+              :class="log.status === 'success' ? 'text-[var(--sp-text-secondary)]' : 'text-[var(--sp-danger-text)]'"
               :title="log.text"
             >
               {{ log.text }}
@@ -710,7 +710,7 @@ const loadRunbookDiagnosis = async () => {
           <div class="text-xs text-[var(--sp-text-muted)]">{{ t('logs.execInfo') }}</div>
           <div
             class="ui-terminal !max-h-60"
-            :class="selectedLog.status === 'success' ? '!text-[var(--sp-success)]' : '!text-[var(--sp-danger)]'"
+            :class="selectedLog.status === 'success' ? '!text-[var(--sp-success-text)]' : '!text-[var(--sp-danger-text)]'"
           >
             {{ selectedLog.text }}
           </div>
@@ -718,7 +718,7 @@ const loadRunbookDiagnosis = async () => {
         <div class="pt-1 flex justify-end">
           <button
             type="button"
-            class="text-xs text-[var(--ag-link)] hover:underline cursor-pointer"
+            class="text-xs text-[var(--sp-info-text)] hover:underline cursor-pointer"
             @click="goToLogs(selectedLog); selectedLog = null"
           >
             {{ t('dashboard.openInLogs') }}

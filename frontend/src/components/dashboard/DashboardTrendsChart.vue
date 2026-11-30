@@ -138,7 +138,7 @@ const hoveredPoint = computed(() => {
       </div>
       <div class="bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] p-2.5 rounded-[var(--sp-radius)]">
         <span class="text-[11px] text-[var(--sp-text-muted)] block mb-1">{{ t('dashboard.trendsSuccessRate') }}</span>
-        <span class="text-lg sm:text-xl font-mono font-semibold text-[var(--sp-success)]">
+        <span class="text-lg sm:text-xl font-mono font-semibold text-[var(--sp-success-text)]">
           {{ trendsData ? Math.round(trendsData.overall_success_rate * 100) : 100 }}%
         </span>
       </div>
@@ -146,7 +146,7 @@ const hoveredPoint = computed(() => {
         <span class="text-[11px] text-[var(--sp-text-muted)] block mb-1">{{ t('dashboard.trendsFailedRuns') }}</span>
         <span
           class="text-lg sm:text-xl font-mono font-semibold"
-          :class="(trendsData?.total_failed ?? 0) > 0 ? 'text-[var(--sp-danger)]' : 'text-[var(--sp-text)]'"
+          :class="(trendsData?.total_failed ?? 0) > 0 ? 'text-[var(--sp-danger-text)]' : 'text-[var(--sp-text)]'"
         >
           {{ trendsData?.total_failed ?? 0 }}
         </span>
@@ -159,7 +159,7 @@ const hoveredPoint = computed(() => {
     </div>
 
     <div v-else-if="loadError" class="ui-empty !py-8" role="status">
-      <p class="ui-empty-desc !text-[var(--sp-danger)]">{{ t('dashboard.trendsLoadFailed') }}</p>
+      <p class="ui-empty-desc !text-[var(--sp-danger-text)]">{{ t('dashboard.trendsLoadFailed') }}</p>
       <button
         type="button"
         data-testid="trends-retry-btn"
@@ -184,9 +184,9 @@ const hoveredPoint = computed(() => {
       >
         <span class="text-[var(--sp-text-muted)]">{{ hoveredPoint.date }}</span>
         <span>{{ t('dashboard.trendsExecCount') }}: <b>{{ hoveredPoint.total }}</b></span>
-        <span class="text-[var(--sp-success)]">{{ t('dashboard.trendsSuccessCount') }}: <b>{{ hoveredPoint.success }}</b></span>
-        <span v-if="hoveredPoint.failed > 0" class="text-[var(--sp-danger)]">{{ t('dashboard.trendsFailedCount') }}: <b>{{ hoveredPoint.failed }}</b></span>
-        <span class="text-[var(--ag-link)]">{{ t('dashboard.trendsRateLabel') }}: <b>{{ Math.round(hoveredPoint.success_rate * 100) }}%</b></span>
+        <span class="text-[var(--sp-success-text)]">{{ t('dashboard.trendsSuccessCount') }}: <b>{{ hoveredPoint.success }}</b></span>
+        <span v-if="hoveredPoint.failed > 0" class="text-[var(--sp-danger-text)]">{{ t('dashboard.trendsFailedCount') }}: <b>{{ hoveredPoint.failed }}</b></span>
+        <span class="text-[var(--sp-info-text)]">{{ t('dashboard.trendsRateLabel') }}: <b>{{ Math.round(hoveredPoint.success_rate * 100) }}%</b></span>
       </div>
 
       <!-- SVG 主体 -->

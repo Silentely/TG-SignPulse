@@ -1891,7 +1891,7 @@ onBeforeUnmount(() => {
           {{ t('settings.communityPluginsTitle') }}
         </div>
         <p class="text-[10px] text-[var(--sp-text-muted)] mt-1">{{ t('settings.communityPluginsDesc') }}</p>
-        <p v-if="communityPluginsReadError" class="text-[10px] text-[var(--sp-danger)] mt-1">
+        <p v-if="communityPluginsReadError" class="text-[10px] text-[var(--sp-danger-text)] mt-1">
           {{ communityPluginsReadError }}
         </p>
         <p v-else-if="communityPluginsSource" class="text-[10px] text-[var(--sp-text-muted)] mt-1">
@@ -1918,7 +1918,7 @@ onBeforeUnmount(() => {
         type="button"
         class="pb-2.5 px-3 text-xs font-medium border-b-2 flex items-center gap-2 transition-colors"
         :class="activeTab === 'installed'
-          ? 'border-[var(--sp-accent)] text-[var(--sp-accent)] font-semibold'
+          ? 'border-[var(--sp-accent)] text-[var(--sp-accent-text)] font-semibold'
           : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
         @click="activeTab = 'installed'"
       >
@@ -1932,7 +1932,7 @@ onBeforeUnmount(() => {
         type="button"
         class="pb-2.5 px-3 text-xs font-medium border-b-2 flex items-center gap-2 transition-colors"
         :class="activeTab === 'market'
-          ? 'border-[var(--sp-accent)] text-[var(--sp-accent)] font-semibold'
+          ? 'border-[var(--sp-accent)] text-[var(--sp-accent-text)] font-semibold'
           : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
         @click="switchTab('market')"
       >
@@ -1940,7 +1940,7 @@ onBeforeUnmount(() => {
         {{ t('settings.pluginsTabMarket') }}
         <span
           v-if="marketCatalog.length > 0"
-          class="ml-1 px-1.5 py-0.2 text-[10px] rounded-full bg-[var(--sp-accent-soft)] text-[var(--sp-accent)] font-medium font-mono"
+          class="ml-1 px-1.5 py-0.2 text-[10px] rounded-full bg-[var(--sp-accent-soft)] text-[var(--sp-accent-text)] font-medium font-mono"
         >
           {{ marketCatalog.length }}
         </span>
@@ -1956,13 +1956,13 @@ onBeforeUnmount(() => {
       class="mb-4 rounded-[var(--sp-radius-lg)] border border-[var(--sp-warning)]/35 bg-[var(--sp-warning-soft)] p-3.5 text-xs transition-all"
     >
       <div class="flex items-center justify-between gap-2 flex-wrap">
-        <div class="flex items-center gap-2 font-medium text-[var(--sp-warning)]">
+        <div class="flex items-center gap-2 font-medium text-[var(--sp-warning-text)]">
           <AlertTriangle class="w-4 h-4 shrink-0" />
           <span>{{ t('settings.pluginsDiagTitle', { count: loadErrors.length }) }}</span>
         </div>
         <button
           type="button"
-          class="ui-btn-secondary !py-0.5 !px-2 !text-[11px] inline-flex items-center gap-1 text-[var(--sp-warning)] border-[var(--sp-warning)]/40"
+          class="ui-btn-secondary !py-0.5 !px-2 !text-[11px] inline-flex items-center gap-1 text-[var(--sp-warning-text)] border-[var(--sp-warning)]/40"
           @click="isDiagOpen = !isDiagOpen"
         >
           <span>{{ isDiagOpen ? t('settings.pluginsDiagHide') : t('settings.pluginsDiagShow') }}</span>
@@ -1982,7 +1982,7 @@ onBeforeUnmount(() => {
               <span class="font-bold text-[var(--sp-text)] font-sans">{{ err.plugin_name }}</span>
               <span
                 class="px-1.5 py-0.2 rounded text-[10px]"
-                :class="err.error_type === 'missing_dependency' ? 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger)]' : 'bg-[var(--sp-warning-soft)] text-[var(--sp-warning)]'"
+                :class="err.error_type === 'missing_dependency' ? 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)]' : 'bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)]'"
               >
                 {{ err.error_type === 'missing_dependency' ? t('settings.pluginsDiagMissingDep') : (err.error_type === 'syntax_error' ? t('settings.pluginsDiagSyntaxErr') : t('settings.pluginsDiagLoadErr')) }}
               </span>
@@ -1994,7 +1994,7 @@ onBeforeUnmount(() => {
           </div>
 
           <div v-if="err.suggested_command" class="flex items-center gap-2 shrink-0">
-            <code class="px-2 py-1 rounded bg-[var(--sp-terminal-bg)] border border-[var(--sp-terminal-border)] text-[var(--sp-warning)] text-[11px]">
+            <code class="px-2 py-1 rounded bg-[var(--sp-terminal-bg)] border border-[var(--sp-terminal-border)] text-[#F3C949] text-[11px]">
               {{ err.suggested_command }}
             </code>
             <button
@@ -2013,7 +2013,7 @@ onBeforeUnmount(() => {
 
     <!-- 挂载目录与说明 -->
     <div class="mb-4 p-3 rounded-[var(--sp-radius-lg)] border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] text-xs text-[var(--sp-text-secondary)] space-y-1">
-      <div class="flex items-center gap-1.5 font-medium text-[var(--ag-link)]">
+      <div class="flex items-center gap-1.5 font-medium text-[var(--sp-info-text)]">
         <Folder class="w-3.5 h-3.5 shrink-0" />
         <span>{{ t('settings.pluginsMountTipTitle') }}</span>
       </div>
@@ -2065,7 +2065,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="px-2 py-1 rounded text-[11px] font-medium transition-colors"
-              :class="filterMode === 'reactive' ? 'bg-[var(--sp-surface)] text-[var(--ag-link)] border border-[var(--sp-border)]' : 'text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+              :class="filterMode === 'reactive' ? 'bg-[var(--sp-surface)] text-[var(--sp-info-text)] border border-[var(--sp-border)]' : 'text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
               @click="filterMode = 'reactive'"
             >
               {{ t('settings.pluginsFilterReactive') }}
@@ -2073,7 +2073,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="px-2 py-1 rounded text-[11px] font-medium transition-colors"
-              :class="filterMode === 'active' ? 'bg-[var(--sp-surface)] text-[var(--sp-success)] border border-[var(--sp-border)]' : 'text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+              :class="filterMode === 'active' ? 'bg-[var(--sp-surface)] text-[var(--sp-success-text)] border border-[var(--sp-border)]' : 'text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
               @click="filterMode = 'active'"
             >
               {{ t('settings.pluginsFilterActive') }}
@@ -2093,7 +2093,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="px-2 py-1 rounded text-[11px] font-medium transition-colors"
-              :class="filterType === 'builtin' ? 'bg-[var(--sp-surface)] text-[var(--sp-accent)] border border-[var(--sp-border)]' : 'text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+              :class="filterType === 'builtin' ? 'bg-[var(--sp-surface)] text-[var(--sp-accent-text)] border border-[var(--sp-border)]' : 'text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
               @click="filterType = 'builtin'"
             >
               {{ t('settings.pluginsFilterBuiltin') }}
@@ -2101,7 +2101,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="px-2 py-1 rounded text-[11px] font-medium transition-colors"
-              :class="filterType === 'custom' ? 'bg-[var(--sp-surface)] text-[var(--ag-link)] border border-[var(--sp-border)]' : 'text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+              :class="filterType === 'custom' ? 'bg-[var(--sp-surface)] text-[var(--sp-info-text)] border border-[var(--sp-border)]' : 'text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
               @click="filterType = 'custom'"
             >
               {{ t('settings.pluginsFilterCustom') }}
@@ -2113,7 +2113,7 @@ onBeforeUnmount(() => {
             v-if="issuePluginsCount > 0"
             type="button"
             class="px-2 py-1 rounded-[var(--sp-radius-lg)] text-[11px] font-medium transition-colors border inline-flex items-center gap-1.5"
-            :class="filterType === 'issue' ? 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger)] border-[var(--sp-danger)]/50' : 'text-[var(--sp-danger)] bg-[var(--sp-danger-soft)] border-[var(--sp-danger)]/30 hover:border-[var(--sp-danger)]/60'"
+            :class="filterType === 'issue' ? 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)] border-[var(--sp-danger)]/50' : 'text-[var(--sp-danger-text)] bg-[var(--sp-danger-soft)] border-[var(--sp-danger)]/30 hover:border-[var(--sp-danger)]/60'"
             @click="filterType = filterType === 'issue' ? 'all' : 'issue'"
           >
             <span>⚠️</span>
@@ -2128,7 +2128,7 @@ onBeforeUnmount(() => {
         <div class="inline-flex items-center gap-0.5 rounded-[var(--sp-radius-lg)] border border-[var(--sp-border)] p-0.5 bg-[var(--sp-surface-subtle)]">
           <button
             type="button"
-            class="px-2 py-1 rounded text-[11px] font-medium text-[var(--sp-success)] hover:bg-[var(--sp-surface)] transition-colors disabled:opacity-50"
+            class="px-2 py-1 rounded text-[11px] font-medium text-[var(--sp-success-text)] hover:bg-[var(--sp-surface)] transition-colors disabled:opacity-50"
             :disabled="batchToggling"
             @click="handleBatchToggle(true)"
           >
@@ -2144,7 +2144,7 @@ onBeforeUnmount(() => {
           </button>
           <button
             type="button"
-            class="px-2 py-1 rounded text-[11px] font-medium text-[var(--sp-warning)] hover:bg-[var(--sp-surface)] transition-colors disabled:opacity-50 inline-flex items-center"
+            class="px-2 py-1 rounded text-[11px] font-medium text-[var(--sp-warning-text)] hover:bg-[var(--sp-surface)] transition-colors disabled:opacity-50 inline-flex items-center"
             :title="t('settings.pluginsResetAllMetrics')"
             :aria-label="t('settings.pluginsResetAllMetrics')"
             :disabled="resettingAllMetrics"
@@ -2206,8 +2206,8 @@ onBeforeUnmount(() => {
               :class="plugin.builtin
                 ? 'bg-[var(--sp-surface-muted)] text-[var(--sp-text)] border-[var(--sp-border-strong)]'
                 : plugin.community
-                  ? 'bg-[var(--sp-accent-soft)] text-[var(--ag-link)] border-[var(--ag-link)]/30'
-                  : 'bg-[var(--sp-accent-soft)] text-[var(--sp-accent)] border-[var(--sp-accent)]/30'"
+                  ? 'bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)] border-[var(--ag-link)]/30'
+                  : 'bg-[var(--sp-accent-soft)] text-[var(--sp-accent-text)] border-[var(--sp-accent)]/30'"
             >
               {{ plugin.builtin ? t('settings.pluginsBuiltin') : (plugin.community ? t('settings.pluginsCommunityDir') : t('settings.pluginsCustom')) }}
             </span>
@@ -2219,7 +2219,7 @@ onBeforeUnmount(() => {
             </span>
             <span
               v-if="plugin.enabled === false"
-              class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--sp-warning-soft)] text-[var(--sp-warning)] border border-[var(--sp-warning)]/30"
+              class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)] border border-[var(--sp-warning)]/30"
             >
               {{ t('settings.pluginsDisabledTag') }}
             </span>
@@ -2229,13 +2229,13 @@ onBeforeUnmount(() => {
           <div class="flex items-center gap-2 flex-wrap text-[var(--sp-text-muted)]">
             <span
               v-if="plugin.mode === 'reactive'"
-              class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--sp-accent-soft)] text-[var(--ag-link)] border border-[var(--ag-link)]/30"
+              class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)] border border-[var(--ag-link)]/30"
             >
               {{ t('settings.pluginsReactive') }}
             </span>
             <span
               v-else
-              class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--sp-success-soft)] text-[var(--sp-success)] border border-[var(--sp-success)]/30"
+              class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--sp-success-soft)] text-[var(--sp-success-text)] border border-[var(--sp-success)]/30"
             >
               {{ t('settings.pluginsActive') }}
             </span>
@@ -2259,7 +2259,7 @@ onBeforeUnmount(() => {
             </span>
             <span
               v-if="plugin.permissions && plugin.permissions.length"
-              class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--sp-warning-soft)] text-[var(--sp-warning)] border border-[var(--sp-warning)]/30"
+              class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)] border border-[var(--sp-warning)]/30"
               :title="plugin.permissions.join(', ')"
             >
               {{ t('settings.pluginsPermissions') }}: {{ plugin.permissions.join(', ') }}
@@ -2282,7 +2282,7 @@ onBeforeUnmount(() => {
               :href="plugin.homepage || undefined"
               target="_blank"
               rel="noopener noreferrer"
-              class="text-[10px] text-[var(--ag-link)] inline-flex items-center gap-0.5 hover:underline"
+              class="text-[10px] text-[var(--sp-info-text)] inline-flex items-center gap-0.5 hover:underline"
               :title="plugin.homepage || undefined"
             >
               <Globe class="w-3 h-3" />
@@ -2309,8 +2309,8 @@ onBeforeUnmount(() => {
             <span
               class="inline-flex items-center gap-1 font-mono px-1.5 py-0.5 rounded font-medium border"
               :class="plugin.metrics.success_rate >= 95
-                ? 'bg-[var(--sp-success-soft)] text-[var(--sp-success)] border-[var(--sp-success)]/30'
-                : 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger)] border-[var(--sp-danger)]/30'"
+                ? 'bg-[var(--sp-success-soft)] text-[var(--sp-success-text)] border-[var(--sp-success)]/30'
+                : 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)] border-[var(--sp-danger)]/30'"
             >
               {{ t('settings.pluginsMetricsSuccess', { rate: plugin.metrics.success_rate }) }}
             </span>
@@ -2323,7 +2323,7 @@ onBeforeUnmount(() => {
             </span>
             <button
               type="button"
-              class="ml-auto text-[var(--sp-text-muted)] hover:text-[var(--sp-danger)] transition-colors p-0.5"
+              class="ml-auto text-[var(--sp-text-muted)] hover:text-[var(--sp-danger-text)] transition-colors p-0.5"
               :title="t('settings.pluginsMetricsReset')"
               :disabled="resettingMetricsPlugin === plugin.name"
               @click.stop="handleResetMetrics(plugin)"
@@ -2359,7 +2359,7 @@ onBeforeUnmount(() => {
 
             <div
               v-if="plugin.metrics.last_error"
-              class="text-[10px] text-[var(--sp-danger)] bg-[var(--sp-danger-soft)] border border-[var(--sp-danger)]/30 rounded px-2 py-0.5 flex items-start gap-1 font-mono break-all"
+              class="text-[10px] text-[var(--sp-danger-text)] bg-[var(--sp-danger-soft)] border border-[var(--sp-danger)]/30 rounded px-2 py-0.5 flex items-start gap-1 font-mono break-all"
               :title="plugin.metrics.last_error"
             >
               <AlertCircle class="w-3 h-3 shrink-0 mt-0.5" />
@@ -2373,7 +2373,7 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="ui-btn-secondary !py-1 !px-2.5 !text-xs inline-flex items-center gap-1 transition-colors"
-            :class="plugin.enabled !== false ? 'text-[var(--sp-success)] bg-[var(--sp-success-soft)] border-[var(--sp-success)]/30' : 'text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+            :class="plugin.enabled !== false ? 'text-[var(--sp-success-text)] bg-[var(--sp-success-soft)] border-[var(--sp-success)]/30' : 'text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
             :disabled="togglingPluginName === plugin.name"
             @click="handleToggle(plugin)"
           >
@@ -2385,7 +2385,7 @@ onBeforeUnmount(() => {
           <!-- 调试 -->
           <button
             type="button"
-            class="ui-btn-secondary !py-1 !px-2.5 !text-xs inline-flex items-center gap-1 text-[var(--ag-link)] bg-[var(--sp-accent-soft)] border-[var(--sp-accent)]/30 font-medium"
+            class="ui-btn-secondary !py-1 !px-2.5 !text-xs inline-flex items-center gap-1 text-[var(--sp-info-text)] bg-[var(--sp-accent-soft)] border-[var(--sp-accent)]/30 font-medium"
             @click="openTestModal(plugin)"
           >
             <Play class="w-3 h-3 fill-current" />
@@ -2480,7 +2480,7 @@ onBeforeUnmount(() => {
               <button
                 v-if="!plugin.builtin"
                 type="button"
-                class="w-full text-left px-3 py-1.5 hover:bg-[var(--sp-danger-soft)] flex items-center gap-2 text-[var(--sp-danger)]"
+                class="w-full text-left px-3 py-1.5 hover:bg-[var(--sp-danger-soft)] flex items-center gap-2 text-[var(--sp-danger-text)]"
                 :disabled="deletingPluginName === plugin.name"
                 :title="t('common.delete')"
                 @click="handleDelete(plugin); activeMoreDropdownPlugin = null"
@@ -2562,7 +2562,7 @@ onBeforeUnmount(() => {
             href="https://github.com/Silentely/TG-SignPulse/tree/dev/community_plugins"
             target="_blank"
             rel="noopener noreferrer"
-            class="ui-btn-secondary !px-2.5 !py-1 !text-xs inline-flex items-center gap-1.5 text-[var(--ag-link)]"
+            class="ui-btn-secondary !px-2.5 !py-1 !text-xs inline-flex items-center gap-1.5 text-[var(--sp-info-text)]"
             :title="t('settings.marketContributeTooltip')"
           >
             <ExternalLink class="w-3.5 h-3.5" />
@@ -2664,7 +2664,7 @@ onBeforeUnmount(() => {
             <div class="font-medium text-[var(--sp-text)]">
               {{ t('settings.marketLoadFailedTitle') }}
             </div>
-            <p class="text-[11px] text-[var(--sp-danger)]">
+            <p class="text-[11px] text-[var(--sp-danger-text)]">
               {{ marketCatalogError }}
             </p>
             <p class="text-[11px] text-[var(--sp-text-secondary)] pt-0.5 font-medium">
@@ -2676,7 +2676,7 @@ onBeforeUnmount(() => {
           <button
             v-if="marketSourceType !== 'jsdelivr'"
             type="button"
-            class="ui-btn-secondary !text-xs !py-1 !px-2.5 inline-flex items-center gap-1.5 text-[var(--ag-link)]"
+            class="ui-btn-secondary !text-xs !py-1 !px-2.5 inline-flex items-center gap-1.5 text-[var(--sp-info-text)]"
             :disabled="isSavingSource"
             @click="quickSwitchSource('jsdelivr')"
           >
@@ -2686,7 +2686,7 @@ onBeforeUnmount(() => {
           <button
             v-if="marketSourceType !== 'ghproxy'"
             type="button"
-            class="ui-btn-secondary !text-xs !py-1 !px-2.5 inline-flex items-center gap-1.5 text-[var(--ag-link)]"
+            class="ui-btn-secondary !text-xs !py-1 !px-2.5 inline-flex items-center gap-1.5 text-[var(--sp-info-text)]"
             :disabled="isSavingSource"
             @click="quickSwitchSource('ghproxy')"
           >
@@ -2732,7 +2732,7 @@ onBeforeUnmount(() => {
                   <div class="flex items-center gap-1.5 text-[10px] text-[var(--sp-text-muted)]">
                     <span
                       v-if="p.status === 'upgradable'"
-                      class="font-mono text-[var(--sp-warning)] font-semibold"
+                      class="font-mono text-[var(--sp-warning-text)] font-semibold"
                       :title="`v${p.installed_version} → v${p.version}`"
                     >
                       v{{ p.installed_version }} → v{{ p.version }}
@@ -2747,7 +2747,7 @@ onBeforeUnmount(() => {
               <!-- 状态徽章 -->
               <span
                 v-if="p.status === 'upgradable'"
-                class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--sp-warning-soft)] text-[var(--sp-warning)] border border-[var(--sp-warning)]/30 flex items-center gap-1"
+                class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)] border border-[var(--sp-warning)]/30 flex items-center gap-1"
                 :title="`可升级至 v${p.version}`"
               >
                 <Sparkles class="w-3 h-3" />
@@ -2755,14 +2755,14 @@ onBeforeUnmount(() => {
               </span>
               <span
                 v-else-if="p.status === 'installed'"
-                class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-medium bg-[var(--sp-success-soft)] text-[var(--sp-success)] border border-[var(--sp-success)]/30 flex items-center gap-1"
+                class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-medium bg-[var(--sp-success-soft)] text-[var(--sp-success-text)] border border-[var(--sp-success)]/30 flex items-center gap-1"
               >
                 <Check class="w-3 h-3" />
                 {{ t('settings.marketStatusInstalled') }}
               </span>
               <span
                 v-else-if="p.status === 'loaded'"
-                class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-medium bg-[var(--sp-accent-soft)] text-[var(--ag-link)] border border-[var(--ag-link)]/30 flex items-center gap-1"
+                class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-medium bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)] border border-[var(--ag-link)]/30 flex items-center gap-1"
                 :title="t('settings.marketStatusLoadedHint')"
               >
                 <Puzzle class="w-3 h-3" />
@@ -2784,7 +2784,7 @@ onBeforeUnmount(() => {
             <!-- 已安装但被社区开关停用：说明可在插件列表手动启用 -->
             <p
               v-if="p.installed && !p.runtime_enabled && !communityPluginsEnabled && communityPluginsSource"
-              class="text-[10px] text-[var(--sp-warning)] flex items-center gap-1"
+              class="text-[10px] text-[var(--sp-warning-text)] flex items-center gap-1"
               :title="t('settings.marketStatusDisabledHint')"
             >
               <AlertTriangle class="w-3 h-3 shrink-0" />
@@ -2793,7 +2793,7 @@ onBeforeUnmount(() => {
 
             <!-- 模式与标签 -->
             <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--sp-accent-soft)] text-[var(--ag-link)] border border-[var(--ag-link)]/30">
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)] border border-[var(--ag-link)]/30">
                 {{ p.mode }}
               </span>
               <span
@@ -2810,7 +2810,7 @@ onBeforeUnmount(() => {
           <div class="pt-3 mt-3 border-t border-[var(--sp-border)] flex items-center justify-between gap-2">
             <button
               type="button"
-              class="text-xs text-[var(--sp-text-secondary)] hover:text-[var(--ag-link)] inline-flex items-center gap-1 transition-colors"
+              class="text-xs text-[var(--sp-text-secondary)] hover:text-[var(--sp-info-text)] inline-flex items-center gap-1 transition-colors"
               @click="openMarketReadme(p)"
             >
               <Eye class="w-3.5 h-3.5" />
@@ -2854,7 +2854,7 @@ onBeforeUnmount(() => {
               <button
                 v-if="p.installed && !p.installed_is_builtin"
                 type="button"
-                class="text-xs text-[var(--sp-danger)] hover:underline px-2 py-1 transition-colors inline-flex items-center gap-1"
+                class="text-xs text-[var(--sp-danger-text)] hover:underline px-2 py-1 transition-colors inline-flex items-center gap-1"
                 :disabled="uninstallingPluginId === p.id"
                 @click="handleUninstallMarketPlugin(p)"
               >
@@ -2898,7 +2898,7 @@ onBeforeUnmount(() => {
             v-if="!currentSourcePlugin?.builtin"
             type="button"
             class="ui-btn-secondary !py-1 !px-2.5 !text-xs inline-flex items-center gap-1.5"
-            :class="isEditingSource ? 'text-[var(--sp-warning)] border-[var(--sp-warning)]/50' : ''"
+            :class="isEditingSource ? 'text-[var(--sp-warning-text)] border-[var(--sp-warning)]/50' : ''"
             @click="toggleEditSource"
           >
             <Eye v-if="isEditingSource" class="w-3.5 h-3.5" />
@@ -2907,7 +2907,7 @@ onBeforeUnmount(() => {
           </button>
           <button
             type="button"
-            class="ui-btn-secondary !py-1 !px-2.5 !text-xs inline-flex items-center gap-1.5 text-[var(--ag-link)]"
+            class="ui-btn-secondary !py-1 !px-2.5 !text-xs inline-flex items-center gap-1.5 text-[var(--sp-info-text)]"
             @click="openTestFromSource"
           >
             <Play class="w-3.5 h-3.5" />
@@ -2946,7 +2946,7 @@ onBeforeUnmount(() => {
             <button
               v-if="pluginDeps.some((d) => !d.installed)"
               type="button"
-              class="ui-btn-secondary !py-0.5 !px-1.5 !text-[10px] inline-flex items-center gap-1 text-[var(--sp-danger)] font-mono mr-1"
+              class="ui-btn-secondary !py-0.5 !px-1.5 !text-[10px] inline-flex items-center gap-1 text-[var(--sp-danger-text)] font-mono mr-1"
               :title="t('settings.pluginsCopyPipCommand')"
               @click="handleCopyMissingDeps"
             >
@@ -2958,8 +2958,8 @@ onBeforeUnmount(() => {
               :key="dep.module"
               class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono cursor-pointer border transition-colors"
               :class="dep.installed
-                ? 'bg-[var(--sp-success-soft)] text-[var(--sp-success)] border-[var(--sp-success)]/30'
-                : 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger)] border-[var(--sp-danger)]/35 hover:border-[var(--sp-danger)]'"
+                ? 'bg-[var(--sp-success-soft)] text-[var(--sp-success-text)] border-[var(--sp-success)]/30'
+                : 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)] border-[var(--sp-danger)]/35 hover:border-[var(--sp-danger)]'"
               :title="dep.installed ? t('settings.pluginsDependencyInstalled') : t('settings.pluginsDependencyCopyInstall')"
               @click="dep.install_command && copyDepInstall(dep.install_command)"
             >
@@ -3046,10 +3046,10 @@ onBeforeUnmount(() => {
               <div
                 class="flex items-center gap-1.5 font-semibold"
                 :class="{
-                  'text-[var(--sp-success)]': auditRiskLevel === 'safe' && auditWarnings.length === 0,
-                  'text-[var(--ag-link)]': auditRiskLevel === 'notice',
-                  'text-[var(--sp-warning)]': auditRiskLevel === 'warning',
-                  'text-[var(--sp-danger)]': auditRiskLevel === 'critical'
+                  'text-[var(--sp-success-text)]': auditRiskLevel === 'safe' && auditWarnings.length === 0,
+                  'text-[var(--sp-info-text)]': auditRiskLevel === 'notice',
+                  'text-[var(--sp-warning-text)]': auditRiskLevel === 'warning',
+                  'text-[var(--sp-danger-text)]': auditRiskLevel === 'critical'
                 }"
               >
                 <ShieldCheck v-if="auditRiskLevel === 'safe' && auditWarnings.length === 0" class="w-4 h-4 text-[var(--sp-success)]" />
@@ -3059,9 +3059,9 @@ onBeforeUnmount(() => {
                   v-if="auditScore !== null"
                   class="px-1.5 py-0.5 rounded text-[10px] font-bold border"
                   :class="{
-                    'bg-[var(--sp-success-soft)] text-[var(--sp-success)] border-[var(--sp-success)]/30': auditScore >= 90,
-                    'bg-[var(--sp-warning-soft)] text-[var(--sp-warning)] border-[var(--sp-warning)]/30': auditScore < 90 && auditScore >= 60,
-                    'bg-[var(--sp-danger-soft)] text-[var(--sp-danger)] border-[var(--sp-danger)]/30': auditScore < 60
+                    'bg-[var(--sp-success-soft)] text-[var(--sp-success-text)] border-[var(--sp-success)]/30': auditScore >= 90,
+                    'bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)] border-[var(--sp-warning)]/30': auditScore < 90 && auditScore >= 60,
+                    'bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)] border-[var(--sp-danger)]/30': auditScore < 60
                   }"
                 >
                   {{ auditScore }} {{ t('settings.pluginsAuditScoreUnit') }}
@@ -3069,10 +3069,10 @@ onBeforeUnmount(() => {
                 <span
                   class="px-1.5 py-0.5 rounded text-[10px] uppercase font-bold border"
                   :class="{
-                    'bg-[var(--sp-success-soft)] text-[var(--sp-success)] border-[var(--sp-success)]/30': auditRiskLevel === 'safe',
-                    'bg-[var(--sp-accent-soft)] text-[var(--ag-link)] border-[var(--ag-link)]/30': auditRiskLevel === 'notice',
-                    'bg-[var(--sp-warning-soft)] text-[var(--sp-warning)] border-[var(--sp-warning)]/30': auditRiskLevel === 'warning',
-                    'bg-[var(--sp-danger-soft)] text-[var(--sp-danger)] border-[var(--sp-danger)]/30': auditRiskLevel === 'critical'
+                    'bg-[var(--sp-success-soft)] text-[var(--sp-success-text)] border-[var(--sp-success)]/30': auditRiskLevel === 'safe',
+                    'bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)] border-[var(--ag-link)]/30': auditRiskLevel === 'notice',
+                    'bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)] border-[var(--sp-warning)]/30': auditRiskLevel === 'warning',
+                    'bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)] border-[var(--sp-danger)]/30': auditRiskLevel === 'critical'
                   }"
                 >
                   {{ t(`settings.pluginsAuditRisk_${auditRiskLevel}`) }}
@@ -3081,7 +3081,7 @@ onBeforeUnmount(() => {
               <span v-if="auditWarnings.length > 0" class="text-xs text-[var(--sp-text-muted)]">
                 {{ t('settings.pluginsAuditWarnings', { n: auditWarnings.length }) }}
               </span>
-              <span v-else class="text-xs text-[var(--sp-success)]">
+              <span v-else class="text-xs text-[var(--sp-success-text)]">
                 {{ t('settings.pluginsAuditSafe') }}
               </span>
             </div>
@@ -3089,7 +3089,7 @@ onBeforeUnmount(() => {
             <!-- 权限越界提示 -->
             <div
               v-if="auditUndeclared.length > 0"
-              class="p-2 rounded bg-[var(--sp-warning-soft)] border border-[var(--sp-warning)]/35 text-[var(--sp-warning)] text-xs flex items-start gap-1.5"
+              class="p-2 rounded bg-[var(--sp-warning-soft)] border border-[var(--sp-warning)]/35 text-[var(--sp-warning-text)] text-xs flex items-start gap-1.5"
             >
               <AlertCircle class="w-3.5 h-3.5 shrink-0 mt-0.5" />
               <div>
@@ -3110,14 +3110,14 @@ onBeforeUnmount(() => {
                 <div class="flex items-start gap-1.5 min-w-0 flex-1">
                   <span
                     class="px-1 py-0.2 rounded text-[9.5px] font-bold uppercase shrink-0"
-                    :class="warn.severity === 'high' || warn.severity === 'critical' ? 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger)]' : 'bg-[var(--sp-warning-soft)] text-[var(--sp-warning)]'"
+                    :class="warn.severity === 'high' || warn.severity === 'critical' ? 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)]' : 'bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)]'"
                   >
                     {{ warn.severity }}
                   </span>
                   <span class="font-bold text-[var(--sp-text-secondary)] shrink-0">L{{ warn.line }}:</span>
                   <span class="text-[var(--sp-text)] break-words">{{ warn.message }}</span>
                 </div>
-                <span class="text-[10px] text-[var(--ag-link)] opacity-0 group-hover:opacity-100 shrink-0 underline">
+                <span class="text-[10px] text-[var(--sp-info-text)] opacity-0 group-hover:opacity-100 shrink-0 underline">
                   {{ t('settings.pluginsAuditJumpLine') }}
                 </span>
               </div>
@@ -3130,21 +3130,21 @@ onBeforeUnmount(() => {
             <span
               v-for="cap in auditCapabilities"
               :key="cap"
-              class="px-2 py-0.5 rounded bg-[var(--sp-accent-soft)] text-[var(--ag-link)] border border-[var(--ag-link)]/30 text-[10.5px] font-mono font-medium"
+              class="px-2 py-0.5 rounded bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)] border border-[var(--ag-link)]/30 text-[10.5px] font-mono font-medium"
             >
               {{ cap }}
             </span>
           </div>
 
           <div class="flex items-center justify-end gap-2 flex-wrap">
-            <div v-if="syntaxResult" class="mr-auto text-[11px] font-mono flex items-center gap-1 px-2 py-1 rounded border" :class="syntaxResult.valid ? 'bg-[var(--sp-success-soft)] text-[var(--sp-success)] border-[var(--sp-success)]/30' : 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger)] border-[var(--sp-danger)]/30'">
+            <div v-if="syntaxResult" class="mr-auto text-[11px] font-mono flex items-center gap-1 px-2 py-1 rounded border" :class="syntaxResult.valid ? 'bg-[var(--sp-success-soft)] text-[var(--sp-success-text)] border-[var(--sp-success)]/30' : 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)] border-[var(--sp-danger)]/30'">
               <span>{{ syntaxResult.message }}</span>
             </div>
             <!-- 快捷代码片段下拉 -->
             <div class="relative plugin-snippet-dropdown-container mr-auto">
               <button
                 type="button"
-                class="ui-btn-secondary !py-1.5 !px-2.5 !text-xs inline-flex items-center gap-1 text-[var(--sp-success)]"
+                class="ui-btn-secondary !py-1.5 !px-2.5 !text-xs inline-flex items-center gap-1 text-[var(--sp-success-text)]"
                 @click.stop="showSnippetDropdown = !showSnippetDropdown"
               >
                 <Code class="w-3.5 h-3.5" />
@@ -3170,7 +3170,7 @@ onBeforeUnmount(() => {
 
             <button
               type="button"
-              class="ui-btn-secondary !py-1.5 !px-3 !text-xs inline-flex items-center gap-1.5 text-[var(--ag-link)]"
+              class="ui-btn-secondary !py-1.5 !px-3 !text-xs inline-flex items-center gap-1.5 text-[var(--sp-info-text)]"
               :disabled="syntaxChecking || savingSource"
               @click="handleCheckSyntax"
             >
@@ -3180,7 +3180,7 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
-              class="ui-btn-secondary !py-1.5 !px-3 !text-xs inline-flex items-center gap-1.5 text-[var(--sp-warning)]"
+              class="ui-btn-secondary !py-1.5 !px-3 !text-xs inline-flex items-center gap-1.5 text-[var(--sp-warning-text)]"
               :disabled="auditingSource || savingSource"
               @click="handleAuditSource"
             >
@@ -3200,7 +3200,7 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
-              class="ui-btn-secondary !py-1.5 !px-3 !text-xs inline-flex items-center gap-1.5 text-[var(--sp-accent)]"
+              class="ui-btn-secondary !py-1.5 !px-3 !text-xs inline-flex items-center gap-1.5 text-[var(--sp-accent-text)]"
               :disabled="savingSource"
               @click="toggleDiffView"
             >
@@ -3248,7 +3248,7 @@ onBeforeUnmount(() => {
         <!-- 模式提示与特性说明 -->
         <div
           class="p-2.5 rounded border text-[11px] leading-relaxed"
-          :class="currentTestPlugin.mode === 'active' ? 'border-[var(--sp-success)]/35 bg-[var(--sp-success-soft)] text-[var(--sp-success)]' : 'border-[var(--ag-link)]/35 bg-[var(--sp-accent-soft)] text-[var(--ag-link)]'"
+          :class="currentTestPlugin.mode === 'active' ? 'border-[var(--sp-success)]/35 bg-[var(--sp-success-soft)] text-[var(--sp-success-text)]' : 'border-[var(--ag-link)]/35 bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)]'"
         >
           {{ currentTestPlugin.mode === 'active' ? t('settings.pluginsPlaygroundModeActiveTip') : t('settings.pluginsPlaygroundModeReactiveTip') }}
         </div>
@@ -3263,12 +3263,12 @@ onBeforeUnmount(() => {
             <div class="flex items-center gap-2 flex-wrap">
               <!-- 最近调试用例快照 -->
               <div v-if="currentTestPlugin && testSnapshots[currentTestPlugin.name]?.length" class="flex items-center gap-1.5">
-                <span class="text-[10px] text-[var(--sp-accent)] font-medium">⚡ {{ t('settings.pluginsPlaygroundRecentSnapshots') }}:</span>
+                <span class="text-[10px] text-[var(--sp-accent-text)] font-medium">⚡ {{ t('settings.pluginsPlaygroundRecentSnapshots') }}:</span>
                 <button
                   v-for="(snap, sIdx) in testSnapshots[currentTestPlugin.name]"
                   :key="sIdx"
                   type="button"
-                  class="px-1.5 py-0.5 rounded text-[10px] bg-[var(--sp-accent-soft)] hover:opacity-80 text-[var(--sp-accent)] font-mono transition-opacity truncate max-w-[8rem]"
+                  class="px-1.5 py-0.5 rounded text-[10px] bg-[var(--sp-accent-soft)] hover:opacity-80 text-[var(--sp-accent-text)] font-mono transition-opacity truncate max-w-[8rem]"
                   @click="applyTestSnapshot(snap)"
                 >
                   {{ snap.text ? (snap.text.length > 10 ? snap.text.slice(0, 10) + '...' : snap.text) : '{params}' }}
@@ -3314,7 +3314,7 @@ onBeforeUnmount(() => {
             <span>{{ t('settings.pluginsTestParamsLabel') }}</span>
             <button
               type="button"
-              class="text-[10px] text-[var(--ag-link)] hover:underline inline-flex items-center gap-1 font-normal"
+              class="text-[10px] text-[var(--sp-info-text)] hover:underline inline-flex items-center gap-1 font-normal"
               @click="resetTestParamsToDefault"
             >
               <RotateCcw class="w-2.5 h-2.5" />
@@ -3328,7 +3328,7 @@ onBeforeUnmount(() => {
           >
             <div class="flex items-baseline gap-1.5 flex-wrap text-[10px] text-[var(--sp-text-muted)]">
               <span class="font-medium text-[var(--sp-text-secondary)]" :title="field.name">{{ field.label || field.name }}</span>
-              <span v-if="field.required" class="text-[var(--sp-danger)] text-xs font-bold leading-none" title="必填">*</span>
+              <span v-if="field.required" class="text-[var(--sp-danger-text)] text-xs font-bold leading-none" title="必填">*</span>
               <span v-if="field.description" class="text-[10px] text-[var(--sp-text-muted)] truncate" :title="field.description">
                 - {{ field.description }}
               </span>
@@ -3486,7 +3486,7 @@ onBeforeUnmount(() => {
               </span>
               <span
                 v-if="testResult.killed"
-                class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--sp-danger-soft)] text-[var(--sp-danger)] border border-[var(--sp-danger)]/35"
+                class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)] border border-[var(--sp-danger)]/35"
               >
                 ⛔ {{ t('settings.pluginsHardKilled') }}
               </span>
@@ -3513,7 +3513,7 @@ onBeforeUnmount(() => {
           </div>
 
           <!-- 参数 Schema 校验警告 -->
-          <div v-if="testResult.param_warnings && testResult.param_warnings.length" class="p-2 bg-[var(--sp-warning-soft)] border border-[var(--sp-warning)]/30 rounded text-[var(--sp-warning)] text-xs space-y-1">
+          <div v-if="testResult.param_warnings && testResult.param_warnings.length" class="p-2 bg-[var(--sp-warning-soft)] border border-[var(--sp-warning)]/30 rounded text-[var(--sp-warning-text)] text-xs space-y-1">
             <div class="flex items-center gap-1.5 font-medium">
               <AlertTriangle class="w-3.5 h-3.5 shrink-0" />
               <span>{{ t('settings.pluginsPlaygroundParamWarnings') }}</span>
@@ -3524,7 +3524,7 @@ onBeforeUnmount(() => {
           </div>
 
           <!-- 错误信息与精确 Traceback -->
-          <div v-if="testResult.error || testResult.traceback" class="p-2.5 bg-[var(--sp-danger-soft)] border border-[var(--sp-danger)]/35 rounded space-y-2 text-xs text-[var(--sp-danger)]">
+          <div v-if="testResult.error || testResult.traceback" class="p-2.5 bg-[var(--sp-danger-soft)] border border-[var(--sp-danger)]/35 rounded space-y-2 text-xs text-[var(--sp-danger-text)]">
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <div class="flex items-center gap-1.5 font-semibold">
                 <AlertCircle class="w-3.5 h-3.5 shrink-0" />
@@ -3537,7 +3537,7 @@ onBeforeUnmount(() => {
                 <button
                   v-if="testResult.traceback"
                   type="button"
-                  class="hover:underline text-[var(--sp-danger)] font-medium inline-flex items-center gap-1"
+                  class="hover:underline text-[var(--sp-danger-text)] font-medium inline-flex items-center gap-1"
                   @click="copyTraceback(testResult.traceback)"
                 >
                   <Copy class="w-2.5 h-2.5" />
@@ -3557,14 +3557,14 @@ onBeforeUnmount(() => {
               <button
                 v-if="canFormatReplyJson"
                 type="button"
-                class="text-[10px] text-[var(--ag-link)] hover:underline inline-flex items-center gap-1"
+                class="text-[10px] text-[var(--sp-info-text)] hover:underline inline-flex items-center gap-1"
                 @click="formatReplyJson"
               >
                 <Sparkles class="w-2.5 h-2.5" />
                 <span>{{ t('settings.pluginsFormatJson') }}</span>
               </button>
             </div>
-            <div class="font-mono text-xs text-[var(--ag-link)] font-semibold select-all whitespace-pre-wrap">
+            <div class="font-mono text-xs text-[var(--sp-info-text)] font-semibold select-all whitespace-pre-wrap">
               {{ testResult.reply_text }}
             </div>
           </div>
@@ -3606,7 +3606,7 @@ onBeforeUnmount(() => {
       <form class="space-y-3.5 text-xs" @submit.prevent="submitCreatePlugin">
         <div class="space-y-1">
           <label class="font-medium text-[var(--sp-text-secondary)]">
-            {{ t('settings.pluginsCreateName') }} <span class="text-[var(--sp-danger)]">*</span>
+            {{ t('settings.pluginsCreateName') }} <span class="text-[var(--sp-danger-text)]">*</span>
           </label>
           <input
             v-model="createForm.name"
@@ -3720,13 +3720,13 @@ onBeforeUnmount(() => {
           </h4>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div class="p-2.5 border border-[var(--ag-link)]/30 rounded bg-[var(--sp-accent-soft)] space-y-1">
-              <span class="font-mono font-bold text-[var(--ag-link)] text-[11px]">{{ t('settings.pluginsGuideModeReactiveName') }}</span>
+              <span class="font-mono font-bold text-[var(--sp-info-text)] text-[11px]">{{ t('settings.pluginsGuideModeReactiveName') }}</span>
               <p class="text-[11px] text-[var(--sp-text-secondary)]">
                 {{ t('settings.pluginsGuideModeReactiveDesc') }}
               </p>
             </div>
             <div class="p-2.5 border border-[var(--sp-success)]/30 rounded bg-[var(--sp-success-soft)] space-y-1">
-              <span class="font-mono font-bold text-[var(--sp-success)] text-[11px]">{{ t('settings.pluginsGuideModeActiveName') }}</span>
+              <span class="font-mono font-bold text-[var(--sp-success-text)] text-[11px]">{{ t('settings.pluginsGuideModeActiveName') }}</span>
               <p class="text-[11px] text-[var(--sp-text-secondary)]">
                 {{ t('settings.pluginsGuideModeActiveDesc') }}
               </p>
@@ -3749,27 +3749,27 @@ onBeforeUnmount(() => {
               </thead>
               <tbody class="divide-y divide-[var(--sp-border)] font-mono">
                 <tr>
-                  <td class="p-2 text-[var(--ag-link)] font-semibold">ctx.message</td>
+                  <td class="p-2 text-[var(--sp-info-text)] font-semibold">ctx.message</td>
                   <td class="p-2 text-[var(--sp-text-secondary)] font-sans">{{ t('settings.pluginsGuideCtxMessage') }}</td>
                 </tr>
                 <tr>
-                  <td class="p-2 text-[var(--ag-link)] font-semibold">await ctx.reply(text)</td>
+                  <td class="p-2 text-[var(--sp-info-text)] font-semibold">await ctx.reply(text)</td>
                   <td class="p-2 text-[var(--sp-text-secondary)] font-sans">{{ t('settings.pluginsGuideCtxReply') }}</td>
                 </tr>
                 <tr>
-                  <td class="p-2 text-[var(--ag-link)] font-semibold">await ctx.send_message(text)</td>
+                  <td class="p-2 text-[var(--sp-info-text)] font-semibold">await ctx.send_message(text)</td>
                   <td class="p-2 text-[var(--sp-text-secondary)] font-sans">{{ t('settings.pluginsGuideCtxSend') }}</td>
                 </tr>
                 <tr>
-                  <td class="p-2 text-[var(--ag-link)] font-semibold">await ctx.react(emoji)</td>
+                  <td class="p-2 text-[var(--sp-info-text)] font-semibold">await ctx.react(emoji)</td>
                   <td class="p-2 text-[var(--sp-text-secondary)] font-sans">{{ t('settings.pluginsGuideCtxReact') }}</td>
                 </tr>
                 <tr>
-                  <td class="p-2 text-[var(--ag-link)] font-semibold">ctx.storage</td>
+                  <td class="p-2 text-[var(--sp-info-text)] font-semibold">ctx.storage</td>
                   <td class="p-2 text-[var(--sp-text-secondary)] font-sans">{{ t('settings.pluginsGuideCtxStorage') }}</td>
                 </tr>
                 <tr>
-                  <td class="p-2 text-[var(--ag-link)] font-semibold">ctx.log(message)</td>
+                  <td class="p-2 text-[var(--sp-info-text)] font-semibold">ctx.log(message)</td>
                   <td class="p-2 text-[var(--sp-text-secondary)] font-sans">{{ t('settings.pluginsGuideCtxLog') }}</td>
                 </tr>
               </tbody>
@@ -3876,7 +3876,7 @@ AUTHOR = "YourName"
           <div class="flex items-center gap-2">
             <button
               type="button"
-              class="ui-btn-secondary !py-1 !px-2.5 !text-[11px] inline-flex items-center gap-1 text-[var(--ag-link)]"
+              class="ui-btn-secondary !py-1 !px-2.5 !text-[11px] inline-flex items-center gap-1 text-[var(--sp-info-text)]"
               @click="handleCopyHistoryLogs"
             >
               <Copy class="w-3 h-3" />
@@ -3884,7 +3884,7 @@ AUTHOR = "YourName"
             </button>
             <button
               type="button"
-              class="ui-btn-secondary !py-1 !px-2.5 !text-[11px] inline-flex items-center gap-1 text-[var(--sp-danger)] hover:bg-[var(--sp-danger-soft)]"
+              class="ui-btn-secondary !py-1 !px-2.5 !text-[11px] inline-flex items-center gap-1 text-[var(--sp-danger-text)] hover:bg-[var(--sp-danger-soft)]"
               :disabled="clearingHistory"
               @click="handleClearHistory"
             >
@@ -3910,7 +3910,7 @@ AUTHOR = "YourName"
               <div class="flex items-center gap-2">
                 <span
                   class="px-1.5 py-0.2 rounded text-[10px] font-medium"
-                  :class="rec.success ? 'bg-[var(--sp-success-soft)] text-[var(--sp-success)]' : 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger)]'"
+                  :class="rec.success ? 'bg-[var(--sp-success-soft)] text-[var(--sp-success-text)]' : 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)]'"
                 >
                   {{ rec.success ? t('common.success') : t('common.failed') }}
                 </span>
@@ -3921,7 +3921,7 @@ AUTHOR = "YourName"
                 {{ triggerTypeLabel(rec.trigger_type) }}
               </span>
             </div>
-            <div v-if="rec.error" class="text-[var(--sp-danger)] text-[10px] font-mono break-all bg-[var(--sp-danger-soft)] p-1.5 rounded">
+            <div v-if="rec.error" class="text-[var(--sp-danger-text)] text-[10px] font-mono break-all bg-[var(--sp-danger-soft)] p-1.5 rounded">
               {{ rec.error }}
             </div>
             <div v-if="rec.log_summary" class="text-[var(--sp-text-secondary)] text-[10px] font-mono break-all line-clamp-2">
@@ -3950,7 +3950,7 @@ AUTHOR = "YourName"
             <h4 class="font-semibold text-[var(--sp-text)] text-sm">
               {{ marketReadmePlugin.name }} ({{ marketReadmePlugin.id }})
             </h4>
-            <span class="text-xs font-mono font-bold text-[var(--sp-accent)]">
+            <span class="text-xs font-mono font-bold text-[var(--sp-accent-text)]">
               v{{ marketReadmePlugin.version }}
             </span>
           </div>
@@ -3966,7 +3966,7 @@ AUTHOR = "YourName"
               :href="marketReadmePlugin.homepage || undefined"
               target="_blank"
               rel="noopener noreferrer"
-              class="text-[var(--ag-link)] inline-flex items-center gap-1 hover:underline"
+              class="text-[var(--sp-info-text)] inline-flex items-center gap-1 hover:underline"
             >
               <ExternalLink class="w-3 h-3" />
               {{ t('settings.marketHomepage') }}
@@ -4001,7 +4001,7 @@ AUTHOR = "YourName"
               </thead>
               <tbody class="divide-y divide-[var(--sp-border)]">
                 <tr v-for="param in marketReadmePlugin.params_schema" :key="param.name">
-                  <td class="p-2 font-mono text-[var(--ag-link)]">{{ param.name }}</td>
+                  <td class="p-2 font-mono text-[var(--sp-info-text)]">{{ param.name }}</td>
                   <td class="p-2 font-mono text-[var(--sp-text-secondary)]">{{ param.type || 'string' }}</td>
                   <td class="p-2 text-[var(--sp-text-secondary)]">{{ param.description || param.label || '-' }}</td>
                 </tr>
@@ -4080,7 +4080,7 @@ AUTHOR = "YourName"
             </button>
             <button
               type="button"
-              class="ui-btn-secondary !py-1 !px-2.5 !text-[11px] inline-flex items-center gap-1 text-[var(--sp-danger)] border-[var(--sp-danger)]/35 hover:bg-[var(--sp-danger-soft)]"
+              class="ui-btn-secondary !py-1 !px-2.5 !text-[11px] inline-flex items-center gap-1 text-[var(--sp-danger-text)] border-[var(--sp-danger)]/35 hover:bg-[var(--sp-danger-soft)]"
               :disabled="storageClearing || !(storageData?.total_records)"
               @click="handleClearAllStorage"
             >
@@ -4115,7 +4115,7 @@ AUTHOR = "YourName"
             <span class="truncate max-w-[160px]">{{ ns.namespace }}</span>
             <span
               class="text-[9px] px-1 py-0.2 rounded"
-              :class="ns.is_test ? 'bg-[var(--sp-warning-soft)] text-[var(--sp-warning)]' : 'bg-[var(--sp-success-soft)] text-[var(--sp-success)]'"
+              :class="ns.is_test ? 'bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)]' : 'bg-[var(--sp-success-soft)] text-[var(--sp-success-text)]'"
             >
               {{ ns.is_test ? t('settings.pluginsStorageIsTest') : t('settings.pluginsStorageIsProd') }}
             </span>
@@ -4150,7 +4150,7 @@ AUTHOR = "YourName"
                 </span>
                 <span
                   v-if="item.is_test"
-                  class="text-[9px] px-1 py-0.2 rounded bg-[var(--sp-warning-soft)] text-[var(--sp-warning)] font-medium"
+                  class="text-[9px] px-1 py-0.2 rounded bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)] font-medium"
                 >
                   {{ t('settings.pluginsStorageIsTest') }}
                 </span>
@@ -4159,13 +4159,13 @@ AUTHOR = "YourName"
               <div class="flex items-center gap-2">
                 <span
                   class="text-[10px] font-mono px-1.5 py-0.2 rounded"
-                  :class="item.record.expires_at ? 'bg-[var(--sp-warning-soft)] text-[var(--sp-warning)] border border-[var(--sp-warning)]/30' : 'bg-[var(--sp-surface-muted)] text-[var(--sp-text-muted)]'"
+                  :class="item.record.expires_at ? 'bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)] border border-[var(--sp-warning)]/30' : 'bg-[var(--sp-surface-muted)] text-[var(--sp-text-muted)]'"
                 >
                   {{ item.record.expires_at ? `TTL: ${Math.round(item.record.ttl_remaining ?? 0)}s` : t('settings.pluginsStoragePermanent') }}
                 </span>
                 <button
                   type="button"
-                  class="text-[var(--sp-text-muted)] hover:text-[var(--ag-link)] transition-colors p-0.5"
+                  class="text-[var(--sp-text-muted)] hover:text-[var(--sp-info-text)] transition-colors p-0.5"
                   :title="t('common.copy')"
                   @click="copyStorageValue(item.record.value)"
                 >
@@ -4173,7 +4173,7 @@ AUTHOR = "YourName"
                 </button>
                 <button
                   type="button"
-                  class="text-[var(--sp-text-muted)] hover:text-[var(--sp-danger)] transition-colors p-0.5"
+                  class="text-[var(--sp-text-muted)] hover:text-[var(--sp-danger-text)] transition-colors p-0.5"
                   :title="t('settings.pluginsStorageDeleteKey')"
                   @click="handleDeleteStorageKey(item.namespace, item.record.key)"
                 >
