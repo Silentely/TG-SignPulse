@@ -19,8 +19,8 @@ const toneClass = computed(() => badgeToneClass(badgeTone(props.status)))
 </script>
 
 <template>
-  <span class="ui-badge border shrink-0" :class="[toneClass, extraClass]">
-    <span v-if="pulse" class="ui-pulse-dot !bg-sky-500" />
+  <span class="ui-badge border shrink-0 font-medium" :class="[toneClass, extraClass]">
+    <span v-if="pulse" class="ui-pulse-dot !bg-[var(--sp-accent)]" />
     <slot />
   </span>
 </template>

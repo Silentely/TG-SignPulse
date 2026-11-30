@@ -70,12 +70,12 @@ const handleSave = async () => {
     <template #header-extra>
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1 ml-4">
         <label class="flex items-center gap-1.5 cursor-pointer" :title="t('taskForm.notifyChannelHint')">
-          <input type="checkbox" v-model="notifyOnFailure" class="rounded border-[var(--sp-border-strong)] accent-sky-500 w-3.5 h-3.5">
-          <span class="text-xs font-medium text-[var(--sp-text-muted)] dark:text-[var(--sp-text-secondary)]">{{ t('taskForm.notifyOnFailure') }}</span>
+          <input type="checkbox" v-model="notifyOnFailure" class="ui-checkbox">
+          <span class="text-xs font-medium text-[var(--sp-text-secondary)]">{{ t('taskForm.notifyOnFailure') }}</span>
         </label>
         <label class="flex items-center gap-1.5 cursor-pointer" :title="t('taskForm.notifyChannelHint')">
-          <input type="checkbox" v-model="notifyOnSuccess" class="rounded border-[var(--sp-border-strong)] accent-sky-500 w-3.5 h-3.5">
-          <span class="text-xs font-medium text-[var(--sp-text-muted)] dark:text-[var(--sp-text-secondary)]">{{ t('taskForm.notifyOnSuccess') }}</span>
+          <input type="checkbox" v-model="notifyOnSuccess" class="ui-checkbox">
+          <span class="text-xs font-medium text-[var(--sp-text-secondary)]">{{ t('taskForm.notifyOnSuccess') }}</span>
         </label>
       </div>
     </template>
@@ -94,8 +94,8 @@ const handleSave = async () => {
     </div>
 
     <template #footer>
-      <button @click="$emit('close')" class="ui-btn-secondary !border-transparent !bg-transparent !px-4 !py-2">{{ t('common.cancel') }}</button>
-      <button @click="handleSave" :disabled="loading" class="ui-btn-primary !px-4 !py-2">
+      <button type="button" @click="$emit('close')" class="ui-btn-secondary !px-4 !py-2 cursor-pointer">{{ t('common.cancel') }}</button>
+      <button type="button" @click="handleSave" :disabled="loading" class="ui-btn-primary !px-4 !py-2 cursor-pointer">
         {{ loading ? t('common.saving') : t('taskModal.saveChanges') }}
       </button>
     </template>

@@ -52,10 +52,10 @@ const getTaskAccountName = (task: TaskUiItem): string => {
 
 const lineTone = (text: string): string => {
   const s = text.toLowerCase()
-  if (/失败|错误|exception|error|failed|traceback/.test(s)) return 'text-rose-400'
-  if (/成功|完成|success|done|ok\b/.test(s)) return 'text-emerald-400'
-  if (/警告|warning|warn|超时|timeout|retry|重试/.test(s)) return 'text-amber-400'
-  return 'text-green-400'
+  if (/失败|错误|exception|error|failed|traceback/.test(s)) return 'text-[#DE5555] font-medium'
+  if (/成功|完成|success|done|ok\b/.test(s)) return 'text-[#7AAE66]'
+  if (/警告|warning|warn|超时|timeout|retry|重试/.test(s)) return 'text-[#F3C949]'
+  return 'text-[#BCBDC6]'
 }
 
 const isListenTask = computed(() => props.task?.isListenMode || props.task?.raw?.execution_mode === 'listen')
@@ -233,14 +233,14 @@ const hitLink = (hit: KeywordHitRecord) => safeHitUrl(hit.url)
           v-if="connectionState && connectionState !== 'closed'"
           class="ui-badge !text-[11px] font-mono border"
           :class="{
-            'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30': connectionState === 'connected',
-            'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30 animate-pulse': connectionState === 'reconnecting',
-            'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/30': connectionState === 'polling',
+            'ui-badge-success': connectionState === 'connected',
+            'ui-badge-warn animate-pulse': connectionState === 'reconnecting',
+            'ui-chip-sky': connectionState === 'polling',
           }"
           :title="connectionStateText"
         >
-          <span v-if="connectionState === 'connected'" class="ui-pulse-dot !bg-emerald-500 mr-1" />
-          <span v-else-if="connectionState === 'reconnecting'" class="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block mr-1 animate-ping" />
+          <span v-if="connectionState === 'connected'" class="ui-pulse-dot mr-0.5" />
+          <span v-else-if="connectionState === 'reconnecting'" class="w-1.5 h-1.5 rounded-full bg-[var(--sp-warning)] inline-block mr-0.5 animate-ping" />
           {{ connectionStateText }}
         </span>
         <span
@@ -249,7 +249,7 @@ const hitLink = (hit: KeywordHitRecord) => safeHitUrl(hit.url)
           :class="liveStatusToneClass"
           :title="liveStatusLabel"
         >
-          <span v-if="isRunning" class="ui-pulse-dot !bg-sky-500" />
+          <span v-if="isRunning" class="ui-pulse-dot !bg-[var(--sp-accent)]" />
           {{ liveStatusLabel }}
         </span>
         <span
@@ -291,15 +291,15 @@ const hitLink = (hit: KeywordHitRecord) => safeHitUrl(hit.url)
         class="mb-3"
       />
       <!-- 监听任务：历史 / 命中 Tab -->
-      <div v-if="isListenTask" class="mb-3 flex flex-wrap items-center gap-1 border-b border-[var(--sp-border)] dark:border-[var(--sp-border)] pb-2" role="tablist">
+      <div v-if="isListenTask" class="mb-3 flex flex-wrap items-center gap-1 border-b border-[var(--sp-border)] pb-2" role="tablist">
         <button
           type="button"
           role="tab"
-          class="px-2.5 py-1 text-xs rounded-sm transition-colors"
+          class="px-2.5 py-1 text-xs rounded-[var(--sp-radius-sm)] font-medium transition-colors cursor-pointer"
           :aria-selected="panelTab === 'history'"
           :class="panelTab === 'history'
-            ? 'bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300'
-            : 'text-[var(--sp-text-muted)] hover:bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.04]'"
+            ? 'bg-[var(--sp-accent)] text-[var(--ag-accent-fg)]'
+            : 'text-[var(--sp-text-muted)] hover:bg-[var(--sp-surface-muted)] hover:text-[var(--sp-text)]'"
           @click="panelTab = 'history'"
         >
           {{ t('taskLogs.history') }}
@@ -307,11 +307,11 @@ const hitLink = (hit: KeywordHitRecord) => safeHitUrl(hit.url)
         <button
           type="button"
           role="tab"
-          class="px-2.5 py-1 text-xs rounded-sm transition-colors"
+          class="px-2.5 py-1 text-xs rounded-[var(--sp-radius-sm)] font-medium transition-colors cursor-pointer"
           :aria-selected="panelTab === 'hits'"
           :class="panelTab === 'hits'
-            ? 'bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300'
-            : 'text-[var(--sp-text-muted)] hover:bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.04]'"
+            ? 'bg-[var(--sp-accent)] text-[var(--ag-accent-fg)]'
+            : 'text-[var(--sp-text-muted)] hover:bg-[var(--sp-surface-muted)] hover:text-[var(--sp-text)]'"
           @click="panelTab = 'hits'"
         >
           {{ t('taskLogs.hitsTab') }}

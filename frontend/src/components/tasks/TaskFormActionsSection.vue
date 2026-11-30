@@ -354,16 +354,16 @@ const emit = defineEmits<{
   <div class="ui-form-section !bg-[var(--sp-bg-elevated)]">
     <div class="ui-form-step mb-4">
       <span class="ui-form-step-num">{{ stepNum }}</span>
-      <h4 class="ui-form-step-title text-violet-600 dark:text-violet-400">{{ t('taskForm.actionSequence') }}</h4>
+      <h4 class="ui-form-step-title !text-[var(--sp-text)]">{{ t('taskForm.actionSequence') }}</h4>
     </div>
     <div class="space-y-2">
       <div
         v-for="(action, idx) in actions"
         :key="action.id"
-        class="border border-[var(--sp-border)] dark:border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.02] rounded transition-all"
+        class="border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] rounded-[var(--sp-radius)] transition-all hover:border-[var(--sp-border-strong)]"
         :class="{
-          'opacity-40 border-dashed border-sky-400': draggedIdx === idx,
-          'border-sky-500 ring-1 ring-sky-500': dragOverIdx === idx && draggedIdx !== idx
+          'opacity-40 border-dashed !border-[var(--sp-accent)]': draggedIdx === idx,
+          '!border-[var(--sp-accent)] ring-1 ring-[var(--sp-accent)]': dragOverIdx === idx && draggedIdx !== idx
         }"
         @dragover="onDragOver(idx, $event)"
         @dragleave="onDragLeave"
@@ -372,7 +372,7 @@ const emit = defineEmits<{
         <div class="flex items-start gap-2 p-2 sm:p-3">
           <!-- 拖拽把手 -->
           <div
-            class="shrink-0 pt-2 cursor-grab active:cursor-grabbing text-[var(--sp-text-muted)] hover:text-sky-500 transition-colors"
+            class="shrink-0 pt-2 cursor-grab active:cursor-grabbing text-[var(--sp-text-muted)] hover:text-[var(--sp-accent)] transition-colors"
             draggable="true"
             title="拖拽以重新排序"
             @dragstart="onDragStart(idx, $event)"

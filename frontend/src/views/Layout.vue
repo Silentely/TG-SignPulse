@@ -166,30 +166,30 @@ const handleNavClick = () => {
 </script>
 
 <template>
-  <div class="flex min-h-screen w-full overflow-x-clip text-[var(--sp-text)] font-sans antialiased">
+  <div class="flex min-h-screen w-full overflow-x-clip bg-[var(--sp-bg)] text-[var(--sp-text)] font-sans antialiased">
     <!-- 移动端遮罩：点击关闭侧栏 -->
     <div
       v-if="isMobileMenuOpen"
-      class="fixed inset-0 bg-black/40 dark:bg-black/60 backdrop-blur-sm z-40 lg:hidden"
+      class="fixed inset-0 bg-black/45 dark:bg-black/65 backdrop-blur-xs z-40 lg:hidden"
       aria-hidden="true"
       @click="isMobileMenuOpen = false"
     />
 
-    <aside 
+    <aside
       class="ui-sidebar fixed inset-y-0 left-0 z-50 flex flex-col transition-transform duration-300 ease-in-out w-64"
       :class="isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'"
       :aria-hidden="sidebarHidden ? 'true' : undefined"
       :inert="sidebarHidden || undefined"
     >
-      <div class="flex items-center h-14 px-4 border-b border-[var(--sp-border)] gap-2.5">
+      <div class="flex items-center h-14 px-4 border-b border-[var(--sp-border)] gap-2.5 shrink-0">
         <div class="ui-brand-mark w-7 h-7 text-[11px] shrink-0 font-bold">TG</div>
         <div class="min-w-0 flex-1">
-          <div class="font-mono font-semibold tracking-[0.18em] text-[var(--sp-text)] text-sm leading-none">SIGNPULSE</div>
+          <div class="font-mono font-semibold tracking-[0.14em] text-[var(--sp-text)] text-[13px] leading-none">SIGNPULSE</div>
           <div class="text-[10px] text-[var(--sp-text-muted)] mt-1 tracking-wide truncate">
             <button
               v-if="sidebarVersion"
               type="button"
-              class="font-mono hover:text-[var(--sp-accent)] transition-colors"
+              class="inline-flex items-center px-1.5 py-0.5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)] text-[var(--sp-text-muted)] font-mono hover:text-[var(--sp-accent-text)] transition-colors cursor-pointer"
               :title="t('settings.aboutTitle')"
               @click="goSettingsAbout"
             >{{ sidebarVersion }}</button>
@@ -200,7 +200,7 @@ const handleNavClick = () => {
         <button
           ref="drawerCloseButtonRef"
           type="button"
-          class="lg:hidden shrink-0 inline-flex items-center justify-center w-8 h-8 rounded-[var(--sp-radius)] text-[var(--sp-text-muted)] hover:text-[var(--sp-text)] hover:bg-black/[0.04] bg-[var(--sp-surface)]/[0.06] relative z-[60]"
+          class="ui-icon-btn lg:!hidden shrink-0 relative z-[60] cursor-pointer"
           :aria-label="t('common.close')"
           @click.stop="isMobileMenuOpen = false"
         >
@@ -208,35 +208,40 @@ const handleNavClick = () => {
         </button>
       </div>
 
-      <nav class="flex-1 py-4 flex flex-col gap-1 px-3 overflow-y-auto custom-scrollbar" :aria-label="t('nav.mainNav')">
-        <router-link 
-          v-for="nav in navigation" 
-          :key="nav.id" 
+      <nav class="flex-1 py-3.5 flex flex-col gap-1 px-3 overflow-y-auto custom-scrollbar" :aria-label="t('nav.mainNav')">
+        <router-link
+          v-for="nav in navigation"
+          :key="nav.id"
           :to="{ name: nav.name }"
           class="flex items-center h-9 px-3 transition-colors whitespace-nowrap rounded-[var(--sp-radius)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sp-accent)]"
           :class="route.name === nav.name
             ? 'ui-nav-active font-medium'
-            : 'text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)] hover:bg-black/[0.03] bg-[var(--sp-surface)]/[0.04]'"
+            : 'text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)] hover:bg-[var(--sp-surface-muted)]'"
           :aria-current="route.name === nav.name ? 'page' : undefined"
           @click="handleNavClick"
           @mouseenter="prefetchView(nav.name)"
           @focus="prefetchView(nav.name)"
           @pointerdown="prefetchView(nav.name)"
         >
-          <component :is="nav.icon" class="w-[17px] h-[17px] shrink-0 opacity-80" stroke-width="1.75" />
-          <span class="ml-3 text-xs sm:text-[13px] tracking-wide">{{ t(nav.labelKey) }}</span>
+          <component
+            :is="nav.icon"
+            class="w-[17px] h-[17px] shrink-0 transition-opacity"
+            :class="route.name === nav.name ? 'opacity-100' : 'opacity-75'"
+            stroke-width="1.75"
+          />
+          <span class="ml-3 text-[13px] tracking-[0.005em]">{{ t(nav.labelKey) }}</span>
         </router-link>
       </nav>
 
-      <div class="border-t border-[var(--sp-border)] p-3">
+      <div class="border-t border-[var(--sp-border)] p-3 shrink-0">
         <button
           type="button"
           data-testid="user-profile-btn"
-          class="flex items-center w-full h-9 px-3 transition-colors whitespace-nowrap rounded-[var(--sp-radius)] text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)] hover:bg-black/[0.03] bg-[var(--sp-surface)]/[0.04]"
+          class="flex items-center w-full h-9 px-3 transition-colors whitespace-nowrap rounded-[var(--sp-radius)] text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)] hover:bg-[var(--sp-surface-muted)] cursor-pointer"
           @click="showProfileModal = true; isMobileMenuOpen = false"
         >
-          <UserCircle class="w-[17px] h-[17px] shrink-0 opacity-80" stroke-width="1.75" />
-          <span class="ml-3 text-xs sm:text-[13px] tracking-wide font-medium">{{ t('nav.profile') }}</span>
+          <UserCircle class="w-[17px] h-[17px] shrink-0 opacity-75" stroke-width="1.75" />
+          <span class="ml-3 text-[13px] tracking-[0.005em] font-medium">{{ t('nav.profile') }}</span>
         </button>
       </div>
     </aside>
@@ -247,21 +252,21 @@ const handleNavClick = () => {
           <button
             ref="menuButtonRef"
             type="button"
-            class="ui-icon-btn lg:hidden"
+            class="ui-icon-btn lg:!hidden cursor-pointer"
             :aria-label="t('nav.openMenu')"
             :aria-expanded="isMobileMenuOpen"
             @click="isMobileMenuOpen = true"
           >
             <Menu class="w-5 h-5" />
           </button>
-          <h1 class="text-sm sm:text-base font-medium text-[var(--sp-text)] tracking-wide truncate">
+          <h1 class="text-sm sm:text-[15px] font-medium text-[var(--sp-text)] tracking-tight truncate">
             {{ currentTitle }}
           </h1>
         </div>
-        <div class="flex items-center gap-1 sm:gap-1.5">
+        <div class="flex items-center gap-0.5 p-0.5 rounded-[var(--sp-radius-md)] border border-[var(--sp-border-subtle)] bg-[var(--sp-surface)]/80">
           <button
             type="button"
-            class="ui-icon-btn"
+            class="ui-icon-btn cursor-pointer"
             :title="t('common.github')"
             :aria-label="t('common.github')"
             @click="openGithub"
@@ -270,7 +275,7 @@ const handleNavClick = () => {
           </button>
           <button
             type="button"
-            class="ui-icon-btn"
+            class="ui-icon-btn cursor-pointer"
             :title="locale === 'zh' ? t('language.switchToEn') : t('language.switchToZh')"
             :aria-label="t('common.changeLanguage')"
             @click="toggleLanguage"
@@ -279,7 +284,7 @@ const handleNavClick = () => {
           </button>
           <button
             type="button"
-            class="ui-icon-btn"
+            class="ui-icon-btn cursor-pointer"
             :title="isDark ? t('common.lightMode') : t('common.darkMode')"
             :aria-label="isDark ? t('common.lightMode') : t('common.darkMode')"
             @click="toggleTheme($event)"

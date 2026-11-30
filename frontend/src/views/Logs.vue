@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Trash2, RefreshCw, Download } from 'lucide-vue-next'
+import { Trash2, RefreshCw, Download, CheckCircle2, XCircle, AlertTriangle } from 'lucide-vue-next'
 import { useI18n } from '../composables/useI18n'
 import { useLogsPage } from '../composables/useLogsPage'
 import Modal from '../components/Modal.vue'
@@ -69,7 +69,7 @@ const {
         </button>
       </div>
 
-      <div class="flex items-center gap-1 pb-1.5">
+      <div class="flex items-center gap-0.5 p-0.5 mb-1.5 rounded-[var(--sp-radius)] border border-[var(--sp-border-subtle)] bg-[var(--sp-surface)]">
         <button
           type="button"
           class="ui-icon-btn disabled:opacity-50 cursor-pointer"
@@ -93,7 +93,7 @@ const {
         </button>
         <button
           type="button"
-          class="ui-icon-btn hover:!text-rose-600 dark:hover:!text-rose-400 hover:!bg-rose-50 dark:hover:!bg-rose-950/30 disabled:opacity-50 cursor-pointer"
+          class="ui-icon-btn hover:!text-[var(--sp-danger-text)] hover:!bg-[var(--sp-danger-soft)] disabled:opacity-50 cursor-pointer"
           :title="t('logs.clear')"
           :aria-label="t('logs.clear')"
           :disabled="clearing || pageLoading"
@@ -218,10 +218,11 @@ const {
               <span class="w-16 shrink-0">{{ t('logs.colStatus') }}</span>
               <span class="flex-1">{{ t('logs.colSummary') }}</span>
             </div>
+            <div class="divide-y divide-[var(--sp-border-subtle)]">
             <div
               v-for="log in logs"
               :key="`${log.account}-${log.task}-${log.created_at}-${log.id}`"
-              class="ui-list-row ui-contain-log flex items-center gap-3 px-2.5 py-2 cursor-pointer rounded-[var(--sp-radius-sm)]"
+              class="ui-list-row ui-contain-log flex items-center gap-3 px-2.5 py-2.5 cursor-pointer rounded-[var(--sp-radius-sm)]"
               role="button"
               tabindex="0"
               :aria-label="`${log.account} ${log.task} ${log.time}`"
@@ -236,12 +237,13 @@ const {
                 class="ui-badge shrink-0"
                 :class="log.status === 'success' ? 'ui-badge-success' : 'ui-badge-error'"
               >
-                <span class="ui-badge-dot" />
-                {{ log.status === 'success' ? t('logs.success') : t('logs.failed') }}
+                <CheckCircle2 v-if="log.status === 'success'" class="w-3 h-3 shrink-0" />
+                <XCircle v-else class="w-3 h-3 shrink-0" />
+                <span>{{ log.status === 'success' ? t('logs.success') : t('logs.failed') }}</span>
               </span>
               <span
-                class="truncate flex-1 min-w-0 font-mono text-[11px]"
-                :class="log.status === 'success' ? 'text-[var(--sp-text-secondary)]' : 'text-rose-600 dark:text-rose-400/90'"
+                class="truncate flex-1 min-w-0 font-mono text-[11px] leading-relaxed"
+                :class="log.status === 'success' ? 'text-[var(--sp-text-secondary)]' : 'text-[var(--sp-danger-text)]'"
                 :title="log.text"
               >
                 {{ log.text }}
@@ -250,7 +252,8 @@ const {
                 v-if="log.status === 'error' && failureCategoryLabel(log.failure_category)"
                 class="ui-badge ui-badge-warn hidden md:inline-flex shrink-0"
               >
-                {{ failureCategoryLabel(log.failure_category) }}
+                <AlertTriangle class="w-3 h-3 shrink-0" />
+                <span>{{ failureCategoryLabel(log.failure_category) }}</span>
               </span>
               <span
                 v-if="log.flow_line_count > 0"
@@ -258,6 +261,7 @@ const {
               >
                 {{ log.flow_line_count }}{{ t('logs.linesSuffix') }}
               </span>
+            </div>
             </div>
           </div>
         </div>
@@ -278,10 +282,11 @@ const {
               <span class="w-16 shrink-0">{{ t('logs.colStatus') }}</span>
               <span class="flex-1">{{ t('logs.colSummary') }}</span>
             </div>
+            <div class="divide-y divide-[var(--sp-border-subtle)]">
             <div
               v-for="log in loginLogs"
               :key="log.id"
-              class="ui-list-row flex items-center gap-3 px-2.5 py-2 rounded-[var(--sp-radius-sm)]"
+              class="ui-list-row flex items-center gap-3 px-2.5 py-2.5 rounded-[var(--sp-radius-sm)]"
             >
               <span class="font-mono text-[var(--sp-text-muted)] shrink-0 w-[140px] text-[11px]">{{ log.time }}</span>
               <span class="text-[var(--sp-text)] shrink-0 w-24 truncate font-medium">{{ log.username }}</span>
@@ -290,15 +295,17 @@ const {
                 class="ui-badge shrink-0"
                 :class="log.status === 'success' ? 'ui-badge-success' : 'ui-badge-error'"
               >
-                <span class="ui-badge-dot" />
-                {{ log.status === 'success' ? t('logs.success') : t('logs.failed') }}
+                <CheckCircle2 v-if="log.status === 'success'" class="w-3 h-3 shrink-0" />
+                <XCircle v-else class="w-3 h-3 shrink-0" />
+                <span>{{ log.status === 'success' ? t('logs.success') : t('logs.failed') }}</span>
               </span>
               <span
-                class="truncate flex-1 font-mono text-[11px]"
-                :class="log.status === 'success' ? 'text-[var(--sp-text-secondary)]' : 'text-rose-600 dark:text-rose-400/90'"
+                class="truncate flex-1 font-mono text-[11px] leading-relaxed"
+                :class="log.status === 'success' ? 'text-[var(--sp-text-secondary)]' : 'text-[var(--sp-danger-text)]'"
               >
                 {{ log.text }}
               </span>
+            </div>
             </div>
           </div>
         </div>
@@ -313,33 +320,35 @@ const {
       @close="closeLogDetail"
     >
       <div v-if="selectedLog" class="space-y-3 text-sm">
-        <div class="flex items-center gap-3 flex-wrap">
+        <div class="flex items-center gap-2 flex-wrap">
           <span
             class="ui-badge text-xs"
             :class="selectedLog.status === 'success' ? 'ui-badge-success' : 'ui-badge-error'"
           >
-            <span class="ui-badge-dot" />
-            {{ selectedLog.status === 'success' ? t('logs.execSuccess') : t('logs.execFailed') }}
+            <CheckCircle2 v-if="selectedLog.status === 'success'" class="w-3.5 h-3.5 shrink-0" />
+            <XCircle v-else class="w-3.5 h-3.5 shrink-0" />
+            <span>{{ selectedLog.status === 'success' ? t('logs.execSuccess') : t('logs.execFailed') }}</span>
           </span>
           <span
             v-if="selectedLog.status === 'error' && failureCategoryLabel(selectedLog.failure_category || logDetail?.failure_category)"
             class="ui-badge ui-badge-warn"
           >
-            {{ failureCategoryLabel(selectedLog.failure_category || logDetail?.failure_category) }}
+            <AlertTriangle class="w-3 h-3 shrink-0" />
+            <span>{{ failureCategoryLabel(selectedLog.failure_category || logDetail?.failure_category) }}</span>
           </span>
         </div>
-        <div class="grid grid-cols-2 gap-3 text-xs">
+        <div class="grid grid-cols-2 gap-3 text-xs bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] rounded-[var(--sp-radius)] p-3">
           <div class="space-y-0.5">
             <div class="text-[var(--sp-text-muted)]">{{ t('logs.time') }}</div>
             <div class="text-[var(--sp-text)] font-mono">{{ selectedLog.time }}</div>
           </div>
           <div class="space-y-0.5">
             <div class="text-[var(--sp-text-muted)]">{{ t('logs.account') }}</div>
-            <div class="text-[var(--sp-text)]">{{ selectedLog.account }}</div>
+            <div class="text-[var(--sp-text)] font-medium">{{ selectedLog.account }}</div>
           </div>
           <div class="col-span-2 space-y-0.5">
             <div class="text-[var(--sp-text-muted)]">{{ t('logs.task') }}</div>
-            <div class="text-[var(--sp-text)]">{{ selectedLog.task }}</div>
+            <div class="text-[var(--sp-text)] font-mono">{{ selectedLog.task }}</div>
           </div>
         </div>
 

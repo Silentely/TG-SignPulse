@@ -18,12 +18,12 @@ const emit = defineEmits<{
 
 <template>
   <div class="ui-empty">
-    <p class="ui-empty-title !text-[var(--sp-text-muted)] font-normal">{{ title }}</p>
-    <p v-if="hint" class="ui-empty-desc mb-3">{{ hint }}</p>
+    <p class="ui-empty-title text-[var(--sp-text-secondary)] font-medium">{{ title }}</p>
+    <p v-if="hint" class="ui-empty-desc mt-0.5 mb-4 max-w-xs leading-relaxed">{{ hint }}</p>
     <button
       v-if="actionText"
       type="button"
-      class="ui-btn-secondary !text-xs !px-3 !py-2 cursor-pointer"
+      class="ui-btn-secondary !text-xs !px-3.5 !py-1.5 cursor-pointer"
       @click="emit('action')"
     >
       {{ actionText }}

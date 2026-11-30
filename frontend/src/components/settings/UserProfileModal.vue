@@ -212,7 +212,7 @@ onUnmounted(() => {
         role="tab"
         :aria-selected="activeTab === 'username'"
         class="text-sm font-medium transition-colors whitespace-nowrap px-2.5 pb-2.5 border-b-2 -mb-px"
-        :class="activeTab === 'username' ? 'border-sky-500 text-[var(--sp-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)] dark:hover:text-[var(--sp-text-muted)]'"
+        :class="activeTab === 'username' ? 'border-[var(--sp-accent)] text-[var(--sp-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
       >{{ t('profile.changeUsername') }}</button>
       <button 
         @click="activeTab = 'password'; error = ''; successMessage = ''"
@@ -220,7 +220,7 @@ onUnmounted(() => {
         role="tab"
         :aria-selected="activeTab === 'password'"
         class="text-sm font-medium transition-colors whitespace-nowrap px-2.5 pb-2.5 border-b-2 -mb-px"
-        :class="activeTab === 'password' ? 'border-sky-500 text-[var(--sp-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)] dark:hover:text-[var(--sp-text-muted)]'"
+        :class="activeTab === 'password' ? 'border-[var(--sp-accent)] text-[var(--sp-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
       >{{ t('profile.changePassword') }}</button>
       <button 
         @click="activeTab = 'totp'; error = ''; successMessage = ''"
@@ -228,7 +228,7 @@ onUnmounted(() => {
         role="tab"
         :aria-selected="activeTab === 'totp'"
         class="text-sm font-medium transition-colors whitespace-nowrap px-2.5 pb-2.5 border-b-2 -mb-px"
-        :class="activeTab === 'totp' ? 'border-sky-500 text-[var(--sp-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)] dark:hover:text-[var(--sp-text-muted)]'"
+        :class="activeTab === 'totp' ? 'border-[var(--sp-accent)] text-[var(--sp-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
       >{{ t('profile.totp') }}</button>
     </div>
 
@@ -236,7 +236,7 @@ onUnmounted(() => {
     <div v-if="error" class="ui-alert-error mb-4">
       {{ error }}
     </div>
-    <div v-if="successMessage" class="mb-4 text-xs text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 p-2 border border-emerald-200 dark:border-emerald-800/40">
+    <div v-if="successMessage" class="mb-4 text-xs text-[var(--sp-success-text)] bg-[var(--sp-success-soft)] p-2.5 rounded-[var(--sp-radius)] border border-[var(--sp-success)]/30">
       {{ successMessage }}
     </div>
 
@@ -281,34 +281,35 @@ onUnmounted(() => {
     <!-- TOTP Tab -->
     <div v-else class="space-y-4">
       <div v-if="totpEnabled" class="space-y-4">
-        <div class="flex items-center gap-2 p-3 bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-800/50">
-          <div class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></div>
-          <p class="text-sm text-emerald-700 dark:text-emerald-400 font-medium">{{ t('profile.totpEnabled') }}</p>
+        <div class="flex items-center gap-2 p-3 rounded-[var(--sp-radius)] bg-[var(--sp-success-soft)] border border-[var(--sp-success)]/35">
+          <div class="w-2 h-2 rounded-full bg-[var(--sp-success)] shrink-0"></div>
+          <p class="text-sm text-[var(--sp-success-text)] font-medium">{{ t('profile.totpEnabled') }}</p>
         </div>
         <p class="text-xs text-[var(--sp-text-muted)]">{{ t('profile.totpDisableHint') }}</p>
         <label class="ui-label" for="profile-totp-code">{{ t('profile.totpCode') }}</label>
         <input id="profile-totp-code" v-model="totpCode" type="text" inputmode="numeric" autocomplete="one-time-code" :placeholder="t('profile.totpCodePlaceholder')" maxlength="6" class="ui-input text-center font-mono tracking-widest">
         <button 
+          type="button"
           @click="handleDisableTOTP"
           :disabled="loading || !totpCode"
-          class="w-full px-4 py-2 text-sm text-rose-600 dark:text-rose-500 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-800/50 hover:bg-rose-100 dark:hover:bg-rose-500/20 transition-colors disabled:opacity-50"
+          class="ui-btn-danger w-full cursor-pointer"
         >
           {{ loading ? t('common.processing') : t('profile.disableTotp') }}
         </button>
       </div>
 
       <div v-else class="space-y-4">
-        <div class="flex items-center gap-2 p-3 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-800/50">
-          <div class="w-2 h-2 rounded-full bg-amber-500 shrink-0"></div>
-          <p class="text-sm text-amber-700 dark:text-amber-400 font-medium">{{ t('profile.totpDisabled') }}</p>
+        <div class="flex items-center gap-2 p-3 rounded-[var(--sp-radius)] bg-[var(--sp-warning-soft)] border border-[var(--sp-warning)]/35">
+          <div class="w-2 h-2 rounded-full bg-[var(--sp-warning)] shrink-0"></div>
+          <p class="text-sm text-[var(--sp-warning-text)] font-medium">{{ t('profile.totpDisabled') }}</p>
         </div>
         <p class="text-xs text-[var(--sp-text-muted)]">{{ t('profile.totpScanHint') }}</p>
-        <div v-if="qrUrl" class="flex justify-center p-4 bg-[var(--sp-surface)] bg-[var(--sp-surface)] mx-auto w-max border border-[var(--sp-border)] dark:border-[var(--sp-border-strong)]">
+        <div v-if="qrUrl" class="flex justify-center p-4 bg-white mx-auto w-max rounded-[var(--sp-radius)] border border-[var(--sp-border)]">
           <img :src="qrUrl" :alt="t('profile.totpQrAlt')" class="w-36 h-36" />
         </div>
         <div v-else-if="qrLoadFailed" class="flex flex-col items-center gap-2 py-4">
-          <p class="text-xs text-rose-600 dark:text-rose-400" role="alert">{{ t('profile.qrLoadFailed') }}</p>
-          <button type="button" class="ui-btn-secondary !px-3 !py-1.5 !text-xs" @click="checkTOTP">
+          <p class="text-xs text-[var(--sp-danger-text)]" role="alert">{{ t('profile.qrLoadFailed') }}</p>
+          <button type="button" class="ui-btn-secondary !px-3 !py-1.5 !text-xs cursor-pointer" @click="checkTOTP">
             <RefreshCw class="w-3 h-3" /> {{ t('common.retry') }}
           </button>
         </div>

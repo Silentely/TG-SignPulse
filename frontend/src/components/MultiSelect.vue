@@ -212,8 +212,8 @@ const selectedLabel = computed(() => {
       <span
         class="truncate"
         :class="allMode
-          ? 'text-sky-600 dark:text-sky-400 font-medium'
-          : modelValue.length === 0 ? 'text-[var(--sp-text-muted)] dark:text-[var(--sp-text-secondary)]' : ''"
+          ? 'text-[var(--sp-accent-text)] font-medium'
+          : modelValue.length === 0 ? 'text-[var(--sp-text-muted)]' : ''"
       >{{ selectedLabel }}</span>
       <ChevronDown class="w-4 h-4 text-[var(--sp-text-muted)] transition-transform duration-200 shrink-0" :class="isOpen ? 'rotate-180' : ''" />
     </button>
@@ -226,16 +226,16 @@ const selectedLabel = computed(() => {
             type="button"
             role="option"
             :aria-selected="allMode"
-            class="ui-dropdown-item border-b border-[var(--sp-border)] dark:border-[var(--sp-border)] mb-0.5"
+            class="ui-dropdown-item border-b border-[var(--sp-border-subtle)] mb-1 pb-2"
             :class="[
-              allMode ? 'ui-dropdown-item-active !text-sky-600 dark:!text-sky-400' : '',
-              activeIndex === -1 ? 'bg-[var(--sp-surface-muted)] bg-[var(--sp-surface)]/[0.06]' : '',
+              allMode ? 'ui-dropdown-item-active' : '',
+              activeIndex === -1 ? 'ui-dropdown-item-focus' : '',
             ]"
             @mousedown.prevent
             @click.stop="toggleAllMode"
           >
             <span class="truncate font-medium">{{ t('multiSelect.allAccounts') }}</span>
-            <Check v-if="allMode" class="w-3.5 h-3.5 shrink-0 text-sky-500" />
+            <Check v-if="allMode" class="w-3.5 h-3.5 shrink-0 text-[var(--sp-accent)]" />
           </button>
           <button
             v-for="(opt, idx) in options"
@@ -246,17 +246,17 @@ const selectedLabel = computed(() => {
             class="ui-dropdown-item"
             :class="[
               allMode ? 'opacity-40 pointer-events-none' : '',
-              !allMode && modelValue.includes(opt.value) ? 'ui-dropdown-item-active !text-sky-600 dark:!text-sky-400' : '',
-              activeIndex === idx ? 'bg-[var(--sp-surface-muted)] bg-[var(--sp-surface)]/[0.06]' : '',
+              !allMode && modelValue.includes(opt.value) ? 'ui-dropdown-item-active' : '',
+              activeIndex === idx ? 'ui-dropdown-item-focus' : '',
             ]"
             :aria-selected="!allMode && modelValue.includes(opt.value)"
             @mousedown.prevent
             @click.stop="select(opt.value)"
           >
             <span class="truncate">{{ opt.label }}</span>
-            <Check v-if="!allMode && modelValue.includes(opt.value)" class="w-3.5 h-3.5 shrink-0 text-sky-500" />
+            <Check v-if="!allMode && modelValue.includes(opt.value)" class="w-3.5 h-3.5 shrink-0 text-[var(--sp-accent)]" />
           </button>
-          <div v-if="!options.length" class="px-3 py-2.5 text-sm text-[var(--sp-text-muted)]">{{ t('multiSelect.noOptions') }}</div>
+          <div v-if="!options.length" class="px-3 py-2.5 text-xs text-[var(--sp-text-muted)] text-center">{{ t('multiSelect.noOptions') }}</div>
         </div>
       </Transition>
     </Teleport>
@@ -266,11 +266,11 @@ const selectedLabel = computed(() => {
 <style scoped>
 .dropdown-enter-active,
 .dropdown-leave-active {
-  transition: opacity 0.12s ease, transform 0.12s ease;
+  transition: opacity 0.14s cubic-bezier(0.2, 0, 0, 1), transform 0.14s cubic-bezier(0.2, 0, 0, 1);
 }
 .dropdown-enter-from,
 .dropdown-leave-to {
   opacity: 0;
-  transform: translateY(-4px);
+  transform: translateY(-4px) scale(0.99);
 }
 </style>

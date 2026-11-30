@@ -16,10 +16,10 @@ const { t } = useI18n()
     zIndexClass="z-[150]"
     @close="cancel"
   >
-    <div class="flex gap-3">
+    <div class="flex gap-3.5 items-start">
       <div
         v-if="state.danger"
-        class="shrink-0 w-9 h-9 rounded-[var(--sp-radius)] flex items-center justify-center border border-rose-200 dark:border-rose-800/50 bg-rose-50 dark:bg-rose-500/10 text-rose-600 dark:text-rose-400"
+        class="shrink-0 w-9 h-9 rounded-[var(--sp-radius)] flex items-center justify-center border border-[var(--sp-danger)]/30 bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)]"
         aria-hidden="true"
       >
         <AlertTriangle class="w-4 h-4" />
@@ -32,7 +32,7 @@ const { t } = useI18n()
     <template #footer>
       <button
         type="button"
-        class="ui-btn-secondary !border-transparent !bg-transparent !px-4 !py-2 cursor-pointer"
+        class="ui-btn-secondary !px-4 !py-2 cursor-pointer"
         @click="cancel"
       >
         {{ state.cancelText || t('common.cancel') }}

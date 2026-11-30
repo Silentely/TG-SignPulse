@@ -105,6 +105,17 @@ const allTags = computed(() => {
 const filteredTasks = computed(() =>
   filterTasksByModeAndQuery(tasks.value, modeFilter.value, searchQuery.value, selectedTag.value),
 )
+/** 视觉呈现优先把「需要注意（异常/失败）」与「运行中」排在前列，不改动源数据与筛选逻辑 */
+const sortedFilteredTasks = computed(() => {
+  const rank = (task: TaskUiItem) => {
+    const props = runCardProps(task)
+    if (props.hasInvalidAccount || task.lastRunSuccess === false) return 0
+    if (props.taskActiveRun && isRunInProgress(props.taskActiveRun)) return 1
+    if (task.enabled) return 2
+    return 3
+  }
+  return [...filteredTasks.value].sort((a, b) => rank(a) - rank(b))
+})
 const listenTaskCount = computed(() => tasks.value.filter((t) => t.isListenMode).length)
 const allSelected = computed(() => filteredTasks.value.length > 0 && filteredTasks.value.every((t) => selectedTaskIds.value.has(t.id)))
 
@@ -397,15 +408,15 @@ const openLogs = (task: TaskUiItem, tab: 'history' | 'hits' | null = null, accou
     <div v-else-if="tasks.length === 0" class="space-y-3">
       <div
         v-if="accountFilter"
-        class="ui-card flex flex-wrap items-center justify-between gap-2 px-3 py-2 border border-sky-200/70 dark:border-sky-800/50 bg-sky-50/80 dark:bg-sky-950/30"
+        class="ui-alert-info flex flex-wrap items-center justify-between gap-2 px-3 py-2"
       >
-        <div class="text-xs text-sky-800 dark:text-sky-200 min-w-0">
-          <span class="text-sky-600/80 dark:text-sky-400/80">{{ t('tasks.accountFilter') }}：</span>
+        <div class="text-xs text-[var(--sp-text)] min-w-0">
+          <span class="text-[var(--sp-text-muted)]">{{ t('tasks.accountFilter') }}：</span>
           <span class="font-mono font-medium truncate">{{ accountFilter }}</span>
         </div>
         <button
           type="button"
-          class="inline-flex items-center gap-1 text-[11px] text-sky-700 dark:text-sky-300 hover:underline shrink-0"
+          class="inline-flex items-center gap-1 text-[11px] text-[var(--sp-info-text)] hover:underline shrink-0 cursor-pointer"
           @click="clearAccountFilter"
         >
           <X class="w-3 h-3" />
@@ -481,7 +492,7 @@ const openLogs = (task: TaskUiItem, tab: 'history' | 'hits' | null = null, accou
     </div>
 
     <TaskListCard
-      v-for="task in filteredTasks"
+      v-for="task in sortedFilteredTasks"
       :key="task.id"
       :task="task"
       :selected="selectedTaskIds.has(task.id)"

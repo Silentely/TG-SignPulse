@@ -42,7 +42,7 @@ const emit = defineEmits<{
   <div class="ui-form-section !bg-[var(--sp-bg-elevated)]">
     <div class="ui-form-step mb-4">
       <span class="ui-form-step-num">03</span>
-      <h4 class="ui-form-step-title text-emerald-600 dark:text-emerald-400">{{ t('taskForm.keywordListener') }}</h4>
+      <h4 class="ui-form-step-title !text-[var(--sp-success-text)]">{{ t('taskForm.keywordListener') }}</h4>
     </div>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
       <div class="md:col-span-2 space-y-1.5">

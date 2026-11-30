@@ -547,7 +547,7 @@ onUnmounted(() => {
     <div class="space-y-4 pb-2">
       <!-- 登录方式分段切换：普通开关按钮组（aria-pressed），
            不用 tablist/tab 角色——tabs 语义承诺方向键漫游与 tabpanel 关联，本组件未实现 -->
-      <div class="ui-segment" role="group" :aria-label="t('addAccount.loginMethod')">
+      <div class="ui-segment !grid-cols-3" role="group" :aria-label="t('addAccount.loginMethod')">
         <button
           type="button"
           class="ui-segment-btn"
@@ -586,7 +586,7 @@ onUnmounted(() => {
 
       <!-- Common Fields -->
       <div class="space-y-1.5">
-        <label class="ui-label" for="add-account-name">{{ t('addAccount.accountName') }} <span class="text-rose-500">*</span></label>
+        <label class="ui-label" for="add-account-name">{{ t('addAccount.accountName') }} <span class="text-[var(--sp-danger-text)]">*</span></label>
         <input 
           id="add-account-name"
           v-model="form.account_name"
@@ -611,7 +611,7 @@ onUnmounted(() => {
       <!-- Code specific fields -->
       <template v-if="loginMethod === 'code'">
         <div class="space-y-1.5">
-          <label class="ui-label" for="add-account-phone">{{ t('addAccount.phone') }} <span class="text-rose-500">*</span></label>
+          <label class="ui-label" for="add-account-phone">{{ t('addAccount.phone') }} <span class="text-[var(--sp-danger-text)]">*</span></label>
           <input 
             id="add-account-phone"
             v-model="form.phone_number"
@@ -622,7 +622,7 @@ onUnmounted(() => {
           >
         </div>
         <div class="space-y-1.5">
-          <label class="ui-label" for="add-account-code">{{ t('addAccount.verifyCode') }} <span class="text-rose-500">*</span></label>
+          <label class="ui-label" for="add-account-code">{{ t('addAccount.verifyCode') }} <span class="text-[var(--sp-danger-text)]">*</span></label>
           <div class="flex gap-2">
             <input 
               id="add-account-code"
@@ -636,7 +636,7 @@ onUnmounted(() => {
             <button 
               @click="handleSendCode"
               :disabled="loading || !form.account_name || !form.phone_number || codeCountdown > 0"
-              class="ui-btn-secondary !px-4 !py-2 whitespace-nowrap"
+              class="ui-btn-secondary !px-4 !py-2 whitespace-nowrap cursor-pointer"
             >
               {{ codeCountdown > 0 ? t('addAccount.resendIn', { s: codeCountdown }) : codeSent ? t('addAccount.resendCode') : t('addAccount.getCode') }}
             </button>
@@ -649,20 +649,20 @@ onUnmounted(() => {
         <div class="space-y-3">
           <!-- Import Subtype Radio -->
           <div class="flex gap-4 items-center">
-            <span class="text-xs font-medium text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">{{ t('addAccount.importType') }}:</span>
-            <label class="flex items-center gap-1.5 text-xs text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] cursor-pointer">
-              <input type="radio" value="file" v-model="importSubtype" class="text-sky-600 focus:ring-sky-500" />
+            <span class="text-xs font-medium text-[var(--sp-text-secondary)]">{{ t('addAccount.importType') }}:</span>
+            <label class="flex items-center gap-1.5 text-xs text-[var(--sp-text-secondary)] cursor-pointer">
+              <input type="radio" value="file" v-model="importSubtype" class="accent-[var(--sp-accent)]" />
               {{ t('addAccount.importFile') }}
             </label>
-            <label class="flex items-center gap-1.5 text-xs text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] cursor-pointer">
-              <input type="radio" value="string" v-model="importSubtype" class="text-sky-600 focus:ring-sky-500" />
+            <label class="flex items-center gap-1.5 text-xs text-[var(--sp-text-secondary)] cursor-pointer">
+              <input type="radio" value="string" v-model="importSubtype" class="accent-[var(--sp-accent)]" />
               {{ t('addAccount.importString') }}
             </label>
           </div>
 
           <!-- File Upload -->
           <div v-if="importSubtype === 'file'" class="space-y-1.5">
-            <label class="ui-label" for="add-account-file-btn">{{ t('addAccount.sessionFile') }} <span class="text-rose-500">*</span></label>
+            <label class="ui-label" for="add-account-file-btn">{{ t('addAccount.sessionFile') }} <span class="text-[var(--sp-danger-text)]">*</span></label>
             <div class="flex items-center gap-3">
               <label id="add-account-file-btn" class="ui-btn-secondary !px-4 !py-2 cursor-pointer whitespace-nowrap">
                 {{ t('addAccount.selectFile') }}
@@ -689,13 +689,13 @@ onUnmounted(() => {
               type="password"
               :placeholder="t('addAccount.tdataPasswordPlaceholder')"
               class="ui-input transition-colors duration-150"
-              :class="{ '!border-rose-500 !ring-1 !ring-rose-500': highlightTdataPassword }"
+              :class="{ '!border-[var(--sp-danger)] !ring-1 !ring-[var(--sp-danger)]': highlightTdataPassword }"
             />
           </div>
 
           <!-- StringSession Input -->
           <div v-else class="space-y-1.5">
-            <label class="ui-label" for="add-account-session-string">{{ t('addAccount.sessionString') }} <span class="text-rose-500">*</span></label>
+            <label class="ui-label" for="add-account-session-string">{{ t('addAccount.sessionString') }} <span class="text-[var(--sp-danger-text)]">*</span></label>
             <textarea
               id="add-account-session-string"
               v-model="form.session_content"
@@ -711,9 +711,9 @@ onUnmounted(() => {
               id="add-account-force"
               type="checkbox"
               v-model="forceOverwrite"
-              class="h-4 w-4 rounded border-[var(--sp-border-strong)] text-sky-600 focus:ring-sky-500"
+              class="ui-checkbox"
             />
-            <label for="add-account-force" class="text-xs text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] cursor-pointer">
+            <label for="add-account-force" class="text-xs text-[var(--sp-text-secondary)] cursor-pointer">
               {{ t('addAccount.forceOverwrite') }}
               <span class="text-[var(--sp-text-muted)] text-[11px] ml-1">({{ t('addAccount.forceOverwriteHint') }})</span>
             </label>
@@ -761,23 +761,24 @@ onUnmounted(() => {
       <!-- QR specific block -->
       <div v-if="loginMethod === 'qr'" class="ui-form-section mt-2">
         <div class="flex justify-between items-center mb-4">
-          <span class="text-sm text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] font-medium">{{ t('addAccount.qrHint') }}</span>
-          <button 
+          <span class="text-sm text-[var(--sp-text-secondary)] font-medium">{{ t('addAccount.qrHint') }}</span>
+          <button
+            type="button"
             @click="handleGetQr"
             :disabled="loading"
-            class="px-3 py-1.5 text-xs bg-[var(--sp-surface)] dark:bg-[var(--sp-surface-muted)] hover:bg-[var(--sp-surface-muted)] dark:bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] dark:text-[var(--sp-text)] rounded-sm border border-[var(--sp-border-strong)] dark:border-[var(--sp-border)] transition-colors disabled:opacity-50"
+            class="ui-btn-secondary !px-3 !py-1.5 !text-xs cursor-pointer"
           >
             {{ t('addAccount.getQr') }}
           </button>
         </div>
-        <div class="flex justify-center items-center h-48 w-full bg-[var(--sp-surface)] dark:bg-[var(--sp-surface-elevated)] rounded-[var(--sp-radius)] border border-[var(--sp-border)] dark:border-[var(--sp-border)]">
+        <div class="flex justify-center items-center h-48 w-full bg-[var(--sp-surface)] rounded-[var(--sp-radius)] border border-[var(--sp-border)]">
           <img v-if="qrImage" :src="qrImage" class="w-40 h-40" alt="" @error="handleQrImageError" />
           <div v-else class="flex flex-col items-center gap-2">
             <span class="text-sm text-[var(--sp-text-muted)]">{{ qrLoadFailed ? t('addAccount.qrLoadFailed') : t('addAccount.qrArea') }}</span>
             <button
               v-if="qrLoadFailed"
               type="button"
-              class="text-xs text-sky-600 dark:text-sky-400 hover:underline"
+              class="text-xs text-[var(--sp-info-text)] hover:underline cursor-pointer"
               :disabled="loading"
               @click="handleGetQr"
             >
@@ -789,17 +790,19 @@ onUnmounted(() => {
     </div>
 
     <template #footer>
-      <div class="w-full flex justify-end gap-3">
-        <button 
+      <div class="w-full flex justify-end gap-2.5">
+        <button
+          type="button"
           @click="handleClose"
-          class="ui-btn-secondary !border-transparent !bg-transparent !px-5 !py-2"
+          class="ui-btn-secondary !px-5 !py-2 cursor-pointer"
         >
           {{ t('common.cancel') }}
         </button>
-        <button 
+        <button
+          type="button"
           @click="handleSave"
           :disabled="loading"
-          class="ui-btn-primary !px-5 !py-2"
+          class="ui-btn-primary !px-5 !py-2 cursor-pointer"
         >
           {{ loading ? t('common.processing') : t('addAccount.confirmSave') }}
         </button>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Play, FileText, Edit2, Trash2, Plus, QrCode, Phone, Zap, MonitorSmartphone, MessageCircle, CheckCircle2, Search, RefreshCw, XCircle, X, Users } from 'lucide-vue-next'
+import { Play, FileText, Edit2, Trash2, Plus, QrCode, Phone, Zap, MonitorSmartphone, MessageCircle, CheckCircle2, AlertTriangle, Search, RefreshCw, XCircle, X, Users } from 'lucide-vue-next'
 import {
   fetchAccountAvatar,
 } from '../lib/api'
@@ -370,7 +370,7 @@ const goTasks = (name: string) => {
             v-if="batchChecking && batchJob"
             class="flex flex-col items-end gap-0.5 min-w-0 sm:min-w-[7rem]"
           >
-            <span class="text-[11px] font-mono text-sky-700 dark:text-sky-300 whitespace-nowrap">
+            <span class="text-[11px] font-mono text-[var(--sp-info-text)] whitespace-nowrap">
               {{ t('accounts.batchCheckProgress', {
                 done: batchJob.progress?.done ?? 0,
                 total: batchJob.progress?.total ?? accounts.length,
@@ -383,7 +383,7 @@ const goTasks = (name: string) => {
               </template>
             </span>
             <div
-              class="hidden sm:block w-full h-1 rounded-full bg-sky-100 dark:bg-sky-950/50 overflow-hidden"
+              class="hidden sm:block w-full h-1.5 rounded-full bg-[var(--sp-accent-soft)] overflow-hidden"
               role="progressbar"
               :aria-valuenow="batchProgressPct"
               aria-valuemin="0"
@@ -394,7 +394,7 @@ const goTasks = (name: string) => {
               })"
             >
               <div
-                class="h-full bg-sky-500 transition-all duration-300"
+                class="h-full bg-[var(--sp-accent)] transition-all duration-300"
                 :style="{ width: `${batchProgressPct}%` }"
                 aria-hidden="true"
               />
@@ -447,13 +447,17 @@ const goTasks = (name: string) => {
     <div
       v-for="acc in filteredAccounts" :key="acc.id"
       class="ui-card ui-card-hover ui-contain-account group relative flex flex-col p-5"
+      :class="{
+        '!border-l-2 !border-l-[var(--sp-danger)]': acc.status === 'error',
+        '!border-l-2 !border-l-[var(--sp-warning)]': acc.status === 'empty',
+      }"
     >
-      <div class="flex justify-between items-start mb-4">
-        <div class="flex items-center gap-3 truncate max-w-[70%]">
-          <div class="w-10 h-10 shrink-0 bg-[var(--sp-surface-muted)] rounded-[var(--sp-radius)] flex items-center justify-center text-xs text-[var(--sp-text-muted)] font-mono border border-[var(--sp-border)] overflow-hidden">
-            <img 
-              v-if="acc.avatarUrl" 
-              :src="acc.avatarUrl" 
+      <div class="flex justify-between items-start mb-4 gap-2">
+        <div class="flex items-center gap-3 truncate max-w-[65%]">
+          <div class="w-10 h-10 shrink-0 bg-[var(--sp-surface-muted)] rounded-[var(--sp-radius)] flex items-center justify-center text-xs text-[var(--sp-text-secondary)] font-mono font-medium border border-[var(--sp-border)] overflow-hidden">
+            <img
+              v-if="acc.avatarUrl"
+              :src="acc.avatarUrl"
               :alt="acc.name"
               class="w-full h-full object-cover"
               loading="lazy"
@@ -466,8 +470,8 @@ const goTasks = (name: string) => {
             <div class="text-xs text-[var(--sp-text-muted)] mt-0.5 font-mono truncate" :title="acc.remark || t('accounts.noRemark')">{{ acc.remark || t('accounts.noRemark') }}</div>
           </div>
         </div>
-        
-        <!-- Status Indicator -->
+
+        <!-- Status Indicator（图标+文字+颜色三重编码） -->
         <div class="flex items-center gap-2 shrink-0 max-w-[45%]">
           <span
             class="ui-badge max-w-full"
@@ -478,7 +482,9 @@ const goTasks = (name: string) => {
             }"
             :title="acc.message || (acc.status === 'active' ? t('accounts.statusOk') : '')"
           >
-            <span class="ui-badge-dot" />
+            <CheckCircle2 v-if="acc.status === 'active'" class="w-3 h-3 shrink-0" />
+            <AlertTriangle v-else-if="acc.status === 'empty'" class="w-3 h-3 shrink-0" />
+            <XCircle v-else class="w-3 h-3 shrink-0" />
             <span class="truncate">
               {{ acc.status === 'active' ? t('accounts.statusOk') : (acc.message || t('accounts.statusUnknown')) }}
             </span>

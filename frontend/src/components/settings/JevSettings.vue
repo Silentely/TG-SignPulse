@@ -401,10 +401,10 @@ defineExpose({
       <!-- 6. 测试结果状态行展示（如：✅ 连接成功 · 3.9s 或 ❌ 连接失败 · 401 · Invalid api key） -->
       <div
         v-if="testResult"
-        class="p-2.5 rounded-[var(--sp-radius-md)] text-xs flex items-center gap-2"
+        class="p-2.5 rounded-[var(--sp-radius)] text-xs flex items-center gap-2 border"
         :class="testResult.type === 'success'
-          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20'
-          : 'bg-red-500/10 text-red-700 dark:text-red-300 border border-red-500/20'"
+          ? 'bg-[var(--sp-success-soft)] text-[var(--sp-success-text)] border-[var(--sp-success)]/30'
+          : 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)] border-[var(--sp-danger)]/35'"
         role="status"
       >
         <span class="font-medium font-mono text-xs">{{ testResult.text }}</span>
