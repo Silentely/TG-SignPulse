@@ -35,6 +35,27 @@ export function sanitizeDownloadFilename(filename?: string | null, fallback = "d
 }
 
 /**
+ * 通过原生链接触发浏览器直接流式下载，避免将大文件整包缓冲为 Blob/ArrayBuffer。
+ */
+export function triggerUrlDownload(url: string, filename: string): void {
+  if (typeof document === "undefined") return;
+  const safeFilename = sanitizeDownloadFilename(filename);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = safeFilename;
+  a.rel = "noopener";
+  a.style.display = "none";
+  try {
+    document.body.appendChild(a);
+    a.click();
+  } finally {
+    if (a.parentNode) {
+      a.parentNode.removeChild(a);
+    }
+  }
+}
+
+/**
  * 触发浏览器下载 Blob 文件。
  * 统一先挂载到 document.body 再移除，保证 Firefox 等浏览器兼容；
  * 自动对文件名进行非法字符清洗与 SSR 环境保护；

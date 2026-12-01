@@ -21,6 +21,7 @@ const {
   stats,
   logs,
   upcomingJobs,
+  scheduleMeta,
   activeRuns,
   failureBreakdown,
   jevStatus,
@@ -110,7 +111,10 @@ const openFailureCategory = (category: string) => {
           @open-active-run="openActiveRun"
           @open-log="goToLogs"
         />
-        <DashboardUpcomingScheduleCard :upcoming-jobs="upcomingJobs" />
+        <DashboardUpcomingScheduleCard
+          :upcoming-jobs="upcomingJobs"
+          :schedule-meta="scheduleMeta"
+        />
       </div>
 
       <DashboardHealthAlertsCard

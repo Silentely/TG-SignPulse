@@ -1,16 +1,47 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { Clock } from '@lucide/vue'
-import type { ScheduledJob } from '../../lib/api'
+import type { ScheduledJob, ScheduledJobsVisibilityState } from '../../lib/api'
 import { formatShortDateTime } from '../../lib/datetime'
 import { useI18n } from '../../composables/useI18n'
 
-defineProps<{
+const props = defineProps<{
   upcomingJobs: ScheduledJob[]
+  scheduleMeta?: {
+    role?: string
+    authoritative: boolean
+    visibilityState: ScheduledJobsVisibilityState
+  }
 }>()
 
 const { t } = useI18n()
 const router = useRouter()
+
+const visibilityState = computed<ScheduledJobsVisibilityState>(
+  () => props.scheduleMeta?.visibilityState ?? 'authoritative',
+)
+
+const roleBadge = computed(() => {
+  const role = props.scheduleMeta?.role
+  if (role === 'replica') {
+    return { label: t('dashboard.schedulerRoleReplica'), cls: 'ui-badge-warn' }
+  }
+  if (role === 'primary') {
+    return { label: t('dashboard.schedulerRolePrimary'), cls: 'ui-badge-neutral' }
+  }
+  return null
+})
+
+const emptyMessage = computed(() => {
+  if (visibilityState.value === 'replica_unavailable') {
+    return t('dashboard.upcomingReplicaUnavailable')
+  }
+  if (visibilityState.value === 'uninitialized') {
+    return t('dashboard.upcomingSchedulerUninitialized')
+  }
+  return t('dashboard.noUpcoming')
+})
 
 const formatJobTime = (iso?: string | null) => formatShortDateTime(iso, true)
 
@@ -36,7 +67,16 @@ const jobKindLabel = (kind: string) => {
   <!-- 即将执行签到 -->
   <div class="ui-card p-5">
     <div class="ui-section-label mb-4 flex items-center justify-between gap-2">
-      <span>{{ t('dashboard.upcomingRuns') }}</span>
+      <span class="inline-flex items-center gap-2">
+        <span>{{ t('dashboard.upcomingRuns') }}</span>
+        <span
+          v-if="roleBadge"
+          class="ui-badge !text-[10px] normal-case tracking-normal"
+          :class="roleBadge.cls"
+        >
+          {{ roleBadge.label }}
+        </span>
+      </span>
       <button
         type="button"
         class="text-[11px] font-medium text-[var(--sp-info-text)] hover:underline cursor-pointer normal-case tracking-normal"
@@ -46,7 +86,7 @@ const jobKindLabel = (kind: string) => {
       </button>
     </div>
     <div v-if="upcomingJobs.length === 0" class="ui-empty !py-8">
-      <p class="ui-empty-desc">{{ t('dashboard.noUpcoming') }}</p>
+      <p class="ui-empty-desc">{{ emptyMessage }}</p>
     </div>
     <div v-else class="space-y-1">
       <div

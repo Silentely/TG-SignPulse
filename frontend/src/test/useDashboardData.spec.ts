@@ -404,4 +404,60 @@ describe('useDashboardData (mount + SSE + poll)', () => {
     if (visibilityDesc) Object.defineProperty(document, 'visibilityState', visibilityDesc)
     unmount()
   })
+
+  it('parses replica/uninitialized visibility metadata and falls back on legacy responses', async () => {
+    // 1. Legacy response without metadata falls back to authoritative
+    api.listScheduledJobs.mockResolvedValueOnce({
+      jobs: [],
+      total: 0,
+      timezone: 'UTC',
+    })
+    const { result, unmount } = mountComposable(() => useDashboardData())
+    await vi.waitFor(() => {
+      expect(result.pageLoading.value).toBe(false)
+    })
+    expect(result.scheduleMeta.value).toEqual({
+      role: undefined,
+      authoritative: true,
+      visibilityState: 'authoritative',
+    })
+
+    // 2. Replica response marks visibility as replica_unavailable
+    api.listScheduledJobs.mockResolvedValueOnce({
+      jobs: [],
+      total: 0,
+      timezone: 'Asia/Shanghai',
+      scheduler_role: 'replica',
+      scheduler_lock_held: false,
+      scheduler_initialized: true,
+      authoritative: false,
+      visibility_state: 'replica_unavailable',
+    })
+    await result.reload()
+    expect(result.scheduleMeta.value).toEqual({
+      role: 'replica',
+      authoritative: false,
+      visibilityState: 'replica_unavailable',
+    })
+
+    // 3. Uninitialized response marks visibility as uninitialized
+    api.listScheduledJobs.mockResolvedValueOnce({
+      jobs: [],
+      total: 0,
+      timezone: '',
+      scheduler_role: 'primary',
+      scheduler_lock_held: true,
+      scheduler_initialized: false,
+      authoritative: false,
+      visibility_state: 'uninitialized',
+    })
+    await result.reload()
+    expect(result.scheduleMeta.value).toEqual({
+      role: 'primary',
+      authoritative: false,
+      visibilityState: 'uninitialized',
+    })
+
+    unmount()
+  })
 })

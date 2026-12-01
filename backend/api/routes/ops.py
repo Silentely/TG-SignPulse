@@ -7,11 +7,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import secrets
 import shutil
 import tempfile
 import threading
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -91,6 +93,26 @@ class ScheduledJobsResponse(BaseModel):
     jobs: List[ScheduledJobOut]
     total: int
     timezone: str = ""
+    scheduler_role: str = Field(
+        "primary",
+        description="当前响应实例的调度角色：primary / replica",
+    )
+    scheduler_lock_held: bool = Field(
+        True,
+        description="当前实例是否持有调度锁",
+    )
+    scheduler_initialized: bool = Field(
+        True,
+        description="本进程 APScheduler 是否已初始化",
+    )
+    authoritative: bool = Field(
+        True,
+        description="当前列表是否为持有调度锁主节点的权威调度视图",
+    )
+    visibility_state: str = Field(
+        "authoritative",
+        description="authoritative / replica_unavailable / uninitialized",
+    )
 
 
 class BackupStatusResponse(BaseModel):
@@ -273,7 +295,8 @@ async def _activate_staged_restore(data_dir: Path, staging_dir: Path) -> None:
     parent_dir = data_dir.parent if use_parent else data_dir
     old = parent_dir / f".{data_dir.name}.restore-old-{uuid.uuid4().hex}"
     failed = parent_dir / f".{data_dir.name}.restore-failed-{uuid.uuid4().hex}"
-    moved = False
+    moved_old = False
+    moved_new = False
     healthy = True
     _restore_maintenance = True
     try:
@@ -289,18 +312,20 @@ async def _activate_staged_restore(data_dir: Path, staging_dir: Path) -> None:
         await _stop_restore_services()
         if use_parent:
             data_dir.rename(old)
-            moved = True
+            moved_old = True
+            moved_new = True
             staging_dir.rename(data_dir)
         else:
             old.mkdir(parents=True, exist_ok=True)
             exclude = {old.name, failed.name, staging_dir.name, ".restore.lock"}
+            moved_old = True
             _swap_dir_contents(data_dir, old, exclude_names=exclude)
-            moved = True
+            moved_new = True
             _swap_dir_contents(staging_dir, data_dir)
         await _start_restore_services()
         healthy = True
     except BaseException:
-        if moved:
+        if moved_old:
             # Stop any services that partially reopened against the new directory.
             await _stop_restore_services()
             if use_parent:
@@ -309,8 +334,11 @@ async def _activate_staged_restore(data_dir: Path, staging_dir: Path) -> None:
                 old.rename(data_dir)
             else:
                 exclude = {old.name, failed.name, staging_dir.name, ".restore.lock"}
-                _swap_dir_contents(data_dir, failed, exclude_names=exclude)
-                _swap_dir_contents(old, data_dir)
+                if moved_new:
+                    _swap_dir_contents(data_dir, failed, exclude_names=exclude)
+                if old.exists():
+                    _swap_dir_contents(old, data_dir)
+                    shutil.rmtree(old, ignore_errors=True)
         if not healthy:
             await _start_restore_services()
             healthy = True
@@ -430,11 +458,37 @@ def _dir_size_cached(path: Path) -> int:
 
 @router.get("/scheduled-jobs", response_model=ScheduledJobsResponse)
 def list_scheduled_jobs(current_user: User = Depends(get_current_user)):
-    """列出 APScheduler 中的待执行任务（下次运行时间）。"""
+    """列出 APScheduler 中的待执行任务（下次运行时间），并附带当前实例调度角色与权威性。"""
     from backend.scheduler import scheduler
+    from backend.scheduler.instance_lock import has_scheduler_lock
+
+    lock_held = has_scheduler_lock()
+    role = "primary" if lock_held else "replica"
 
     if scheduler is None:
-        return ScheduledJobsResponse(jobs=[], total=0, timezone="")
+        return ScheduledJobsResponse(
+            jobs=[],
+            total=0,
+            timezone="",
+            scheduler_role=role,
+            scheduler_lock_held=lock_held,
+            scheduler_initialized=False,
+            authoritative=False,
+            visibility_state="uninitialized",
+        )
+
+    tz = str(getattr(scheduler, "timezone", "") or "")
+    if not lock_held:
+        return ScheduledJobsResponse(
+            jobs=[],
+            total=0,
+            timezone=tz,
+            scheduler_role="replica",
+            scheduler_lock_held=False,
+            scheduler_initialized=True,
+            authoritative=False,
+            visibility_state="replica_unavailable",
+        )
 
     task_map: Dict[Any, Dict[str, Any]] = {}
     try:
@@ -508,8 +562,16 @@ def list_scheduled_jobs(current_user: User = Depends(get_current_user)):
         )
 
     jobs_out.sort(key=lambda j: j.next_run_time or "9999")
-    tz = str(getattr(scheduler, "timezone", "") or "")
-    return ScheduledJobsResponse(jobs=jobs_out, total=len(jobs_out), timezone=tz)
+    return ScheduledJobsResponse(
+        jobs=jobs_out,
+        total=len(jobs_out),
+        timezone=tz,
+        scheduler_role="primary",
+        scheduler_lock_held=True,
+        scheduler_initialized=True,
+        authoritative=True,
+        visibility_state="authoritative",
+    )
 
 
 @router.get("/backup/status", response_model=BackupStatusResponse)
@@ -607,11 +669,113 @@ def backup_status(current_user: User = Depends(get_current_user)):
     )
 
 
+@dataclass
+class _PreparedBackupDownload:
+    tmp_dir: Path
+    archive_path: Path
+    filename: str
+    media_type: str
+    external_paths: str
+    expires_at: float
+
+
+_BACKUP_DOWNLOAD_TTL_SECONDS = 120.0
+_MAX_PENDING_BACKUP_DOWNLOADS = 16
+_backup_downloads_lock = threading.Lock()
+_backup_downloads: Dict[str, _PreparedBackupDownload] = {}
+
+
+def _prune_expired_backup_downloads(now: Optional[float] = None) -> None:
+    cutoff = time.monotonic() if now is None else now
+    expired: List[Path] = []
+    with _backup_downloads_lock:
+        for token, entry in list(_backup_downloads.items()):
+            if entry.expires_at <= cutoff:
+                _backup_downloads.pop(token, None)
+                expired.append(entry.tmp_dir)
+    for tmp_dir in expired:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def _register_backup_download(
+    *,
+    tmp_dir: Path,
+    archive_path: Path,
+    filename: str,
+    media_type: str,
+    external_paths: str,
+    ttl_seconds: float = _BACKUP_DOWNLOAD_TTL_SECONDS,
+) -> str:
+    _prune_expired_backup_downloads()
+    token = secrets.token_urlsafe(32)
+    entry = _PreparedBackupDownload(
+        tmp_dir=tmp_dir,
+        archive_path=archive_path,
+        filename=filename,
+        media_type=media_type,
+        external_paths=external_paths,
+        expires_at=time.monotonic() + ttl_seconds,
+    )
+    evicted: List[Path] = []
+    with _backup_downloads_lock:
+        while len(_backup_downloads) >= _MAX_PENDING_BACKUP_DOWNLOADS:
+            oldest_token = next(iter(_backup_downloads))
+            oldest = _backup_downloads.pop(oldest_token)
+            evicted.append(oldest.tmp_dir)
+        _backup_downloads[token] = entry
+    for old_dir in evicted:
+        shutil.rmtree(old_dir, ignore_errors=True)
+
+    timer = threading.Timer(ttl_seconds, _prune_expired_backup_downloads)
+    timer.daemon = True
+    timer.start()
+    return token
+
+
+@router.get("/backup/download/{token}")
+async def download_prepared_backup(token: str):
+    """通过一次性短时票据直接流式下载备份归档，避免浏览器整包缓冲进内存。"""
+    _prune_expired_backup_downloads()
+    with _backup_downloads_lock:
+        entry = _backup_downloads.pop(token, None)
+    if entry is None or entry.expires_at <= time.monotonic():
+        if entry is not None:
+            shutil.rmtree(entry.tmp_dir, ignore_errors=True)
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="备份下载票据无效或已过期，请重新导出",
+        )
+    if not entry.archive_path.exists():
+        shutil.rmtree(entry.tmp_dir, ignore_errors=True)
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="备份文件已不存在，请重新导出",
+        )
+
+    def _cleanup() -> None:
+        shutil.rmtree(entry.tmp_dir, ignore_errors=True)
+
+    return FileResponse(
+        path=str(entry.archive_path),
+        filename=entry.filename,
+        media_type=entry.media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{entry.filename}"',
+            "Cache-Control": "no-store",
+            "X-Backup-External-Paths": entry.external_paths,
+        },
+        background=BackgroundTask(_cleanup),
+    )
+
+
 @router.post("/backup/export")
 async def export_backup_archive(
     target: Optional[str] = Query(None, description="webdav / download"),
     format: Optional[str] = Query(
         None, description="备份格式: spbak (默认加密) 或 tar.gz"
+    ),
+    delivery: Optional[str] = Query(
+        None, description="本地下载交付方式: stream (默认) 或 ticket (一次性流式票据)"
     ),
     password: Optional[str] = Form(
         None, description="可选的用户自定义备份加密密码（不得放入 URL）"
@@ -764,17 +928,41 @@ async def export_backup_archive(
             }
 
         # 回退为本地下载
+        media_type = "application/octet-stream" if use_spbak else "application/gzip"
+        external_paths_list = external_backup_paths(data_dir)
+        external_paths_hdr = ",".join(external_paths_list)
+
+        req_delivery = (
+            delivery.strip().lower() if isinstance(delivery, str) else "stream"
+        )
+        if req_delivery == "ticket":
+            token = _register_backup_download(
+                tmp_dir=tmp_dir,
+                archive_path=archive_path,
+                filename=archive_path.name,
+                media_type=media_type,
+                external_paths=external_paths_hdr,
+            )
+            return {
+                "success": True,
+                "mode": "download",
+                "download_ticket": token,
+                "download_url": f"/api/ops/backup/download/{token}",
+                "filename": archive_path.name,
+                "size_bytes": archive_path.stat().st_size,
+                "external_paths": external_paths_list,
+            }
+
         def _cleanup() -> None:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
-        media_type = "application/octet-stream" if use_spbak else "application/gzip"
         return FileResponse(
             path=str(archive_path),
             filename=archive_path.name,
             media_type=media_type,
             headers={
                 "Content-Disposition": f'attachment; filename="{archive_path.name}"',
-                "X-Backup-External-Paths": ",".join(external_backup_paths(data_dir)),
+                "X-Backup-External-Paths": external_paths_hdr,
             },
             background=BackgroundTask(_cleanup),
         )

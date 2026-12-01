@@ -199,6 +199,10 @@ app = FastAPI(
     openapi_url=_openapi_url,
 )
 app.state.ready = False
+app.state.startup_completed = False
+app.state.automation_status = "starting"
+app.state.startup_components = {}
+app.state.startup_errors = {}
 app.state.start_time = time.time()
 
 
@@ -304,12 +308,26 @@ def health_checkz() -> dict[str, str]:
 
 @app.get("/readyz")
 def ready_check(response: Response) -> dict:
-    """就绪探针：未完成启动时 503；就绪时附带调度锁与旧 API 写策略（便于运维自查）。"""
-    if not getattr(app.state, "ready", False):
+    """就绪探针：启动中或主节点核心自动化失败时 503；降级或就绪时附带角色与子系统状态。"""
+    startup_completed = getattr(app.state, "startup_completed", False)
+    is_ready = getattr(app.state, "ready", False)
+    automation_status = getattr(app.state, "automation_status", None)
+    startup_components = dict(getattr(app.state, "startup_components", {}) or {})
+    startup_errors = dict(getattr(app.state, "startup_errors", {}) or {})
+
+    if not is_ready and not startup_completed:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         return {"status": "starting"}
 
-    payload: dict = {"status": "ready"}
+    payload: dict = {}
+    if not is_ready:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        payload["status"] = "not_ready"
+    elif automation_status == "degraded":
+        payload["status"] = "degraded"
+    else:
+        payload["status"] = "ready"
+
     try:
         from backend.scheduler.instance_lock import has_scheduler_lock
 
@@ -320,8 +338,15 @@ def ready_check(response: Response) -> dict:
         payload["legacy_tasks_removed"] = True
         # 副本进程（未持锁）时显式提示：业务 cron 不在本实例执行
         payload["scheduler_role"] = "primary" if lock_held else "replica"
+        if automation_status is None:
+            automation_status = "ok" if lock_held else "standby"
     except (ImportError, AttributeError) as exc:
         logging.getLogger("backend.readyz").debug("ready 附加信息失败: %s", exc)
+
+    if automation_status is not None:
+        payload["automation_status"] = automation_status
+    payload["startup_components"] = startup_components
+    payload["startup_errors"] = startup_errors
     return payload
 
 
@@ -490,49 +515,105 @@ async def on_startup() -> None:
         description="backend memory monitor loop",
     )
 
-    async def _post_startup() -> None:
-        try:
-            await sync_jobs()
-            from backend.scheduler.instance_lock import has_scheduler_lock
-
-            if has_scheduler_lock():
-                from backend.services.keyword_monitor import get_keyword_monitor_service
-
-                await get_keyword_monitor_service().restart_from_tasks()
-                from backend.services.chatops_bot import get_chatops_worker
-
-                get_chatops_worker().start()
-
-                # 启动补跑:单独后台任务,不阻塞就绪探针
-                app.state.catch_up_task = create_logged_task(
-                    run_startup_catch_up(),
-                    logger=logging.getLogger("backend.scheduler"),
-                    description="sign task startup catch-up",
-                )
-            else:
-                logging.getLogger("backend.startup").info(
-                    "当前实例为只读/副本实例（未持有调度锁），跳过关键词监控和 ChatOps 机器人长轮询启动"
-                )
-        except Exception as exc:
-            # 顶层兜底：启动阶段任何未处理异常都不能让进程崩溃
-            logging.getLogger("backend.startup").exception(
-                "Delayed scheduler sync failed: %s", exc
-            )
-        finally:
-            app.state.ready = True
-            # 启动完成汇总：一次日志携带版本/监听地址/数据目录，便于部署排障
-            logging.getLogger("backend.startup").info(
-                "面板启动完成 version=%s host=%s port=%s data_dir=%s",
-                _app_version(),
-                settings.host,
-                settings.port,
-                settings.resolve_workdir(),
-            )
-
     app.state.startup_task = create_logged_task(
         _post_startup(),
         logger=logging.getLogger("backend.startup"),
         description="backend delayed startup sync",
+    )
+
+
+async def _post_startup() -> None:
+    startup_logger = logging.getLogger("backend.startup")
+    app.state.ready = False
+    app.state.startup_completed = False
+    app.state.automation_status = "starting"
+    components: dict[str, str] = {}
+    errors: dict[str, str] = {}
+
+    from backend.scheduler.instance_lock import has_scheduler_lock
+
+    lock_held = has_scheduler_lock()
+    if not lock_held:
+        try:
+            await sync_jobs()
+        except Exception as exc:
+            startup_logger.warning("副本实例跳过调度同步时出现异常（忽略）: %s", exc)
+        components = {
+            "scheduler_sync": "skipped_replica",
+            "keyword_monitor": "skipped_replica",
+            "chatops": "skipped_replica",
+            "startup_catch_up": "skipped_replica",
+        }
+        startup_logger.info(
+            "当前实例为只读/副本实例（未持有调度锁），跳过关键词监控和 ChatOps 机器人长轮询启动"
+        )
+        app.state.automation_status = "standby"
+        app.state.ready = True
+    else:
+        try:
+            await sync_jobs()
+            components["scheduler_sync"] = "ok"
+        except Exception as exc:
+            components["scheduler_sync"] = "failed"
+            errors["scheduler_sync"] = f"{type(exc).__name__}: {exc}"
+            startup_logger.exception("Delayed scheduler sync failed: %s", exc)
+
+        try:
+            from backend.services.keyword_monitor import get_keyword_monitor_service
+
+            await get_keyword_monitor_service().restart_from_tasks()
+            components["keyword_monitor"] = "ok"
+        except Exception as exc:
+            components["keyword_monitor"] = "failed"
+            errors["keyword_monitor"] = f"{type(exc).__name__}: {exc}"
+            startup_logger.exception("Keyword monitor startup failed: %s", exc)
+
+        try:
+            from backend.services.chatops_bot import get_chatops_worker
+
+            get_chatops_worker().start()
+            components["chatops"] = "ok"
+        except Exception as exc:
+            components["chatops"] = "failed"
+            errors["chatops"] = f"{type(exc).__name__}: {exc}"
+            startup_logger.exception("ChatOps worker startup failed: %s", exc)
+
+        # 启动补跑：单独后台任务，不阻塞就绪探针
+        try:
+            app.state.catch_up_task = create_logged_task(
+                run_startup_catch_up(),
+                logger=logging.getLogger("backend.scheduler"),
+                description="sign task startup catch-up",
+            )
+            components["startup_catch_up"] = "scheduled"
+        except Exception as exc:
+            components["startup_catch_up"] = "failed"
+            errors["startup_catch_up"] = f"{type(exc).__name__}: {exc}"
+            startup_logger.exception("Startup catch-up scheduling failed: %s", exc)
+
+        if "scheduler_sync" in errors:
+            # 主节点核心调度同步失败，阻断就绪探针（503），避免假就绪
+            app.state.automation_status = "failed"
+            app.state.ready = False
+        elif errors:
+            # 核心调度可用但辅助自动化启动失败，显式报告降级
+            app.state.automation_status = "degraded"
+            app.state.ready = True
+        else:
+            app.state.automation_status = "ok"
+            app.state.ready = True
+
+    app.state.startup_components = components
+    app.state.startup_errors = errors
+    app.state.startup_completed = True
+    # 启动完成汇总：一次日志携带版本/监听地址/数据目录，便于部署排障
+    startup_logger.info(
+        "面板启动完成 version=%s host=%s port=%s data_dir=%s automation_status=%s",
+        _app_version(),
+        settings.host,
+        settings.port,
+        settings.resolve_workdir(),
+        app.state.automation_status,
     )
 
 
@@ -615,69 +696,70 @@ async def _memory_monitor_loop() -> None:
 
 async def on_shutdown() -> None:
     log = logging.getLogger("backend.shutdown")
-    startup_task = getattr(app.state, "startup_task", None)
-    if startup_task is not None and not startup_task.done():
-        startup_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await startup_task
-
-    memory_task = getattr(app.state, "memory_monitor_task", None)
-    if memory_task is not None and not memory_task.done():
-        memory_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await memory_task
-
-    # 先静默所有签到任务生产者，再排空进行中的任务，避免 drain 快照后又出现新任务。
-    sign_task_service = None
     try:
-        from backend.services.sign_tasks import get_sign_task_service
+        for task_attr in ("startup_task", "catch_up_task", "memory_monitor_task"):
+            bg_task = getattr(app.state, task_attr, None)
+            if bg_task is not None and not bg_task.done():
+                bg_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await bg_task
 
-        sign_task_service = get_sign_task_service()
-        sign_task_service.begin_shutdown()
-    except Exception:
-        log.exception("Prepare sign task shutdown failed")
-
-    shutdown_scheduler()
-
-    try:
-        from backend.services.keyword_monitor import get_keyword_monitor_service
-
-        await get_keyword_monitor_service().stop()
-        from backend.services.chatops_bot import get_chatops_worker
-
-        await get_chatops_worker().stop()
-    except Exception:
-        # 顶层兜底：关闭阶段任何异常不能阻止进程退出
-        log.exception("Background services shutdown failed")
-
-    if sign_task_service is not None:
+        # 先静默所有签到任务生产者，再排空进行中的任务，避免 drain 快照后又出现新任务。
+        sign_task_service = None
         try:
-            await sign_task_service.drain_background_runs(timeout=15.0)
+            from backend.services.sign_tasks import get_sign_task_service
+
+            sign_task_service = get_sign_task_service()
+            sign_task_service.begin_shutdown()
         except Exception:
-            log.exception("Drain sign tasks on shutdown failed")
+            log.exception("Prepare sign task shutdown failed")
 
-    # 释放推送通知的共享 HTTP 连接池
-    try:
-        from backend.services.push_notifications import close_shared_http_client
+        # 仅停止 APScheduler，保留调度锁直到所有后台生产者停止且在途任务排空
+        shutdown_scheduler(release_lock=False)
 
-        await close_shared_http_client()
-    except Exception:
-        log.exception("Push HTTP client shutdown failed")
+        try:
+            from backend.services.keyword_monitor import get_keyword_monitor_service
 
-    # 清理所有插件 Worker 子进程，防止孤儿进程残留
-    try:
-        from tg_signer.core.plugin_host import cleanup_all_worker_processes
+            await get_keyword_monitor_service().stop()
+        except Exception:
+            # 隔离各后台服务关闭异常，避免前一项失败跳过后续关闭与排空
+            log.exception("Keyword monitor shutdown failed")
 
-        cleaned = cleanup_all_worker_processes()
-        if cleaned > 0:
-            log.info("Cleaned up %d plugin worker process(es) on shutdown", cleaned)
-    except Exception:
-        log.exception("Plugin worker processes cleanup failed")
+        try:
+            from backend.services.chatops_bot import get_chatops_worker
 
-    # 释放调度文件锁，避免异常退出后锁文件残留导致下一进程误判 replica
-    try:
-        from backend.scheduler.instance_lock import release_scheduler_lock
+            await get_chatops_worker().stop()
+        except Exception:
+            log.exception("ChatOps worker shutdown failed")
 
-        release_scheduler_lock()
-    except Exception:
-        log.exception("Scheduler lock release failed")
+        if sign_task_service is not None:
+            try:
+                await sign_task_service.drain_background_runs(timeout=15.0)
+            except Exception:
+                log.exception("Drain sign tasks on shutdown failed")
+
+        # 释放推送通知的共享 HTTP 连接池
+        try:
+            from backend.services.push_notifications import close_shared_http_client
+
+            await close_shared_http_client()
+        except Exception:
+            log.exception("Push HTTP client shutdown failed")
+
+        # 清理所有插件 Worker 子进程，防止孤儿进程残留
+        try:
+            from tg_signer.core.plugin_host import cleanup_all_worker_processes
+
+            cleaned = cleanup_all_worker_processes()
+            if cleaned > 0:
+                log.info("Cleaned up %d plugin worker process(es) on shutdown", cleaned)
+        except Exception:
+            log.exception("Plugin worker processes cleanup failed")
+    finally:
+        # 必须在所有后台生产者停止且在途任务排空后再释放调度锁，防止新旧主节点所有权重叠
+        try:
+            from backend.scheduler.instance_lock import release_scheduler_lock
+
+            release_scheduler_lock()
+        except Exception:
+            log.exception("Scheduler lock release failed")

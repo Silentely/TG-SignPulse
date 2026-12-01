@@ -9,7 +9,12 @@ import {
   issueStreamTicket,
   STREAM_TICKET_PURPOSE,
 } from '../lib/api'
-import type { AccountInfo, AccountLog, ScheduledJob } from '../lib/api'
+import type {
+  AccountInfo,
+  AccountLog,
+  ScheduledJob,
+  ScheduledJobsVisibilityState,
+} from '../lib/api'
 import type { DashboardLog } from '../lib/types'
 import { getSemanticConfig, type JevDashboardStatus } from '../lib/api/semantic'
 import { classifyAccountHealth } from '../lib/account-list-map'
@@ -49,6 +54,14 @@ export function useDashboardData() {
   ])
   const logs = ref<DashboardLog[]>([])
   const upcomingJobs = ref<ScheduledJob[]>([])
+  const scheduleMeta = ref<{
+    role?: string
+    authoritative: boolean
+    visibilityState: ScheduledJobsVisibilityState
+  }>({
+    authoritative: true,
+    visibilityState: 'authoritative',
+  })
   const failureBreakdown = ref<Array<{ category: string; count: number }>>([])
   let loadSeq = 0
   const jevStatus = ref<JevDashboardStatus>({
@@ -279,8 +292,24 @@ export function useDashboardData() {
       upcomingJobs.value = jobsRes.jobs
         .filter((j) => j.next_run_time && j.kind !== 'system')
         .slice(0, 8)
+      const visibilityState: ScheduledJobsVisibilityState =
+        jobsRes.visibility_state ??
+        (jobsRes.scheduler_initialized === false
+          ? 'uninitialized'
+          : jobsRes.scheduler_lock_held === false || jobsRes.authoritative === false
+            ? 'replica_unavailable'
+            : 'authoritative')
+      scheduleMeta.value = {
+        role: jobsRes.scheduler_role,
+        authoritative: jobsRes.authoritative ?? visibilityState === 'authoritative',
+        visibilityState,
+      }
     } else {
       upcomingJobs.value = []
+      scheduleMeta.value = {
+        authoritative: true,
+        visibilityState: 'authoritative',
+      }
     }
 
     activeRunsStore.ensurePolling()
@@ -345,6 +374,7 @@ export function useDashboardData() {
     stats,
     logs,
     upcomingJobs,
+    scheduleMeta,
     activeRuns,
     failureBreakdown,
     jevStatus,
