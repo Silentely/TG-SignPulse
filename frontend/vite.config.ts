@@ -35,8 +35,12 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
-        // 排除按需懒加载的备用语言包与重型编辑器/图表 chunk，避免首次打开后台过度预缓存
-        globIgnores: ['**/assets/en-US-*.js', '**/assets/dist-*.js', '**/assets/mermaid-*.js'],
+        // 排除按需懒加载的备用语言包与重型编辑器/图表显式命名 chunk，避免首次打开后台过度预缓存
+        globIgnores: [
+          '**/assets/en-US-*.js',
+          '**/assets/vendor-codemirror-*.js',
+          '**/assets/vendor-mermaid-*.js',
+        ],
         runtimeCaching: [
           {
             // 仅缓存常规 GET API；排除鉴权/SSE 流/运行时状态/配置/任务/插件/命中记录等
@@ -65,6 +69,31 @@ export default defineConfig({
       }
     })
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('/node_modules/@codemirror/') || id.includes('/node_modules/@lezer/')) {
+            return 'vendor-codemirror'
+          }
+          if (id.includes('/node_modules/mermaid/')) {
+            return 'vendor-mermaid'
+          }
+          if (
+            id.includes('/node_modules/vue/') ||
+            id.includes('/node_modules/@vue/') ||
+            id.includes('/node_modules/vue-router/') ||
+            id.includes('/node_modules/pinia/') ||
+            id.includes('/node_modules/vue-i18n/') ||
+            id.includes('/node_modules/@intlify/') ||
+            id.includes('/node_modules/@tanstack/')
+          ) {
+            return 'vendor-vue'
+          }
+        },
+      },
+    },
+  },
   server: {
     proxy: {
       '/api': {

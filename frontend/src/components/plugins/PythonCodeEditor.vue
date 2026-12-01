@@ -238,7 +238,7 @@ const initCodeMirror = async () => {
         height: '100%',
         fontSize: '12px',
         fontFamily:
-          "var(--ag-font-mono, 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace)",
+          "var(--sp-font-mono, 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace)",
       },
       '.cm-scroller': {
         overflow: 'auto',

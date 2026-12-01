@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onUnmounted } from 'vue'
-import { Plus, Power, Pause, Play, Trash2, Search, LayoutTemplate } from 'lucide-vue-next'
+import { Plus, Power, Pause, Play, Trash2, Search, LayoutTemplate } from '@lucide/vue'
 import FilterChip from '../FilterChip.vue'
 import { BUILT_IN_TEMPLATES } from '../../lib/task-templates'
 import type { TaskListModeFilter } from '../../lib/task-list-filter'
@@ -126,7 +126,7 @@ onUnmounted(() => document.removeEventListener('click', closeTemplateMenuOnOutsi
           class="px-2.5 py-1 rounded-[var(--sp-radius-sm)] border font-medium transition-colors cursor-pointer"
           :aria-pressed="modeFilter === 'all'"
           :class="modeFilter === 'all'
-            ? 'bg-[var(--sp-accent)] text-[var(--ag-accent-fg)] border-[var(--sp-accent)]'
+            ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)] border-[var(--sp-accent)]'
             : 'border-[var(--sp-border)] text-[var(--sp-text-secondary)] hover:border-[var(--sp-border-strong)] hover:bg-[var(--sp-surface-muted)]'"
           @click="emit('update:modeFilter', 'all')"
         >
@@ -223,7 +223,7 @@ onUnmounted(() => document.removeEventListener('click', closeTemplateMenuOnOutsi
         type="button"
         class="px-2 py-0.5 rounded-[var(--sp-radius-sm)] text-[10px] font-mono border transition-colors cursor-pointer"
         :class="selectedTag === tag
-          ? 'bg-[var(--sp-accent)] text-[var(--ag-accent-fg)] border-[var(--sp-accent)] font-medium'
+          ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)] border-[var(--sp-accent)] font-medium'
           : 'bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] border-[var(--sp-border)] hover:border-[var(--sp-border-strong)] hover:text-[var(--sp-text)]'"
         @click="emit('update:selectedTag', selectedTag === tag ? '' : tag)"
       >

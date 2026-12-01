@@ -9,7 +9,7 @@ import {
   ShieldCheck,
   Store,
   Upload,
-} from 'lucide-vue-next'
+} from '@lucide/vue'
 import { providePluginsCenter } from '../../composables/usePluginsCenter'
 import { useI18n } from '../../composables/useI18n'
 import PluginCloneModal from './PluginCloneModal.vue'
@@ -95,7 +95,7 @@ const setFileInputRef = (el: unknown) => {
           @click="triggerUploadPlugin"
         >
           <RefreshCw v-if="uploadingPlugin" class="w-3.5 h-3.5 animate-spin" />
-          <Upload v-else class="w-3.5 h-3.5 text-[var(--ag-link)]" />
+          <Upload v-else class="w-3.5 h-3.5 text-[var(--sp-link)]" />
           {{ uploadingPlugin ? t('settings.pluginsReloading') : t('settings.pluginsUpload') }}
         </button>
         <input
@@ -118,7 +118,7 @@ const setFileInputRef = (el: unknown) => {
           class="ui-btn-secondary shrink-0 !px-3 !py-1 !text-xs inline-flex items-center gap-1.5 text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)]"
           @click="isDevGuideOpen = true"
         >
-          <BookOpen class="w-3.5 h-3.5 text-[var(--ag-link)]" />
+          <BookOpen class="w-3.5 h-3.5 text-[var(--sp-link)]" />
           {{ t('settings.pluginsDevGuideBtn') }}
         </button>
         <button

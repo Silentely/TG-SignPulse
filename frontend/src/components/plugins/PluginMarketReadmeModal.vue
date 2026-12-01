@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Download, ExternalLink, RefreshCw, Sparkles } from 'lucide-vue-next'
+import { Download, ExternalLink, RefreshCw, Sparkles } from '@lucide/vue'
 import Modal from '../Modal.vue'
 import { useI18n } from '../../composables/useI18n'
 import { usePluginsCenterContext } from '../../composables/usePluginsCenter'

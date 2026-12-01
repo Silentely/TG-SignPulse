@@ -3,7 +3,7 @@
  * 通用设置区块：日志保留、数据目录、代理、并发、签到间隔、设备保活、时区。
  * 父组件 Settings.vue 持有表单状态，本组件通过 v-model 双向同步并触发保存/立即保活事件。
  */
-import { Settings2 } from 'lucide-vue-next'
+import { Settings2 } from '@lucide/vue'
 import CustomSelect from '../CustomSelect.vue'
 import { useI18n } from '../../composables/useI18n'
 import { parseNumberInputValue, type SettingsFormState } from '../../lib/settings-form'

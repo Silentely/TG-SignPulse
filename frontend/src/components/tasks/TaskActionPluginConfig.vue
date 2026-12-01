@@ -3,7 +3,7 @@
  * 动作步骤子表单：自定义插件选择、参数 schema 配置与超时设置。
  */
 import { ref } from 'vue'
-import { SlidersHorizontal, Play } from 'lucide-vue-next'
+import { SlidersHorizontal, Play } from '@lucide/vue'
 import CustomSelect from '../CustomSelect.vue'
 import type { TaskActionItem } from '../../lib/types'
 import type { PluginInfo } from '../../lib/api'

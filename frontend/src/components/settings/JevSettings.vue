@@ -8,7 +8,7 @@
  * - 渲染状态行：✅ 连接成功 · 3.9s / ❌ 连接失败 · 401 · Invalid api key
  */
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import { Cpu, Eye, EyeOff, ChevronDown, ChevronUp } from 'lucide-vue-next'
+import { Cpu, Eye, EyeOff, ChevronDown, ChevronUp } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
 import { useToast } from '../../composables/useToast'
 import { getAuthToken } from '../../lib/api/core'

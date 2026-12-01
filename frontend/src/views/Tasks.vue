@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, watch, computed, markRaw } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Plus, Radio, Clock, Shuffle, X, Zap } from 'lucide-vue-next'
+import { Plus, Radio, Clock, Shuffle, X, Zap } from '@lucide/vue'
 import { listSignTasks } from '../lib/api'
 import { withToken } from '../lib/api/core'
 import { useLatestResponseGuard } from '../lib/latest-response'

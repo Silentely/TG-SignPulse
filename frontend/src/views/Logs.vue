@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Trash2, RefreshCw, Download, CheckCircle2, XCircle, AlertTriangle } from 'lucide-vue-next'
+import { Trash2, RefreshCw, Download, CheckCircle2, XCircle, AlertTriangle } from '@lucide/vue'
 import { useI18n } from '../composables/useI18n'
 import { useLogsPage } from '../composables/useLogsPage'
 import Modal from '../components/Modal.vue'

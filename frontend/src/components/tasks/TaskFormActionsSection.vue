@@ -3,7 +3,7 @@
  * 任务表单：动作序列编辑区块（支持拖拽排序、高级管道容错、自适应冷却调度与插件在线调试）。
  */
 import { ref, computed, onMounted } from 'vue'
-import { Plus } from 'lucide-vue-next'
+import { Plus } from '@lucide/vue'
 import TaskActionStepCard from './TaskActionStepCard.vue'
 import TaskActionPluginDebugModal from './TaskActionPluginDebugModal.vue'
 import type { TaskActionItem } from '../../lib/types'

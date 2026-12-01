@@ -3,7 +3,7 @@
  * 任务表单：目标会话选择 / 多目标 Tab / 批量勾选 / Chat Folders 筛选 / Forum Topics 发现。
  */
 import { computed, ref, watch } from 'vue'
-import { AlertTriangle, Folder, MessageSquare, RefreshCw } from 'lucide-vue-next'
+import { AlertTriangle, Folder, MessageSquare, RefreshCw } from '@lucide/vue'
 import CustomSelect from '../CustomSelect.vue'
 import type { ChatInfo, FolderItem, TopicItem } from '../../lib/api'
 import { listAccountFolders, listForumTopics } from '../../lib/api'

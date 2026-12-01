@@ -6,7 +6,7 @@
  * api_hash 拼接后触发 Telegram 400 API_ID_INVALID。
  */
 import { computed, ref } from 'vue'
-import { ChevronDown, Eye, EyeOff } from 'lucide-vue-next'
+import { ChevronDown, Eye, EyeOff } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
 import {
   canKeepExistingHash as resolveCanKeepExistingHash,

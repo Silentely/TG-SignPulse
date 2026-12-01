@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Check, X, AlertTriangle, Sparkles, RefreshCw, ExternalLink } from 'lucide-vue-next'
+import { Check, X, AlertTriangle, Sparkles, RefreshCw, ExternalLink } from '@lucide/vue'
 import {
   listRuleSuggestions,
   applyRuleSuggestion,

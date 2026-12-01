@@ -1,0 +1,84 @@
+<script setup lang="ts">
+import { useRouter } from 'vue-router'
+import { Users, Zap, ShieldAlert, CheckCircle2, AlertTriangle } from '@lucide/vue'
+import { useI18n } from '../../composables/useI18n'
+import type { JevDashboardStatus } from '../../lib/api/semantic'
+
+export interface DashboardStatItem {
+  key: string
+  hintKey: string
+  value: string
+}
+
+defineProps<{
+  stats: DashboardStatItem[]
+  refreshing: boolean
+  jevStatus: JevDashboardStatus
+}>()
+
+const { t } = useI18n()
+const router = useRouter()
+</script>
+
+<template>
+  <!-- JEV 熔断警报横幅（仅在 open / half_open 时显式警示） -->
+  <div
+    v-if="jevStatus.enabled && (jevStatus.breakerState === 'open' || jevStatus.breakerState === 'half_open')"
+    data-testid="jev-breaker-alert"
+    class="rounded-[var(--sp-radius-md)] border border-[var(--sp-danger)]/40 bg-[var(--sp-danger-soft)] p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-[var(--sp-text)]"
+  >
+    <div class="flex items-center gap-2.5">
+      <span class="p-1.5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-danger)]/15 text-[var(--sp-danger-text)] shrink-0">
+        <ShieldAlert class="w-4 h-4" />
+      </span>
+      <div class="text-xs sm:text-sm">
+        <span class="font-medium text-[var(--sp-danger-text)]">{{ t('dashboard.jevBreakerTitle') }}</span>
+        <span class="text-[var(--sp-text-secondary)] ml-1.5">
+          {{ t('dashboard.jevBreakerDesc', { count: jevStatus.consecutiveFailures }) }}
+        </span>
+      </div>
+    </div>
+    <button
+      type="button"
+      class="text-xs font-medium px-3 py-1.5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-danger)] hover:opacity-90 text-white transition-opacity cursor-pointer shrink-0"
+      @click="router.push({ name: 'settings' })"
+    >
+      {{ t('dashboard.jevCheckSettings') }}
+    </button>
+  </div>
+
+  <!-- Stats（可点击跳转） -->
+  <div class="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+    <button
+      v-for="stat in stats"
+      :key="stat.key"
+      type="button"
+      class="ui-card ui-card-hover ui-stat p-5 flex flex-col justify-between min-h-[96px] text-left cursor-pointer"
+      :style="{
+        '--sp-stat-accent':
+          stat.key === 'dashboard.activeAccounts' ? 'var(--sp-accent)'
+          : stat.key === 'dashboard.totalTasks' ? 'var(--sp-link)'
+          : stat.key === 'dashboard.recentSuccess' ? 'var(--sp-success)'
+          : 'var(--sp-danger)'
+      }"
+      @click="router.push({
+        name: stat.key === 'dashboard.totalTasks' ? 'tasks'
+          : stat.key === 'dashboard.activeAccounts' ? 'accounts'
+          : 'logs'
+      })"
+    >
+      <div class="flex items-center justify-between gap-2">
+        <span class="ui-section-label">{{ t(stat.key) }}</span>
+        <Users v-if="stat.key === 'dashboard.activeAccounts'" class="w-3.5 h-3.5 text-[var(--sp-accent)] opacity-85 shrink-0" />
+        <Zap v-else-if="stat.key === 'dashboard.totalTasks'" class="w-3.5 h-3.5 text-[var(--sp-link)] opacity-85 shrink-0" />
+        <CheckCircle2 v-else-if="stat.key === 'dashboard.recentSuccess'" class="w-3.5 h-3.5 text-[var(--sp-success)] opacity-85 shrink-0" />
+        <AlertTriangle v-else class="w-3.5 h-3.5 text-[var(--sp-danger)] opacity-85 shrink-0" />
+      </div>
+      <span
+        class="text-2xl sm:text-3xl font-mono font-semibold text-[var(--sp-text)] mt-3 tracking-tight transition-opacity duration-300"
+        :class="refreshing ? 'opacity-50' : 'opacity-100'"
+        :title="t(stat.hintKey)"
+      >{{ stat.value }}</span>
+    </button>
+  </div>
+</template>

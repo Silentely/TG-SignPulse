@@ -2,7 +2,7 @@
 /**
  * 签到日志弹窗：实时流 + 历史执行记录。
  */
-import { Play } from 'lucide-vue-next'
+import { Play } from '@lucide/vue'
 import FlowLogViewer from '../FlowLogViewer.vue'
 import type { SignTaskHistoryItem } from '../../lib/api'
 import { useI18n } from '../../composables/useI18n'

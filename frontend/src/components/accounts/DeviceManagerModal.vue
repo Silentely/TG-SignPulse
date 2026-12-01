@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
-import { Check, Copy, Download, LogOut, RefreshCw, ShieldCheck, Trash2 } from 'lucide-vue-next'
+import { Check, Copy, Download, LogOut, RefreshCw, ShieldCheck, Trash2 } from '@lucide/vue'
 import Modal from '../Modal.vue'
 import {
   listAccountDevices,
@@ -416,7 +416,7 @@ onUnmounted(() => {
         <div>
           <div class="flex items-center justify-between mb-2">
             <h4 class="text-xs font-semibold text-[var(--sp-text-secondary)] inline-flex items-center gap-1.5">
-              <ShieldCheck class="w-3.5 h-3.5 text-[var(--ag-link)]" />
+              <ShieldCheck class="w-3.5 h-3.5 text-[var(--sp-link)]" />
               {{ t('accounts.officialMessagesTitle') }}
             </h4>
             <span class="text-[10px] text-[var(--sp-text-muted)]">{{ t('accounts.officialMessagesHint') }}</span>
@@ -515,7 +515,7 @@ onUnmounted(() => {
             class="ui-btn-primary !px-3 !py-1.5 !text-xs inline-flex items-center gap-1.5"
             @click="copySessionString"
           >
-            <Check v-if="copied" class="w-3.5 h-3.5 text-[var(--ag-accent-fg)]" />
+            <Check v-if="copied" class="w-3.5 h-3.5 text-[var(--sp-accent-fg)]" />
             <Copy v-else class="w-3.5 h-3.5" />
             {{ copied ? t("common.copied") : t("common.copy") }}
           </button>

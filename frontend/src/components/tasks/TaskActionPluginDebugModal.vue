@@ -3,7 +3,7 @@
  * 动作内联插件调试弹窗：支持模拟消息、参数编辑回写及实时日志回显。
  */
 import { ref, watch } from 'vue'
-import { Play, CheckCircle2, AlertCircle, RefreshCw, Clock } from 'lucide-vue-next'
+import { Play, CheckCircle2, AlertCircle, RefreshCw, Clock } from '@lucide/vue'
 import Modal from '../Modal.vue'
 import type { TaskActionItem } from '../../lib/types'
 import { getLocalizedErrorMessage } from '../../lib/types'

@@ -19,6 +19,7 @@ import { useActiveRunsStore } from '../stores/activeRuns'
 import { useAccountsStore } from '../stores/accounts'
 import { devLog } from '../lib/devLog'
 import { startChainPoll, type ChainPollHandle } from '../lib/chain-poll'
+import { createRealtimeEventStream, type RealtimeStreamController } from '../lib/realtime-stream'
 import { aggregateFailureCategories } from '../lib/run-status'
 import { formatLogTime } from '../lib/datetime'
 import { storeToRefs } from 'pinia'
@@ -31,10 +32,7 @@ export function useDashboardData() {
   const { runs: activeRuns, hasAnyActive: hasAnyActiveRun } = storeToRefs(activeRunsStore)
 
   let refreshHandle: ChainPollHandle | null = null
-  let signHistorySource: EventSource | null = null
-  let sseReconnectTimer: ReturnType<typeof setTimeout> | null = null
-  let sseReconnectAttempt = 0
-  let sseIntentionalClose = false
+  let sseController: RealtimeStreamController | null = null
   // 卸载标记：在途 tick 不再触碰共享 store（避免重启无消费者的轮询）
   let disposed = false
 
@@ -92,72 +90,45 @@ export function useDashboardData() {
     }
   }
 
-  const clearSseReconnect = () => {
-    if (sseReconnectTimer) {
-      clearTimeout(sseReconnectTimer)
-      sseReconnectTimer = null
-    }
-  }
-
-  const scheduleSseReconnect = () => {
-    if (disposed || sseIntentionalClose) return
-    clearSseReconnect()
-    const delay = Math.min(30_000, 1000 * 2 ** Math.min(sseReconnectAttempt, 5))
-    sseReconnectAttempt += 1
-    sseReconnectTimer = setTimeout(() => {
-      void connectSignHistorySSE()
-    }, delay)
-  }
-
-  const connectSignHistorySSE = async () => {
-    const token = getAuthToken()
-    if (!token || typeof EventSource === 'undefined') return
-    // EventSource 无法带 Authorization 头：先用 Bearer JWT 换一次性票据，
-    // 避免长效 JWT 出现在 URL 里（会被访问日志 / 反代日志 / 浏览器历史记录）
-    let ticket: string
-    try {
-      const res = await issueStreamTicket(STREAM_TICKET_PURPOSE.signHistorySse)
-      ticket = res.ticket
-    } catch (e: unknown) {
-      devLog.error('issue SSE ticket failed', e)
-      liveConnected.value = false
-      if (!disposed && !sseIntentionalClose) {
-        scheduleSseReconnect()
-      }
-      return
-    }
-    if (disposed || sseIntentionalClose) return
-    try {
-      signHistorySource?.close()
-      const url = `/api/events/sign-history?ticket=${encodeURIComponent(ticket)}`
-      signHistorySource = new EventSource(url)
-      signHistorySource.addEventListener('ready', () => {
-        liveConnected.value = true
-        sseReconnectAttempt = 0
-      })
-      signHistorySource.addEventListener('sign_log', (ev) => {
-        try {
-          const data = JSON.parse((ev as MessageEvent).data || '{}')
-          prependLiveLog(data)
-        } catch (e: unknown) {
-          devLog.error('parse sign_log event failed', e)
+  const startSignHistorySSE = () => {
+    if (disposed || typeof EventSource === 'undefined') return
+    if (!getAuthToken()) return
+    sseController?.dispose()
+    sseController = createRealtimeEventStream({
+      baseRetryMs: 1000,
+      maxRetryMs: 30_000,
+      resolveUrl: async () => {
+        if (!getAuthToken()) return null
+        // EventSource 无法带 Authorization 头：先用 Bearer JWT 换一次性票据，
+        // 避免长效 JWT 出现在 URL 里（会被访问日志 / 反代日志 / 浏览器历史记录）
+        const res = await issueStreamTicket(STREAM_TICKET_PURPOSE.signHistorySse)
+        return `/api/events/sign-history?ticket=${encodeURIComponent(res.ticket)}`
+      },
+      isAuthError: (err: unknown) => {
+        const status = (err as { status?: number } | null)?.status
+        return status === 401 || status === 403
+      },
+      events: {
+        ready: () => {
+          liveConnected.value = true
+        },
+        sign_log: (ev) => {
+          try {
+            const data = JSON.parse(ev.data || '{}')
+            prependLiveLog(data)
+          } catch (e: unknown) {
+            devLog.error('parse sign_log event failed', e)
+          }
+        },
+      },
+      onError: (err) => {
+        if (!(err instanceof Event)) {
+          devLog.error('issue SSE ticket failed', err)
         }
-      })
-      signHistorySource.onerror = () => {
         liveConnected.value = false
-        try {
-          signHistorySource?.close()
-        } catch {
-          /* ignore */
-        }
-        signHistorySource = null
-        scheduleSseReconnect()
-      }
-    } catch (e: unknown) {
-      devLog.error('SSE connect failed', e)
-      liveConnected.value = false
-      scheduleSseReconnect()
-    }
+      },
+    })
+    sseController.start()
   }
 
   const loadDashboardData = async () => {
@@ -343,7 +314,6 @@ export function useDashboardData() {
   }
 
   onMounted(async () => {
-    sseIntentionalClose = false
     activeRunsStore.acquire()
     await loadDashboardData()
     if (disposed) return
@@ -353,20 +323,16 @@ export function useDashboardData() {
       runImmediately: false,
     })
     document.addEventListener('visibilitychange', handleVisibilityChange)
-    void connectSignHistorySSE()
+    startSignHistorySSE()
   })
 
   onUnmounted(() => {
     disposed = true
-    sseIntentionalClose = true
     document.removeEventListener('visibilitychange', handleVisibilityChange)
-    clearSseReconnect()
     refreshHandle?.stop()
     refreshHandle = null
-    if (signHistorySource) {
-      signHistorySource.close()
-      signHistorySource = null
-    }
+    sseController?.dispose()
+    sseController = null
     liveConnected.value = false
     activeRunsStore.release()
   })

@@ -19,7 +19,7 @@ import {
   RotateCcw,
   ZoomIn,
   ZoomOut,
-} from 'lucide-vue-next'
+} from '@lucide/vue'
 
 const props = defineProps<{
   isOpen: boolean

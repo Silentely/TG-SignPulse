@@ -9,7 +9,7 @@ import {
   Info,
   RotateCcw,
   Search,
-} from 'lucide-vue-next'
+} from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
 import { usePluginsCenterContext } from '../../composables/usePluginsCenter'
 import PluginInstalledCard from './PluginInstalledCard.vue'

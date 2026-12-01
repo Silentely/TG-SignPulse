@@ -11,13 +11,13 @@ import {
   Terminal,
   Settings,
   UserCircle,
-  Github,
   Globe,
   Moon,
   Sun,
   Menu,
   X,
-} from 'lucide-vue-next'
+} from '@lucide/vue'
+import Github from '../components/icons/GithubIcon.vue'
 import { useTheme } from '../composables/useTheme'
 import { useI18n } from '../composables/useI18n'
 import { lockBodyScroll, unlockBodyScroll } from '../lib/body-scroll-lock'

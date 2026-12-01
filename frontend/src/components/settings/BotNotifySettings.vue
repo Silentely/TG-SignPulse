@@ -3,7 +3,7 @@
  * Telegram Bot 通知区块：botToken / chatId / threadId / 通知开关 / 免打扰时段。
  * 父组件 Settings.vue 持有 settings 状态与 revealSecrets，通过 v-model 同步并触发保存/测试。
  */
-import { Bot, Eye, EyeOff } from 'lucide-vue-next'
+import { Bot, Eye, EyeOff } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
 import type { SettingsFormState } from '../../lib/settings-form'
 

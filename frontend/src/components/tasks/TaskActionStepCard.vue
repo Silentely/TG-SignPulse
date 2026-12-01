@@ -10,7 +10,7 @@ import {
   GripVertical,
   SlidersHorizontal,
   Sparkles,
-} from 'lucide-vue-next'
+} from '@lucide/vue'
 import CustomSelect from '../CustomSelect.vue'
 import TaskActionPluginConfig from './TaskActionPluginConfig.vue'
 import TaskActionReplyRules from './TaskActionReplyRules.vue'

@@ -3,7 +3,7 @@
  * AI 配置区块：provider / base_url / model / api_key 与备用节点，测试连接按钮。
  * 任务执行策略与 AI 视觉参数已迁至独立卡片 TaskRuntimeSettings。
  */
-import { Sparkles, Eye, EyeOff, Plus, X } from 'lucide-vue-next'
+import { Sparkles, Eye, EyeOff, Plus, X } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
 import SettingsFieldHint from './SettingsFieldHint.vue'
 import type { AiFormState } from '../../lib/settings-form'

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Play, FileText, Edit2, Trash2, Power, Square, Copy, CheckCircle2, XCircle, AlertTriangle, Clock, Radio } from 'lucide-vue-next'
+import { Play, FileText, Edit2, Trash2, Power, Square, Copy, CheckCircle2, XCircle, AlertTriangle, Clock, Radio } from '@lucide/vue'
 import type { TaskUiItem } from '../../lib/types'
 import type { ActiveRunSummary } from '../../lib/api'
 import { useI18n } from '../../composables/useI18n'

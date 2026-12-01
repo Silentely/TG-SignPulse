@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { RefreshCw, ShieldCheck } from 'lucide-vue-next'
+import { RefreshCw, ShieldCheck } from '@lucide/vue'
 import Modal from '../Modal.vue'
 import { listAccountOfficialMessages, type OfficialMessageInfo } from '../../lib/api'
 import { getAuthToken } from '../../lib/api/core'
@@ -59,9 +59,9 @@ watch(
 <template>
   <Modal :isOpen="isOpen" :title="title" @close="emit('close')">
     <div class="space-y-4">
-      <div class="flex items-start justify-between gap-3 p-3 rounded-[var(--sp-radius)] bg-[var(--sp-info-soft)] border border-[var(--ag-link)]/30">
+      <div class="flex items-start justify-between gap-3 p-3 rounded-[var(--sp-radius)] bg-[var(--sp-info-soft)] border border-[var(--sp-link)]/30">
         <div class="flex items-start gap-2 min-w-0">
-          <ShieldCheck class="w-4 h-4 text-[var(--ag-link)] mt-0.5 shrink-0" />
+          <ShieldCheck class="w-4 h-4 text-[var(--sp-link)] mt-0.5 shrink-0" />
           <div class="text-xs text-[var(--sp-text)] leading-relaxed">
             <div class="font-medium">{{ t('accounts.officialMessagesHintTitle') }}</div>
             <div class="mt-1 text-[var(--sp-text-secondary)]">{{ t('accounts.officialMessagesHint') }}</div>

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, watchEffect } from 'vue'
 import { useRouter } from 'vue-router'
-import { FileQuestion, ArrowLeft, RotateCcw, Github, Globe, Moon, Sun } from 'lucide-vue-next'
+import { FileQuestion, ArrowLeft, RotateCcw, Globe, Moon, Sun } from '@lucide/vue'
+import Github from '../components/icons/GithubIcon.vue'
 import { useAuthStore } from '../stores/auth'
 import { useI18n } from '../composables/useI18n'
 import { useTheme } from '../composables/useTheme'

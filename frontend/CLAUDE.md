@@ -36,6 +36,7 @@ pnpm run build       # vue-tsc -b + vite build
 pnpm run preview     # 预览构建产物
 pnpm run lint        # ESLint 静态检查（Flat Config + eslint-plugin-vue）
 pnpm run lint:fix    # ESLint 自动修复
+pnpm run api:types   # 从 FastAPI 离线导出 OpenAPI Schema 并生成 src/lib/api/openapi.generated.d.ts
 pnpm run typecheck   # 仅类型检查
 pnpm test            # vitest run
 pnpm run test:watch  # vitest 监听
@@ -74,8 +75,10 @@ Node：`engines` 要求 `>=22.23.1 <23`（与根 `.nvmrc` 一致）。
 | vue ^3.5 | 框架 |
 | vue-router ^5 | 路由 |
 | pinia ^3 | 状态 |
-| vue-i18n ^9 | 国际化 |
-| lucide-vue-next | 图标 |
+| vue-i18n ^11 | 国际化（`en-US` 懒加载，英文首屏异步 bootstrap） |
+| @lucide/vue | 图标（品牌图标 `GithubIcon.vue` 本地内联） |
+| @tanstack/vue-query | Server State 缓存基座（`lib/query-client.ts` + `lib/query-keys.ts`） |
+| openapi-typescript | 前后端 OpenAPI 契约类型生成（`scripts/sync-openapi.mjs`） |
 | tailwindcss ^4 | 样式（`src/style.css` 汇总 `src/styles/{tokens,base,primitives,terminal}.css`） |
 | mermaid ^12 | 工作流拓扑图渲染（仅预览弹窗动态按需加载） |
 | @codemirror/* ^6 | 插件 Python 代码编辑器（仅编辑弹窗动态按需加载） |
@@ -113,6 +116,7 @@ Node：`engines` 要求 `>=22.23.1 <23`（与根 `.nvmrc` 一致）。
 | `useSettingsPage.ts` / `Save` / `Backup` / `VersionCheck` | 设置页拆分 |
 | `useAccountBatchCheck.ts` | 账号批量状态检查 |
 | `useEscClose.ts` | Esc 关闭的窗口监听生命周期：active 判定 + canClose 守卫 |
+| `useFormDirtyGuard.ts` | 通用表单脏状态防丢保护（关闭确认 + `beforeunload` + `onBeforeRouteLeave`） |
 
 ## 组件结构（34 个）
 
@@ -123,6 +127,8 @@ src/components/
 │         FilterChip（可清除筛选 chip，走 ui-chip-* 色板）,
 │         ToneBadge（运行状态徽章，tone 由 lib/run-status 推导）
 ├── accounts/：AddAccountModal, EditAccountModal, DeviceManagerModal, OfficialMessagesModal
+├── dashboard/：DashboardStatsCards, DashboardQuickActionsSection, DashboardRecentRunsCard,
+│               DashboardUpcomingScheduleCard, DashboardHealthAlertsCard, DashboardRecentLogsCard, DashboardTrendsChart
 ├── plugins/：PluginsCenter, PluginsInstalledTab, PluginInstalledCard, PluginsMarketTab,
 │             PluginEditorModal(+PythonCodeEditor), PluginTestModal, PluginCreate/Clone/Doc/
 │             History/Storage/DevGuide/MarketReadmeModal（状态在 `composables/usePlugins*.ts`）

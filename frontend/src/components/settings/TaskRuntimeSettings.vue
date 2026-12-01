@@ -3,7 +3,7 @@
  * 任务执行策略区块：执行超时、账号冷却、流程重试、历史保留、AI 视觉参数。
  * 从 AI 卡中抽出，独立保存（saveAiRuntime 提交 buildAiRuntimePayload）。
  */
-import { Settings2 } from 'lucide-vue-next'
+import { Settings2 } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
 import SettingsFieldHint from './SettingsFieldHint.vue'
 import {

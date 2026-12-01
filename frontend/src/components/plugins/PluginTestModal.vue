@@ -13,7 +13,7 @@ import {
   RotateCcw,
   Save,
   Sparkles,
-} from 'lucide-vue-next'
+} from '@lucide/vue'
 import Modal from '../Modal.vue'
 import { useI18n } from '../../composables/useI18n'
 import { usePluginsCenterContext } from '../../composables/usePluginsCenter'
@@ -60,7 +60,7 @@ const {
       <!-- 模式提示与特性说明 -->
       <div
         class="p-2.5 rounded border text-[11px] leading-relaxed"
-        :class="currentTestPlugin.mode === 'active' ? 'border-[var(--sp-success)]/35 bg-[var(--sp-success-soft)] text-[var(--sp-success-text)]' : 'border-[var(--ag-link)]/35 bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)]'"
+        :class="currentTestPlugin.mode === 'active' ? 'border-[var(--sp-success)]/35 bg-[var(--sp-success-soft)] text-[var(--sp-success-text)]' : 'border-[var(--sp-link)]/35 bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)]'"
       >
         {{ currentTestPlugin.mode === 'active' ? t('settings.pluginsPlaygroundModeActiveTip') : t('settings.pluginsPlaygroundModeReactiveTip') }}
       </div>

@@ -14,7 +14,7 @@ import {
   Sparkles,
   Trash2,
   Zap,
-} from 'lucide-vue-next'
+} from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
 import { usePluginsCenterContext } from '../../composables/usePluginsCenter'
 
@@ -298,7 +298,7 @@ const {
             </span>
             <span
               v-else-if="p.status === 'loaded'"
-              class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-medium bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)] border border-[var(--ag-link)]/30 flex items-center gap-1"
+              class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-medium bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)] border border-[var(--sp-link)]/30 flex items-center gap-1"
               :title="t('settings.marketStatusLoadedHint')"
             >
               <Puzzle class="w-3 h-3" />
@@ -329,7 +329,7 @@ const {
 
           <!-- 模式与标签 -->
           <div class="flex items-center gap-1.5 flex-wrap">
-            <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)] border border-[var(--ag-link)]/30">
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)] border border-[var(--sp-link)]/30">
               {{ p.mode }}
             </span>
             <span

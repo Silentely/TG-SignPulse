@@ -16,7 +16,7 @@ import {
   RefreshCw,
   RotateCcw,
   Trash2,
-} from 'lucide-vue-next'
+} from '@lucide/vue'
 import type { PluginInfo } from '../../lib/api'
 import { useI18n } from '../../composables/useI18n'
 import { usePluginsCenterContext } from '../../composables/usePluginsCenter'
@@ -65,7 +65,7 @@ const {
           :class="plugin.builtin
             ? 'bg-[var(--sp-surface-muted)] text-[var(--sp-text)] border-[var(--sp-border-strong)]'
             : plugin.community
-              ? 'bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)] border-[var(--ag-link)]/30'
+              ? 'bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)] border-[var(--sp-link)]/30'
               : 'bg-[var(--sp-accent-soft)] text-[var(--sp-accent-text)] border-[var(--sp-accent)]/30'"
         >
           {{ plugin.builtin ? t('settings.pluginsBuiltin') : (plugin.community ? t('settings.pluginsCommunityDir') : t('settings.pluginsCustom')) }}
@@ -88,7 +88,7 @@ const {
       <div class="flex items-center gap-2 flex-wrap text-[var(--sp-text-muted)]">
         <span
           v-if="plugin.mode === 'reactive'"
-          class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)] border border-[var(--ag-link)]/30"
+          class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)] border border-[var(--sp-link)]/30"
         >
           {{ t('settings.pluginsReactive') }}
         </span>
@@ -162,7 +162,7 @@ const {
       >
         <div class="flex items-center flex-wrap gap-2 text-[11px]">
           <span class="inline-flex items-center gap-1 font-mono text-[var(--sp-text-secondary)] bg-[var(--sp-surface-muted)] px-1.5 py-0.5 rounded">
-            <Activity class="w-3 h-3 text-[var(--ag-link)]" />
+            <Activity class="w-3 h-3 text-[var(--sp-link)]" />
             {{ t('settings.pluginsMetricsRuns', { n: plugin.metrics.run_count }) }}
           </span>
           <span
@@ -294,7 +294,7 @@ const {
             :title="t('settings.pluginsHistoryBtn')"
             @click="openHistoryModal(plugin); activeMoreDropdownPlugin = null"
           >
-            <History class="w-3.5 h-3.5 text-[var(--ag-link)]" />
+            <History class="w-3.5 h-3.5 text-[var(--sp-link)]" />
             <span>{{ t('settings.pluginsHistoryBtn') }}</span>
           </button>
 

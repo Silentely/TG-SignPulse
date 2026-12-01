@@ -31,7 +31,7 @@ const { isDevGuideOpen } = usePluginsCenterContext()
           {{ t('settings.pluginsGuideModeTitle') }}
         </h4>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <div class="p-2.5 border border-[var(--ag-link)]/30 rounded bg-[var(--sp-accent-soft)] space-y-1">
+          <div class="p-2.5 border border-[var(--sp-link)]/30 rounded bg-[var(--sp-accent-soft)] space-y-1">
             <span class="font-mono font-bold text-[var(--sp-info-text)] text-[11px]">{{ t('settings.pluginsGuideModeReactiveName') }}</span>
             <p class="text-[11px] text-[var(--sp-text-secondary)]">
               {{ t('settings.pluginsGuideModeReactiveDesc') }}

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Copy, RefreshCw, Trash2 } from 'lucide-vue-next'
+import { Copy, RefreshCw, Trash2 } from '@lucide/vue'
 import Modal from '../Modal.vue'
 import { useI18n } from '../../composables/useI18n'
 import { usePluginsCenterContext } from '../../composables/usePluginsCenter'

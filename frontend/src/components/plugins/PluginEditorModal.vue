@@ -17,7 +17,7 @@ import {
   Save,
   ShieldCheck,
   Sparkles,
-} from 'lucide-vue-next'
+} from '@lucide/vue'
 import Modal from '../Modal.vue'
 import PythonCodeEditor, { type PythonCodeEditorExpose } from './PythonCodeEditor.vue'
 import { useI18n } from '../../composables/useI18n'
@@ -273,7 +273,7 @@ const setSourceEditorRef = (el: unknown) => {
                 class="px-1.5 py-0.5 rounded text-[10px] uppercase font-bold border"
                 :class="{
                   'bg-[var(--sp-success-soft)] text-[var(--sp-success-text)] border-[var(--sp-success)]/30': auditRiskLevel === 'safe',
-                  'bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)] border-[var(--ag-link)]/30': auditRiskLevel === 'notice',
+                  'bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)] border-[var(--sp-link)]/30': auditRiskLevel === 'notice',
                   'bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)] border-[var(--sp-warning)]/30': auditRiskLevel === 'warning',
                   'bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)] border-[var(--sp-danger)]/30': auditRiskLevel === 'critical'
                 }"
@@ -333,7 +333,7 @@ const setSourceEditorRef = (el: unknown) => {
           <span
             v-for="cap in auditCapabilities"
             :key="cap"
-            class="px-2 py-0.5 rounded bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)] border border-[var(--ag-link)]/30 text-[10.5px] font-mono font-medium"
+            class="px-2 py-0.5 rounded bg-[var(--sp-accent-soft)] text-[var(--sp-info-text)] border border-[var(--sp-link)]/30 text-[10.5px] font-mono font-medium"
           >
             {{ cap }}
           </span>

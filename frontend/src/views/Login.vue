@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Github, Globe, Moon, Sun, Eye, EyeOff } from 'lucide-vue-next'
+import { Globe, Moon, Sun, Eye, EyeOff } from '@lucide/vue'
+import Github from '../components/icons/GithubIcon.vue'
 import { login } from '../lib/api'
 import { useAuthStore } from '../stores/auth'
 import { useI18n } from '../composables/useI18n'

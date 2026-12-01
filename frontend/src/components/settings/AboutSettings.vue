@@ -4,7 +4,7 @@
  * 父组件 Settings.vue 持有版本数据并实现检查更新逻辑；本组件仅负责展示与触发刷新。
  */
 import { computed } from 'vue'
-import { Info, RefreshCw, ExternalLink } from 'lucide-vue-next'
+import { Info, RefreshCw, ExternalLink } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
 import type { AppVersionInfo, RuntimeStatus, MemoryStatsResponse } from '../../lib/api'
 import { formatMemoryRssFromStats } from '../../lib/memory-format'
@@ -197,7 +197,7 @@ const formatEngineSource = (source?: string) => {
         v-if="versionBanner"
         class="text-xs rounded-[var(--sp-radius)] px-3 py-2 border"
         :class="{
-          'border-[var(--ag-link)]/35 bg-[var(--sp-info-soft)] text-[var(--sp-text)]': versionBanner.kind === 'update' || versionBanner.kind === 'info',
+          'border-[var(--sp-link)]/35 bg-[var(--sp-info-soft)] text-[var(--sp-text)]': versionBanner.kind === 'update' || versionBanner.kind === 'info',
           'border-[var(--sp-success)]/35 bg-[var(--sp-success-soft)] text-[var(--sp-success-text)]': versionBanner.kind === 'latest',
           'border-[var(--sp-warning)]/35 bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)]': versionBanner.kind === 'error',
         }"

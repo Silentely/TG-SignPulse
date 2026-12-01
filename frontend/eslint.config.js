@@ -11,6 +11,7 @@ export default [
       'playwright-report/**',
       'test-results/**',
       'coverage/**',
+      'src/lib/api/openapi.generated.d.ts',
     ],
   },
   js.configs.recommended,

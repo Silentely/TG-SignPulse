@@ -16,6 +16,7 @@
     "typecheck": "vue-tsc -p tsconfig.app.json --noEmit",
     "lint": "eslint src",
     "lint:fix": "eslint src --fix",
+    "api:types": "node scripts/sync-openapi.mjs",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:report": "playwright show-report"
@@ -27,11 +28,12 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
     "@lezer/highlight": "^1.2.5",
-    "lucide-vue-next": "^1.0.0",
+    "@lucide/vue": "^1.84.0",
+    "@tanstack/vue-query": "^5.108.4",
     "mermaid": "^12.4.0",
     "pinia": "^3.0.4",
     "vue": "^3.5.34",
-    "vue-i18n": "^9.14.4",
+    "vue-i18n": "^11.4.24",
     "vue-router": "^5.0.6"
   },
   "devDependencies": {
@@ -49,6 +51,7 @@
     "eslint-plugin-vue": "^10.13.0",
     "globals": "^17.14.0",
     "jsdom": "^29.1.1",
+    "openapi-typescript": "^7.13.0",
     "postcss": "^8.5.14",
     "tailwindcss": "^4.3.0",
     "typescript": "~6.0.2",

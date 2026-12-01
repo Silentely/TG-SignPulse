@@ -100,7 +100,11 @@
   --sp-accent: var(--ag-accent);
   --sp-accent-hover: var(--ag-accent-hover);
   --sp-accent-soft: var(--ag-accent-soft);
+  --sp-accent-fg: var(--ag-accent-fg);
   --sp-accent-text: var(--ag-accent-text);
+  --sp-link: var(--ag-link);
+  --sp-font-sans: var(--ag-font-sans);
+  --sp-font-mono: var(--ag-font-mono);
 
   --sp-success: var(--ag-success);
   --sp-success-text: var(--ag-success-text);

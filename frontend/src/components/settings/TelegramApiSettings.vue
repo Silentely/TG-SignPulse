@@ -3,7 +3,7 @@
  * Telegram API 配置区块：自定义 api_id / api_hash，包含显示密码切换与重置默认按钮。
  * 父组件 Settings.vue 持有 tgConfig 状态与 revealSecrets 状态，通过 v-model 同步。
  */
-import { KeyRound, Eye, EyeOff } from 'lucide-vue-next'
+import { KeyRound, Eye, EyeOff } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
 import type { TgFormState } from '../../lib/settings-form'
 

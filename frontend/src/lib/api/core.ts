@@ -207,6 +207,21 @@ function trackBodyAbortCleanup(res: Response, cleanup: () => void): Response {
  * timeoutMs 语义（本函数内）：仅约束到 headers 到达；body 读取期间的取消由
  * 外层 abort 信号继续约束（见 trackBodyAbortCleanup），错误归一化由调用方负责。
  */
+const PUBLIC_AUTH_PATHS = new Set(['/auth/login', '/auth/init', '/auth/status'])
+
+function resolveEffectiveToken(path: string, token?: string | null): string {
+  // 显式传 null 表示跳过鉴权；显式传字符串优先使用（空串保持无鉴权语义）
+  if (token === null) return ''
+  if (typeof token === 'string') return token
+  const pathname = path.split('?', 1)[0]
+  if (PUBLIC_AUTH_PATHS.has(pathname)) return ''
+  try {
+    return getAuthToken()
+  } catch {
+    return ''
+  }
+}
+
 export async function fetchWithAuth(
   path: string,
   headers: Record<string, string>,
@@ -214,8 +229,13 @@ export async function fetchWithAuth(
   token?: string | null,
   timeoutMs: number | null = DEFAULT_TIMEOUT_MS,
 ): Promise<Response> {
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
+  const requestHeaders: Record<string, string> = { ...headers }
+  const effectiveToken = resolveEffectiveToken(path, token)
+  if (effectiveToken) {
+    requestHeaders["Authorization"] = `Bearer ${effectiveToken}`;
+  } else if (token === null) {
+    delete requestHeaders["Authorization"]
+    delete requestHeaders["authorization"]
   }
 
   const abort = createRequestAbort(timeoutMs, options.signal ?? null);
@@ -224,7 +244,7 @@ export async function fetchWithAuth(
   try {
     res = await fetch(`${API_BASE}${path}`, {
       ...options,
-      headers,
+      headers: requestHeaders,
       cache: "no-store",
       signal: abort.signal,
     });
@@ -285,8 +305,8 @@ export async function fetchWithAuth(
       }
     }
 
-    if (res.status === 401 && token) {
-      redirectToLoginIfTokenMatches(token);
+    if (res.status === 401 && effectiveToken) {
+      redirectToLoginIfTokenMatches(effectiveToken);
     }
 
     const err = new Error(errorMessage) as ApiError;

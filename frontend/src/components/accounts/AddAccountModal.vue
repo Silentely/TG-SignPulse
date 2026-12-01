@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch, onUnmounted } from 'vue'
-import { Phone, QrCode, FileDown } from 'lucide-vue-next'
+import { Phone, QrCode, FileDown } from '@lucide/vue'
 import Modal from '../Modal.vue'
 import AccountApiCredentials from './AccountApiCredentials.vue'
 import {
