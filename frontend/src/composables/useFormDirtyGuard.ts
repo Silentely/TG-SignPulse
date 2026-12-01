@@ -18,6 +18,8 @@ export interface FormDirtyGuardOptions {
   guardBeforeUnload?: boolean
   /** 是否拦截 vue-router 路由离开，默认 true */
   guardRouteLeave?: boolean
+  /** 用户在路由离开确认框点击“放弃并离开”后的可选清理回调 */
+  onConfirmLeave?: () => void
 }
 
 /**
@@ -89,7 +91,11 @@ export function useFormDirtyGuard(options: FormDirtyGuardOptions) {
       if (typeof registerRouteLeave === 'function') {
         registerRouteLeave(async () => {
           if (!shouldBlock.value) return true
-          return confirmDiscard()
+          const ok = await confirmDiscard()
+          if (ok) {
+            options.onConfirmLeave?.()
+          }
+          return ok
         })
       }
     } catch {

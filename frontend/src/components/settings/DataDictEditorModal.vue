@@ -3,7 +3,7 @@
  * 数据字典创建/编辑弹窗：支持输入字典名、备注及按行分隔的词条内容。
  */
 import { computed } from 'vue'
-import { X } from '@lucide/vue'
+import Modal from '../Modal.vue'
 import { useI18n } from '../../composables/useI18n'
 
 const props = defineProps<{
@@ -26,6 +26,10 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
+const modalTitle = computed(() =>
+  props.isEditing ? t('settings.dataDictEdit') : t('settings.dataDictAdd'),
+)
+
 const entryLineCount = computed(() =>
   props.entries.split('\n').filter((s) => s.trim()).length,
 )
@@ -44,26 +48,13 @@ const onEntriesInput = (e: Event) => {
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
-    role="dialog"
-    aria-modal="true"
+  <Modal
+    :is-open="open"
+    :title="modalTitle"
+    max-width-class="max-w-lg"
+    @close="emit('close')"
   >
-    <div class="ui-card w-full max-w-lg p-6 space-y-4 shadow-xl border border-[var(--sp-border)]">
-      <div class="flex items-center justify-between border-b border-[var(--sp-border)] pb-3">
-        <h3 class="text-sm font-semibold text-[var(--sp-text)] font-semibold">
-          {{ isEditing ? t('settings.dataDictEdit') : t('settings.dataDictAdd') }}
-        </h3>
-        <button
-          type="button"
-          class="text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)]"
-          @click="emit('close')"
-        >
-          <X class="w-4 h-4" />
-        </button>
-      </div>
-
+    <div class="space-y-4">
       <div v-if="formError" class="ui-alert-error text-xs">
         {{ formError }}
       </div>
@@ -114,25 +105,25 @@ const onEntriesInput = (e: Event) => {
           </p>
         </div>
       </div>
-
-      <div class="flex justify-end gap-2 pt-2 border-t border-[var(--sp-border)]">
-        <button
-          type="button"
-          class="ui-btn-secondary !px-4 !py-1.5 !text-xs"
-          :disabled="saving"
-          @click="emit('close')"
-        >
-          {{ t('common.cancel') }}
-        </button>
-        <button
-          type="button"
-          class="ui-btn-primary !px-4 !py-1.5 !text-xs"
-          :disabled="saving"
-          @click="emit('save')"
-        >
-          {{ saving ? t('common.saving') : t('common.save') }}
-        </button>
-      </div>
     </div>
-  </div>
+
+    <template #footer>
+      <button
+        type="button"
+        class="ui-btn-secondary !px-4 !py-1.5 !text-xs cursor-pointer"
+        :disabled="saving"
+        @click="emit('close')"
+      >
+        {{ t('common.cancel') }}
+      </button>
+      <button
+        type="button"
+        class="ui-btn-primary !px-4 !py-1.5 !text-xs cursor-pointer"
+        :disabled="saving"
+        @click="emit('save')"
+      >
+        {{ saving ? t('common.saving') : t('common.save') }}
+      </button>
+    </template>
+  </Modal>
 </template>

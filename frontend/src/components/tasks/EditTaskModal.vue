@@ -1,17 +1,16 @@
 <script setup lang="ts">
-import { ref, watch, useTemplateRef } from 'vue'
+import { ref, watch, useTemplateRef, computed, toRef } from 'vue'
 import Modal from '../Modal.vue'
 import TaskForm from './TaskForm.vue'
 import { updateSignTask } from '../../lib/api'
 import { getAuthToken } from '../../lib/api/core'
 import type { SignTask, UpdateSignTaskRequest } from '../../lib/api'
 import { useI18n } from '../../composables/useI18n'
-import { useConfirm } from '../../composables/useConfirm'
+import { useFormDirtyGuard } from '../../composables/useFormDirtyGuard'
 import { getLocalizedErrorMessage } from '../../lib/types'
 import { resolveTaskAccountName } from '../../lib/task-list-map'
 
 const { t } = useI18n()
-const { confirm } = useConfirm()
 
 const props = defineProps<{ isOpen: boolean, task: SignTask }>()
 const emit = defineEmits<{ (e: 'close'): void, (e: 'success'): void }>()
@@ -24,27 +23,31 @@ const formDirty = ref(false)
 const loading = ref(false)
 const error = ref('')
 
-const hasUnsavedChanges = () => {
+const isDirty = computed(() => {
   const notifDirty =
     notifyOnFailure.value !== (props.task?.notify_on_failure ?? true) ||
     notifyOnSuccess.value !== (props.task?.notify_on_success ?? true)
   return formDirty.value || Boolean(taskFormRef.value?.isDirty) || notifDirty
-}
+})
+
+const { requestClose: guardClose } = useFormDirtyGuard({
+  isDirty,
+  active: toRef(props, 'isOpen'),
+  getPrompt: () => ({
+    title: t('taskModal.unsavedTitle'),
+    message: t('taskModal.unsavedMessage'),
+    confirmText: t('taskModal.discardChanges'),
+    cancelText: t('common.cancel'),
+  }),
+  guardBeforeUnload: false,
+  guardRouteLeave: false,
+})
 
 const requestClose = async () => {
-  if (loading.value) return
-  if (hasUnsavedChanges()) {
-    const ok = await confirm({
-      title: t('taskModal.unsavedTitle'),
-      message: t('taskModal.unsavedMessage'),
-      confirmText: t('taskModal.discardChanges'),
-      cancelText: t('common.cancel'),
-      danger: true,
-    })
-    if (!ok) return
-  }
-  formDirty.value = false
-  emit('close')
+  await guardClose(() => {
+    formDirty.value = false
+    emit('close')
+  }, loading.value)
 }
 
 watch(() => props.isOpen, (val) => {

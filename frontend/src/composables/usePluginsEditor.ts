@@ -1,5 +1,4 @@
-import { computed, getCurrentInstance, onScopeDispose, ref, watch } from 'vue'
-import * as VueRouter from 'vue-router'
+import { computed, ref } from 'vue'
 import {
   auditPluginSource,
   checkPluginSyntax,
@@ -16,6 +15,7 @@ import { copyToClipboard } from '../lib/clipboard'
 import { computeLineDiff, type DiffLine } from '../lib/diff'
 import { getLocalizedErrorMessage } from '../lib/types'
 import { useConfirm } from './useConfirm'
+import { useFormDirtyGuard } from './useFormDirtyGuard'
 import { useI18n } from './useI18n'
 import { useToast } from './useToast'
 import { extractPluginAuditError } from './usePluginsTypes'
@@ -69,72 +69,28 @@ export function usePluginsEditor(options: UsePluginsEditorOptions) {
   const sourceEditorTextarea = ref<HTMLTextAreaElement | null>(null)
   const sourceEditorHandle = ref<PythonCodeEditorHandle | null>(null)
 
-  // 脏状态与页面级防丢拦截（编辑态、非只读内置插件、存在未保存改动）
+  // 脏状态与页面级防丢拦截（复用统一 useFormDirtyGuard 基座）
   const isSourceDirty = computed(
     () =>
       isEditingSource.value &&
       !currentSourcePlugin.value?.builtin &&
       editedSourceCode.value !== sourceCode.value,
   )
-  const shouldBlockLeave = computed(() => isSourceModalOpen.value && isSourceDirty.value)
-
-  let beforeUnloadBound = false
-  const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-    if (!shouldBlockLeave.value) return
-    event.preventDefault()
-    // 兼容主流浏览器 beforeunload 提示规范
-    event.returnValue = ''
-  }
-
-  const syncBeforeUnloadListener = (active: boolean) => {
-    if (typeof window === 'undefined') return
-    if (active && !beforeUnloadBound) {
-      window.addEventListener('beforeunload', handleBeforeUnload)
-      beforeUnloadBound = true
-    } else if (!active && beforeUnloadBound) {
-      window.removeEventListener('beforeunload', handleBeforeUnload)
-      beforeUnloadBound = false
-    }
-  }
-
-  watch(
-    shouldBlockLeave,
-    (active) => {
-      syncBeforeUnloadListener(active)
+  useFormDirtyGuard({
+    isDirty: isSourceDirty,
+    active: isSourceModalOpen,
+    getPrompt: () => ({
+      title: t('settings.pluginsUnsavedChangesTitle'),
+      message: t('settings.pluginsUnsavedChangesMsg'),
+      confirmText: t('settings.pluginsDiscardAndClose'),
+      cancelText: t('common.cancel'),
+    }),
+    onConfirmLeave: () => {
+      isSourceModalOpen.value = false
+      isEditingSource.value = false
+      showDiffView.value = false
     },
-    { immediate: true },
-  )
-
-  onScopeDispose(() => {
-    syncBeforeUnloadListener(false)
   })
-
-  if (getCurrentInstance()) {
-    try {
-      const registerRouteLeave = VueRouter.onBeforeRouteLeave
-      if (typeof registerRouteLeave === 'function') {
-        registerRouteLeave(async () => {
-          if (!shouldBlockLeave.value) return true
-          const confirmed = await confirm({
-            title: t('settings.pluginsUnsavedChangesTitle'),
-            message: t('settings.pluginsUnsavedChangesMsg'),
-            confirmText: t('settings.pluginsDiscardAndClose'),
-            cancelText: t('common.cancel'),
-            danger: true,
-          })
-          if (confirmed) {
-            isSourceModalOpen.value = false
-            isEditingSource.value = false
-            showDiffView.value = false
-            syncBeforeUnloadListener(false)
-          }
-          return confirmed
-        })
-      }
-    } catch {
-      // 非路由组件上下文或单测未提供 onBeforeRouteLeave / 未安装 vue-router 时安全降级
-    }
-  }
 
   // 格式化与 Diff
   const formattingSource = ref(false)

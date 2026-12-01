@@ -2,10 +2,12 @@
 /**
  * 数据字典抽样测试弹窗：支持随机与轮询模式切换并实时预览抽取词条。
  */
-import { Play, Sparkles, X, RefreshCw } from '@lucide/vue'
+import { computed } from 'vue'
+import { Play, Sparkles, RefreshCw } from '@lucide/vue'
+import Modal from '../Modal.vue'
 import { useI18n } from '../../composables/useI18n'
 
-defineProps<{
+const props = defineProps<{
   open: boolean
   dictName: string
   mode: 'random' | 'round_robin'
@@ -21,6 +23,8 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
+const modalTitle = computed(() => `${t('settings.dataDictSample')} - ${props.dictName}`)
+
 const selectMode = (nextMode: 'random' | 'round_robin') => {
   emit('update:mode', nextMode)
   emit('sample')
@@ -28,29 +32,17 @@ const selectMode = (nextMode: 'random' | 'round_robin') => {
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
-    role="dialog"
-    aria-modal="true"
+  <Modal
+    :is-open="open"
+    :title="modalTitle"
+    max-width-class="max-w-md"
+    @close="emit('close')"
   >
-    <div class="ui-card w-full max-w-md p-6 space-y-4 shadow-xl border border-[var(--sp-border)]">
-      <div class="flex items-center justify-between border-b border-[var(--sp-border)] pb-3">
-        <div class="flex items-center gap-2">
-          <Sparkles class="w-4 h-4 text-[var(--sp-accent)]" />
-          <h3 class="text-sm font-semibold text-[var(--sp-text)] font-semibold">
-            {{ t('settings.dataDictSample') }} - {{ dictName }}
-          </h3>
-        </div>
-        <button
-          type="button"
-          class="text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]"
-          @click="emit('close')"
-        >
-          <X class="w-4 h-4" />
-        </button>
-      </div>
+    <template #header-extra>
+      <Sparkles class="w-4 h-4 text-[var(--sp-accent)] shrink-0" aria-hidden="true" />
+    </template>
 
+    <div class="space-y-4">
       <div class="flex items-center gap-4 text-xs">
         <label class="flex items-center gap-1.5 cursor-pointer">
           <input
@@ -88,25 +80,25 @@ const selectMode = (nextMode: 'random' | 'round_robin') => {
           {{ t('common.noData') }}
         </div>
       </div>
-
-      <div class="flex justify-end gap-2 pt-2 border-t border-[var(--sp-border)]">
-        <button
-          type="button"
-          class="ui-btn-secondary !px-4 !py-1.5 !text-xs"
-          @click="emit('close')"
-        >
-          {{ t('common.close') }}
-        </button>
-        <button
-          type="button"
-          class="ui-btn-primary !px-4 !py-1.5 !text-xs flex items-center gap-1"
-          :disabled="sampling"
-          @click="emit('sample')"
-        >
-          <Play class="w-3 h-3" />
-          <span>{{ t('settings.dataDictSample') }}</span>
-        </button>
-      </div>
     </div>
-  </div>
+
+    <template #footer>
+      <button
+        type="button"
+        class="ui-btn-secondary !px-4 !py-1.5 !text-xs cursor-pointer"
+        @click="emit('close')"
+      >
+        {{ t('common.close') }}
+      </button>
+      <button
+        type="button"
+        class="ui-btn-primary !px-4 !py-1.5 !text-xs flex items-center gap-1 cursor-pointer"
+        :disabled="sampling"
+        @click="emit('sample')"
+      >
+        <Play class="w-3 h-3" />
+        <span>{{ t('settings.dataDictSample') }}</span>
+      </button>
+    </template>
+  </Modal>
 </template>
