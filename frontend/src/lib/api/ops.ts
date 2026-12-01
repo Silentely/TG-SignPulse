@@ -15,6 +15,7 @@ import {
   normalizeNetworkError,
   triggerUrlDownload,
 } from "../download";
+import type { SignTaskRunStatus } from "./sign-tasks";
 
 export interface ScheduledJob {
   id: string;
@@ -328,7 +329,7 @@ export const getHistoryTrends = (token: string, days = 7) =>
 export interface RunbookDiagnosis {
   account_name: string;
   task_name: string;
-  status: Record<string, unknown>;
+  status: SignTaskRunStatus;
   confidence: string;
   actions: string[];
 }

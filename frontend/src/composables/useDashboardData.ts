@@ -90,6 +90,7 @@ export function useDashboardData() {
       task: payload.task_name || '-',
       status: payload.success ? 'success' : 'error',
       text: (payload.message || '').trim() || payload.task_name || '',
+      error: payload.success ? undefined : payload.message?.trim(),
       created_at: created,
       failure_category: payload.failure_category || undefined,
     }
@@ -283,6 +284,7 @@ export function useDashboardData() {
         task: l.task_name,
         status: l.success ? 'success' : 'error',
         text: (l.bot_message || l.message || '').trim() || l.task_name,
+        error: l.success || l.message === '执行失败' ? undefined : l.message?.trim(),
         created_at: l.created_at,
         failure_category: l.failure_category || undefined,
       }))

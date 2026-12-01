@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   Users,
@@ -15,7 +15,9 @@ import type { DashboardLog } from '../../lib/types'
 import type { JevDashboardStatus } from '../../lib/api/semantic'
 import { getRunbookDiagnosis, type RunbookDiagnosis } from '../../lib/api/ops'
 import { getAuthToken } from '../../lib/api/core'
+import { failureCategoryLabel, formatPhaseDetail, stateLabel } from '../../lib/run-status'
 import { useI18n } from '../../composables/useI18n'
+import ToneBadge from '../ToneBadge.vue'
 
 const props = defineProps<{
   jevStatus: JevDashboardStatus
@@ -33,13 +35,45 @@ const quickLinks = [
 const { t } = useI18n()
 const router = useRouter()
 
-const runbookDiagnosis = ref<RunbookDiagnosis | null>(null)
+const runbookResult = ref<{ diagnosis: RunbookDiagnosis; recentLog: DashboardLog | null } | null>(null)
 const runbookLoading = ref(false)
 const runbookError = ref('')
 
+const runbookDetails = computed(() => {
+  if (!runbookResult.value) return null
+  const { diagnosis, recentLog } = runbookResult.value
+  const useRecentLog = diagnosis.status.state === 'idle' && recentLog
+  const status = useRecentLog
+    ? {
+        state: 'finished',
+        success: recentLog.status === 'success',
+        error: recentLog.error,
+        failure_category: recentLog.failure_category,
+      }
+    : diagnosis.status
+  const finishedWithResult = status.state === 'finished' && typeof status.success === 'boolean'
+  const failed = status.state === 'timeout' || (finishedWithResult && status.success === false)
+
+  return {
+    diagnosis,
+    status,
+    label: finishedWithResult
+      ? t(status.success ? 'logs.success' : 'logs.failed')
+      : stateLabel(status.state, t) || t('taskLogs.unknown'),
+    phase: status.state === 'running' ? formatPhaseDetail(status, t) : '',
+    reason: failed ? status.error?.trim() || failureCategoryLabel(status.failure_category, t) : '',
+    source: useRecentLog
+      ? t('dashboard.runbookSourceLog')
+      : t(diagnosis.confidence === 'source_state' ? 'dashboard.runbookSourceState' : 'dashboard.runbookSourceUnknown'),
+    canRefreshCache: diagnosis.actions.includes('refresh_task_cache'),
+  }
+})
+
 const loadRunbookDiagnosis = async () => {
   const active = props.activeRuns[0]
-  const recent = props.logs.find((item) => item.account && item.task)
+  const recent = active
+    ? props.logs.find((item) => item.account === active.account_name && item.task === active.task_name)
+    : props.logs.find((item) => item.account && item.task)
   const source = active
     ? { account: active.account_name, task: active.task_name }
     : recent
@@ -54,7 +88,8 @@ const loadRunbookDiagnosis = async () => {
   runbookLoading.value = true
   runbookError.value = ''
   try {
-    runbookDiagnosis.value = await getRunbookDiagnosis(token, source.account, source.task)
+    const diagnosis = await getRunbookDiagnosis(token, source.account, source.task)
+    runbookResult.value = { diagnosis, recentLog: recent ?? null }
   } catch {
     runbookError.value = t('dashboard.runbookLoadFailed')
   } finally {
@@ -139,10 +174,29 @@ const loadRunbookDiagnosis = async () => {
         </button>
       </div>
       <p v-if="runbookError" class="text-xs text-[var(--sp-danger-text)]" role="status">{{ runbookError }}</p>
-      <div v-else-if="runbookDiagnosis" class="text-xs text-[var(--sp-text-muted)] space-y-1">
-        <div class="font-mono text-[var(--sp-text-secondary)]">{{ runbookDiagnosis.account_name }} / {{ runbookDiagnosis.task_name }}</div>
-        <div>{{ t('dashboard.runbookConfidence') }}: {{ runbookDiagnosis.confidence }}</div>
-        <div>{{ t('dashboard.runbookActions') }}: {{ runbookDiagnosis.actions.join(', ') }}</div>
+      <div v-else-if="runbookDetails" class="text-xs text-[var(--sp-text-muted)] space-y-2">
+        <div class="font-mono text-[var(--sp-text-secondary)]">{{ runbookDetails.diagnosis.account_name }} / {{ runbookDetails.diagnosis.task_name }}</div>
+        <dl class="space-y-1.5">
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <dt>{{ t('dashboard.runbookState') }}</dt>
+            <dd class="flex flex-wrap items-center gap-2">
+              <ToneBadge :status="runbookDetails.status">{{ runbookDetails.label }}</ToneBadge>
+              <span v-if="runbookDetails.phase">{{ runbookDetails.phase }}</span>
+            </dd>
+          </div>
+          <div v-if="runbookDetails.reason" class="flex items-baseline gap-2">
+            <dt class="shrink-0">{{ t('dashboard.runbookFailureReason') }}</dt>
+            <dd class="min-w-0 whitespace-pre-wrap wrap-anywhere text-[var(--sp-danger-text)]">{{ runbookDetails.reason }}</dd>
+          </div>
+          <div class="flex flex-wrap gap-x-2">
+            <dt>{{ t('dashboard.runbookConfidence') }}</dt>
+            <dd>{{ runbookDetails.source }}</dd>
+          </div>
+          <div v-if="runbookDetails.canRefreshCache" class="flex flex-wrap gap-x-2">
+            <dt>{{ t('dashboard.runbookActions') }}</dt>
+            <dd>{{ t('dashboard.runbookRefreshCache') }}</dd>
+          </div>
+        </dl>
       </div>
       <p v-else class="text-xs text-[var(--sp-text-muted)]">{{ t('dashboard.runbookHint') }}</p>
     </div>

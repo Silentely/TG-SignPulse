@@ -15,6 +15,7 @@ export interface DashboardLog {
   task: string;
   status: 'success' | 'error';
   text: string;
+  error?: string;
   /** ISO 时间，用于日志深链 */
   created_at?: string;
   /** 失败分类（SSE / 历史） */
