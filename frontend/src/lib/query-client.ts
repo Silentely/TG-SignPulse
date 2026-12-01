@@ -26,3 +26,31 @@ export const queryClient = new QueryClient({
     },
   },
 })
+
+/**
+ * 强刷查询辅助：始终发起新请求并同步写入 QueryCache。
+ * - 若同 key 已有在途请求，直接发起新请求并 setQueryData，避免 removeQueries 取消旧请求导致调用方收到 CancelledError；
+ * - 若同 key 仅存在已完成旧缓存，先移除再 fetchQuery，避免系统时钟回拨或同毫秒时间戳误命中旧缓存。
+ */
+export async function fetchFreshQuery<T>(
+  queryKey: readonly unknown[],
+  queryFn: () => Promise<T>,
+): Promise<T> {
+  const existing = queryClient.getQueryCache().find({ queryKey, exact: true })
+  if (existing?.state.fetchStatus === 'fetching') {
+    const data = await queryFn()
+    queryClient.setQueryData(queryKey, data)
+    return data
+  }
+  queryClient.removeQueries({ queryKey, exact: true })
+  return queryClient.fetchQuery({
+    queryKey,
+    staleTime: 0,
+    retry: false,
+    queryFn,
+  })
+}
+
+export function invalidateQueryDomain(queryKey: readonly unknown[]): Promise<void> {
+  return queryClient.invalidateQueries({ queryKey })
+}

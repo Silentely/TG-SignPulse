@@ -13,6 +13,8 @@ import {
 } from '../lib/api'
 import { withToken } from '../lib/api/core'
 import { useLatestResponseGuard } from '../lib/latest-response'
+import { fetchFreshQuery, invalidateQueryDomain } from '../lib/query-client'
+import { queryKeys } from '../lib/query-keys'
 import { devLog } from '../lib/devLog'
 import type { TaskHistoryLog, LoginAuditLog, TaskHistoryLogDetail } from '../lib/api'
 import { useI18n } from './useI18n'
@@ -170,11 +172,14 @@ export function useLogsPage() {
     return withToken(async (token) => {
       const seq = taskLogsGuard.next()
       try {
-        const res = await getTaskHistoryLogs(token, {
+        const filters = {
           limit: 100,
           account_name: filterAccount.value || undefined,
           date: filterDate.value || undefined,
-        })
+        }
+        const res = await fetchFreshQuery(queryKeys.logs.list(filters), () =>
+          getTaskHistoryLogs(token, filters),
+        )
         if (!taskLogsGuard.isCurrent(seq)) return // 过期响应：筛选已变化，丢弃
         rawTaskLogs.value = Array.isArray(res) ? res : []
         loadFailed.value = false
@@ -287,6 +292,7 @@ export function useLogsPage() {
       try {
         if (isTasks) {
           const res = await clearTaskHistoryLogs(token)
+          void invalidateQueryDomain(queryKeys.logs.all)
           toast.success(t('logs.clearSuccess', { count: String(res.cleared ?? 0) }))
           rawTaskLogs.value = []
           selectedLog.value = null

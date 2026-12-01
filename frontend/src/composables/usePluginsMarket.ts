@@ -11,6 +11,8 @@ import {
   type MarketSourceConfig,
 } from '../lib/api'
 import { withToken } from '../lib/api/core'
+import { fetchFreshQuery } from '../lib/query-client'
+import { queryKeys } from '../lib/query-keys'
 import { renderMarkdown } from '../lib/markdown'
 import { getLocalizedErrorMessage } from '../lib/types'
 import { useConfirm } from './useConfirm'
@@ -89,7 +91,9 @@ export function usePluginsMarket(options: UsePluginsMarketOptions) {
     marketCatalogError.value = null
     try {
       await withToken(async (token) => {
-        const res = await getMarketCatalog(token, refresh)
+        const res = await fetchFreshQuery(queryKeys.plugins.market(), () =>
+          getMarketCatalog(token, refresh),
+        )
         marketCatalog.value = res.plugins
         if (!marketSourceConfig.value) {
           const normalizedType = normalizeMarketSourceType(res.source_type)

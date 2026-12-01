@@ -12,6 +12,8 @@ import {
   getMemoryStats,
 } from '../lib/api'
 import { getAuthToken } from '../lib/api/core'
+import { fetchFreshQuery } from '../lib/query-client'
+import { queryKeys } from '../lib/query-keys'
 import type { RuntimeStatus, MemoryStatsResponse } from '../lib/api'
 import { useI18n } from './useI18n'
 import { useToast } from './useToast'
@@ -331,7 +333,7 @@ export function useSettingsPage() {
 
     try {
       const [res, tgRes, aiRes] = await Promise.all([
-        getGlobalSettings(token),
+        fetchFreshQuery(queryKeys.settings.global(), () => getGlobalSettings(token)),
         getTelegramConfig(token).catch(() => null),
         getAIConfig(token).catch(() => null)
       ])

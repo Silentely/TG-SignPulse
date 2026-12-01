@@ -18,6 +18,8 @@ import {
   type PluginLoadErrorItem,
 } from '../lib/api'
 import { withToken } from '../lib/api/core'
+import { fetchFreshQuery } from '../lib/query-client'
+import { queryKeys } from '../lib/query-keys'
 import { getGlobalSettings, saveGlobalSettings } from '../lib/api/settings'
 import { copyToClipboard } from '../lib/clipboard'
 import { getLocalizedErrorMessage } from '../lib/types'
@@ -114,10 +116,15 @@ export function createPluginsCenterState() {
   const loadPluginList = async () => {
     loading.value = true
     try {
-      plugins.value = (await withToken((token) => getPlugins(token))) ?? []
+      plugins.value =
+        (await withToken((token) =>
+          fetchFreshQuery(queryKeys.plugins.installed(), () => getPlugins(token)),
+        )) ?? []
       checkRouteForTestPlugin()
       try {
-        const diag = await withToken((token) => getPluginDiagnostics(token))
+        const diag = await withToken((token) =>
+          fetchFreshQuery(queryKeys.plugins.diagnostics(), () => getPluginDiagnostics(token)),
+        )
         if (diag) {
           loadErrors.value = diag.load_errors || []
         }
