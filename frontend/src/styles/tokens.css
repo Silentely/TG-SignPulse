@@ -76,11 +76,8 @@
   --sp-surface-subtle: var(--ag-surface-subtle);
   --sp-surface-muted: var(--ag-surface-muted);
   --sp-surface-elevated: var(--ag-surface-elevated);
-  --sp-surface-raised: var(--ag-surface-elevated);
   --sp-surface-overlay: var(--ag-surface-overlay);
   --sp-bg-elevated: var(--ag-surface);
-  --sp-bg-elevated-2: var(--ag-surface-subtle);
-  --sp-bg-muted: var(--ag-surface-muted);
 
   --sp-border: var(--ag-border);
   --sp-border-subtle: var(--ag-border-subtle);
@@ -91,10 +88,6 @@
   --sp-text-secondary: var(--ag-text-secondary);
   --sp-text-muted: var(--ag-text-muted);
   --sp-text-disabled: var(--ag-text-disabled);
-  --sp-fg: var(--ag-text-primary);
-  --sp-fg-secondary: var(--ag-text-secondary);
-  --sp-fg-muted: var(--ag-text-muted);
-  --sp-fg-disabled: var(--ag-text-disabled);
   --sp-text: var(--ag-text-primary);
 
   --sp-accent: var(--ag-accent);
@@ -205,8 +198,6 @@
 
   /* --sp-* 兼容映射（显式保持一致） */
   --sp-bg-elevated: var(--ag-surface);
-  --sp-bg-elevated-2: var(--ag-surface-elevated);
-  --sp-bg-muted: var(--ag-surface-muted);
 
   /* Integrated Terminal Stepped Surfaces */
   --sp-terminal-bg: #0B0B0E;
