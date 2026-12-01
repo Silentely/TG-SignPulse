@@ -3,7 +3,7 @@
  * 与 Vue 组件解耦，便于单测与复用。
  */
 import type { CreateSignTaskRequest, SignTask, SignTaskChat, UpdateSignTaskRequest } from './api'
-import type { BuiltAction, RawTaskAction, TaskActionItem } from './types'
+import type { BuiltAction, FlowChatConfig, FlowGraph, FlowStep, RawTaskAction, TaskActionItem } from './types'
 import { buildActions, actionsToFlowSteps } from './task-form-utils'
 
 /** Only form-owned metadata is eligible for this patch. Flow and runtime defaults
@@ -53,15 +53,12 @@ export function buildTargetFlowPatch(
   }
 }
 
-export type TargetChatDraftLike = {
+export type TargetChatDraftLike = FlowChatConfig & {
   chatId: number
   chatName: string
   messageThreadId: string
   senderFilter: string
   sourceAccount: string
-  steps?: any[]
-  flow_graph?: Record<string, any>
-  initial_step_id?: string
 }
 
 export type TaskFormPayloadInput = {
@@ -100,8 +97,8 @@ export type TaskFormPayloadInput = {
   nextTaskDelaySeconds?: number
   executionEngine?: string | null
   flowMode?: "basic" | "advanced"
-  flowSteps?: any[]
-  flowGraph?: Record<string, any>
+  flowSteps?: FlowStep[]
+  flowGraph?: FlowGraph
 }
 
 function normalizeTimeHm(v: string): string {
@@ -196,7 +193,7 @@ export function buildTaskFormPayload(
   }
 
   const isAdvanced = input.flowMode === "advanced"
-  const hasWaitForReply = !isAdvanced && ca.some((a) => (a as any).wait_for_reply)
+  const hasWaitForReply = !isAdvanced && ca.some((a) => Boolean(a.wait_for_reply))
   const defaultEngine = (isAdvanced || hasWaitForReply) ? "v4" : undefined
   const effectiveEngine = input.executionEngine?.trim() || defaultEngine
 
@@ -215,7 +212,7 @@ export function buildTaskFormPayload(
       const chatSteps = c.steps || (isAdvanced ? input.flowSteps : undefined)
       const chatGraph = c.flow_graph || (isAdvanced ? input.flowGraph : undefined)
 
-      const chatObj: any = {
+      const chatObj: SignTaskChat = {
         chat_id: c.chatId,
         name: c.chatName,
         action_interval: 1,
@@ -248,7 +245,7 @@ export function buildTaskFormPayload(
         (() => {
           const chatSteps = isAdvanced ? input.flowSteps : undefined
           const chatGraph = isAdvanced ? input.flowGraph : undefined
-          const chatObj: any = {
+          const chatObj: SignTaskChat = {
             chat_id: input.fallbackChatId || 0,
             name: input.fallbackChatName || "",
             action_interval: 1,

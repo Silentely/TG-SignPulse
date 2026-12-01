@@ -3,7 +3,14 @@
  * 从 TaskForm.vue 提取的纯函数，便于单元测试和调试
  */
 
-import type { TaskActionItem, RawTaskAction, BuiltAction, TaskActionType } from './types'
+import type {
+  TaskActionItem,
+  RawTaskAction,
+  BuiltAction,
+  TaskActionType,
+  FlowStep,
+  FlowActionParams,
+} from './types'
 
 /** 后端动作类型 ID → 前端类型名映射 */
 const ACTION_TYPE_MAP: Record<number, TaskActionType> = {
@@ -47,14 +54,14 @@ export function upgradeReplyPatterns(patterns: string[] | undefined, success: bo
   const old = success
     ? [
         ['签到成功'],
-        ['出席率\s*成功', '签到成功', '操作成功'],
+        ['出席率\\s*成功', '签到成功', '操作成功'],
         [
           "签到成功",
           "打卡成功",
           "(已|今天已|今日已)签到",
           "获得.+?(?:经验|积分|金币|能量|流量|点数|GB|MB|KB)",
           "连续签到.+?天",
-          "出席率\s*成功",
+          "出席率\\s*成功",
           "(?i)(?:success|successfully|checked[- ]?in)",
         ],
       ]
@@ -317,8 +324,8 @@ export function buildActions(actions: TaskActionItem[]): BuiltAction[] {
 /**
  * 将带有 wait_for_reply 的动作列表转换为 PulseFlow steps 列表
  */
-export function actionsToFlowSteps(actions: BuiltAction[]): any[] {
-  const steps: any[] = []
+export function actionsToFlowSteps(actions: BuiltAction[]): FlowStep[] {
+  const steps: FlowStep[] = []
 
   type PlanItem =
     | { kind: 'delay'; seconds: number; stepId: string }
@@ -363,7 +370,7 @@ export function actionsToFlowSteps(actions: BuiltAction[]): any[] {
         99: 'CUSTOM_PLUGIN',
       }
       const actTypeName = actionTypeMap[act.action] || 'SEND_TEXT'
-      const params: Record<string, any> = {}
+      const params: FlowActionParams = {}
       if (act.text !== undefined) params.text = act.text
       if (act.dice !== undefined) params.dice = act.dice
       if (act.ai_prompt !== undefined) params.ai_prompt = act.ai_prompt
@@ -376,7 +383,7 @@ export function actionsToFlowSteps(actions: BuiltAction[]): any[] {
       if (act.semantic_triage) params.semantic_triage = { ...act.semantic_triage }
       if (act.continue_on_error) params.continue_on_error = true
 
-      const step: any = {
+      const step: FlowStep = {
         step_id: item.stepId,
         node_type: 'action',
         action_type: actTypeName,
@@ -406,7 +413,7 @@ export function actionsToFlowSteps(actions: BuiltAction[]): any[] {
       const retryInterval = act.reply_retry_interval !== undefined ? Number(act.reply_retry_interval) : 10
       const maxRetries = act.reply_retry_max_attempts !== undefined ? Number(act.reply_retry_max_attempts) : 3
 
-      const step: any = {
+      const step: FlowStep = {
         step_id: item.stepId,
         node_type: 'wait_event',
         event_type: 'ANY',
@@ -428,7 +435,7 @@ export function actionsToFlowSteps(actions: BuiltAction[]): any[] {
 }
 
 /** 解析后端工作流 steps 列表为前端动作项（回显动作序列及等待回复配置） */
-export function parseStepsToActions(steps: any[]): TaskActionItem[] | null {
+export function parseStepsToActions(steps: FlowStep[]): TaskActionItem[] | null {
   if (!Array.isArray(steps) || steps.length === 0) return null
   const items: TaskActionItem[] = []
   let i = 0

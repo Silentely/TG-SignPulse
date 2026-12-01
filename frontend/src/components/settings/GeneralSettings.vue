@@ -88,7 +88,7 @@ const onStringInput = (key: keyof SettingsFormState, e: Event) => {
       </div>
       <div class="flex items-center justify-between gap-3">
         <div>
-          <label class="text-xs text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] block" for="settings-require-proxy-for-telegram">{{ t('settings.requireProxyForTelegram') }}</label>
+          <label class="text-xs text-[var(--sp-text-secondary)] block" for="settings-require-proxy-for-telegram">{{ t('settings.requireProxyForTelegram') }}</label>
           <p class="text-[10px] text-[var(--sp-text-muted)] mt-1">{{ t('settings.requireProxyForTelegramHint') }}</p>
         </div>
         <button
@@ -116,7 +116,7 @@ const onStringInput = (key: keyof SettingsFormState, e: Event) => {
       <div class="p-3.5 bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] rounded-[var(--sp-radius-sm)] space-y-3">
         <div class="flex items-center justify-between gap-3">
           <div>
-            <label class="text-xs text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] block">{{ t('settings.deviceKeepalive') }}</label>
+            <label class="text-xs text-[var(--sp-text-secondary)] block">{{ t('settings.deviceKeepalive') }}</label>
             <p class="text-[10px] text-[var(--sp-text-muted)] mt-1">{{ t('settings.deviceKeepaliveDesc') }}</p>
           </div>
           <button

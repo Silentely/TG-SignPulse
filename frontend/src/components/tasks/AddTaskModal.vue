@@ -7,11 +7,13 @@ import { getAuthToken } from '../../lib/api/core'
 import type { CreateSignTaskRequest, SignTask } from '../../lib/api'
 import { useI18n } from '../../composables/useI18n'
 import { useToast } from '../../composables/useToast'
+import { useConfirm } from '../../composables/useConfirm'
 import { getLocalizedErrorMessage } from '../../lib/types'
 import { buildSignTaskFromTemplate, getTemplateById } from '../../lib/task-templates'
 
 const { t } = useI18n()
 const toast = useToast()
+const { confirm } = useConfirm()
 
 const props = defineProps<{
   isOpen: boolean
@@ -25,6 +27,7 @@ const emit = defineEmits<{ (e: 'close'): void, (e: 'success'): void }>()
 const taskFormRef = useTemplateRef<InstanceType<typeof TaskForm>>('taskForm')
 const notifyOnFailure = ref(true)
 const notifyOnSuccess = ref(true)
+const formDirty = ref(false)
 const loading = ref(false)
 const error = ref('')
 /** 打开弹窗时固定一次，避免 computed 重算改名 */
@@ -38,9 +41,32 @@ const modalTitle = computed(() => {
   return t('taskModal.addTitle')
 })
 
+const hasUnsavedChanges = () =>
+  formDirty.value ||
+  Boolean(taskFormRef.value?.isDirty) ||
+  notifyOnFailure.value !== true ||
+  notifyOnSuccess.value !== true
+
+const requestClose = async () => {
+  if (loading.value) return
+  if (hasUnsavedChanges()) {
+    const ok = await confirm({
+      title: t('taskModal.unsavedTitle'),
+      message: t('taskModal.unsavedMessage'),
+      confirmText: t('taskModal.discardChanges'),
+      cancelText: t('common.cancel'),
+      danger: true,
+    })
+    if (!ok) return
+  }
+  formDirty.value = false
+  emit('close')
+}
+
 watch(() => props.isOpen, (val) => {
   if (val) {
     error.value = ''
+    formDirty.value = false
     notifyOnFailure.value = true
     notifyOnSuccess.value = true
     if (props.templateId && getTemplateById(props.templateId)) {
@@ -59,6 +85,7 @@ watch(() => props.isOpen, (val) => {
       formKey.value = `blank-${props.preferAccount || 'all'}`
     }
   } else {
+    formDirty.value = false
     templateSeed.value = undefined
   }
 })
@@ -157,6 +184,8 @@ const handleSave = async () => {
           description: createdNames.slice(0, 5).join('\n')
             + (createdNames.length > 5 ? `\n…(+${createdNames.length - 5})` : ''),
         })
+        taskFormRef.value?.markClean?.()
+        formDirty.value = false
         emit('success')
         emit('close')
       } else if (ok > 0) {
@@ -184,6 +213,8 @@ const handleSave = async () => {
         chats: validChats,
       })
       toast.success(t('tasks.createSuccess'))
+      taskFormRef.value?.markClean?.()
+      formDirty.value = false
       emit('success')
       emit('close')
     }
@@ -196,7 +227,7 @@ const handleSave = async () => {
 </script>
 
 <template>
-  <Modal :isOpen="isOpen" @close="$emit('close')" :title="modalTitle" maxWidthClass="max-w-3xl">
+  <Modal :isOpen="isOpen" @close="requestClose" :title="modalTitle" maxWidthClass="max-w-3xl">
     <div class="space-y-4">
       <div
         v-if="templateId"
@@ -209,6 +240,7 @@ const handleSave = async () => {
         ref="taskForm"
         :initial-task="templateSeed"
         :prefer-account="preferAccount"
+        @dirty-change="formDirty = $event"
       />
       <div class="flex flex-wrap gap-4 pt-1">
         <label class="flex items-center gap-2 text-xs text-[var(--sp-text-secondary)] cursor-pointer">
@@ -224,7 +256,7 @@ const handleSave = async () => {
       <div v-if="error" class="ui-alert-error">{{ error }}</div>
     </div>
     <template #footer>
-      <button type="button" class="ui-btn-secondary !px-4 !py-2 cursor-pointer" @click="$emit('close')">
+      <button type="button" class="ui-btn-secondary !px-4 !py-2 cursor-pointer" @click="requestClose">
         {{ t('common.cancel') }}
       </button>
       <button type="button" class="ui-btn-primary !px-4 !py-2 cursor-pointer" :disabled="loading" @click="handleSave">

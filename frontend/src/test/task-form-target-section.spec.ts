@@ -143,7 +143,7 @@ describe('TaskFormTargetSection - Folders and Topics', () => {
     await flushPromises()
 
     // Query CustomSelect inside the forum topic section
-    const topicSection = wrapper.find('.bg-sky-50\\/50')
+    const topicSection = wrapper.find('[data-testid="forum-topic-section"]')
     expect(topicSection.exists()).toBe(true)
     const mainTimelineBtn = topicSection.find('[data-value="0"]')
     expect(mainTimelineBtn.exists()).toBe(true)

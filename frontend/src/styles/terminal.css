@@ -1,0 +1,103 @@
+/* ── 集成终端与日志 Console ─────────────────────────────────────────────
+   在任何主题下均使用统一的 Onyx 中性深黑终端表面
+────────────────────────────────────────────────────────────────────────── */
+.ui-terminal {
+  background: var(--sp-terminal-bg);
+  border: 1px solid var(--sp-terminal-border);
+  border-radius: var(--sp-radius-md);
+  font-family: var(--ag-font-mono);
+  font-size: 0.75rem;
+  line-height: 1.65;
+  padding: 0.875rem;
+  max-height: 20rem;
+  overflow-y: auto;
+  color: var(--sp-terminal-text);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+.ui-terminal-block {
+  border: 1px solid var(--sp-terminal-border);
+  border-radius: var(--sp-radius);
+  background: var(--sp-terminal-surface);
+  overflow: hidden;
+}
+
+/* 安全区（移动端 FAB） */
+.ui-safe-fab {
+  bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px));
+  right: calc(1.5rem + env(safe-area-inset-right, 0px));
+}
+@media (min-width: 1024px) {
+  .ui-safe-fab {
+    bottom: 2rem;
+    right: 2rem;
+  }
+}
+
+/* 减少动效偏好 */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .ui-pulse-dot::after,
+  .ui-skeleton::after {
+    animation: none;
+  }
+}
+
+/* ── 长列表渲染性能隔离（按需排版与重绘） ────────────────────────── */
+.ui-contain-task {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 140px;
+}
+.ui-contain-account {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 160px;
+}
+.ui-contain-log {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 36px;
+}
+
+/* ── 滚动条与微动效工具类 ─────────────────────────────────────────── */
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--sp-border-strong) transparent;
+}
+.dark .custom-scrollbar {
+  scrollbar-color: rgba(135, 136, 143, 0.35) transparent;
+}
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: var(--sp-border-strong);
+  border-radius: 999px;
+}
+.dark .custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(135, 136, 143, 0.35);
+}
+
+@keyframes ui-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.animate-fade-in {
+  animation: ui-fade-in 0.16s var(--ag-ease) both;
+}

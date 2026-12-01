@@ -239,7 +239,7 @@ export function useDashboardData() {
         hasApiKey: Boolean(cfg?.has_api_key),
         runtimeAvailable: hasStats || isEnabled,
         stale: false,
-        breakerState: hasStats ? ((br?.state as any) || 'closed') : (isEnabled ? 'closed' : 'unknown'),
+        breakerState: hasStats ? (br?.state ?? 'closed') : (isEnabled ? 'closed' : 'unknown'),
         consecutiveFailures: Number(br?.consecutive_failures || 0),
         totalCalls: Number(st?.total_calls || 0),
         cacheHitRate: Number(st?.cache_hit_rate || 0),

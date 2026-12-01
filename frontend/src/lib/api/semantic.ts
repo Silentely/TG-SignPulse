@@ -1,4 +1,6 @@
 import { getAuthToken, request } from './core'
+import type { SemanticSuggestionPatch } from '../types'
+import type { SignTask } from './sign-tasks'
 
 export interface JevBreakerSnapshot {
   state: 'closed' | 'open' | 'half_open'
@@ -80,12 +82,7 @@ export interface RuleSuggestion {
   status: 'pending' | 'applied' | 'dismissed'
   created_at: number
   base_revision?: string
-  patch: {
-    op: string
-    path: string
-    old?: any
-    value: any
-  }
+  patch: SemanticSuggestionPatch
   confidence?: number
   reason?: string
   applied_at?: number
@@ -144,7 +141,7 @@ export const listRuleSuggestions = (params: { account_name?: string; task_name?:
 }
 
 export const applyRuleSuggestion = (id: string, body?: { account_name?: string; task_name?: string }, token: string = getAuthToken()) =>
-  request<{ status: string; suggestion_id: string; task: any }>(`/semantic/suggestions/${encodeURIComponent(id)}/apply`, {
+  request<{ status: string; suggestion_id: string; task: Partial<SignTask> | Record<string, unknown> }>(`/semantic/suggestions/${encodeURIComponent(id)}/apply`, {
     method: 'POST',
     body: JSON.stringify(body || {}),
   }, token)

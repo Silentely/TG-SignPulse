@@ -6,10 +6,12 @@ import { updateSignTask } from '../../lib/api'
 import { getAuthToken } from '../../lib/api/core'
 import type { SignTask, UpdateSignTaskRequest } from '../../lib/api'
 import { useI18n } from '../../composables/useI18n'
+import { useConfirm } from '../../composables/useConfirm'
 import { getLocalizedErrorMessage } from '../../lib/types'
 import { resolveTaskAccountName } from '../../lib/task-list-map'
 
 const { t } = useI18n()
+const { confirm } = useConfirm()
 
 const props = defineProps<{ isOpen: boolean, task: SignTask }>()
 const emit = defineEmits<{ (e: 'close'): void, (e: 'success'): void }>()
@@ -17,15 +19,42 @@ const emit = defineEmits<{ (e: 'close'): void, (e: 'success'): void }>()
 const taskFormRef = useTemplateRef<InstanceType<typeof TaskForm>>('taskForm')
 const notifyOnFailure = ref(true)
 const notifyOnSuccess = ref(true)
+const formDirty = ref(false)
 
 const loading = ref(false)
 const error = ref('')
 
+const hasUnsavedChanges = () => {
+  const notifDirty =
+    notifyOnFailure.value !== (props.task?.notify_on_failure ?? true) ||
+    notifyOnSuccess.value !== (props.task?.notify_on_success ?? true)
+  return formDirty.value || Boolean(taskFormRef.value?.isDirty) || notifDirty
+}
+
+const requestClose = async () => {
+  if (loading.value) return
+  if (hasUnsavedChanges()) {
+    const ok = await confirm({
+      title: t('taskModal.unsavedTitle'),
+      message: t('taskModal.unsavedMessage'),
+      confirmText: t('taskModal.discardChanges'),
+      cancelText: t('common.cancel'),
+      danger: true,
+    })
+    if (!ok) return
+  }
+  formDirty.value = false
+  emit('close')
+}
+
 watch(() => props.isOpen, (val) => {
   if (val && props.task) {
     error.value = ''
+    formDirty.value = false
     notifyOnFailure.value = props.task.notify_on_failure ?? true
     notifyOnSuccess.value = props.task.notify_on_success ?? true
+  } else if (!val) {
+    formDirty.value = false
   }
 }, { immediate: true })
 
@@ -55,6 +84,8 @@ const handleSave = async () => {
       },
       accountName || undefined,
     )
+    taskFormRef.value?.markClean?.()
+    formDirty.value = false
     emit('success')
     emit('close')
   } catch (e: unknown) {
@@ -66,7 +97,7 @@ const handleSave = async () => {
 </script>
 
 <template>
-  <Modal :isOpen="isOpen" @close="$emit('close')" :title="t('taskModal.editTitle')" maxWidthClass="max-w-3xl">
+  <Modal :isOpen="isOpen" @close="requestClose" :title="t('taskModal.editTitle')" maxWidthClass="max-w-3xl">
     <template #header-extra>
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1 ml-4">
         <label class="flex items-center gap-1.5 cursor-pointer" :title="t('taskForm.notifyChannelHint')">
@@ -90,11 +121,12 @@ const handleSave = async () => {
         ref="taskForm"
         :initialTask="task"
         lock-task-name
+        @dirty-change="formDirty = $event"
       />
     </div>
 
     <template #footer>
-      <button type="button" @click="$emit('close')" class="ui-btn-secondary !px-4 !py-2 cursor-pointer">{{ t('common.cancel') }}</button>
+      <button type="button" @click="requestClose" class="ui-btn-secondary !px-4 !py-2 cursor-pointer">{{ t('common.cancel') }}</button>
       <button type="button" @click="handleSave" :disabled="loading" class="ui-btn-primary !px-4 !py-2 cursor-pointer">
         {{ loading ? t('common.saving') : t('taskModal.saveChanges') }}
       </button>

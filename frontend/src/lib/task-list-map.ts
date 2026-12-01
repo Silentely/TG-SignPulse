@@ -100,8 +100,8 @@ export function mapSignTaskToListFields(
     : labels.noTarget
   const targetStr = primaryLabel
 
-  let scheduleMode = ''
-  let modeIconKind: ModeIconKind = 'clock'
+  let scheduleMode: string
+  let modeIconKind: ModeIconKind
   if (task.execution_mode === 'listen') {
     scheduleMode = labels.listenMode
     modeIconKind = 'radio'

@@ -58,7 +58,7 @@ describe('useTheme theme-color 同步', () => {
     const { useTheme } = await import('../composables/useTheme')
     useTheme()
     expect(document.documentElement.classList.contains('dark')).toBe(true)
-    expect(themeColorMeta()?.getAttribute('content')).toBe('#0f172a')
+    expect(themeColorMeta()?.getAttribute('content')).toBe('#111114')
   })
 
   it('toggleTheme 切换后同步 theme-color', async () => {
@@ -66,7 +66,7 @@ describe('useTheme theme-color 同步', () => {
     const { useTheme } = await import('../composables/useTheme')
     const { toggleTheme } = useTheme()
     toggleTheme()
-    expect(themeColorMeta()?.getAttribute('content')).toBe('#0f172a')
+    expect(themeColorMeta()?.getAttribute('content')).toBe('#111114')
     toggleTheme()
     expect(themeColorMeta()?.getAttribute('content')).toBe('#ffffff')
   })
@@ -81,6 +81,6 @@ describe('useTheme theme-color 同步', () => {
       lastMediaListener({ matches: true })
     }
     expect(document.documentElement.classList.contains('dark')).toBe(true)
-    expect(themeColorMeta()?.getAttribute('content')).toBe('#0f172a')
+    expect(themeColorMeta()?.getAttribute('content')).toBe('#111114')
   })
 })

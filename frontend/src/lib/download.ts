@@ -1,3 +1,4 @@
+/* eslint-disable no-control-regex */
 /**
  * 浏览器文件下载与网络错误归一化共享工具。
  *

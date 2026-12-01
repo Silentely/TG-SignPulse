@@ -232,7 +232,7 @@ onUnmounted(() => document.removeEventListener('click', closeTemplateMenuOnOutsi
       <button
         v-if="selectedTag"
         type="button"
-        class="text-[10px] text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)] dark:hover:text-[var(--sp-text)] underline ml-1"
+        class="text-[10px] text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)] underline ml-1"
         @click="emit('update:selectedTag', '')"
       >
         {{ t('common.clear') }}
@@ -240,7 +240,7 @@ onUnmounted(() => document.removeEventListener('click', closeTemplateMenuOnOutsi
     </div>
     <div
       v-if="hasListFilters"
-      class="flex flex-wrap items-center gap-1.5 pt-0.5 border-t border-[var(--sp-border)] dark:border-[var(--sp-border)]"
+      class="flex flex-wrap items-center gap-1.5 pt-0.5 border-t border-[var(--sp-border)]"
     >
       <span class="text-[10px] text-[var(--sp-text-muted)] shrink-0">{{ t('common.activeFilters') }}</span>
       <FilterChip

@@ -1,0 +1,225 @@
+/* ── 设计令牌：TG-SignPulse × Google Antigravity IDE (Onyx) ──────────────
+   权威规范与对比度实测见 frontend/DESIGN.md
+   - 新增 --ag-* 语义源令牌，并保留全部既有 --sp-* 变量映射以确保完全向后兼容
+   - Onyx Dark:  画布 #070708 / 外壳 #111114 / 卡片 #131317 / 输入 #15151A / 边框 #1C1C21 / 强调 #2F71E3
+   - Onyx Light: 画布 #FFFFFF / 外壳 #FAFAFA / 卡片 #FFFFFF / 输入 #F4F4F6 / 边框 #E8E8EC / 强调 #2F75C3
+   - Terminal/Console: 中性深黑集成终端 (#070708 / #111114 / #1C1C21)
+────────────────────────────────────────────────────────────────────────── */
+:root {
+  /* Typography */
+  --ag-font-sans: 'Google Sans Flex', 'Google Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --ag-font-mono: 'Google Sans Code', 'JetBrains Mono', 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Onyx Light Surfaces */
+  --ag-canvas: #FFFFFF;
+  --ag-bg: #FFFFFF;
+  --ag-shell: #FAFAFA;
+  --ag-surface: #FFFFFF;
+  --ag-surface-subtle: #FAFAFA;
+  --ag-surface-muted: #F4F4F6;
+  --ag-surface-elevated: #FFFFFF;
+  --ag-surface-overlay: #FFFFFF;
+
+  /* Onyx Light Borders */
+  --ag-border: #E8E8EC;
+  --ag-border-subtle: #F0F0F3;
+  --ag-border-strong: #D4D4DC;
+
+  /* Onyx Light Typography */
+  --ag-text-primary: #0A0A0C;
+  --ag-text-secondary: #3F3F46;
+  --ag-text-muted: #71717A;
+  --ag-text-disabled: #A1A1AA;
+
+  /* Onyx Light Brand & Semantic */
+  --ag-accent: #2F75C3;
+  --ag-accent-hover: #2563A8;
+  --ag-accent-soft: rgba(47, 117, 195, 0.12);
+  --ag-accent-fg: #FFFFFF;
+  --ag-accent-text: #1F5AA6;
+  --ag-link: #3E8ED1;
+
+  --ag-success: #58983F;
+  --ag-success-text: #2E6B2B;
+  --ag-success-soft: rgba(88, 152, 63, 0.12);
+  --ag-danger: #F05151;
+  --ag-danger-text: #B3261E;
+  --ag-danger-soft: rgba(240, 81, 81, 0.12);
+  --ag-warning: #AC830B;
+  --ag-warning-text: #7A5200;
+  --ag-warning-soft: rgba(172, 131, 11, 0.12);
+  --ag-info: #3E8ED1;
+  --ag-info-text: #1565C0;
+  --ag-info-soft: rgba(62, 142, 209, 0.12);
+  --ag-violet: #6D28D9;
+
+  /* Onyx Light Elevation */
+  --ag-shadow-sm: 0 1px 2px rgba(10, 10, 12, 0.04);
+  --ag-shadow-md: 0 6px 20px rgba(10, 10, 12, 0.07), 0 1px 3px rgba(10, 10, 12, 0.04);
+  --ag-shadow-lg: 0 16px 40px rgba(10, 10, 12, 0.12), 0 4px 12px rgba(10, 10, 12, 0.06);
+
+  /* Radii Geometry */
+  --ag-radius-sm: 0.375rem;   /* 6px */
+  --ag-radius: 0.5rem;        /* 8px */
+  --ag-radius-md: 0.625rem;   /* 10px */
+  --ag-radius-lg: 0.75rem;    /* 12px */
+  --ag-radius-card: 0.875rem; /* 14px */
+  --ag-radius-pill: 9999px;
+
+  /* Motion */
+  --ag-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* ── --sp-* 兼容语义映射（全量保留） ─────────────────────────────── */
+  --sp-canvas: var(--ag-canvas);
+  --sp-bg: var(--ag-bg);
+  --sp-surface: var(--ag-surface);
+  --sp-surface-subtle: var(--ag-surface-subtle);
+  --sp-surface-muted: var(--ag-surface-muted);
+  --sp-surface-elevated: var(--ag-surface-elevated);
+  --sp-surface-raised: var(--ag-surface-elevated);
+  --sp-surface-overlay: var(--ag-surface-overlay);
+  --sp-bg-elevated: var(--ag-surface);
+  --sp-bg-elevated-2: var(--ag-surface-subtle);
+  --sp-bg-muted: var(--ag-surface-muted);
+
+  --sp-border: var(--ag-border);
+  --sp-border-subtle: var(--ag-border-subtle);
+  --sp-border-strong: var(--ag-border-strong);
+  --sp-border-focus: var(--ag-accent);
+
+  --sp-text-primary: var(--ag-text-primary);
+  --sp-text-secondary: var(--ag-text-secondary);
+  --sp-text-muted: var(--ag-text-muted);
+  --sp-text-disabled: var(--ag-text-disabled);
+  --sp-fg: var(--ag-text-primary);
+  --sp-fg-secondary: var(--ag-text-secondary);
+  --sp-fg-muted: var(--ag-text-muted);
+  --sp-fg-disabled: var(--ag-text-disabled);
+  --sp-text: var(--ag-text-primary);
+
+  --sp-accent: var(--ag-accent);
+  --sp-accent-hover: var(--ag-accent-hover);
+  --sp-accent-soft: var(--ag-accent-soft);
+  --sp-accent-text: var(--ag-accent-text);
+
+  --sp-success: var(--ag-success);
+  --sp-success-text: var(--ag-success-text);
+  --sp-success-soft: var(--ag-success-soft);
+  --sp-danger: var(--ag-danger);
+  --sp-danger-text: var(--ag-danger-text);
+  --sp-danger-soft: var(--ag-danger-soft);
+  --sp-warning: var(--ag-warning);
+  --sp-warning-text: var(--ag-warning-text);
+  --sp-warning-soft: var(--ag-warning-soft);
+  --sp-info: var(--ag-info);
+  --sp-info-text: var(--ag-info-text);
+  --sp-info-soft: var(--ag-info-soft);
+  --sp-violet: var(--ag-violet);
+
+  --sp-shadow-sm: var(--ag-shadow-sm);
+  --sp-shadow-md: var(--ag-shadow-md);
+  --sp-shadow-lg: var(--ag-shadow-lg);
+
+  --sp-radius: var(--ag-radius);
+  --sp-radius-sm: var(--ag-radius-sm);
+  --sp-radius-md: var(--ag-radius-md);
+  --sp-radius-lg: var(--ag-radius-lg);
+  --sp-radius-card: var(--ag-radius-card);
+  --sp-radius-pill: var(--ag-radius-pill);
+
+  /* Layout dimensions */
+  --sp-header-h: 3.5rem;
+  --sp-sidebar-w: 16rem;
+
+  /* Integrated Terminal Stepped Surfaces (Onyx Neutral #0B0B0E) */
+  --sp-terminal-bg: #0B0B0E;
+  --sp-terminal-surface: #111114;
+  --sp-terminal-border: #1C1C21;
+  --sp-terminal-text: #FFFFFF;
+  --sp-terminal-fg: #BCBDC6;
+  --sp-terminal-muted: #87888F;
+  --sp-terminal-success: #7AAE66;
+  --sp-terminal-success-soft: rgba(122, 174, 102, 0.18);
+  --sp-terminal-danger: #DE5555;
+  --sp-terminal-danger-soft: rgba(222, 85, 85, 0.18);
+  --sp-terminal-warning: #F3C949;
+  --sp-terminal-accent: #6A9FCB;
+  --sp-terminal-accent-soft: rgba(47, 113, 227, 0.2);
+  --sp-terminal-accent-border: rgba(47, 113, 227, 0.4);
+
+  color-scheme: light;
+}
+
+.dark {
+  /* Onyx Dark Surfaces */
+  --ag-canvas: #070708;
+  --ag-bg: #070708;
+  --ag-shell: #111114;
+  --ag-surface: #131317;
+  --ag-surface-subtle: #111114;
+  --ag-surface-muted: #15151A;
+  --ag-surface-elevated: #131317;
+  --ag-surface-overlay: #15151A;
+
+  /* Onyx Dark Borders */
+  --ag-border: #1C1C21;
+  --ag-border-subtle: #18181D;
+  --ag-border-strong: #2A2A32;
+
+  /* Onyx Dark Typography */
+  --ag-text-primary: #FFFFFF;
+  --ag-text-secondary: #BCBDC6;
+  --ag-text-muted: #87888F;
+  --ag-text-disabled: #56575E;
+
+  /* Onyx Dark Brand & Semantic */
+  --ag-accent: #2F71E3;
+  --ag-accent-hover: #2560CC;
+  --ag-accent-soft: #2F71E333;
+  --ag-accent-fg: #FFFFFF;
+  --ag-accent-text: #6A9FCB;
+  --ag-link: #6A9FCB;
+
+  --ag-success: #7AAE66;
+  --ag-success-text: #7AAE66;
+  --ag-success-soft: rgba(122, 174, 102, 0.16);
+  --ag-danger: #DE5555;
+  --ag-danger-text: #E87A7A;
+  --ag-danger-soft: rgba(222, 85, 85, 0.16);
+  --ag-warning: #F3C949;
+  --ag-warning-text: #F3C949;
+  --ag-warning-soft: rgba(243, 201, 73, 0.16);
+  --ag-info: #6A9FCB;
+  --ag-info-text: #6A9FCB;
+  --ag-info-soft: rgba(106, 159, 203, 0.16);
+  --ag-violet: #8B7CE8;
+
+  /* Onyx Dark Elevation */
+  --ag-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --ag-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.03);
+  --ag-shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.70), 0 0 0 1px rgba(255, 255, 255, 0.04);
+
+  /* --sp-* 兼容映射（显式保持一致） */
+  --sp-bg-elevated: var(--ag-surface);
+  --sp-bg-elevated-2: var(--ag-surface-elevated);
+  --sp-bg-muted: var(--ag-surface-muted);
+
+  /* Integrated Terminal Stepped Surfaces */
+  --sp-terminal-bg: #0B0B0E;
+  --sp-terminal-surface: #111114;
+  --sp-terminal-border: #1C1C21;
+  --sp-terminal-text: #FFFFFF;
+  --sp-terminal-fg: #BCBDC6;
+  --sp-terminal-muted: #87888F;
+  --sp-terminal-success: #7AAE66;
+  --sp-terminal-success-soft: rgba(122, 174, 102, 0.18);
+  --sp-terminal-danger: #DE5555;
+  --sp-terminal-danger-soft: rgba(222, 85, 85, 0.18);
+  --sp-terminal-warning: #F3C949;
+  --sp-terminal-accent: #6A9FCB;
+  --sp-terminal-accent-soft: rgba(47, 113, 227, 0.2);
+  --sp-terminal-accent-border: rgba(47, 113, 227, 0.4);
+
+  color-scheme: dark;
+}
+

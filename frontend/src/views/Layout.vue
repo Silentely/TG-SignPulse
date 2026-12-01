@@ -120,10 +120,19 @@ const prefetchView = (name: string) => {
 }
 
 // 首屏渲染完成后在空闲期预热全部视图 chunk：
-// 触屏与键盘用户不会触发 hover/focus 预载，这里兜底保证首次跳转无需等待 chunk 下载
+// 触屏与键盘用户不会触发 hover/focus 预载，这里兜底保证首次跳转无需等待 chunk 下载；
+// 若用户开启省流量模式或处于 2G 弱网则跳过全量预热，避免后台多余流量开销
 let viewWarmupDone = false
+const shouldSkipViewWarmup = (): boolean => {
+  const nav = typeof navigator !== 'undefined'
+    ? (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } })
+    : null
+  const conn = nav?.connection
+  if (!conn) return false
+  return Boolean(conn.saveData || conn.effectiveType === '2g' || conn.effectiveType === 'slow-2g')
+}
 const scheduleViewWarmup = () => {
-  if (viewWarmupDone) return
+  if (viewWarmupDone || shouldSkipViewWarmup()) return
   viewWarmupDone = true
   if (typeof window.requestIdleCallback === 'function') {
     window.requestIdleCallback(() => warmupAllViews(), { timeout: 3000 })

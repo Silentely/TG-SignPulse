@@ -52,7 +52,7 @@ vi.mock('../composables/useDashboardData', () => ({
 }))
 
 vi.mock('../components/dashboard/DashboardTrendsChart.vue', () => ({
-  default: { template: '<div data-testid=\"trends-chart\" />' },
+  default: { template: '<div data-testid="trends-chart" />' },
 }))
 
 describe('Dashboard Refactored Core Cards', () => {

@@ -33,6 +33,9 @@ const props = defineProps<{
    */
   lockTaskName?: boolean
 }>()
+const emit = defineEmits<{
+  (e: 'dirty-change', dirty: boolean): void
+}>()
 const accounts = ref<AccountInfo[]>([])
 const selectedAccounts = ref<string[]>([])
 const allAccountsMode = ref(false)
@@ -296,8 +299,10 @@ const loadAccounts = async () => {
     }
     initialDraft = JSON.parse(JSON.stringify(buildPayload()))
     draftReady.value = true
+    baselineSnapshot.value = currentSnapshot.value
     if (selectedAccount.value) loadChats(selectedAccount.value)
   } catch (e: unknown) {
+    baselineSnapshot.value = currentSnapshot.value
     devLog.error(getLocalizedErrorMessage(e, t))
     notifyApiError(e, 'taskForm.loadAccountsFailed')
   }
@@ -564,7 +569,53 @@ const validateTimeRange = () => {
     ? ''
     : t('taskForm.timeRangeInvalid')
 }
-defineExpose({ buildPayload, buildMetadataPatch, buildFlowPatch, buildUpdatePatch, createMode, validateForSubmit })
+
+const baselineSnapshot = ref<string | null>(null)
+const currentSnapshot = computed(() => JSON.stringify({
+  taskName: taskName.value,
+  selectedAccounts: selectedAccounts.value,
+  allAccountsMode: allAccountsMode.value,
+  scheduleMode: scheduleMode.value,
+  timeRange: timeRange.value,
+  retryCount: retryCount.value,
+  createMode: createMode.value,
+  taskTags: taskTags.value,
+  tagsInput: tagsInput.value,
+  targetChats: targetChats.value.map(({ chatId, chatName, messageThreadId, senderFilter, sourceAccount }) => ({
+    chatId,
+    chatName,
+    messageThreadId,
+    senderFilter,
+    sourceAccount,
+  })),
+  actions: actions.value,
+  listenerKeywords: listenerKeywords.value,
+  listenerMatchMode: listenerMatchMode.value,
+  listenerPushChannel: listenerPushChannel.value,
+  listenerForwardChatId: listenerForwardChatId.value,
+  listenerForwardThreadId: listenerForwardThreadId.value,
+  listenerBarkUrl: listenerBarkUrl.value,
+  listenerCustomUrl: listenerCustomUrl.value,
+  listenerServerChanKey: listenerServerChanKey.value,
+  listenerIgnoreSelf: listenerIgnoreSelf.value,
+  listenerTimeWindowEnabled: listenerTimeWindowEnabled.value,
+  listenerActiveTimeStart: listenerActiveTimeStart.value,
+  listenerActiveTimeEnd: listenerActiveTimeEnd.value,
+  adaptiveScheduleEnabled: adaptiveScheduleEnabled.value,
+  adaptiveSchedulePaddingSeconds: adaptiveSchedulePaddingSeconds.value,
+  adaptiveSchedulePatterns: adaptiveSchedulePatterns.value,
+  nextTaskOnSuccess: nextTaskOnSuccess.value,
+  nextTaskDelaySeconds: nextTaskDelaySeconds.value,
+}))
+const isDirty = computed(() => baselineSnapshot.value !== null && currentSnapshot.value !== baselineSnapshot.value)
+const markClean = () => {
+  baselineSnapshot.value = currentSnapshot.value
+}
+watch(isDirty, (val) => {
+  emit('dirty-change', val)
+}, { immediate: true })
+
+defineExpose({ buildPayload, buildMetadataPatch, buildFlowPatch, buildUpdatePatch, createMode, validateForSubmit, isDirty, markClean })
 onMounted(() => { loadAccounts() })
 </script>
 <template>
@@ -636,10 +687,10 @@ onMounted(() => { loadAccounts() })
       </div>
     </div>
     <!-- 高级选项：重试等，降低主路径认知负担 -->
-    <div class="mt-4 border-t border-[var(--sp-border)] dark:border-[var(--sp-border)] pt-3">
+    <div class="mt-4 border-t border-[var(--sp-border)] pt-3">
       <button
         type="button"
-        class="inline-flex items-center gap-1 text-xs text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)] dark:hover:text-[var(--sp-text)]"
+        class="inline-flex items-center gap-1 text-xs text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)]"
         :aria-expanded="showAdvanced"
         :aria-controls="'task-form-advanced'"
         @click="showAdvanced = !showAdvanced"

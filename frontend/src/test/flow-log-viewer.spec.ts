@@ -39,16 +39,14 @@ describe('FlowLogViewer', () => {
     expect(wrapper.text()).toContain('签到成功！此次签到获得积分:2')
 
     // 找到最后返回内容的容器
-    const container = wrapper.find('.bg-emerald-50\\/80')
+    const container = wrapper.find('[data-testid="last-target-response"]')
     expect(container.exists()).toBe(true)
 
     const classes = container.classes()
-    // 浅色模式应具备高对比度深绿文本，深色模式适配浅绿文本
-    expect(classes).toContain('text-emerald-900')
-    expect(classes).toContain('dark:text-emerald-100')
-    expect(classes).toContain('dark:bg-emerald-950/30')
-    expect(classes).toContain('border-emerald-200/80')
-    expect(classes).toContain('dark:border-emerald-800/50')
+    // 使用 Onyx 语义高对比度令牌，亮暗模式自动适配
+    expect(classes).toContain('bg-[var(--sp-success-soft)]')
+    expect(classes).toContain('text-[var(--sp-success-text)]')
+    expect(classes).toContain('border-[var(--sp-success)]/30')
 
     // 严禁浅色下直接使用低对比度或灰暗背景样式
     expect(classes).not.toContain('bg-emerald-950/20')
@@ -63,7 +61,7 @@ describe('FlowLogViewer', () => {
       },
     })
 
-    const container = wrapper.find('.bg-emerald-50\\/80')
+    const container = wrapper.find('[data-testid="last-target-response"]')
     expect(container.exists()).toBe(true)
     expect(container.classes()).toContain('text-[11px]')
   })

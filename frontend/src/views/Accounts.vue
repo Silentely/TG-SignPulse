@@ -357,7 +357,7 @@ const goTasks = (name: string) => {
           <button
             v-if="searchQuery.trim()"
             type="button"
-            class="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)] dark:hover:text-[var(--sp-text)] rounded-[var(--sp-radius-sm)] cursor-pointer"
+            class="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)] rounded-[var(--sp-radius-sm)] cursor-pointer"
             :title="t('common.clearFilters')"
             :aria-label="t('common.clearFilters')"
             @click="clearListFilters"

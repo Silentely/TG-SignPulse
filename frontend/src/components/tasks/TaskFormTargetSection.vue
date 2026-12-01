@@ -231,9 +231,9 @@ const onTopicChange = (val: string | number) => {
     <div class="mb-4 flex items-center justify-between gap-2">
       <div class="ui-form-step">
         <span class="ui-form-step-num">02</span>
-        <h4 class="ui-form-step-title text-sky-600 dark:text-sky-400">{{ t('taskForm.targetChat') }}</h4>
+        <h4 class="ui-form-step-title text-[var(--sp-accent-text)]">{{ t('taskForm.targetChat') }}</h4>
       </div>
-      <button type="button" class="text-[11px] text-sky-600 dark:text-sky-400 hover:underline font-medium" @click="emit('add-target')">
+      <button type="button" class="text-[11px] text-[var(--sp-accent-text)] hover:underline font-medium" @click="emit('add-target')">
         + {{ t('taskForm.addTargetChat') }}
       </button>
     </div>
@@ -252,12 +252,12 @@ const onTopicChange = (val: string | number) => {
     </div>
     <div
       v-else
-      class="mb-4 p-2.5 rounded bg-sky-50/70 dark:bg-sky-950/20 border border-sky-100 dark:border-sky-900/40 text-[11px] text-sky-800 dark:text-sky-300"
+      class="mb-4 p-2.5 rounded bg-[var(--sp-accent-soft)] border border-[var(--sp-accent)]/25 text-[11px] text-[var(--sp-accent-text)]"
     >
       <div class="font-medium mb-0.5">
         {{ targetChats.length > 1 ? t('taskForm.editModeSharedNoticeTitle') : t('taskForm.editModeSingleNoticeTitle') }}
       </div>
-      <p class="text-[10px] text-sky-700/80 dark:text-sky-400/80 leading-relaxed">
+      <p class="text-[10px] text-[var(--sp-accent-text)]/80 leading-relaxed">
         {{ targetChats.length > 1 ? t('taskForm.editModeSharedNoticeDesc') : t('taskForm.editModeSingleNoticeDesc') }}
       </p>
     </div>
@@ -267,8 +267,8 @@ const onTopicChange = (val: string | number) => {
         :key="chat.id"
         class="flex items-center max-w-[16rem] border transition-colors"
         :class="activeChatIndex === idx
-          ? 'border-sky-400 bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300'
-          : 'border-[var(--sp-border)] dark:border-[var(--sp-border)] text-[var(--sp-text-muted)]'"
+          ? 'border-[var(--sp-accent)] bg-[var(--sp-accent-soft)] text-[var(--sp-accent-text)]'
+          : 'border-[var(--sp-border)] text-[var(--sp-text-muted)]'"
       >
         <button
           type="button"
@@ -289,7 +289,7 @@ const onTopicChange = (val: string | number) => {
 
     <!-- Chat Folders 快速筛选 -->
     <div v-if="folders.length > 1" class="mb-3 flex items-center gap-1.5 flex-wrap">
-      <span class="text-[11px] text-[var(--sp-text-muted)] dark:text-[var(--sp-text-secondary)] font-medium shrink-0 flex items-center gap-1">
+      <span class="text-[11px] text-[var(--sp-text-muted)] font-medium shrink-0 flex items-center gap-1">
         <Folder class="w-3.5 h-3.5 text-sky-500" />
         {{ t('taskForm.filterByFolder') }}:
       </span>
@@ -299,8 +299,8 @@ const onTopicChange = (val: string | number) => {
         :key="folder.id"
         class="px-2 py-0.5 rounded text-[11px] font-medium transition-colors shrink-0 cursor-pointer"
         :class="String(selectedFolderId) === String(folder.id)
-          ? 'bg-sky-100 dark:bg-sky-900/40 text-sky-700 dark:text-sky-300 border border-sky-300 dark:border-sky-700'
-          : 'bg-[var(--sp-surface-muted)] dark:bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] hover:bg-[var(--sp-surface-muted)] dark:bg-[var(--sp-surface-muted)] border border-transparent'"
+          ? 'bg-[var(--sp-accent-soft)] text-[var(--sp-accent-text)] border border-[var(--sp-accent)]/40'
+          : 'bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] hover:bg-[var(--sp-surface-muted)] border border-transparent'"
         @click="selectedFolderId = folder.id"
       >
         <span v-if="folder.emoticon" class="mr-1">{{ folder.emoticon }}</span>
@@ -323,7 +323,7 @@ const onTopicChange = (val: string | number) => {
           <label class="ui-label mb-0">{{ t('taskForm.selectFromList') }}</label>
           <button
             type="button"
-            class="flex items-center gap-1 text-[10px] text-sky-500 hover:text-sky-700 dark:hover:text-sky-300 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+            class="flex items-center gap-1 text-[10px] text-[var(--sp-accent-text)] hover:opacity-80 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
             :disabled="chatListRefreshing || !selectedAccount"
             @click="emit('refresh-chats')"
           >
@@ -338,7 +338,7 @@ const onTopicChange = (val: string | number) => {
           :options="selectOptions"
           @update:model-value="onChatIdUpdate($event as number)"
         />
-        <p v-if="chatListError" class="text-xs text-amber-600 dark:text-amber-400 mt-1 flex items-center gap-1">
+        <p v-if="chatListError" class="text-xs text-[var(--sp-warning-text)] mt-1 flex items-center gap-1">
           <AlertTriangle class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>{{ chatListError }}</span>
         </p>
@@ -375,8 +375,8 @@ const onTopicChange = (val: string | number) => {
                 type="button"
                 role="option"
                 :aria-selected="activeSearchIndex === idx"
-                class="w-full text-left p-2 border-b border-[var(--sp-border)] dark:border-[var(--sp-border)] hover:bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface-muted)] cursor-pointer text-sm"
-                :class="activeSearchIndex === idx ? 'bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface-muted)]' : ''"
+                class="w-full text-left p-2 border-b border-[var(--sp-border)] hover:bg-[var(--sp-surface-subtle)] cursor-pointer text-sm"
+                :class="activeSearchIndex === idx ? 'bg-[var(--sp-surface-subtle)]' : ''"
                 @mouseenter="activeSearchIndex = idx"
                 @click="activeSearchIndex = -1; emit('select-chat', chat)"
               >
@@ -391,14 +391,14 @@ const onTopicChange = (val: string | number) => {
     </div>
 
     <!-- Forum Topics 发现与快捷选择（当识别出论坛话题时呈现） -->
-    <div v-if="topicsLoading || topics.length > 0" class="mt-3 space-y-1.5 p-3 rounded bg-sky-50/50 dark:bg-sky-950/20 border border-sky-200 dark:border-sky-800/50">
+    <div v-if="topicsLoading || topics.length > 0" data-testid="forum-topic-section" class="mt-3 space-y-1.5 p-3 rounded bg-[var(--sp-accent-soft)] border border-[var(--sp-accent)]/25">
       <div class="flex items-center justify-between gap-2">
-        <label class="ui-label mb-0 flex items-center gap-1 text-sky-700 dark:text-sky-300 font-medium">
+        <label class="ui-label mb-0 flex items-center gap-1 text-[var(--sp-accent-text)] font-medium">
           <MessageSquare class="w-3.5 h-3.5" />
           {{ t('taskForm.forumTopic') }}
-          <span class="text-[10px] text-[var(--sp-text-muted)] dark:text-[var(--sp-text-secondary)] font-normal">({{ t('taskForm.forumGroupDetected') }})</span>
+          <span class="text-[10px] text-[var(--sp-text-muted)] font-normal">({{ t('taskForm.forumGroupDetected') }})</span>
         </label>
-        <span v-if="topicsLoading" class="text-[10px] text-sky-500 animate-pulse">
+        <span v-if="topicsLoading" class="text-[10px] text-[var(--sp-accent-text)] animate-pulse">
           {{ t('taskForm.loadingTopics') }}
         </span>
       </div>
@@ -413,7 +413,7 @@ const onTopicChange = (val: string | number) => {
 
     <div
       v-if="showAdvanced || isCustomTopic || activeTopicValue === '__custom__'"
-      class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-dashed border-[var(--sp-border)] dark:border-[var(--sp-border)]"
+      class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-dashed border-[var(--sp-border)]"
     >
       <div class="space-y-1.5">
         <label class="ui-label" for="task-form-thread">{{ t('taskForm.threadId') }}</label>
@@ -436,10 +436,10 @@ const onTopicChange = (val: string | number) => {
         />
       </div>
     </div>
-    <div v-if="filteredAvailableChats.length" class="mt-4 border border-dashed border-[var(--sp-border)] dark:border-[var(--sp-border)] p-3 space-y-2">
+    <div v-if="filteredAvailableChats.length" class="mt-4 border border-dashed border-[var(--sp-border)] p-3 space-y-2">
       <div class="flex items-center justify-between gap-2">
         <div>
-          <div class="text-[11px] font-medium text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">{{ t('taskForm.pickFromChatList') }}</div>
+          <div class="text-[11px] font-medium text-[var(--sp-text-secondary)]">{{ t('taskForm.pickFromChatList') }}</div>
           <p class="text-[10px] text-[var(--sp-text-muted)]">{{ t('taskForm.bulkPickHint') }}</p>
         </div>
         <button
@@ -456,7 +456,7 @@ const onTopicChange = (val: string | number) => {
         <label
           v-for="chat in filteredAvailableChats.slice(0, 40)"
           :key="chat.id"
-          class="flex items-center gap-2 px-1.5 py-1 text-xs text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] hover:bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.03] cursor-pointer rounded-sm"
+          class="flex items-center gap-2 px-1.5 py-1 text-xs text-[var(--sp-text-secondary)] hover:bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.03] cursor-pointer rounded-sm"
         >
           <input
             type="checkbox"

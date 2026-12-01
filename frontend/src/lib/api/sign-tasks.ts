@@ -2,14 +2,14 @@
  * 签到任务管理 API：CRUD、执行、运行状态、历史、批量操作、聊天查询。
  */
 import { MEDIUM_TIMEOUT_MS, getAuthToken, request, requestBlob } from "./core";
-import type { RawTaskAction, PreviewFlowResponse } from "../types";
+import type { RawTaskAction, PreviewFlowResponse, FlowStep, FlowGraph } from "../types";
 
 export interface SignTaskChat {
   chat_id: number;
   name: string;
   actions?: RawTaskAction[];
-  steps?: any[];
-  flow_graph?: Record<string, any>;
+  steps?: FlowStep[];
+  flow_graph?: FlowGraph;
   initial_step_id?: string;
   delete_after?: number;
   action_interval: number;

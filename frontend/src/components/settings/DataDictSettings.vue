@@ -307,21 +307,21 @@ onMounted(() => {
       <!-- 左栏：使用概览 + 内置字典 -->
       <div class="min-w-0 space-y-4">
         <div class="grid grid-cols-3 gap-2">
-          <div class="p-2.5 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface-muted)] min-w-0">
+          <div class="p-2.5 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] min-w-0">
             <div class="flex items-center gap-1 text-[10px] text-[var(--sp-text-muted)]">
               <BarChart3 class="w-3 h-3 shrink-0" aria-hidden="true" />
               <span class="truncate">{{ t('settings.dataDictStatsDicts') }}</span>
             </div>
             <div class="mt-1 text-base font-semibold text-[var(--sp-text)] tabular-nums">{{ dicts.length || 0 }}</div>
           </div>
-          <div class="p-2.5 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface-muted)] min-w-0">
+          <div class="p-2.5 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] min-w-0">
             <div class="flex items-center gap-1 text-[10px] text-[var(--sp-text-muted)]">
               <Layers class="w-3 h-3 shrink-0" aria-hidden="true" />
               <span class="truncate">{{ t('settings.dataDictStatsEntries') }}</span>
             </div>
             <div class="mt-1 text-base font-semibold text-[var(--sp-text)] tabular-nums">{{ totalEntries }}</div>
           </div>
-          <div class="p-2.5 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface-muted)] min-w-0">
+          <div class="p-2.5 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] min-w-0">
             <div class="flex items-center gap-1 text-[10px] text-[var(--sp-text-muted)]">
               <Gauge class="w-3 h-3 shrink-0" aria-hidden="true" />
               <span class="truncate">{{ t('settings.dataDictStatsDraws') }}</span>
@@ -338,10 +338,10 @@ onMounted(() => {
         </p>
 
     <!-- Built-in presets -->
-    <div class="mb-4 p-3.5 border border-dashed border-[var(--sp-border)] dark:border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] bg-[var(--sp-surface)]/[0.03]">
+    <div class="mb-4 p-3.5 border border-dashed border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] bg-[var(--sp-surface)]/[0.03]">
       <button
         type="button"
-        class="w-full flex items-center gap-1.5 text-xs text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] font-medium text-left"
+        class="w-full flex items-center gap-1.5 text-xs text-[var(--sp-text-secondary)] font-medium text-left"
         :aria-expanded="builtinsExpanded"
         aria-controls="builtin-dict-panel"
         @click="toggleBuiltins"
@@ -381,9 +381,9 @@ onMounted(() => {
           <div
             v-for="item in availableBuiltins"
             :key="item.name"
-            class="border border-[var(--sp-border)] dark:border-[var(--sp-border)] rounded-[var(--sp-radius)] overflow-hidden"
+            class="border border-[var(--sp-border)] rounded-[var(--sp-radius)] overflow-hidden"
           >
-            <div class="flex items-center justify-between gap-3 px-3 py-2 bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface-muted)]">
+            <div class="flex items-center justify-between gap-3 px-3 py-2 bg-[var(--sp-surface-subtle)]">
               <button
                 type="button"
                 class="min-w-0 flex-1 flex items-center gap-2 text-left"
@@ -407,12 +407,12 @@ onMounted(() => {
                 <span>{{ t('settings.dataDictBuiltinAdd') }}</span>
               </button>
             </div>
-            <div v-if="expandedBuiltin === item.name" :id="`builtin-entries-${item.name}`" class="px-3 py-2 border-t border-[var(--sp-border)] dark:border-[var(--sp-border)]">
+            <div v-if="expandedBuiltin === item.name" :id="`builtin-entries-${item.name}`" class="px-3 py-2 border-t border-[var(--sp-border)]">
               <div class="flex flex-wrap gap-1.5">
                 <span
                   v-for="entry in item.entries"
                   :key="entry"
-                  class="px-2 py-0.5 text-[11px] rounded-[var(--sp-radius)] bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] border border-[var(--sp-border)] dark:border-[var(--sp-border)]"
+                  class="px-2 py-0.5 text-[11px] rounded-[var(--sp-radius)] bg-[var(--sp-surface-subtle)] text-[var(--sp-text-secondary)] border border-[var(--sp-border)]"
                 >
                   {{ entry }}
                 </span>
@@ -429,7 +429,7 @@ onMounted(() => {
       <div class="min-w-0">
     <!-- Dicts list -->
     <div class="mt-1 mb-2 flex items-center justify-between gap-2">
-      <h3 class="min-w-0 truncate text-xs font-medium text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">
+      <h3 class="min-w-0 truncate text-xs font-medium text-[var(--sp-text-secondary)]">
         {{ t('settings.dataDictListTitle') }}
         <span class="ml-1 text-[10px] font-normal text-[var(--sp-text-muted)]">
           {{ t('settings.dataDictListSummary', { count: dicts.length || 0 }) }}
@@ -450,8 +450,8 @@ onMounted(() => {
       {{ t('common.loading') }}
     </div>
 
-    <div v-else-if="dicts.length === 0" class="py-8 text-center text-xs text-[var(--sp-text-muted)] dark:text-[var(--sp-text-secondary)] border border-dashed border-[var(--sp-border)] dark:border-[var(--sp-border)] rounded-[var(--sp-radius-lg)]">
-      <Layers class="w-6 h-6 mx-auto mb-2 text-[var(--sp-text-muted)] dark:text-[var(--sp-text-secondary)]" />
+    <div v-else-if="dicts.length === 0" class="py-8 text-center text-xs text-[var(--sp-text-muted)] border border-dashed border-[var(--sp-border)] rounded-[var(--sp-radius-lg)]">
+      <Layers class="w-6 h-6 mx-auto mb-2 text-[var(--sp-text-muted)]" />
       {{ t('settings.dataDictEmpty') }}
     </div>
 
@@ -463,7 +463,7 @@ onMounted(() => {
       <div
         v-for="dict in filteredDicts"
         :key="dict.name"
-        class="p-3.5 border border-[var(--sp-border)] dark:border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface-muted)] hover:border-[var(--sp-border-strong)] dark:border-[var(--sp-border)] transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        class="p-3.5 border border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] bg-[var(--sp-surface-subtle)] hover:border-[var(--sp-border-strong)] transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
       >
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 flex-wrap">
@@ -490,10 +490,10 @@ onMounted(() => {
               {{ dict.updated_at.replace('T', ' ').slice(0, 19) }}
             </span>
           </div>
-          <p v-if="dict.remark" class="text-xs text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] mt-1 truncate">
+          <p v-if="dict.remark" class="text-xs text-[var(--sp-text-secondary)] mt-1 truncate">
             {{ dict.remark }}
           </p>
-          <div class="mt-1 text-[11px] font-mono text-[var(--sp-text-muted)] dark:text-[var(--sp-text-secondary)] select-all">
+          <div class="mt-1 text-[11px] font-mono text-[var(--sp-text-muted)] select-all">
             &#123;dict:{{ dict.name }}&#125; &middot; &#123;dict:{{ dict.name }}:round_robin&#125;
           </div>
         </div>
@@ -537,14 +537,14 @@ onMounted(() => {
       role="dialog"
       aria-modal="true"
     >
-      <div class="ui-card w-full max-w-lg p-6 space-y-4 shadow-xl border border-[var(--sp-border)] dark:border-[var(--sp-border)]">
-        <div class="flex items-center justify-between border-b border-[var(--sp-border)] dark:border-[var(--sp-border)] pb-3">
+      <div class="ui-card w-full max-w-lg p-6 space-y-4 shadow-xl border border-[var(--sp-border)]">
+        <div class="flex items-center justify-between border-b border-[var(--sp-border)] pb-3">
           <h3 class="text-sm font-semibold text-[var(--sp-text)] font-semibold">
             {{ isEditing ? t('settings.dataDictEdit') : t('settings.dataDictAdd') }}
           </h3>
           <button
             type="button"
-            class="text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)] dark:hover:text-[var(--sp-text)]"
+            class="text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)]"
             @click="showModal = false"
           >
             <X class="w-4 h-4" />
@@ -599,7 +599,7 @@ onMounted(() => {
           </div>
         </div>
 
-        <div class="flex justify-end gap-2 pt-2 border-t border-[var(--sp-border)] dark:border-[var(--sp-border)]">
+        <div class="flex justify-end gap-2 pt-2 border-t border-[var(--sp-border)]">
           <button
             type="button"
             class="ui-btn-secondary !px-4 !py-1.5 !text-xs"
@@ -627,8 +627,8 @@ onMounted(() => {
       role="dialog"
       aria-modal="true"
     >
-      <div class="ui-card w-full max-w-md p-6 space-y-4 shadow-xl border border-[var(--sp-border)] dark:border-[var(--sp-border)]">
-        <div class="flex items-center justify-between border-b border-[var(--sp-border)] dark:border-[var(--sp-border)] pb-3">
+      <div class="ui-card w-full max-w-md p-6 space-y-4 shadow-xl border border-[var(--sp-border)]">
+        <div class="flex items-center justify-between border-b border-[var(--sp-border)] pb-3">
           <div class="flex items-center gap-2">
             <Sparkles class="w-4 h-4 text-[var(--sp-accent)]" />
             <h3 class="text-sm font-semibold text-[var(--sp-text)] font-semibold">
@@ -667,12 +667,12 @@ onMounted(() => {
           </label>
         </div>
 
-        <div class="p-3.5 rounded-[var(--sp-radius-lg)] bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] dark:border-[var(--sp-border)] min-h-[4rem] flex flex-col justify-center">
+        <div class="p-3.5 rounded-[var(--sp-radius-lg)] bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)] min-h-[4rem] flex flex-col justify-center">
           <div v-if="sampling" class="flex items-center gap-2 text-xs text-[var(--sp-text-muted)]">
             <RefreshCw class="w-3.5 h-3.5 animate-spin" />
             {{ t('common.loading') }}
           </div>
-          <div v-else-if="sampleResult" class="text-xs font-medium text-[var(--sp-text-secondary)] dark:text-[var(--sp-text)] whitespace-pre-wrap break-words">
+          <div v-else-if="sampleResult" class="text-xs font-medium text-[var(--sp-text-secondary)] whitespace-pre-wrap break-words">
             {{ sampleResult }}
           </div>
           <div v-else class="text-xs text-[var(--sp-text-muted)]">
@@ -680,7 +680,7 @@ onMounted(() => {
           </div>
         </div>
 
-        <div class="flex justify-end gap-2 pt-2 border-t border-[var(--sp-border)] dark:border-[var(--sp-border)]">
+        <div class="flex justify-end gap-2 pt-2 border-t border-[var(--sp-border)]">
           <button
             type="button"
             class="ui-btn-secondary !px-4 !py-1.5 !text-xs"

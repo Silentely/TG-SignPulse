@@ -15,8 +15,8 @@ export default defineConfig({
         description: 'Telegram Automation Panel',
         // 与 index.html 首帧脚本的深色主题一致：深色启动屏避免安装后闪白；
         // 运行时标签栏颜色由 useTheme 动态同步 theme-color meta
-        theme_color: '#0f172a',
-        background_color: '#0f172a',
+        theme_color: '#111114',
+        background_color: '#111114',
         lang: 'zh-CN',
         display: 'standalone',
         start_url: '/',
@@ -35,6 +35,8 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
+        // 排除按需懒加载的备用语言包与重型编辑器/图表 chunk，避免首次打开后台过度预缓存
+        globIgnores: ['**/assets/en-US-*.js', '**/assets/dist-*.js', '**/assets/mermaid-*.js'],
         runtimeCaching: [
           {
             // 仅缓存常规 GET API；排除鉴权/SSE 流/运行时状态/配置/任务/插件/命中记录等
@@ -79,7 +81,13 @@ export default defineConfig({
     setupFiles: ['src/test/setup.ts'],
     coverage: {
       provider: 'v8',
-      include: ['src/lib/**/*.ts', 'src/stores/**/*.ts', 'src/composables/**/*.ts'],
+      include: [
+        'src/lib/**/*.ts',
+        'src/stores/**/*.ts',
+        'src/composables/**/*.ts',
+        'src/components/**/*.vue',
+        'src/views/**/*.vue',
+      ],
       exclude: ['src/test/**', 'src/**/*.d.ts'],
     },
   },

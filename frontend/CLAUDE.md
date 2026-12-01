@@ -34,6 +34,8 @@
 pnpm run dev          # Vite 开发服务器（端口 3000）
 pnpm run build       # vue-tsc -b + vite build
 pnpm run preview     # 预览构建产物
+pnpm run lint        # ESLint 静态检查（Flat Config + eslint-plugin-vue）
+pnpm run lint:fix    # ESLint 自动修复
 pnpm run typecheck   # 仅类型检查
 pnpm test            # vitest run
 pnpm run test:watch  # vitest 监听
@@ -54,8 +56,9 @@ Node：`engines` 要求 `>=22.23.1 <23`（与根 `.nvmrc` 一致）。
 | `/dashboard` | dashboard | Dashboard.vue | 概览 |
 | `/accounts` | accounts | Accounts.vue | 账号 |
 | `/tasks` | tasks | Tasks.vue | 签到任务 |
+| `/plugins` | plugins | Plugins.vue | 插件中心（已安装 + 市场 + 在线编辑器） |
 | `/logs` | logs | Logs.vue | 日志 |
-| `/settings` | settings | Settings.vue | 设置（多子面板） |
+| `/settings` | settings | Settings.vue | 设置（多子面板，重型子面板异步按需加载） |
 | `/login` | login | Login.vue | 登录 |
 
 ### 导航守卫
@@ -73,8 +76,11 @@ Node：`engines` 要求 `>=22.23.1 <23`（与根 `.nvmrc` 一致）。
 | pinia ^3 | 状态 |
 | vue-i18n ^9 | 国际化 |
 | lucide-vue-next | 图标 |
-| tailwindcss ^4 | 样式 |
-| vite ^8 + vite-plugin-pwa | 构建与 PWA |
+| tailwindcss ^4 | 样式（`src/style.css` 汇总 `src/styles/{tokens,base,primitives,terminal}.css`） |
+| mermaid ^12 | 工作流拓扑图渲染（仅预览弹窗动态按需加载） |
+| @codemirror/* ^6 | 插件 Python 代码编辑器（仅编辑弹窗动态按需加载） |
+| vite ^8 + vite-plugin-pwa | 构建与 PWA（`en-US`/编辑器/图表 chunk 排除出 SW 预缓存） |
+| eslint ^10 + eslint-plugin-vue | 前端静态检查门禁（CI `frontend-test` 强制执行） |
 | vitest + @vue/test-utils | 单元测试 |
 
 ### 状态管理（`src/stores/`）
@@ -117,10 +123,14 @@ src/components/
 │         FilterChip（可清除筛选 chip，走 ui-chip-* 色板）,
 │         ToneBadge（运行状态徽章，tone 由 lib/run-status 推导）
 ├── accounts/：AddAccountModal, EditAccountModal, DeviceManagerModal, OfficialMessagesModal
-├── tasks/：Add/Edit/CloneTaskModal, TaskForm(+Actions/Listen/Target),
+├── plugins/：PluginsCenter, PluginsInstalledTab, PluginInstalledCard, PluginsMarketTab,
+│             PluginEditorModal(+PythonCodeEditor), PluginTestModal, PluginCreate/Clone/Doc/
+│             History/Storage/DevGuide/MarketReadmeModal（状态在 `composables/usePlugins*.ts`）
+├── tasks/：Add/Edit/CloneTaskModal（含未保存关闭拦截）, TaskForm(+Actions/StepCard/PluginConfig/
+│          PluginDebugModal/ReplyRules/Listen/Target), FlowMermaidPreviewModal,
 │          TaskListCard, TaskListToolbar, TaskLogsModal(+History/Hits)
-└── settings/：UserProfileModal, General/Ai/BotNotify/TelegramApi/
-               DataManagement/AboutSettings, SettingsFieldHint
+└── settings/：UserProfileModal, General/Ai/Jev/BotNotify/TelegramApi/
+               DataManagement/DataDict/TaskRuntime/AboutSettings, SettingsFieldHint（`PluginsSettings.vue` 保留薄转发层）
 ```
 
 ### 跨组件约定

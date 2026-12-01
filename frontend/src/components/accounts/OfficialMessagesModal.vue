@@ -97,10 +97,10 @@ watch(
           class="ui-card p-3"
         >
           <div class="flex items-center justify-between gap-3 mb-2">
-            <span class="text-xs font-medium text-[var(--sp-text-secondary)] dark:text-[var(--sp-text)]">Telegram · 777000</span>
+            <span class="text-xs font-medium text-[var(--sp-text-secondary)]">Telegram · 777000</span>
             <span class="text-[10px] text-[var(--sp-text-muted)] shrink-0">{{ formatTime(message.date) }}</span>
           </div>
-          <pre class="whitespace-pre-wrap break-words text-sm leading-relaxed text-[var(--sp-text-secondary)] dark:text-[var(--sp-text)] font-sans">{{ message.text || t('accounts.emptyMessage') }}</pre>
+          <pre class="whitespace-pre-wrap break-words text-sm leading-relaxed text-[var(--sp-text-secondary)] font-sans">{{ message.text || t('accounts.emptyMessage') }}</pre>
         </div>
       </div>
     </div>

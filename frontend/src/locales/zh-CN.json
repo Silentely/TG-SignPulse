@@ -554,7 +554,10 @@
     "confirmAdd": "确认添加",
     "addFromTemplate": "从模板新建任务",
     "templatePrefillHint": "已预填模板动作与时间，请选择目标会话后再保存",
-    "needChat": "请至少选择一个有效的目标会话"
+    "needChat": "请至少选择一个有效的目标会话",
+    "unsavedTitle": "放弃未保存的更改？",
+    "unsavedMessage": "当前任务表单有未保存的修改，关闭后将丢失这些内容。",
+    "discardChanges": "放弃更改"
   },
   "taskLogs": {
     "title": "任务执行日志",
@@ -1616,7 +1619,15 @@
     "entryNode": "入口",
     "errorsTitle": "拓扑校验错误",
     "warningsTitle": "拓扑校验告警",
-    "diagramPreview": "Mermaid 拓扑表示"
+    "diagramPreview": "Mermaid 拓扑表示",
+    "viewGraph": "图形视图",
+    "viewSource": "源码视图",
+    "zoomIn": "放大",
+    "zoomOut": "缩小",
+    "zoomReset": "重置缩放",
+    "copySource": "复制源码",
+    "copiedSource": "已复制",
+    "renderFallback": "图形渲染失败，已自动回退至 Mermaid 源码视图"
   },
   "ruleSuggestions": {
     "title": "Jev 智能规则维护建议",

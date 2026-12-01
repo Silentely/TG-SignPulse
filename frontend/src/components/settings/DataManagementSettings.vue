@@ -249,8 +249,8 @@ const copyRestoreCommand = async () => {
     <!-- TAB 1: WebDAV 远端备份 -->
     <div v-show="activeTab === 'remote'" class="space-y-5">
       <!-- 状态指示条 -->
-      <div v-if="backupStatus" class="p-3 bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.02] border border-[var(--sp-border)] dark:border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] text-xs space-y-1.5">
-        <div class="flex flex-wrap items-center justify-between gap-2 text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">
+      <div v-if="backupStatus" class="p-3 bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.02] border border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] text-xs space-y-1.5">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[var(--sp-text-secondary)]">
           <span class="font-mono flex items-center gap-1.5 truncate">
             <HardDrive class="w-3.5 h-3.5 text-[var(--sp-text-muted)] shrink-0" />
             {{ backupStatus.data_dir }}
@@ -369,7 +369,7 @@ const copyRestoreCommand = async () => {
 
         <div class="flex items-center justify-between p-3 rounded-[var(--sp-radius-lg)] bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.02] border border-[var(--sp-border)]">
           <div class="space-y-0.5">
-            <label class="text-xs font-medium text-[var(--sp-text-secondary)] dark:text-[var(--sp-text)] block">
+            <label class="text-xs font-medium text-[var(--sp-text-secondary)] block">
               {{ t('settings.webdavSkipSslVerify') }}
             </label>
             <p class="text-[11px] text-[var(--sp-text-muted)] leading-relaxed">
@@ -392,7 +392,7 @@ const copyRestoreCommand = async () => {
 
         <div class="flex items-center justify-between p-3 rounded-[var(--sp-radius-lg)] bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.02] border border-[var(--sp-border)]">
           <div class="space-y-0.5">
-            <label class="text-xs font-medium text-[var(--sp-text-secondary)] dark:text-[var(--sp-text)] block">
+            <label class="text-xs font-medium text-[var(--sp-text-secondary)] block">
               {{ t('settings.webdavAllowPrivate') }}
             </label>
             <p class="text-[11px] text-[var(--sp-text-muted)] leading-relaxed">
@@ -434,9 +434,9 @@ const copyRestoreCommand = async () => {
         </div>
 
         <!-- WebDAV 远端文件列表 -->
-        <div v-if="remoteFiles.length || remoteMessage" class="text-xs space-y-2 pt-2 border-t border-[var(--sp-border)] dark:border-[var(--sp-border)]">
+        <div v-if="remoteFiles.length || remoteMessage" class="text-xs space-y-2 pt-2 border-t border-[var(--sp-border)]">
           <div class="flex items-center justify-between text-[var(--sp-text-muted)]">
-            <span v-if="remoteFiles.length" class="text-[11px] font-medium text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">
+            <span v-if="remoteFiles.length" class="text-[11px] font-medium text-[var(--sp-text-secondary)]">
               {{ t('settings.remoteFilesCount', { count: remoteFiles.length }) }}
             </span>
             <span v-else-if="remoteMessage" class="text-[11px]">{{ remoteMessage }}</span>
@@ -447,12 +447,12 @@ const copyRestoreCommand = async () => {
             <li
               v-for="f in remoteFiles"
               :key="f.name + (f.mtime || '')"
-              class="flex items-center justify-between gap-2 p-2 rounded-[var(--sp-radius-lg)] bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.02] border border-[var(--sp-border)] dark:border-[var(--sp-border)] hover:bg-[var(--sp-surface-muted)] dark:bg-[var(--sp-surface-muted)] transition-colors"
+              class="flex items-center justify-between gap-2 p-2 rounded-[var(--sp-radius-lg)] bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.02] border border-[var(--sp-border)] hover:bg-[var(--sp-surface-muted)] transition-colors"
             >
               <div class="flex items-center gap-2 min-w-0">
                 <Archive class="w-3.5 h-3.5 text-[var(--sp-accent)] shrink-0" />
-                <span class="font-mono text-xs text-[var(--sp-text-secondary)] dark:text-[var(--sp-text)] truncate">{{ f.name }}</span>
-                <span v-if="f.size_bytes != null" class="text-[10px] px-1.5 py-0.2 rounded bg-[var(--sp-surface-muted)] dark:bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] shrink-0">
+                <span class="font-mono text-xs text-[var(--sp-text-secondary)] truncate">{{ f.name }}</span>
+                <span v-if="f.size_bytes != null" class="text-[10px] px-1.5 py-0.2 rounded bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] shrink-0">
                   {{ formatBytes(f.size_bytes) }}
                 </span>
                 <span v-if="f.mtime" class="text-[10px] text-[var(--sp-text-muted)] hidden sm:inline shrink-0">· {{ f.mtime }}</span>
@@ -476,7 +476,7 @@ const copyRestoreCommand = async () => {
       <div class="pt-4 border-t border-[var(--sp-border)] space-y-3">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label class="block">
-            <span class="text-xs font-medium text-[var(--sp-text-secondary)] dark:text-[var(--sp-text)]">{{ t('settings.archiveFormatLabel') }}</span>
+            <span class="text-xs font-medium text-[var(--sp-text-secondary)]">{{ t('settings.archiveFormatLabel') }}</span>
             <select
               v-model="archiveFormat"
               class="ui-input mt-1 w-full"
@@ -487,7 +487,7 @@ const copyRestoreCommand = async () => {
             </select>
           </label>
           <label class="block">
-            <span class="text-xs font-medium text-[var(--sp-text-secondary)] dark:text-[var(--sp-text)]">{{ t('settings.archivePasswordLabel') }}</span>
+            <span class="text-xs font-medium text-[var(--sp-text-secondary)]">{{ t('settings.archivePasswordLabel') }}</span>
             <input
               v-model="archivePassword"
               type="password"
@@ -511,10 +511,10 @@ const copyRestoreCommand = async () => {
 
     <!-- TAB 2: 定时与生命周期 -->
     <div v-show="activeTab === 'auto'" class="space-y-4">
-      <div class="p-4 bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.015] border border-[var(--sp-border)] dark:border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] space-y-4">
+      <div class="p-4 bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.015] border border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] space-y-4">
         <div class="flex items-center justify-between gap-3">
           <div>
-            <label class="text-xs font-medium text-[var(--sp-text-secondary)] dark:text-[var(--sp-text)] block">{{ t('settings.autoBackup') }}</label>
+            <label class="text-xs font-medium text-[var(--sp-text-secondary)] block">{{ t('settings.autoBackup') }}</label>
             <p class="text-[11px] text-[var(--sp-text-muted)] mt-0.5 leading-relaxed">{{ t('settings.autoBackupDesc') }}</p>
           </div>
           <button
@@ -532,7 +532,7 @@ const copyRestoreCommand = async () => {
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
           <div class="space-y-1">
-            <label class="text-xs text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">{{ t('settings.autoBackupInterval') }}</label>
+            <label class="text-xs text-[var(--sp-text-secondary)]">{{ t('settings.autoBackupInterval') }}</label>
             <input
               :value="modelValue.autoBackupInterval"
               @input="onNumberInput('autoBackupInterval', $event)"
@@ -545,7 +545,7 @@ const copyRestoreCommand = async () => {
             <p class="text-[10px] text-[var(--sp-text-muted)]">{{ t('settings.autoBackupIntervalHint') }}</p>
           </div>
           <div class="space-y-1">
-            <label class="text-xs text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">{{ t('settings.autoBackupKeep') }}</label>
+            <label class="text-xs text-[var(--sp-text-secondary)]">{{ t('settings.autoBackupKeep') }}</label>
             <input
               :value="modelValue.autoBackupKeep"
               @input="onNumberInput('autoBackupKeep', $event)"
@@ -571,12 +571,12 @@ const copyRestoreCommand = async () => {
 
       <!-- 本地自动备份记录展示 -->
       <div v-if="backupStatus?.local_auto_backups?.length" class="space-y-2 pt-2">
-        <h4 class="text-xs font-medium text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">{{ t('settings.localAutoBackups') }}</h4>
+        <h4 class="text-xs font-medium text-[var(--sp-text-secondary)]">{{ t('settings.localAutoBackups') }}</h4>
         <div class="space-y-1.5 max-h-40 overflow-y-auto">
           <div
             v-for="b in backupStatus.local_auto_backups"
             :key="b.name"
-            class="flex items-center justify-between p-2 rounded bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.02] border border-[var(--sp-border)] dark:border-[var(--sp-border)] text-xs font-mono"
+            class="flex items-center justify-between p-2 rounded bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.02] border border-[var(--sp-border)] text-xs font-mono"
           >
             <span class="truncate">{{ b.name }}</span>
             <span class="text-[var(--sp-text-muted)] text-[11px] shrink-0">{{ b.size_human }}</span>
@@ -588,7 +588,7 @@ const copyRestoreCommand = async () => {
     <!-- TAB 3: 完整数据备份与配置迁移 -->
     <div v-show="activeTab === 'migrate'" class="space-y-5">
       <!-- 完整数据归档直接下载 -->
-      <div class="p-4 bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.015] border border-[var(--sp-border)] dark:border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] space-y-3">
+      <div class="p-4 bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.015] border border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] space-y-3">
         <div>
           <h3 class="text-sm font-medium text-[var(--sp-text)] font-semibold flex items-center gap-1.5">
             <Archive class="w-4 h-4 text-[var(--sp-accent)]" />
@@ -631,7 +631,7 @@ const copyRestoreCommand = async () => {
       </div>
 
       <!-- 轻量配置 JSON 迁移 -->
-      <div class="p-4 bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.015] border border-[var(--sp-border)] dark:border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] space-y-3">
+      <div class="p-4 bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.015] border border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] space-y-3">
         <div>
           <h3 class="text-sm font-medium text-[var(--sp-text)] font-semibold flex items-center gap-1.5">
             <FileJson class="w-4 h-4 text-[var(--sp-warning)]" />
@@ -680,8 +680,8 @@ const copyRestoreCommand = async () => {
         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in"
         @click.self="showRestoreModal = false"
       >
-        <div class="bg-[var(--sp-surface)] dark:bg-[var(--sp-surface-elevated)] rounded-[var(--sp-radius-card)] shadow-xl max-w-xl w-full border border-[var(--sp-border)] dark:border-[var(--sp-border)] p-5 space-y-4">
-          <div class="flex items-center justify-between pb-3 border-b border-[var(--sp-border)] dark:border-[var(--sp-border)]">
+        <div class="bg-[var(--sp-surface)] rounded-[var(--sp-radius-card)] shadow-xl max-w-xl w-full border border-[var(--sp-border)] p-5 space-y-4">
+          <div class="flex items-center justify-between pb-3 border-b border-[var(--sp-border)]">
             <div class="flex items-center gap-2">
               <AlertTriangle class="w-4 h-4 text-[var(--sp-warning)]" />
               <h3 class="text-sm font-semibold text-[var(--sp-text)] font-semibold">{{ t('settings.restoreGuideTitle') }}</h3>

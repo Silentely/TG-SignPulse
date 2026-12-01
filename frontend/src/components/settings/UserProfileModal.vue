@@ -17,7 +17,7 @@ const toast = useToast()
 const authStore = useAuthStore()
 
 const props = defineProps<{ isOpen: boolean }>()
-const emit = defineEmits<{ (e: 'close'): void }>()
+defineEmits<{ (e: 'close'): void }>()
 const router = useRouter()
 
 const activeTab = ref('username')
@@ -314,7 +314,7 @@ onUnmounted(() => {
           </button>
         </div>
         <p v-else class="text-xs text-[var(--sp-text-muted)] text-center py-4">{{ t('profile.loadingQr') }}</p>
-        <div v-if="totpSecret" class="mt-2 p-2 bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] dark:border-[var(--sp-border)] text-center">
+        <div v-if="totpSecret" class="mt-2 p-2 bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)] text-center">
           <p class="text-[10px] text-[var(--sp-text-muted)] mb-1">{{ t('profile.manualEntry') }}</p>
           <code class="text-xs font-mono text-[var(--sp-text)] font-semibold select-all break-all">{{ totpSecret }}</code>
         </div>

@@ -1,3 +1,4 @@
+/* eslint-disable no-control-regex */
 /**
  * Lightweight, safe Markdown renderer for TG-SignPulse UI.
  * Zero external dependencies, built-in XSS sanitization.

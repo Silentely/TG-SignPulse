@@ -554,7 +554,10 @@
     "confirmAdd": "Confirm",
     "addFromTemplate": "New task from template",
     "templatePrefillHint": "Template actions and schedule prefilled — pick a target chat before saving",
-    "needChat": "Select at least one valid target chat"
+    "needChat": "Select at least one valid target chat",
+    "unsavedTitle": "Discard unsaved changes?",
+    "unsavedMessage": "You have unsaved changes in this task form. Closing now will discard them.",
+    "discardChanges": "Discard"
   },
   "taskLogs": {
     "title": "Task Execution Logs",
@@ -1616,7 +1619,15 @@
     "entryNode": "Entry",
     "errorsTitle": "Validation Errors",
     "warningsTitle": "Validation Warnings",
-    "diagramPreview": "Mermaid Diagram"
+    "diagramPreview": "Mermaid Diagram",
+    "viewGraph": "Graph",
+    "viewSource": "Source",
+    "zoomIn": "Zoom In",
+    "zoomOut": "Zoom Out",
+    "zoomReset": "Reset Zoom",
+    "copySource": "Copy Source",
+    "copiedSource": "Copied",
+    "renderFallback": "Diagram rendering failed; fell back to Mermaid source view"
   },
   "ruleSuggestions": {
     "title": "Jev Smart Rule Suggestions",

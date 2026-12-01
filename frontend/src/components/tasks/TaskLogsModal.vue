@@ -52,10 +52,10 @@ const getTaskAccountName = (task: TaskUiItem): string => {
 
 const lineTone = (text: string): string => {
   const s = text.toLowerCase()
-  if (/失败|错误|exception|error|failed|traceback/.test(s)) return 'text-[#DE5555] font-medium'
-  if (/成功|完成|success|done|ok\b/.test(s)) return 'text-[#7AAE66]'
-  if (/警告|warning|warn|超时|timeout|retry|重试/.test(s)) return 'text-[#F3C949]'
-  return 'text-[#BCBDC6]'
+  if (/失败|错误|exception|error|failed|traceback/.test(s)) return 'text-[var(--sp-terminal-danger)] font-medium'
+  if (/成功|完成|success|done|ok\b/.test(s)) return 'text-[var(--sp-terminal-success)]'
+  if (/警告|warning|warn|超时|timeout|retry|重试/.test(s)) return 'text-[var(--sp-terminal-warning)]'
+  return 'text-[var(--sp-terminal-fg)]'
 }
 
 const isListenTask = computed(() => props.task?.isListenMode || props.task?.raw?.execution_mode === 'listen')

@@ -432,7 +432,7 @@ onUnmounted(() => {
 
           <div
             v-else-if="officialMessages.length === 0"
-            class="py-6 text-center text-xs text-[var(--sp-text-muted)] border border-dashed border-[var(--sp-border)] dark:border-[var(--sp-border)] rounded-[var(--sp-radius-lg)]"
+            class="py-6 text-center text-xs text-[var(--sp-text-muted)] border border-dashed border-[var(--sp-border)] rounded-[var(--sp-radius-lg)]"
           >
             {{ t('accounts.noOfficialMessages') }}
           </div>
@@ -441,13 +441,13 @@ onUnmounted(() => {
             <div
               v-for="(msg, index) in sortedOfficialMessages"
               :key="msg.id ?? index"
-              class="border border-[var(--sp-border)] dark:border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] p-3 text-xs bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface-muted)]"
+              class="border border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] p-3 text-xs bg-[var(--sp-surface-subtle)]"
             >
               <div class="flex items-center justify-between gap-2 text-[11px] text-[var(--sp-text-muted)] mb-1">
                 <span class="font-mono">#{{ msg.id ?? '-' }}</span>
                 <span>{{ formatDateTime(msg.date) }}</span>
               </div>
-              <p class="text-[var(--sp-text-secondary)] dark:text-[var(--sp-text)] whitespace-pre-wrap leading-relaxed break-words">
+              <p class="text-[var(--sp-text-secondary)] whitespace-pre-wrap leading-relaxed break-words">
                 {{ msg.text }}
               </p>
             </div>
@@ -477,11 +477,11 @@ onUnmounted(() => {
     @close="exportedModalOpen = false"
   >
     <div class="space-y-3 text-xs">
-      <p class="text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] leading-relaxed">
+      <p class="text-[var(--sp-text-secondary)] leading-relaxed">
         {{ t("accounts.exportStandaloneSessionNotice") }}
       </p>
 
-      <div class="grid grid-cols-2 gap-2 text-[11px] bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface-muted)] p-2.5 rounded border border-[var(--sp-border)] dark:border-[var(--sp-border)]">
+      <div class="grid grid-cols-2 gap-2 text-[11px] bg-[var(--sp-surface-subtle)] p-2.5 rounded border border-[var(--sp-border)]">
         <div><span class="text-[var(--sp-text-muted)]">DC ID:</span> <span class="font-mono font-medium">{{ exportedDcId ?? "-" }}</span></div>
         <div><span class="text-[var(--sp-text-muted)]">User ID:</span> <span class="font-mono font-medium">{{ exportedUserId ?? "-" }}</span></div>
       </div>
@@ -493,7 +493,7 @@ onUnmounted(() => {
         <textarea
           readonly
           rows="4"
-          class="w-full font-mono text-[11px] p-2 rounded border border-[var(--sp-border-strong)] dark:border-[var(--sp-border)] bg-[var(--sp-surface-muted)] dark:bg-[var(--sp-surface-elevated)] select-all break-all"
+          class="w-full font-mono text-[11px] p-2 rounded border border-[var(--sp-border-strong)] bg-[var(--sp-surface-muted)] select-all break-all"
           :value="exportedSessionString"
         />
       </div>
