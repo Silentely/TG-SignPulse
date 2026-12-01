@@ -33,7 +33,7 @@ export interface TaskHistoryLogDetail extends TaskHistoryLog {
 }
 
 export const getLoginAuditLogs = (
-  token: string,
+  token?: string,
   options?: {
     limit?: number;
     date?: string;
@@ -46,7 +46,7 @@ export const getLoginAuditLogs = (
   return request<LoginAuditLog[]>(`/logs/login${query ? `?${query}` : ""}`, {}, token);
 };
 
-export const clearLoginAuditLogs = (token: string) =>
+export const clearLoginAuditLogs = (token?: string) =>
   request<{ success: boolean; cleared: number; message: string }>(
     "/logs/login/clear",
     { method: "POST" },
@@ -54,7 +54,7 @@ export const clearLoginAuditLogs = (token: string) =>
   );
 
 export const getTaskHistoryLogs = (
-  token: string,
+  token?: string,
   options?: {
     limit?: number;
     account_name?: string;
@@ -70,7 +70,7 @@ export const getTaskHistoryLogs = (
 };
 
 export const getTaskHistoryLogDetail = (
-  token: string,
+  token: string | undefined,
   options: {
     account_name: string;
     task_name: string;
@@ -84,7 +84,7 @@ export const getTaskHistoryLogDetail = (
   return request<TaskHistoryLogDetail>(`/logs/tasks/item?${params.toString()}`, {}, token);
 };
 
-export const clearTaskHistoryLogs = (token: string) =>
+export const clearTaskHistoryLogs = (token?: string) =>
   request<{ success: boolean; cleared: number; message: string }>(
     "/logs/tasks/clear",
     { method: "POST" },

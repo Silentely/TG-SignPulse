@@ -50,17 +50,17 @@ export interface DataDictStats {
 }
 
 /** 获取各数据字典的使用统计 */
-export const getDataDictStats = (token: string) => {
+export const getDataDictStats = (token?: string) => {
   return request<DataDictStats>("/data-dict/stats", {}, token);
 };
 
 /** 获取全部数据字典列表 */
-export const listDataDicts = (token: string) => {
+export const listDataDicts = (token?: string) => {
   return request<DataDictMeta[]>("/data-dict", {}, token);
 };
 
 /** 获取内置数据字典预设列表 */
-export const listBuiltinDataDicts = (token: string) => {
+export const listBuiltinDataDicts = (token?: string) => {
   return request<BuiltinDataDictMeta[]>("/data-dict-presets", {}, token);
 };
 

@@ -5,7 +5,7 @@
  * 长效 JWT 放进查询串会随 URL 落入访问日志、反代日志与浏览器历史，
  * 因此改为：先用 Bearer JWT 换一张短期一次性票据，再用票据建流。
  */
-import { getAuthToken, request } from "./core";
+import { request } from "./core";
 
 /** 票据用途，与后端 `backend/services/stream_tickets.py` 的常量保持一致 */
 export const STREAM_TICKET_PURPOSE = {
@@ -35,7 +35,7 @@ export interface StreamTicketResponse {
 export const issueStreamTicket = (
   purpose: StreamTicketPurpose,
   resource = "",
-  token: string | null = getAuthToken(),
+  token?: string | null,
 ) =>
   request<StreamTicketResponse>(
     "/events/ticket",
