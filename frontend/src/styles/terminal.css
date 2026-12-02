@@ -1,11 +1,11 @@
 /* ── 集成终端与日志 Console ─────────────────────────────────────────────
-   在任何主题下均使用统一的 Onyx 中性深黑终端表面
+   全主题统一使用 Abyssal Telemetry 深海黑终端表面，确保等宽日志稳定扫描
 ────────────────────────────────────────────────────────────────────────── */
 .ui-terminal {
   background: var(--sp-terminal-bg);
   border: 1px solid var(--sp-terminal-border);
   border-radius: var(--sp-radius-md);
-  font-family: var(--ag-font-mono);
+  font-family: var(--sp-font-mono);
   font-size: 0.75rem;
   line-height: 1.65;
   padding: 0.875rem;
@@ -71,7 +71,7 @@
   scrollbar-color: var(--sp-border-strong) transparent;
 }
 .dark .custom-scrollbar {
-  scrollbar-color: rgba(135, 136, 143, 0.35) transparent;
+  scrollbar-color: rgba(127, 151, 157, 0.32) transparent;
 }
 .custom-scrollbar::-webkit-scrollbar {
   width: 6px;
@@ -85,7 +85,7 @@
   border-radius: 999px;
 }
 .dark .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(135, 136, 143, 0.35);
+  background: rgba(127, 151, 157, 0.32);
 }
 
 @keyframes ui-fade-in {
@@ -99,5 +99,5 @@
   }
 }
 .animate-fade-in {
-  animation: ui-fade-in 0.16s var(--ag-ease) both;
+  animation: ui-fade-in 0.16s var(--sp-ease) both;
 }

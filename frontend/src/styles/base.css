@@ -1,8 +1,8 @@
 /* 基础平滑滚动、顶栏避让与文字抗锯齿 */
 html {
-  font-family: var(--ag-font-sans);
+  font-family: var(--sp-font-sans);
   scroll-behavior: smooth;
-  scroll-padding-top: 4.5rem;
+  scroll-padding-top: 4rem;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -13,7 +13,11 @@ pre,
 kbd,
 samp,
 .font-mono {
-  font-family: var(--ag-font-mono);
+  font-family: var(--sp-font-mono);
+}
+
+.sp-tabular {
+  font-variant-numeric: tabular-nums;
 }
 
 /* 交互元素点击响应优化（消除移动端 300ms 点击延迟） */
@@ -26,11 +30,11 @@ textarea,
   touch-action: manipulation;
 }
 
-/* 页面底色：由语义 Canvas/BG 直接提供，沉静无干扰 */
+/* 页面底色：由语义 Canvas/BG 直接提供 */
 body {
   background-color: var(--sp-bg);
   color: var(--sp-text);
-  font-family: var(--ag-font-sans);
+  font-family: var(--sp-font-sans);
   min-height: 100vh;
 }
 
@@ -40,7 +44,7 @@ body {
   scrollbar-color: var(--sp-border-strong) transparent;
 }
 .dark * {
-  scrollbar-color: rgba(135, 136, 143, 0.35) transparent;
+  scrollbar-color: rgba(127, 151, 157, 0.32) transparent;
 }
 
 ::-webkit-scrollbar {
@@ -58,10 +62,10 @@ body {
   background: var(--sp-text-muted);
 }
 .dark ::-webkit-scrollbar-thumb {
-  background: rgba(135, 136, 143, 0.32);
+  background: rgba(127, 151, 157, 0.30);
 }
 .dark ::-webkit-scrollbar-thumb:hover {
-  background: rgba(135, 136, 143, 0.55);
+  background: rgba(127, 151, 157, 0.55);
 }
 
 /* Native select dark mode */
@@ -83,7 +87,6 @@ select option {
   outline: none;
 }
 :focus-visible {
-  outline: 2px solid var(--sp-accent);
+  outline: 2px solid var(--sp-border-focus);
   outline-offset: 2px;
 }
-

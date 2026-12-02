@@ -94,27 +94,38 @@ const openFailureCategory = (category: string) => {
         :jev-status="jevStatus"
       />
 
-      <!-- 签到历史趋势分析 -->
-      <DashboardTrendsChart />
+      <!-- 非对称 8:4 遥测趋势 + 调度中枢与 Runbook 诊断 -->
+      <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+        <div class="xl:col-span-8">
+          <DashboardTrendsChart class="h-full" />
+        </div>
+        <div class="xl:col-span-4">
+          <DashboardQuickActionsSection
+            :jev-status="jevStatus"
+            :active-runs="activeRuns"
+            :logs="logs"
+          />
+        </div>
+      </div>
 
-      <DashboardQuickActionsSection
-        :jev-status="jevStatus"
-        :active-runs="activeRuns"
-        :logs="logs"
-      />
-
-      <!-- 运行状态与最近执行 + 即将执行签到 -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <DashboardRecentRunsCard
-          :active-runs="activeRuns"
-          :logs="logs"
-          @open-active-run="openActiveRun"
-          @open-log="goToLogs"
-        />
-        <DashboardUpcomingScheduleCard
-          :upcoming-jobs="upcomingJobs"
-          :schedule-meta="scheduleMeta"
-        />
+      <!-- 非对称 7:5 运行状态与最近执行 + 即将执行签到队列（1024px 紧凑桌面端 50/50 避免截断） -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-12 gap-4">
+        <div class="xl:col-span-7 min-w-0">
+          <DashboardRecentRunsCard
+            class="h-full"
+            :active-runs="activeRuns"
+            :logs="logs"
+            @open-active-run="openActiveRun"
+            @open-log="goToLogs"
+          />
+        </div>
+        <div class="xl:col-span-5 min-w-0">
+          <DashboardUpcomingScheduleCard
+            class="h-full"
+            :upcoming-jobs="upcomingJobs"
+            :schedule-meta="scheduleMeta"
+          />
+        </div>
       </div>
 
       <DashboardHealthAlertsCard

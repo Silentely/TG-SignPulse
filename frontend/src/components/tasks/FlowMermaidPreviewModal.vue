@@ -89,22 +89,22 @@ const renderMermaidDiagram = async (code: string, dark: boolean) => {
       theme: dark ? 'dark' : 'default',
       themeVariables: dark
         ? {
-            background: '#0B0B0E',
-            primaryColor: '#15151A',
-            primaryTextColor: '#FFFFFF',
-            primaryBorderColor: '#2F71E3',
-            lineColor: '#87888F',
-            secondaryColor: '#131317',
-            tertiaryColor: '#111114',
+            background: '#0A0F11',
+            primaryColor: '#131D21',
+            primaryTextColor: '#EDF4F5',
+            primaryBorderColor: '#38D9C5',
+            lineColor: '#7F979D',
+            secondaryColor: '#182429',
+            tertiaryColor: '#0F171A',
           }
         : {
-            background: '#FAFAFA',
+            background: '#F3F5F5',
             primaryColor: '#FFFFFF',
-            primaryTextColor: '#0A0A0C',
-            primaryBorderColor: '#2F75C3',
-            lineColor: '#71717A',
-            secondaryColor: '#F4F4F6',
-            tertiaryColor: '#FAFAFA',
+            primaryTextColor: '#0F1C1E',
+            primaryBorderColor: '#0C766A',
+            lineColor: '#5B6E72',
+            secondaryColor: '#E8EDED',
+            tertiaryColor: '#ECEFEF',
           },
     })
     const { svg } = await mermaid.render(diagramId, code)

@@ -47,13 +47,13 @@ const router = useRouter()
     </button>
   </div>
 
-  <!-- Stats（可点击跳转） -->
-  <div class="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+  <!-- 标志性遥测状态条：一体化高密度仪表栏（替代四个孤立 KPI 卡片） -->
+  <div class="sp-telemetry-strip grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-[var(--sp-border)]">
     <button
       v-for="stat in stats"
       :key="stat.key"
       type="button"
-      class="ui-card ui-card-hover ui-stat p-5 flex flex-col justify-between min-h-[96px] text-left cursor-pointer"
+      class="sp-telemetry-cell px-4 sm:px-5 py-4 flex flex-col justify-between min-h-[88px] text-left cursor-pointer focus-visible:z-10"
       :style="{
         '--sp-stat-accent':
           stat.key === 'dashboard.activeAccounts' ? 'var(--sp-accent)'
@@ -68,14 +68,14 @@ const router = useRouter()
       })"
     >
       <div class="flex items-center justify-between gap-2">
-        <span class="ui-section-label">{{ t(stat.key) }}</span>
-        <Users v-if="stat.key === 'dashboard.activeAccounts'" class="w-3.5 h-3.5 text-[var(--sp-accent)] opacity-85 shrink-0" />
+        <span class="ui-section-label font-mono">{{ t(stat.key) }}</span>
+        <Users v-if="stat.key === 'dashboard.activeAccounts'" class="w-3.5 h-3.5 text-[var(--sp-accent-text)] opacity-85 shrink-0" />
         <Zap v-else-if="stat.key === 'dashboard.totalTasks'" class="w-3.5 h-3.5 text-[var(--sp-link)] opacity-85 shrink-0" />
         <CheckCircle2 v-else-if="stat.key === 'dashboard.recentSuccess'" class="w-3.5 h-3.5 text-[var(--sp-success)] opacity-85 shrink-0" />
         <AlertTriangle v-else class="w-3.5 h-3.5 text-[var(--sp-danger)] opacity-85 shrink-0" />
       </div>
       <span
-        class="text-2xl sm:text-3xl font-mono font-semibold text-[var(--sp-text)] mt-3 tracking-tight transition-opacity duration-300"
+        class="text-2xl sm:text-[28px] font-mono font-semibold sp-tabular text-[var(--sp-text)] mt-2.5 tracking-tight leading-none transition-opacity duration-300"
         :class="refreshing ? 'opacity-50' : 'opacity-100'"
         :title="t(stat.hintKey)"
       >{{ stat.value }}</span>

@@ -15,8 +15,8 @@ export default defineConfig({
         description: 'Telegram Automation Panel',
         // 与 index.html 首帧脚本的深色主题一致：深色启动屏避免安装后闪白；
         // 运行时标签栏颜色由 useTheme 动态同步 theme-color meta
-        theme_color: '#111114',
-        background_color: '#111114',
+        theme_color: '#0F171A',
+        background_color: '#0F171A',
         lang: 'zh-CN',
         display: 'standalone',
         start_url: '/',

@@ -37,7 +37,7 @@ describe('useTheme theme-color 同步', () => {
     document.documentElement.classList.remove('dark')
     document.head.insertAdjacentHTML(
       'beforeend',
-      '<meta name="theme-color" content="#ffffff" />',
+      '<meta name="theme-color" content="#F3F5F5" />',
     )
   })
 
@@ -49,7 +49,7 @@ describe('useTheme theme-color 同步', () => {
     stubMatchMedia(false)
     const { useTheme } = await import('../composables/useTheme')
     useTheme()
-    expect(themeColorMeta()?.getAttribute('content')).toBe('#ffffff')
+    expect(themeColorMeta()?.getAttribute('content')).toBe('#F3F5F5')
     expect(document.documentElement.classList.contains('dark')).toBe(false)
   })
 
@@ -58,7 +58,7 @@ describe('useTheme theme-color 同步', () => {
     const { useTheme } = await import('../composables/useTheme')
     useTheme()
     expect(document.documentElement.classList.contains('dark')).toBe(true)
-    expect(themeColorMeta()?.getAttribute('content')).toBe('#111114')
+    expect(themeColorMeta()?.getAttribute('content')).toBe('#0F171A')
   })
 
   it('toggleTheme 切换后同步 theme-color', async () => {
@@ -66,9 +66,9 @@ describe('useTheme theme-color 同步', () => {
     const { useTheme } = await import('../composables/useTheme')
     const { toggleTheme } = useTheme()
     toggleTheme()
-    expect(themeColorMeta()?.getAttribute('content')).toBe('#111114')
+    expect(themeColorMeta()?.getAttribute('content')).toBe('#0F171A')
     toggleTheme()
-    expect(themeColorMeta()?.getAttribute('content')).toBe('#ffffff')
+    expect(themeColorMeta()?.getAttribute('content')).toBe('#F3F5F5')
   })
   it('未手动配置主题时跟随系统 prefers-color-scheme 变化实时切换', async () => {
     stubMatchMedia(false)
@@ -81,6 +81,6 @@ describe('useTheme theme-color 同步', () => {
       lastMediaListener({ matches: true })
     }
     expect(document.documentElement.classList.contains('dark')).toBe(true)
-    expect(themeColorMeta()?.getAttribute('content')).toBe('#111114')
+    expect(themeColorMeta()?.getAttribute('content')).toBe('#0F171A')
   })
 })

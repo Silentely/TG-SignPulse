@@ -199,7 +199,7 @@ onUnmounted(() => {
           @click="emit('close')"
         />
 
-        <!-- Modal Panel (Antigravity Elevated Surface) -->
+        <!-- Modal Panel (Signal Dispatch Elevated Surface) -->
         <div
           ref="panelRef"
           role="dialog"

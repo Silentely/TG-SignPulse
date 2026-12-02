@@ -2,8 +2,8 @@ import { ref } from 'vue'
 import { storageGet, storageSet } from '../lib/safe-storage'
 
 // 主题色常量与 index.html / PWA manifest 保持一致
-const LIGHT_THEME_COLOR = '#ffffff'
-const DARK_THEME_COLOR = '#111114'
+const LIGHT_THEME_COLOR = '#F3F5F5'
+const DARK_THEME_COLOR = '#0F171A'
 
 /** 同步浏览器标签栏/地址栏主题色（含 PWA 安装后运行时），跟随实际主题而非系统偏好 */
 const applyThemeColor = (dark: boolean) => {

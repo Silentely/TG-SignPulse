@@ -103,7 +103,7 @@ const jobKindLabel = (kind: string) => {
         @keydown.space.prevent="router.push({ name: 'tasks' })"
       >
         <Clock class="w-3.5 h-3.5 text-[var(--sp-text-muted)] shrink-0" />
-        <span class="font-mono text-[var(--sp-text-muted)] text-[11px] shrink-0 w-32 truncate">
+        <span class="font-mono sp-tabular text-[var(--sp-text-muted)] text-[11px] shrink-0 whitespace-nowrap">
           {{ formatJobScheduleDisplay(job) }}
         </span>
         <span
@@ -118,7 +118,7 @@ const jobKindLabel = (kind: string) => {
         >
           {{ t('dashboard.modeRange') }}
         </span>
-        <span class="truncate text-[var(--sp-text)] font-mono ml-auto" :title="job.id">{{ job.id }}</span>
+        <span class="truncate min-w-0 text-[var(--sp-text)] font-mono ml-auto" :title="job.id">{{ job.id }}</span>
       </div>
     </div>
   </div>

@@ -1,27 +1,75 @@
-/* ── 共享 UI primitives ───────────────────────────────────────────── */
+/* ── 共享 UI primitives（Signal Dispatch Desk 精密仪表风格） ────────── */
 
-/* 表面卡片 (Onyx 14px 倒角，1px 边框) */
+/* 表面卡片 (10px 建筑倒角，1px 细线边框) */
 .ui-card {
   background: var(--sp-surface);
   border: 1px solid var(--sp-border);
   border-radius: var(--sp-radius-card);
   box-shadow: var(--sp-shadow-sm);
-  transition: border-color 0.15s var(--ag-ease),
-              box-shadow 0.15s var(--ag-ease),
-              transform 0.15s var(--ag-ease),
-              background-color 0.15s var(--ag-ease);
+  transition: border-color 0.15s var(--sp-ease),
+              box-shadow 0.15s var(--sp-ease),
+              transform 0.15s var(--sp-ease),
+              background-color 0.15s var(--sp-ease);
 }
 
-/* 侧边栏（Onyx 外壳表面：亮 #FAFAFA / 暗 #111114） */
+/* 侧边栏（Signal Dispatch 外壳：亮 #ECEFEF / 暗 #0F171A） */
 .ui-sidebar {
-  background: rgba(250, 250, 250, 0.96);
+  background: rgba(236, 239, 239, 0.96);
   border-right: 1px solid var(--sp-border);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 .dark .ui-sidebar {
-  background: rgba(17, 17, 20, 0.96);
+  background: rgba(15, 23, 26, 0.96);
   border-right: 1px solid var(--sp-border);
+}
+
+/* 标志性特征 1：技术点阵底纹（登录遥测区 & 关键调度页眉） */
+.sp-dot-grid {
+  background-image: radial-gradient(circle, var(--sp-dot-color) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+/* 标志性特征 2：一体化遥测状态条（取代四个孤立 KPI 卡片） */
+.sp-telemetry-strip {
+  background: var(--sp-surface);
+  border: 1px solid var(--sp-border);
+  border-radius: var(--sp-radius-card);
+  box-shadow: var(--sp-shadow-sm);
+  overflow: hidden;
+}
+.sp-telemetry-cell {
+  position: relative;
+  transition: background-color 0.15s var(--sp-ease);
+}
+.sp-telemetry-cell:hover {
+  background: var(--sp-surface-subtle);
+}
+.dark .sp-telemetry-cell:hover {
+  background: rgba(56, 217, 197, 0.04);
+}
+.sp-telemetry-cell::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.75rem;
+  bottom: 0.75rem;
+  width: 2.5px;
+  border-radius: 0 2px 2px 0;
+  background: var(--sp-stat-accent, var(--sp-accent));
+  opacity: 0.9;
+}
+
+/* 侧栏分组标签 */
+.sp-rail-group-label {
+  font-family: var(--sp-font-mono);
+  font-size: 0.625rem;
+  line-height: 1rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--sp-text-muted);
+  padding: 0 0.625rem;
 }
 
 .ui-card-hover:hover {
@@ -45,7 +93,7 @@
   color: var(--sp-text-muted);
 }
 
-/* 主按钮：Onyx 实心蓝 + 纯白字（暗 #2F71E3 4.57:1 / 亮 #2F75C3 4.72:1） */
+/* 主按钮：Signal Teal 实心青 + 纯白字（暗 #0D7A6E 5.22:1 / 亮 #0C766A 5.50:1） */
 .ui-btn-primary {
   display: inline-flex;
   align-items: center;
@@ -341,7 +389,7 @@ textarea.ui-input {
   background: rgba(255, 255, 255, 0.07);
 }
 
-/* 表单输入 (Onyx Composer/Input #15151A / #F4F4F6) */
+/* 表单输入（凹槽表面：暗 #182429 / 亮 #E8EDED） */
 .ui-input {
   width: 100%;
   background: var(--sp-surface-muted);
@@ -575,30 +623,30 @@ textarea.ui-input {
   background: rgba(255, 255, 255, 0.04);
 }
 
-/* 顶栏毛玻璃（Onyx 外壳表面：亮 #FAFAFA / 暗 #111114） */
+/* 顶栏毛玻璃（Signal Dispatch 外壳：亮 #ECEFEF / 暗 #0F171A） */
 .ui-header-glass {
-  background: rgba(250, 250, 250, 0.88);
-  backdrop-filter: blur(14px) saturate(1.15);
-  -webkit-backdrop-filter: blur(14px) saturate(1.15);
+  background: rgba(243, 245, 245, 0.88);
+  backdrop-filter: blur(12px) saturate(1.1);
+  -webkit-backdrop-filter: blur(12px) saturate(1.1);
   border-bottom: 1px solid var(--sp-border);
   transform: translateZ(0);
 }
 .dark .ui-header-glass {
-  background: rgba(17, 17, 20, 0.88);
+  background: rgba(10, 15, 17, 0.88);
   border-bottom: 1px solid var(--sp-border);
 }
 
-/* 品牌角标（Onyx 实心蓝 + 纯白字） */
+/* 品牌角标（深海信号青 + 脉冲波纹容器） */
 .ui-brand-mark {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   background: var(--sp-accent);
-  color: var(--ag-accent-fg);
+  color: var(--sp-accent-fg);
   font-weight: 700;
   letter-spacing: -0.04em;
   border-radius: var(--sp-radius);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 3px color-mix(in srgb, var(--sp-accent) 32%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 3px color-mix(in srgb, var(--sp-accent) 34%, transparent);
 }
 
 /* 统计卡片强调条 */
@@ -649,25 +697,32 @@ textarea.ui-input {
   }
 }
 
-/* 导航激活条 (Onyx 柔蓝底 + 左侧实心蓝条；暗色白字保证 ≥ 14:1 对比度) */
+/* 导航激活条 (Signal Teal 柔底 + 细线描边 + 左侧信号条) */
 .ui-nav-active {
   position: relative;
-  background: var(--sp-accent-soft);
+  background: var(--sp-surface);
   color: var(--sp-accent-text);
+  border: 1px solid color-mix(in srgb, var(--sp-accent) 26%, var(--sp-border));
   border-radius: var(--sp-radius);
+  box-shadow: var(--sp-shadow-sm);
 }
 .dark .ui-nav-active {
-  color: #FFFFFF;
+  background: var(--sp-accent-soft);
+  color: #EDF4F5;
+  border-color: color-mix(in srgb, var(--sp-accent-text) 28%, transparent);
 }
 .ui-nav-active::before {
   content: "";
   position: absolute;
-  left: 0;
-  top: 0.45rem;
-  bottom: 0.45rem;
+  left: -1px;
+  top: 0.4rem;
+  bottom: 0.4rem;
   width: 3px;
-  border-radius: 999px;
+  border-radius: 0 999px 999px 0;
   background: var(--sp-accent);
+}
+.dark .ui-nav-active::before {
+  background: var(--sp-accent-text);
 }
 
 /* ── 下拉选择器 ──────────────────────────────────────────────────────── */

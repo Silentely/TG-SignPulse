@@ -92,7 +92,7 @@ const copyLogs = async () => {
   }
 }
 
-/** 实时/原始行着色（Onyx 集成终端固定深色表面查证状态色） */
+/** 实时/原始行着色（Abyssal 集成终端固定深色表面状态色） */
 function lineTone(text: string): string {
   const s = text.toLowerCase()
   if (/失败|错误|exception|error|failed|traceback/.test(s)) {
@@ -134,7 +134,7 @@ function lineTone(text: string): string {
       </div>
     </div>
 
-    <!-- 结构化流程 (Onyx Integrated Dark Terminal) -->
+    <!-- 结构化流程 (Abyssal Integrated Dark Terminal) -->
     <div v-if="viewModel.blocks.length > 0 || (lines && lines.length > 0)">
       <div class="flex items-center justify-between mb-1.5">
         <div class="ui-section-label">{{ t('taskLogs.logDetail') }}</div>

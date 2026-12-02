@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Globe, Moon, Sun, Eye, EyeOff } from '@lucide/vue'
+import { Globe, Moon, Sun, Eye, EyeOff, Radio, ShieldCheck, Clock, Cpu } from '@lucide/vue'
 import Github from '../components/icons/GithubIcon.vue'
+import SignPulseMark from '../components/icons/SignPulseMark.vue'
 import { login } from '../lib/api'
 import { useAuthStore } from '../stores/auth'
 import { useI18n } from '../composables/useI18n'
@@ -133,146 +134,202 @@ const openGithub = () => {
 </script>
 
 <template>
-  <div class="relative min-h-screen flex flex-col items-center justify-center bg-[var(--sp-bg)] text-[var(--sp-text)] font-sans px-4 py-10 overflow-hidden">
-    <!-- 克制的 Antigravity 顶部冷蓝氛围光 -->
+  <div class="relative min-h-screen flex flex-col items-center justify-center bg-[var(--sp-bg)] text-[var(--sp-text)] font-sans px-4 py-8 sm:py-10 overflow-x-clip">
+    <!-- 顶部低饱和信号青微光，克制不喧宾夺主 -->
     <div
-      class="pointer-events-none absolute inset-x-0 top-0 h-80 bg-[radial-gradient(ellipse_55%_60%_at_50%_0%,var(--sp-accent-soft),transparent_72%)]"
+      class="pointer-events-none absolute inset-x-0 top-0 h-72 bg-[radial-gradient(ellipse_55%_60%_at_50%_0%,var(--sp-accent-soft),transparent_72%)]"
       aria-hidden="true"
     />
 
-    <div class="relative w-full max-w-[400px] ui-card shadow-[var(--sp-shadow-md)] px-7 sm:px-8 py-9">
-      <div class="mb-7 text-center">
-        <div class="ui-brand-mark w-11 h-11 mx-auto text-base mb-4">TG</div>
-        <h1 class="text-lg font-semibold text-[var(--sp-text)] font-mono tracking-[0.16em]">SIGNPULSE</h1>
-        <p class="text-xs text-[var(--sp-text-muted)] mt-2 leading-relaxed">{{ t('login.subtitle') }}</p>
-      </div>
+    <div class="relative w-full max-w-[420px] md:max-w-[820px] ui-card shadow-[var(--sp-shadow-md)] overflow-hidden grid grid-cols-1 md:grid-cols-12">
+      <!-- 桌面端左侧：遥测脉冲技术面板（移动端隐藏以保持 390×844 聚焦） -->
+      <section
+        class="hidden md:flex md:col-span-5 flex-col justify-between p-7 bg-[var(--sp-surface-subtle)] border-r border-[var(--sp-border)] sp-dot-grid relative"
+        aria-hidden="true"
+      >
+        <div>
+          <div class="flex items-center gap-2.5">
+            <SignPulseMark size="md" />
+            <div>
+              <div class="font-mono font-semibold text-sm tracking-[0.16em] text-[var(--sp-text)]">SIGNPULSE</div>
+              <div class="font-mono text-[10px] tracking-[0.12em] text-[var(--sp-accent-text)] uppercase mt-0.5">
+                SIGNAL DISPATCH DESK
+              </div>
+            </div>
+          </div>
 
-      <form class="space-y-4" @submit.prevent="handleLogin">
-        <div v-show="!showTotp">
-          <label class="ui-label mb-1.5" for="login-username">{{ t('login.username') }}</label>
-          <input
-            id="login-username"
-            ref="usernameInput"
-            :disabled="loading"
-            v-model="username"
-            type="text"
-            required
-            autocomplete="username"
-            autofocus
-            :placeholder="t('login.usernamePlaceholder')"
-            class="ui-input"
-          >
-        </div>
-        <div v-show="!showTotp">
-          <label class="ui-label mb-1.5" for="login-password">{{ t('login.password') }}</label>
-          <div class="relative">
-            <input
-              id="login-password"
-              :disabled="loading"
-              v-model="password"
-              :type="showPassword ? 'text' : 'password'"
-              required
-              autocomplete="current-password"
-              :placeholder="t('login.passwordPlaceholder')"
-              class="ui-input pr-10"
-            >
-            <button
-              type="button"
-              class="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--sp-text-muted)] hover:text-[var(--sp-text)] rounded-[var(--sp-radius-sm)] transition-colors cursor-pointer"
-              :aria-label="showPassword ? t('login.hidePassword') : t('login.showPassword')"
-              @click="showPassword = !showPassword"
-            >
-              <EyeOff v-if="showPassword" class="w-4 h-4" />
-              <Eye v-else class="w-4 h-4" />
-            </button>
+          <div class="mt-6 space-y-2.5">
+            <div class="flex items-center gap-2.5 px-3 py-2 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface)]/90">
+              <Clock class="w-3.5 h-3.5 text-[var(--sp-accent-text)] shrink-0" />
+              <span class="font-mono text-[11px] text-[var(--sp-text-secondary)] truncate">CRON / RANGE JITTER SCHEDULER</span>
+            </div>
+            <div class="flex items-center gap-2.5 px-3 py-2 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface)]/90">
+              <Cpu class="w-3.5 h-3.5 text-[var(--sp-link)] shrink-0" />
+              <span class="font-mono text-[11px] text-[var(--sp-text-secondary)] truncate">JEV SEMANTIC &amp; AI OCR ENGINE</span>
+            </div>
+            <div class="flex items-center gap-2.5 px-3 py-2 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface)]/90">
+              <Radio class="w-3.5 h-3.5 text-[var(--sp-success-text)] shrink-0" />
+              <span class="font-mono text-[11px] text-[var(--sp-text-secondary)] truncate">SSE REALTIME TELEMETRY LOGS</span>
+            </div>
+            <div class="flex items-center gap-2.5 px-3 py-2 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface)]/90">
+              <ShieldCheck class="w-3.5 h-3.5 text-[var(--sp-warning-text)] shrink-0" />
+              <span class="font-mono text-[11px] text-[var(--sp-text-secondary)] truncate">MULTI-ACCOUNT PROXY &amp; TOTP</span>
+            </div>
           </div>
         </div>
 
-        <p v-if="showTotp" id="login-totp-hint" role="status" class="ui-alert-info leading-relaxed">
-          {{ t('login.totpRequired') }}
-        </p>
+        <div class="pt-5 border-t border-[var(--sp-border)] flex items-center justify-between font-mono text-[10px] text-[var(--sp-text-muted)]">
+          <span class="inline-flex items-center gap-1.5">
+            <span class="ui-pulse-dot" />
+            <span>TELEMETRY READY</span>
+          </span>
+          <span>TLS / TOTP</span>
+        </div>
+      </section>
 
-        <div v-if="showTotp">
-          <label class="ui-label mb-1.5" for="login-totp">{{ t('login.totpCode') }}</label>
-          <input
-            id="login-totp"
-            ref="totpInput"
-            v-model="totpCode"
-            type="text"
-            inputmode="numeric"
-            autocomplete="one-time-code"
-            maxlength="6"
-            minlength="6"
-            pattern="[0-9]{6}"
-            :disabled="loading"
-            aria-describedby="login-totp-hint"
-            :aria-invalid="Boolean(errorMsg)"
-            required
-            aria-required="true"
-            :placeholder="t('login.totpPlaceholder')"
-            class="ui-input tracking-[0.35em] text-center font-mono text-base"
-            @input="handleTotpInput"
-          >
+      <!-- 右侧（移动端全宽）：认证表单 -->
+      <div class="md:col-span-7 px-6 sm:px-8 py-8 flex flex-col justify-between">
+        <div>
+          <div class="mb-6 md:mb-7 text-center md:text-left">
+            <div class="flex items-center justify-center md:hidden gap-2.5 mb-3">
+              <SignPulseMark size="md" />
+            </div>
+            <h1 class="text-lg font-semibold text-[var(--sp-text)] font-mono tracking-[0.14em]">
+              SIGNPULSE
+            </h1>
+            <p class="text-xs text-[var(--sp-text-muted)] mt-1.5 leading-relaxed">
+              {{ t('login.subtitle') }}
+            </p>
+          </div>
+
+          <form class="space-y-4" @submit.prevent="handleLogin">
+            <div v-show="!showTotp">
+              <label class="ui-label mb-1.5" for="login-username">{{ t('login.username') }}</label>
+              <input
+                id="login-username"
+                ref="usernameInput"
+                :disabled="loading"
+                v-model="username"
+                type="text"
+                required
+                autocomplete="username"
+                autofocus
+                :placeholder="t('login.usernamePlaceholder')"
+                class="ui-input"
+              >
+            </div>
+            <div v-show="!showTotp">
+              <label class="ui-label mb-1.5" for="login-password">{{ t('login.password') }}</label>
+              <div class="relative">
+                <input
+                  id="login-password"
+                  :disabled="loading"
+                  v-model="password"
+                  :type="showPassword ? 'text' : 'password'"
+                  required
+                  autocomplete="current-password"
+                  :placeholder="t('login.passwordPlaceholder')"
+                  class="ui-input pr-10"
+                >
+                <button
+                  type="button"
+                  class="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--sp-text-muted)] hover:text-[var(--sp-text)] rounded-[var(--sp-radius-sm)] transition-colors cursor-pointer"
+                  :aria-label="showPassword ? t('login.hidePassword') : t('login.showPassword')"
+                  @click="showPassword = !showPassword"
+                >
+                  <EyeOff v-if="showPassword" class="w-4 h-4" />
+                  <Eye v-else class="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <p v-if="showTotp" id="login-totp-hint" role="status" class="ui-alert-info leading-relaxed">
+              {{ t('login.totpRequired') }}
+            </p>
+
+            <div v-if="showTotp">
+              <label class="ui-label mb-1.5" for="login-totp">{{ t('login.totpCode') }}</label>
+              <input
+                id="login-totp"
+                ref="totpInput"
+                v-model="totpCode"
+                type="text"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                maxlength="6"
+                minlength="6"
+                pattern="[0-9]{6}"
+                :disabled="loading"
+                aria-describedby="login-totp-hint"
+                :aria-invalid="Boolean(errorMsg)"
+                required
+                aria-required="true"
+                :placeholder="t('login.totpPlaceholder')"
+                class="ui-input tracking-[0.35em] text-center font-mono text-base sp-tabular"
+                @input="handleTotpInput"
+              >
+            </div>
+
+            <div
+              v-if="errorMsg"
+              role="alert"
+              class="ui-alert-error"
+            >
+              {{ errorMsg }}
+            </div>
+
+            <button
+              type="submit"
+              :disabled="loading || !username.trim() || !password || (showTotp && !isTotpValid)"
+              class="ui-btn-primary w-full mt-2 py-2.5 cursor-pointer"
+            >
+              <span v-if="loading" class="ui-spinner !w-4 !h-4 !border-2" />
+              {{ loading ? t('login.authenticating') : showTotp ? t('login.verifyAndSignIn') : t('login.nextStep') }}
+            </button>
+            <button
+              v-if="showTotp"
+              type="button"
+              data-testid="login-back"
+              :disabled="loading"
+              class="ui-btn-secondary w-full cursor-pointer"
+              @click="backToCredentials"
+            >
+              {{ t('login.backToCredentials') }}
+            </button>
+          </form>
         </div>
 
-        <div
-          v-if="errorMsg"
-          role="alert"
-          class="ui-alert-error"
-        >
-          {{ errorMsg }}
-        </div>
-
-        <button
-          type="submit"
-          :disabled="loading || !username.trim() || !password || (showTotp && !isTotpValid)"
-          class="ui-btn-primary w-full mt-2 py-2.5 cursor-pointer"
-        >
-          <span v-if="loading" class="ui-spinner !w-4 !h-4 !border-2" />
-          {{ loading ? t('login.authenticating') : showTotp ? t('login.verifyAndSignIn') : t('login.nextStep') }}
-        </button>
-        <button
-          v-if="showTotp"
-          type="button"
-          data-testid="login-back"
-          :disabled="loading"
-          class="ui-btn-secondary w-full cursor-pointer"
-          @click="backToCredentials"
-        >
-          {{ t('login.backToCredentials') }}
-        </button>
-      </form>
-
-      <div class="flex items-center justify-center mt-7 pt-5 border-t border-[var(--sp-border-subtle)]">
-        <div class="inline-flex items-center gap-1 p-0.5 rounded-[var(--sp-radius-md)] border border-[var(--sp-border-subtle)] bg-[var(--sp-surface-subtle)]">
-          <button
-            type="button"
-            class="ui-icon-btn cursor-pointer"
-            :title="t('common.github')"
-            :aria-label="t('common.github')"
-            @click="openGithub"
-          >
-            <Github class="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            class="ui-icon-btn cursor-pointer"
-            :title="locale === 'zh' ? t('language.switchToEn') : t('language.switchToZh')"
-            :aria-label="t('common.changeLanguage')"
-            @click="toggleLanguage"
-          >
-            <Globe class="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            class="ui-icon-btn cursor-pointer"
-            :title="isDark ? t('common.lightMode') : t('common.darkMode')"
-            :aria-label="isDark ? t('common.lightMode') : t('common.darkMode')"
-            @click="toggleTheme($event)"
-          >
-            <Moon v-if="!isDark" class="w-4 h-4" />
-            <Sun v-else class="w-4 h-4" />
-          </button>
+        <div class="flex items-center justify-center md:justify-end mt-7 pt-5 border-t border-[var(--sp-border-subtle)]">
+          <div class="inline-flex items-center gap-1 p-0.5 rounded-[var(--sp-radius-md)] border border-[var(--sp-border-subtle)] bg-[var(--sp-surface-subtle)]">
+            <button
+              type="button"
+              class="ui-icon-btn cursor-pointer"
+              :title="t('common.github')"
+              :aria-label="t('common.github')"
+              @click="openGithub"
+            >
+              <Github class="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              class="ui-icon-btn cursor-pointer"
+              :title="locale === 'zh' ? t('language.switchToEn') : t('language.switchToZh')"
+              :aria-label="t('common.changeLanguage')"
+              @click="toggleLanguage"
+            >
+              <Globe class="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              class="ui-icon-btn cursor-pointer"
+              :title="isDark ? t('common.lightMode') : t('common.darkMode')"
+              :aria-label="isDark ? t('common.lightMode') : t('common.darkMode')"
+              @click="toggleTheme($event)"
+            >
+              <Moon v-if="!isDark" class="w-4 h-4" />
+              <Sun v-else class="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </div>
     </div>

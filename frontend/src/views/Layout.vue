@@ -18,6 +18,7 @@ import {
   X,
 } from '@lucide/vue'
 import Github from '../components/icons/GithubIcon.vue'
+import SignPulseMark from '../components/icons/SignPulseMark.vue'
 import { useTheme } from '../composables/useTheme'
 import { useI18n } from '../composables/useI18n'
 import { lockBodyScroll, unlockBodyScroll } from '../lib/body-scroll-lock'
@@ -142,18 +143,28 @@ const scheduleViewWarmup = () => {
 }
 
 const navigation = [
-  { id: 'dashboard', name: 'dashboard', icon: LayoutDashboard, labelKey: 'nav.dashboard' },
-  { id: 'accounts', name: 'accounts', icon: Users, labelKey: 'nav.accounts' },
-  { id: 'tasks', name: 'tasks', icon: Zap, labelKey: 'nav.tasks' },
-  { id: 'plugins', name: 'plugins', icon: Puzzle, labelKey: 'nav.plugins' },
-  { id: 'logs', name: 'logs', icon: Terminal, labelKey: 'nav.logs' },
-  { id: 'settings', name: 'settings', icon: Settings, labelKey: 'nav.settings' },
+  { id: 'dashboard', name: 'dashboard', group: 'ops', code: '01', icon: LayoutDashboard, labelKey: 'nav.dashboard' },
+  { id: 'accounts', name: 'accounts', group: 'ops', code: '02', icon: Users, labelKey: 'nav.accounts' },
+  { id: 'tasks', name: 'tasks', group: 'ops', code: '03', icon: Zap, labelKey: 'nav.tasks' },
+  { id: 'plugins', name: 'plugins', group: 'runtime', code: '04', icon: Puzzle, labelKey: 'nav.plugins' },
+  { id: 'logs', name: 'logs', group: 'runtime', code: '05', icon: Terminal, labelKey: 'nav.logs' },
+  { id: 'settings', name: 'settings', group: 'system', code: '06', icon: Settings, labelKey: 'nav.settings' },
 ]
 
+const navGroups = [
+  { key: 'ops', label: 'DISPATCH', items: navigation.filter(n => n.group === 'ops') },
+  { key: 'runtime', label: 'TELEMETRY', items: navigation.filter(n => n.group === 'runtime') },
+  { key: 'system', label: 'SYSTEM', items: navigation.filter(n => n.group === 'system') },
+]
+
+const currentNav = computed(() => navigation.find(n => n.name === route.name))
 const currentTitle = computed(() => {
-  const current = navigation.find(n => n.name === route.name)
-  if (!current) return 'TG-SignPulse'
-  return t(current.labelKey)
+  if (!currentNav.value) return 'TG-SignPulse'
+  return t(currentNav.value.labelKey)
+})
+const currentRouteTag = computed(() => {
+  if (!currentNav.value) return 'OPS'
+  return `${currentNav.value.group.toUpperCase()} / ${currentNav.value.name.toUpperCase()}`
 })
 
 // 浏览器标签页标题跟随当前页面，便于多标签切换时识别
@@ -185,15 +196,15 @@ const handleNavClick = () => {
     />
 
     <aside
-      class="ui-sidebar fixed inset-y-0 left-0 z-50 flex flex-col transition-transform duration-300 ease-in-out w-64"
+      class="ui-sidebar fixed inset-y-0 left-0 z-50 flex flex-col transition-transform duration-300 ease-in-out w-60"
       :class="isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'"
       :aria-hidden="sidebarHidden ? 'true' : undefined"
       :inert="sidebarHidden || undefined"
     >
-      <div class="flex items-center h-14 px-4 border-b border-[var(--sp-border)] gap-2.5 shrink-0">
-        <div class="ui-brand-mark w-7 h-7 text-[11px] shrink-0 font-bold">TG</div>
+      <div class="flex items-center h-[52px] px-3.5 border-b border-[var(--sp-border)] gap-2.5 shrink-0">
+        <SignPulseMark size="sm" />
         <div class="min-w-0 flex-1">
-          <div class="font-mono font-semibold tracking-[0.14em] text-[var(--sp-text)] text-[13px] leading-none">SIGNPULSE</div>
+          <div class="font-mono font-semibold tracking-[0.14em] text-[var(--sp-text)] text-[12.5px] leading-none">SIGNPULSE</div>
           <div class="text-[10px] text-[var(--sp-text-muted)] mt-1 tracking-wide truncate">
             <button
               v-if="sidebarVersion"
@@ -217,46 +228,49 @@ const handleNavClick = () => {
         </button>
       </div>
 
-      <nav class="flex-1 py-3.5 flex flex-col gap-1 px-3 overflow-y-auto custom-scrollbar" :aria-label="t('nav.mainNav')">
-        <router-link
-          v-for="nav in navigation"
-          :key="nav.id"
-          :to="{ name: nav.name }"
-          class="flex items-center h-9 px-3 transition-colors whitespace-nowrap rounded-[var(--sp-radius)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sp-accent)]"
-          :class="route.name === nav.name
-            ? 'ui-nav-active font-medium'
-            : 'text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)] hover:bg-[var(--sp-surface-muted)]'"
-          :aria-current="route.name === nav.name ? 'page' : undefined"
-          @click="handleNavClick"
-          @mouseenter="prefetchView(nav.name)"
-          @focus="prefetchView(nav.name)"
-          @pointerdown="prefetchView(nav.name)"
-        >
-          <component
-            :is="nav.icon"
-            class="w-[17px] h-[17px] shrink-0 transition-opacity"
-            :class="route.name === nav.name ? 'opacity-100' : 'opacity-75'"
-            stroke-width="1.75"
-          />
-          <span class="ml-3 text-[13px] tracking-[0.005em]">{{ t(nav.labelKey) }}</span>
-        </router-link>
+      <nav class="flex-1 py-3 flex flex-col gap-4 px-2.5 overflow-y-auto custom-scrollbar" :aria-label="t('nav.mainNav')">
+        <div v-for="group in navGroups" :key="group.key" class="flex flex-col gap-0.5">
+          <div class="sp-rail-group-label mb-1">{{ group.label }}</div>
+          <router-link
+            v-for="nav in group.items"
+            :key="nav.id"
+            :to="{ name: nav.name }"
+            class="flex items-center h-9 px-2.5 transition-colors whitespace-nowrap rounded-[var(--sp-radius)] border border-transparent focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sp-border-focus)]"
+            :class="route.name === nav.name
+              ? 'ui-nav-active font-medium'
+              : 'text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)] hover:bg-[var(--sp-surface-muted)]'"
+            :aria-current="route.name === nav.name ? 'page' : undefined"
+            @click="handleNavClick"
+            @mouseenter="prefetchView(nav.name)"
+            @focus="prefetchView(nav.name)"
+            @pointerdown="prefetchView(nav.name)"
+          >
+            <component
+              :is="nav.icon"
+              class="w-4 h-4 shrink-0 transition-opacity"
+              :class="route.name === nav.name ? 'opacity-100 text-[var(--sp-accent-text)]' : 'opacity-75'"
+              stroke-width="1.75"
+            />
+            <span class="ml-2.5 text-[13px] tracking-[0.005em]">{{ t(nav.labelKey) }}</span>
+          </router-link>
+        </div>
       </nav>
 
-      <div class="border-t border-[var(--sp-border)] p-3 shrink-0">
+      <div class="border-t border-[var(--sp-border)] p-2.5 shrink-0">
         <button
           type="button"
           data-testid="user-profile-btn"
-          class="flex items-center w-full h-9 px-3 transition-colors whitespace-nowrap rounded-[var(--sp-radius)] text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)] hover:bg-[var(--sp-surface-muted)] cursor-pointer"
+          class="flex items-center w-full h-9 px-2.5 transition-colors whitespace-nowrap rounded-[var(--sp-radius)] text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)] hover:bg-[var(--sp-surface-muted)] cursor-pointer"
           @click="showProfileModal = true; isMobileMenuOpen = false"
         >
-          <UserCircle class="w-[17px] h-[17px] shrink-0 opacity-75" stroke-width="1.75" />
-          <span class="ml-3 text-[13px] tracking-[0.005em] font-medium">{{ t('nav.profile') }}</span>
+          <UserCircle class="w-4 h-4 shrink-0 opacity-75" stroke-width="1.75" />
+          <span class="ml-2.5 text-[13px] tracking-[0.005em] font-medium">{{ t('nav.profile') }}</span>
         </button>
       </div>
     </aside>
 
-    <main class="flex-1 w-full pl-0 lg:pl-64 flex flex-col min-h-screen transition-all duration-300 max-w-[100vw]">
-      <header class="ui-header-glass sticky top-0 z-30 h-14 flex items-center justify-between px-4 sm:px-6 lg:px-8 shrink-0">
+    <main class="flex-1 w-full pl-0 lg:pl-60 flex flex-col min-h-screen transition-all duration-300 max-w-[100vw]">
+      <header class="ui-header-glass sticky top-0 z-30 h-[52px] flex items-center justify-between px-4 sm:px-6 lg:px-8 shrink-0">
         <div class="flex items-center gap-3 min-w-0">
           <button
             ref="menuButtonRef"
@@ -268,9 +282,14 @@ const handleNavClick = () => {
           >
             <Menu class="w-5 h-5" />
           </button>
-          <h1 class="text-sm sm:text-[15px] font-medium text-[var(--sp-text)] tracking-tight truncate">
-            {{ currentTitle }}
-          </h1>
+          <div class="flex items-center gap-2.5 min-w-0">
+            <h1 class="text-sm sm:text-[15px] font-semibold text-[var(--sp-text)] tracking-tight truncate">
+              {{ currentTitle }}
+            </h1>
+            <span class="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-[var(--sp-radius-sm)] border border-[var(--sp-border)] bg-[var(--sp-surface)] font-mono text-[10px] tracking-[0.08em] text-[var(--sp-text-muted)] shrink-0">
+              {{ currentRouteTag }}
+            </span>
+          </div>
         </div>
         <div class="flex items-center gap-0.5 p-0.5 rounded-[var(--sp-radius-md)] border border-[var(--sp-border-subtle)] bg-[var(--sp-surface)]/80">
           <button

@@ -267,30 +267,30 @@ const initCodeMirror = async () => {
     const onyxDarkTheme = CMView.theme(
       {
         '&': {
-          backgroundColor: '#070708',
-          color: '#E4E4E7',
+          backgroundColor: '#080D0F',
+          color: '#EDF4F5',
         },
         '.cm-content': {
-          caretColor: '#2F71E3',
+          caretColor: '#38D9C5',
         },
         '.cm-cursor, .cm-dropCursor': {
-          borderLeftColor: '#2F71E3',
+          borderLeftColor: '#38D9C5',
         },
         '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection':
           {
-            backgroundColor: 'rgba(47, 113, 227, 0.28)',
+            backgroundColor: 'rgba(45, 212, 191, 0.24)',
           },
         '.cm-gutters': {
-          backgroundColor: '#111114',
-          color: '#71717A',
-          borderRight: '1px solid #1C1C21',
+          backgroundColor: '#0F171A',
+          color: '#7F979D',
+          borderRight: '1px solid #1F2F35',
         },
         '.cm-activeLine': {
-          backgroundColor: 'rgba(47, 113, 227, 0.08)',
+          backgroundColor: 'rgba(45, 212, 191, 0.08)',
         },
         '.cm-activeLineGutter': {
-          backgroundColor: '#15151A',
-          color: '#E4E4E7',
+          backgroundColor: '#131D21',
+          color: '#EDF4F5',
         },
         '.cm-matchingBracket, .cm-nonmatchingBracket': {
           backgroundColor: 'rgba(47, 113, 227, 0.22)',
