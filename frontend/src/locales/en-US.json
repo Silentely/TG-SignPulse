@@ -8,7 +8,12 @@
     "settings": "Settings",
     "profile": "Profile",
     "mainNav": "Main navigation",
-    "openMenu": "Open menu"
+    "openMenu": "Open menu",
+    "groups": {
+      "dispatch": "Dispatch",
+      "telemetry": "Telemetry",
+      "system": "System"
+    }
   },
   "apiErrors": {
     "NETWORK_TIMEOUT": "Request timed out",

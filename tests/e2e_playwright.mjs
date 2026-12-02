@@ -110,7 +110,7 @@ async function runPlaywrightE2E() {
 
     // 品牌与输入框验证
     const brand = await page.textContent('h1');
-    if (!brand.includes('SIGNPULSE')) throw new Error('未在登录页找到 SIGNPULSE 品牌标题');
+    if (!brand.includes('TG-SignPulse')) throw new Error('未在登录页找到 TG-SignPulse 品牌标题');
 
     // 密码显隐切换：精准选择 #login-password 旁边的显隐按钮
     const pwdInput = page.locator('#login-password');
@@ -194,7 +194,7 @@ async function runPlaywrightE2E() {
     const bodyText = await page.evaluate(() => document.body.innerText);
     const hasAccountsMetric = bodyText.includes('账号') || bodyText.includes('Accounts');
     const hasTasksMetric = bodyText.includes('任务') || bodyText.includes('Tasks');
-    const hasSignpulseTitle = bodyText.includes('SIGNPULSE');
+    const hasSignpulseTitle = bodyText.includes('TG-SignPulse');
 
     if (!hasAccountsMetric || !hasTasksMetric || !hasSignpulseTitle) {
       throw new Error('仪表盘未完整渲染核心指标卡片');

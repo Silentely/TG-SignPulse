@@ -11,7 +11,7 @@ export default defineConfig({
       includeAssets: ['favicon.svg'],
       manifest: {
         name: 'TG-SignPulse',
-        short_name: 'SignPulse',
+        short_name: 'TG-SignPulse',
         description: 'Telegram Automation Panel',
         // 与 index.html 首帧脚本的深色主题一致：深色启动屏避免安装后闪白；
         // 运行时标签栏颜色由 useTheme 动态同步 theme-color meta

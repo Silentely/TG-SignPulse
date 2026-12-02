@@ -152,19 +152,15 @@ const navigation = [
 ]
 
 const navGroups = [
-  { key: 'ops', label: 'DISPATCH', items: navigation.filter(n => n.group === 'ops') },
-  { key: 'runtime', label: 'TELEMETRY', items: navigation.filter(n => n.group === 'runtime') },
-  { key: 'system', label: 'SYSTEM', items: navigation.filter(n => n.group === 'system') },
+  { key: 'ops', labelKey: 'nav.groups.dispatch', items: navigation.filter(n => n.group === 'ops') },
+  { key: 'runtime', labelKey: 'nav.groups.telemetry', items: navigation.filter(n => n.group === 'runtime') },
+  { key: 'system', labelKey: 'nav.groups.system', items: navigation.filter(n => n.group === 'system') },
 ]
 
 const currentNav = computed(() => navigation.find(n => n.name === route.name))
 const currentTitle = computed(() => {
   if (!currentNav.value) return 'TG-SignPulse'
   return t(currentNav.value.labelKey)
-})
-const currentRouteTag = computed(() => {
-  if (!currentNav.value) return 'OPS'
-  return `${currentNav.value.group.toUpperCase()} / ${currentNav.value.name.toUpperCase()}`
 })
 
 // 浏览器标签页标题跟随当前页面，便于多标签切换时识别
@@ -204,7 +200,7 @@ const handleNavClick = () => {
       <div class="flex items-center h-[52px] px-3.5 border-b border-[var(--sp-border)] gap-2.5 shrink-0">
         <SignPulseMark size="sm" />
         <div class="min-w-0 flex-1">
-          <div class="font-mono font-semibold tracking-[0.14em] text-[var(--sp-text)] text-[12.5px] leading-none">SIGNPULSE</div>
+          <div class="font-mono font-semibold tracking-wide text-[var(--sp-text)] text-[12.5px] leading-none">TG-SignPulse</div>
           <div class="text-[10px] text-[var(--sp-text-muted)] mt-1 tracking-wide truncate">
             <button
               v-if="sidebarVersion"
@@ -230,7 +226,7 @@ const handleNavClick = () => {
 
       <nav class="flex-1 py-3 flex flex-col gap-4 px-2.5 overflow-y-auto custom-scrollbar" :aria-label="t('nav.mainNav')">
         <div v-for="group in navGroups" :key="group.key" class="flex flex-col gap-0.5">
-          <div class="sp-rail-group-label mb-1">{{ group.label }}</div>
+          <div class="sp-rail-group-label mb-1">{{ t(group.labelKey) }}</div>
           <router-link
             v-for="nav in group.items"
             :key="nav.id"
@@ -282,14 +278,9 @@ const handleNavClick = () => {
           >
             <Menu class="w-5 h-5" />
           </button>
-          <div class="flex items-center gap-2.5 min-w-0">
-            <h1 class="text-sm sm:text-[15px] font-semibold text-[var(--sp-text)] tracking-tight truncate">
-              {{ currentTitle }}
-            </h1>
-            <span class="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-[var(--sp-radius-sm)] border border-[var(--sp-border)] bg-[var(--sp-surface)] font-mono text-[10px] tracking-[0.08em] text-[var(--sp-text-muted)] shrink-0">
-              {{ currentRouteTag }}
-            </span>
-          </div>
+          <h1 class="text-sm sm:text-[15px] font-semibold text-[var(--sp-text)] tracking-tight truncate">
+            {{ currentTitle }}
+          </h1>
         </div>
         <div class="flex items-center gap-0.5 p-0.5 rounded-[var(--sp-radius-md)] border border-[var(--sp-border-subtle)] bg-[var(--sp-surface)]/80">
           <button

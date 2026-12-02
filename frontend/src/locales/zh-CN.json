@@ -8,7 +8,12 @@
     "settings": "系统设置",
     "profile": "个人中心",
     "mainNav": "主导航",
-    "openMenu": "打开菜单"
+    "openMenu": "打开菜单",
+    "groups": {
+      "dispatch": "调度",
+      "telemetry": "运行监控",
+      "system": "系统"
+    }
   },
   "apiErrors": {
     "NETWORK_TIMEOUT": "请求超时",

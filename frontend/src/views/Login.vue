@@ -151,7 +151,7 @@ const openGithub = () => {
           <div class="flex items-center gap-2.5">
             <SignPulseMark size="md" />
             <div>
-              <div class="font-mono font-semibold text-sm tracking-[0.16em] text-[var(--sp-text)]">SIGNPULSE</div>
+              <div class="font-mono font-semibold text-sm tracking-wide text-[var(--sp-text)]">TG-SignPulse</div>
               <div class="font-mono text-[10px] tracking-[0.12em] text-[var(--sp-accent-text)] uppercase mt-0.5">
                 SIGNAL DISPATCH DESK
               </div>
@@ -194,8 +194,8 @@ const openGithub = () => {
             <div class="flex items-center justify-center md:hidden gap-2.5 mb-3">
               <SignPulseMark size="md" />
             </div>
-            <h1 class="text-lg font-semibold text-[var(--sp-text)] font-mono tracking-[0.14em]">
-              SIGNPULSE
+            <h1 class="text-lg font-semibold text-[var(--sp-text)] font-mono tracking-wide">
+              TG-SignPulse
             </h1>
             <p class="text-xs text-[var(--sp-text-muted)] mt-1.5 leading-relaxed">
               {{ t('login.subtitle') }}
