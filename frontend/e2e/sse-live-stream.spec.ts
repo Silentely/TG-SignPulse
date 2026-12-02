@@ -97,8 +97,8 @@ test.describe('SSE Real-time Event Stream & Dashboard Live Updates', () => {
       (window as any).__emitSse('ready', {});
     });
 
-    const successStatCard = page.locator('button.ui-stat').filter({ hasText: /(近期成功|Recent Success)/i });
-    const successStatValue = successStatCard.locator('span.font-mono');
+    const successStatCard = page.locator('button.sp-telemetry-cell').filter({ hasText: /(近期成功|Recent Success)/i });
+    const successStatValue = successStatCard.locator('span.sp-tabular');
     await expect(successStatValue).toBeVisible();
 
     // Read baseline count (e.g. 0)
@@ -140,8 +140,8 @@ test.describe('SSE Real-time Event Stream & Dashboard Live Updates', () => {
       (window as any).__emitSse('ready', {});
     });
 
-    const failureStatCard = page.locator('button.ui-stat').filter({ hasText: /(近期失败|Recent Failure)/i });
-    const failureStatValue = failureStatCard.locator('span.font-mono');
+    const failureStatCard = page.locator('button.sp-telemetry-cell').filter({ hasText: /(近期失败|Recent Failure)/i });
+    const failureStatValue = failureStatCard.locator('span.sp-tabular');
     await expect(failureStatValue).toBeVisible();
 
     await expect(failureStatValue).not.toHaveText('...');
