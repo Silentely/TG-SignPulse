@@ -733,6 +733,7 @@ describe('PluginsSettings.vue 插件市场功能', () => {
     await marketTab!.trigger('click')
 
     await vi.waitFor(() => {
+      expect(wrapper.text()).toContain('模拟打字输入状态')
       expect(wrapper.text()).toContain('已加载（仓库目录）')
     })
 

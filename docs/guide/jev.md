@@ -119,7 +119,7 @@ JEV 不仅仅是一个决策执行器，还具备**自适应规则沉淀**能力
 进入面板 **系统设置** ➔ 找到 **JEV 设置** 区块：
 
 <p align="center">
-  <img src="/screenshots/settings.png" alt="系统设置中的 JEV 引擎配置" style="border-radius: 8px; border: 1px solid var(--vp-c-divider);">
+  <img src="/screenshots/jev-settings.png" alt="系统设置中的 JEV / 语义接口配置" style="border-radius: 8px; border: 1px solid var(--vp-c-divider);">
 </p>
 
 ### 配置项说明

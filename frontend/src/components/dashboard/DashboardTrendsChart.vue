@@ -3,7 +3,7 @@
  * 仪表盘：签到运行历史趋势与成功率统计图表（SVG 纯前端渲染，零第三方图表库依赖）。
  */
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
-import { TrendingUp, Calendar, RefreshCw } from 'lucide-vue-next'
+import { TrendingUp, Calendar, RefreshCw } from '@lucide/vue'
 import { getHistoryTrends, type TrendsResponse } from '../../lib/api'
 import { withToken } from '../../lib/api/core'
 import { useLatestResponseGuard } from '../../lib/latest-response'
@@ -118,7 +118,7 @@ const hoveredPoint = computed(() => {
           type="button"
           class="px-2.5 py-1 rounded-[var(--sp-radius-sm)] font-medium transition-colors cursor-pointer"
           :class="selectedDays === days
-            ? 'bg-[var(--sp-accent)] text-[var(--ag-accent-fg)]'
+            ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)]'
             : 'text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
           :aria-pressed="selectedDays === days"
           @click="selectedDays = days"
@@ -242,7 +242,7 @@ const hoveredPoint = computed(() => {
             :height="p.barH"
             class="transition-all duration-200 cursor-pointer"
             :style="{
-              fill: hoveredIndex === idx ? 'var(--sp-accent)' : 'var(--ag-link)',
+              fill: hoveredIndex === idx ? 'var(--sp-accent)' : 'var(--sp-link)',
               opacity: hoveredIndex === idx ? 0.95 : 0.42,
             }"
             rx="2"

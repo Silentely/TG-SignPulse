@@ -3,7 +3,7 @@
  * Telegram Bot 通知区块：botToken / chatId / threadId / 通知开关 / 免打扰时段。
  * 父组件 Settings.vue 持有 settings 状态与 revealSecrets，通过 v-model 同步并触发保存/测试。
  */
-import { Bot, Eye, EyeOff } from 'lucide-vue-next'
+import { Bot, Eye, EyeOff } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
 import type { SettingsFormState } from '../../lib/settings-form'
 
@@ -81,7 +81,7 @@ const onCheckbox = (key: keyof SettingsFormState, e: Event) => {
             :placeholder="botTokenSet ? t('settings.botTokenSavedHint') : '123456:ABC-DEF...'"
             class="ui-input pr-10"
           >
-          <button type="button" class="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)] dark:hover:text-[var(--sp-text)]" :aria-label="reveal.botToken ? t('settings.hideSecret') : t('settings.showSecret')" @click="emit('toggle-reveal', 'botToken')">
+          <button type="button" class="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)]" :aria-label="reveal.botToken ? t('settings.hideSecret') : t('settings.showSecret')" @click="emit('toggle-reveal', 'botToken')">
             <EyeOff v-if="reveal.botToken" class="w-4 h-4" /><Eye v-else class="w-4 h-4" />
           </button>
         </div>
@@ -111,7 +111,7 @@ const onCheckbox = (key: keyof SettingsFormState, e: Event) => {
       <div class="p-3.5 bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] rounded-[var(--sp-radius-sm)] space-y-3">
         <div class="flex items-center justify-between gap-3">
           <div>
-            <label class="text-xs text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] block">{{ t('settings.quietHours') }}</label>
+            <label class="text-xs text-[var(--sp-text-secondary)] block">{{ t('settings.quietHours') }}</label>
             <p class="text-[10px] text-[var(--sp-text-muted)] mt-1">{{ t('settings.quietHoursDesc') }}</p>
           </div>
           <button
@@ -140,7 +140,7 @@ const onCheckbox = (key: keyof SettingsFormState, e: Event) => {
       <div class="p-3.5 bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] rounded-[var(--sp-radius-sm)] space-y-3">
         <div class="flex items-center justify-between gap-3">
           <div>
-            <label class="text-xs text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] block" for="bot-chatops-enabled">{{ t('settings.chatops') }}</label>
+            <label class="text-xs text-[var(--sp-text-secondary)] block" for="bot-chatops-enabled">{{ t('settings.chatops') }}</label>
             <p class="text-[10px] text-[var(--sp-text-muted)] mt-1">{{ t('settings.chatopsDesc') }}</p>
           </div>
           <button

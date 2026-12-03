@@ -1,4 +1,5 @@
 import { createPinia, setActivePinia } from 'pinia'
+import { queryClient } from '../lib/query-client'
 
 /**
  * Node.js 22+ 会注入不完整的全局 localStorage（需 --localstorage-file），
@@ -38,9 +39,10 @@ if (typeof window !== 'undefined') {
   })
 }
 
-// 每个测试用例前初始化 Pinia
+// 每个测试用例前初始化 Pinia 并重置全局 QueryClient 单例缓存
 beforeEach(() => {
   memoryStorage.clear()
+  queryClient.clear()
   setActivePinia(createPinia())
 })
 

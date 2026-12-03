@@ -5,6 +5,7 @@ __pycache__/
 
 # C extensions
 *.so
+.contextignore
 
 # Distribution / packaging
 .Python
@@ -165,6 +166,7 @@ next-dev.*.log
 bandit_report*.json
 ruff_errors.txt
 git_show_head*.txt
+.playwright-mcp
 # 仅忽略仓库根目录的临时脚本，不屏蔽 tests/ 下正式用例
 /test_*.py
 

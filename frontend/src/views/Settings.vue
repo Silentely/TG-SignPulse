@@ -1,16 +1,17 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { defineAsyncComponent, ref, watch } from 'vue'
 import GeneralSettings from '../components/settings/GeneralSettings.vue'
 import TelegramApiSettings from '../components/settings/TelegramApiSettings.vue'
-import AiSettings from '../components/settings/AiSettings.vue'
-import JevSettings from '../components/settings/JevSettings.vue'
-import BotNotifySettings from '../components/settings/BotNotifySettings.vue'
-import DataManagementSettings from '../components/settings/DataManagementSettings.vue'
 import TaskRuntimeSettings from '../components/settings/TaskRuntimeSettings.vue'
-import DataDictSettings from '../components/settings/DataDictSettings.vue'
-import AboutSettings from '../components/settings/AboutSettings.vue'
 import PageRetry from '../components/PageRetry.vue'
 import { useSettingsPage } from '../composables/useSettingsPage'
+
+const AiSettings = defineAsyncComponent(() => import('../components/settings/AiSettings.vue').then((m) => m.default))
+const JevSettings = defineAsyncComponent(() => import('../components/settings/JevSettings.vue').then((m) => m.default))
+const BotNotifySettings = defineAsyncComponent(() => import('../components/settings/BotNotifySettings.vue').then((m) => m.default))
+const DataManagementSettings = defineAsyncComponent(() => import('../components/settings/DataManagementSettings.vue').then((m) => m.default))
+const DataDictSettings = defineAsyncComponent(() => import('../components/settings/DataDictSettings.vue').then((m) => m.default))
+const AboutSettings = defineAsyncComponent(() => import('../components/settings/AboutSettings.vue').then((m) => m.default))
 
 const {
   t,
@@ -78,14 +79,13 @@ const {
   reload: reloadData,
 } = useSettingsPage()
 
-const jevSettingsRef = ref<InstanceType<typeof JevSettings> | null>(null)
+const jevSettingsRef = ref<{ save?: () => Promise<boolean> } | null>(null)
 
 watch(
   jevSettingsRef,
   (inst) => {
-    registerJevSave?.(
-      inst && typeof inst.save === 'function' ? () => inst.save() : null,
-    )
+    const saveFn = inst?.save
+    registerJevSave?.(typeof saveFn === 'function' ? () => saveFn() : null)
   },
   { immediate: true },
 )

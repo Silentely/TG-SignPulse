@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref, watch, useTemplateRef } from 'vue'
+import { ref, watch, useTemplateRef, computed, toRef } from 'vue'
 import Modal from '../Modal.vue'
 import TaskForm from './TaskForm.vue'
 import { updateSignTask } from '../../lib/api'
 import { getAuthToken } from '../../lib/api/core'
 import type { SignTask, UpdateSignTaskRequest } from '../../lib/api'
 import { useI18n } from '../../composables/useI18n'
+import { useFormDirtyGuard } from '../../composables/useFormDirtyGuard'
 import { getLocalizedErrorMessage } from '../../lib/types'
 import { resolveTaskAccountName } from '../../lib/task-list-map'
 
@@ -17,15 +18,46 @@ const emit = defineEmits<{ (e: 'close'): void, (e: 'success'): void }>()
 const taskFormRef = useTemplateRef<InstanceType<typeof TaskForm>>('taskForm')
 const notifyOnFailure = ref(true)
 const notifyOnSuccess = ref(true)
+const formDirty = ref(false)
 
 const loading = ref(false)
 const error = ref('')
 
+const isDirty = computed(() => {
+  const notifDirty =
+    notifyOnFailure.value !== (props.task?.notify_on_failure ?? true) ||
+    notifyOnSuccess.value !== (props.task?.notify_on_success ?? true)
+  return formDirty.value || Boolean(taskFormRef.value?.isDirty) || notifDirty
+})
+
+const { requestClose: guardClose } = useFormDirtyGuard({
+  isDirty,
+  active: toRef(props, 'isOpen'),
+  getPrompt: () => ({
+    title: t('taskModal.unsavedTitle'),
+    message: t('taskModal.unsavedMessage'),
+    confirmText: t('taskModal.discardChanges'),
+    cancelText: t('common.cancel'),
+  }),
+  guardBeforeUnload: false,
+  guardRouteLeave: false,
+})
+
+const requestClose = async () => {
+  await guardClose(() => {
+    formDirty.value = false
+    emit('close')
+  }, loading.value)
+}
+
 watch(() => props.isOpen, (val) => {
   if (val && props.task) {
     error.value = ''
+    formDirty.value = false
     notifyOnFailure.value = props.task.notify_on_failure ?? true
     notifyOnSuccess.value = props.task.notify_on_success ?? true
+  } else if (!val) {
+    formDirty.value = false
   }
 }, { immediate: true })
 
@@ -55,6 +87,8 @@ const handleSave = async () => {
       },
       accountName || undefined,
     )
+    taskFormRef.value?.markClean?.()
+    formDirty.value = false
     emit('success')
     emit('close')
   } catch (e: unknown) {
@@ -66,7 +100,7 @@ const handleSave = async () => {
 </script>
 
 <template>
-  <Modal :isOpen="isOpen" @close="$emit('close')" :title="t('taskModal.editTitle')" maxWidthClass="max-w-3xl">
+  <Modal :isOpen="isOpen" @close="requestClose" :title="t('taskModal.editTitle')" maxWidthClass="max-w-3xl">
     <template #header-extra>
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1 ml-4">
         <label class="flex items-center gap-1.5 cursor-pointer" :title="t('taskForm.notifyChannelHint')">
@@ -90,11 +124,12 @@ const handleSave = async () => {
         ref="taskForm"
         :initialTask="task"
         lock-task-name
+        @dirty-change="formDirty = $event"
       />
     </div>
 
     <template #footer>
-      <button type="button" @click="$emit('close')" class="ui-btn-secondary !px-4 !py-2 cursor-pointer">{{ t('common.cancel') }}</button>
+      <button type="button" @click="requestClose" class="ui-btn-secondary !px-4 !py-2 cursor-pointer">{{ t('common.cancel') }}</button>
       <button type="button" @click="handleSave" :disabled="loading" class="ui-btn-primary !px-4 !py-2 cursor-pointer">
         {{ loading ? t('common.saving') : t('taskModal.saveChanges') }}
       </button>

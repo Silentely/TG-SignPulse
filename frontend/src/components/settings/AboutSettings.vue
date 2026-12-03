@@ -4,7 +4,7 @@
  * 父组件 Settings.vue 持有版本数据并实现检查更新逻辑；本组件仅负责展示与触发刷新。
  */
 import { computed } from 'vue'
-import { Info, RefreshCw, ExternalLink } from 'lucide-vue-next'
+import { Info, RefreshCw, ExternalLink } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
 import type { AppVersionInfo, RuntimeStatus, MemoryStatsResponse } from '../../lib/api'
 import { formatMemoryRssFromStats } from '../../lib/memory-format'
@@ -100,32 +100,32 @@ const formatEngineSource = (source?: string) => {
           v-if="appVersion"
           class="p-3 border border-[var(--sp-border)] rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)] text-xs space-y-1.5 font-mono"
         >
-          <div class="font-medium font-sans text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] mb-1">{{ t('settings.versionBuildTitle') }}</div>
-          <div class="text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">
+          <div class="font-medium font-sans text-[var(--sp-text-secondary)] mb-1">{{ t('settings.versionBuildTitle') }}</div>
+          <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.appName') }}:</span>
             <span class="ml-1 text-[var(--sp-text)] font-semibold font-medium">{{ appVersion.app_name || 'TG-SignPulse' }}</span>
           </div>
-          <div class="text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">
+          <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.currentVersion') }}:</span>
             <span class="ml-1 text-[var(--sp-text)] font-semibold font-medium">v{{ appVersion.version }}</span>
           </div>
-          <div class="text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">
+          <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.osPlatform') }}:</span>
             <span class="ml-1">{{ appVersion.os_platform || t('settings.unknownValue') }}</span>
           </div>
-          <div class="text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">
+          <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.gitSha') }}:</span>
             <span class="ml-1">{{ shortSha(appVersion.git_sha) }}</span>
           </div>
-          <div class="text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">
+          <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.gitBranch') }}:</span>
             <span class="ml-1">{{ appVersion.git_branch || t('settings.unknownValue') }}</span>
           </div>
-          <div class="text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">
+          <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.buildTime') }}:</span>
             <span class="ml-1">{{ appVersion.build_time ? formatDateTime(appVersion.build_time) : t('settings.unknownValue') }}</span>
           </div>
-          <div class="text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">
+          <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.pythonRuntime') }}:</span>
             <span class="ml-1">{{ appVersion.python }}</span>
           </div>
@@ -197,7 +197,7 @@ const formatEngineSource = (source?: string) => {
         v-if="versionBanner"
         class="text-xs rounded-[var(--sp-radius)] px-3 py-2 border"
         :class="{
-          'border-[var(--ag-link)]/35 bg-[var(--sp-info-soft)] text-[var(--sp-text)]': versionBanner.kind === 'update' || versionBanner.kind === 'info',
+          'border-[var(--sp-link)]/35 bg-[var(--sp-info-soft)] text-[var(--sp-text)]': versionBanner.kind === 'update' || versionBanner.kind === 'info',
           'border-[var(--sp-success)]/35 bg-[var(--sp-success-soft)] text-[var(--sp-success-text)]': versionBanner.kind === 'latest',
           'border-[var(--sp-warning)]/35 bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)]': versionBanner.kind === 'error',
         }"

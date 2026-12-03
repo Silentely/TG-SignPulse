@@ -19,8 +19,8 @@ it('defaults JEV assistance on for legacy actions and preserves explicit off', (
   parsed.semantic_button = { mode: 'off' }
   parsed.semantic_result = { mode: 'off' }
   const rebuilt = actionsToFlowSteps(buildActions([parsed]))
-  expect(rebuilt[0].params.semantic_button.mode).toBe('off')
-  expect(rebuilt[1].semantic_result.mode).toBe('off')
+  expect(rebuilt[0].params?.semantic_button?.mode).toBe('off')
+  expect(rebuilt[1].semantic_result?.mode).toBe('off')
   const fresh = buildSingleAction({ id: 100, type: 'click_text_button', value: '签到', aiPrompt: '', wait_for_reply: true })!
   expect(fresh.semantic_button?.mode).toBe('assist')
   expect(fresh.semantic_result?.mode).toBe('assist')
@@ -33,14 +33,14 @@ it('preserves JEV policies through actions, flow steps and editing', () => {
     action: 3, text: '返回主菜单', continue_on_error: true,
     semantic_button: button, semantic_result: result, wait_for_reply: true,
   }])
-  expect(steps[0].params.semantic_button).toEqual(button)
-  expect(steps[0].params.continue_on_error).toBe(true)
+  expect(steps[0].params?.semantic_button).toEqual(button)
+  expect(steps[0].params?.continue_on_error).toBe(true)
   expect(steps[1].semantic_result).toEqual(result)
   const parsed = parseStepsToActions(steps)!
   expect(parsed[0].semantic_button).toEqual(button)
   expect(parsed[0].semantic_result).toEqual(result)
   const rebuilt = actionsToFlowSteps(buildActions(parsed))
-  expect(rebuilt[0].params.semantic_button).toEqual(button)
+  expect(rebuilt[0].params?.semantic_button).toEqual(button)
   expect(rebuilt[1].semantic_result).toEqual(result)
 })
 
@@ -326,20 +326,20 @@ describe('wait_for_reply and actionsToFlowSteps', () => {
       action: 1,
       text: '/checkin',
       wait_for_reply: true,
-      reply_success_patterns: ['出席率\s*成功'],
+      reply_success_patterns: ['出席率\\s*成功'],
       reply_failure_patterns: ['签到失败', '操作失败'],
       reply_timeout_seconds: 45,
     }
     const parsed = parseSingleAction(raw)
     expect(parsed).toHaveLength(1)
     expect(parsed[0].wait_for_reply).toBe(true)
-    expect(parsed[0].reply_success_patterns).toEqual(['出席率\s*成功'])
+    expect(parsed[0].reply_success_patterns).toEqual(['出席率\\s*成功'])
     expect(parsed[0].reply_failure_patterns).toEqual(['签到失败', '操作失败'])
     expect(parsed[0].reply_timeout_seconds).toBe(45)
 
     const built = buildSingleAction(parsed[0])
     expect(built?.wait_for_reply).toBe(true)
-    expect(built?.reply_success_patterns).toEqual(['出席率\s*成功'])
+    expect(built?.reply_success_patterns).toEqual(['出席率\\s*成功'])
     expect(built?.reply_failure_patterns).toEqual(['签到失败', '操作失败'])
     expect(built?.reply_timeout_seconds).toBe(45)
   })
@@ -351,7 +351,7 @@ describe('wait_for_reply and actionsToFlowSteps', () => {
         action: 1,
         text: '/checkin',
         wait_for_reply: true,
-        reply_success_patterns: ['出席率\s*成功'],
+        reply_success_patterns: ['出席率\\s*成功'],
         reply_failure_patterns: ['签到失败'],
         reply_timeout_seconds: 30,
       },
@@ -363,20 +363,20 @@ describe('wait_for_reply and actionsToFlowSteps', () => {
     // step 0: /start -> step_1
     expect(steps[0].step_id).toBe('step_0')
     expect(steps[0].node_type).toBe('action')
-    expect(steps[0].params.text).toBe('/start')
+    expect(steps[0].params?.text).toBe('/start')
     expect(steps[0].next_step_id).toBe('step_1')
 
     // step 1: /checkin -> step_1_wait
     expect(steps[1].step_id).toBe('step_1')
     expect(steps[1].node_type).toBe('action')
-    expect(steps[1].params.text).toBe('/checkin')
+    expect(steps[1].params?.text).toBe('/checkin')
     expect(steps[1].next_step_id).toBe('step_1_wait')
 
     // step 1 wait: wait_event -> step_2
     expect(steps[2].step_id).toBe('step_1_wait')
     expect(steps[2].node_type).toBe('wait_event')
     expect(steps[2].event_type).toBe('ANY')
-    expect(steps[2].success_patterns).toEqual(['出席率\s*成功'])
+    expect(steps[2].success_patterns).toEqual(['出席率\\s*成功'])
     expect(steps[2].failure_patterns).toEqual(['签到失败'])
     expect(steps[2].timeout_seconds).toBe(30)
     expect(steps[2].next_step_id).toBe('step_2')
@@ -385,7 +385,7 @@ describe('wait_for_reply and actionsToFlowSteps', () => {
     // step 2: /balance -> COMPLETE
     expect(steps[3].step_id).toBe('step_2')
     expect(steps[3].node_type).toBe('action')
-    expect(steps[3].params.text).toBe('/balance')
+    expect(steps[3].params?.text).toBe('/balance')
     expect(steps[3].next_step_id).toBe('COMPLETE')
   })
 
@@ -402,7 +402,7 @@ describe('wait_for_reply and actionsToFlowSteps', () => {
         step_id: 'step_0_wait',
         node_type: 'wait_event',
         event_type: 'ANY',
-        success_patterns: ['出席率\s*成功'],
+        success_patterns: ['出席率\\s*成功'],
         failure_patterns: ['签到失败'],
         timeout_seconds: 30,
         next_step_id: 'COMPLETE',
@@ -414,7 +414,7 @@ describe('wait_for_reply and actionsToFlowSteps', () => {
     expect(actions![0].type).toBe('send_text')
     expect(actions![0].value).toBe('/checkin')
     expect(actions![0].wait_for_reply).toBe(true)
-    expect(actions![0].reply_success_patterns).toEqual(['出席率\s*成功'])
+    expect(actions![0].reply_success_patterns).toEqual(['出席率\\s*成功'])
     expect(actions![0].reply_failure_patterns).toEqual(['签到失败'])
     expect(actions![0].reply_timeout_seconds).toBe(30)
   })
@@ -438,7 +438,7 @@ describe('wait_for_reply and actionsToFlowSteps', () => {
 
     expect(steps[1].step_id).toBe('step_1')
     expect(steps[1].action_type).toBe('CHOOSE_OPTION_BY_IMAGE')
-    expect(steps[1].params.ai_prompt).toBe('识别图中签到按钮并点击')
+    expect(steps[1].params?.ai_prompt).toBe('识别图中签到按钮并点击')
     expect(steps[1].next_step_id).toBe('step_1_wait')
 
     expect(steps[2].step_id).toBe('step_1_wait')

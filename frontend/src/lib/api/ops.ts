@@ -2,6 +2,7 @@
  * 运维 Ops API：调度预览、备份导出、WebDAV 备份、内存统计、版本检查、运行时状态。
  */
 import {
+  API_BASE,
   createRequestAbort,
   fetchWithAuth,
   LONG_TIMEOUT_MS,
@@ -9,7 +10,12 @@ import {
   request,
   requestFormData,
 } from "./core";
-import { downloadBlob, normalizeNetworkError } from "../download";
+import {
+  downloadBlob,
+  normalizeNetworkError,
+  triggerUrlDownload,
+} from "../download";
+import type { SignTaskRunStatus } from "./sign-tasks";
 
 export interface ScheduledJob {
   id: string;
@@ -24,10 +30,21 @@ export interface ScheduledJob {
   account_name?: string | null;
 }
 
+export type ScheduledJobsVisibilityState =
+  | "authoritative"
+  | "replica_unavailable"
+  | "uninitialized"
+  | string;
+
 export interface ScheduledJobsResponse {
   jobs: ScheduledJob[];
   total: number;
   timezone: string;
+  scheduler_role?: "primary" | "replica" | string;
+  scheduler_lock_held?: boolean;
+  scheduler_initialized?: boolean;
+  authoritative?: boolean;
+  visibility_state?: ScheduledJobsVisibilityState;
 }
 
 export const listScheduledJobs = (token: string) =>
@@ -70,9 +87,11 @@ export interface BackupArchiveOptions {
   format?: 'auto' | 'tar.gz' | 'spbak';
   /** 自定义加密密码（仅 spbak 生效；经表单体提交，绝不放入 URL） */
   password?: string;
+  /** 可选的外部取消信号 */
+  signal?: AbortSignal | null;
 }
 
-/** 完整备份：配置 WebDAV 时上传至远端 WebDAV，未配置或指定 download 时服务端回退/返回浏览器下载流 */
+/** 完整备份：配置 WebDAV 时上传至远端 WebDAV，未配置或指定 download 时交由浏览器原生流式下载 */
 export async function exportBackupArchive(
   token: string,
   target?: 'auto' | 'webdav' | 'download',
@@ -84,13 +103,15 @@ export async function exportBackupArchive(
   filename?: string;
   webdav_url?: string;
 }> {
-  // 整段墙钟超时：打包 + 上传/下载 body 均受 LONG_TIMEOUT 约束
-  const abort = createRequestAbort(LONG_TIMEOUT_MS, null);
+  // 整段墙钟超时：打包 + WebDAV 上传或签发一次性流式票据受 LONG_TIMEOUT 约束
+  const abort = createRequestAbort(LONG_TIMEOUT_MS, options?.signal ?? null);
   try {
     const query = new URLSearchParams();
     if (target) query.set("target", target);
     const format = options?.format;
     if (format && format !== "auto") query.set("format", format);
+    // 请求一次性流式下载票据，避免大归档整包读入浏览器内存（兼容旧后端直接返回二进制流）
+    query.set("delivery", "ticket");
     const queryStr = query.toString();
     const url = queryStr ? `/ops/backup/export?${queryStr}` : "/ops/backup/export";
 
@@ -113,6 +134,22 @@ export async function exportBackupArchive(
         throw new Error(
           String(data.message || data.detail || "Backup upload failed"),
         );
+      }
+      if (
+        data?.mode === "download" &&
+        (typeof data.download_ticket === "string" ||
+          typeof data.download_url === "string")
+      ) {
+        const fallbackExt = options?.format === "spbak" ? "spbak" : "tar.gz";
+        const filename =
+          String(data.filename || "").trim() ||
+          `tg-signpulse-backup-${Date.now()}.${fallbackExt}`;
+        const downloadUrl =
+          typeof data.download_ticket === "string" && data.download_ticket
+            ? `${API_BASE}/ops/backup/download/${encodeURIComponent(data.download_ticket)}`
+            : String(data.download_url);
+        triggerUrlDownload(downloadUrl, filename);
+        return { mode: "download", filename };
       }
       return {
         mode: "webdav",
@@ -292,7 +329,7 @@ export const getHistoryTrends = (token: string, days = 7) =>
 export interface RunbookDiagnosis {
   account_name: string;
   task_name: string;
-  status: Record<string, unknown>;
+  status: SignTaskRunStatus;
   confidence: string;
   actions: string[];
 }

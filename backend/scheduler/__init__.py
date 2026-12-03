@@ -978,7 +978,7 @@ async def init_scheduler(sync_on_startup: bool = True) -> AsyncIOScheduler:
     return scheduler
 
 
-def shutdown_scheduler() -> None:
+def shutdown_scheduler(*, release_lock: bool = True) -> None:
     global scheduler
     if scheduler:
         try:
@@ -992,13 +992,14 @@ def shutdown_scheduler() -> None:
         except Exception:
             logging.getLogger("backend.scheduler").exception("调度器关闭发生未知异常")
         scheduler = None
-    try:
-        from backend.scheduler.instance_lock import release_scheduler_lock
+    if release_lock:
+        try:
+            from backend.scheduler.instance_lock import release_scheduler_lock
 
-        release_scheduler_lock()
-    except Exception:
-        logging.getLogger("backend.scheduler").exception("释放调度锁发生未知异常")
-        scheduler = None
+            release_scheduler_lock()
+        except Exception:
+            logging.getLogger("backend.scheduler").exception("释放调度锁发生未知异常")
+            scheduler = None
 
 
 def add_or_update_sign_task_job(

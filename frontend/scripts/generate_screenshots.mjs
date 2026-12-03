@@ -1,5 +1,5 @@
 import { createServer } from 'vite'
-import { chromium } from 'playwright'
+import { chromium } from '@playwright/test'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import fs from 'fs'
@@ -21,6 +21,16 @@ async function setupApiMocks(page) {
     const path = url.pathname.replace(/^\/api/, '')
     const method = route.request().method()
 
+    if (path.endsWith('/avatar') || path.includes('/avatar/')) {
+      return route.fulfill({
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" fill="#0d7a6e"/><circle cx="24" cy="18" r="7" fill="#fff"/><path d="M12 38a12 12 0 0 1 24 0" fill="#fff"/></svg>',
+      })
+    }
+    if (path === '/data-dict' || path === '/data-dict-presets') {
+      return route.fulfill({ json: [] })
+    }
+
     // 1. SSE Events
     if (path === '/events/sign-history' || path.startsWith('/events/stream')) {
       return route.fulfill({
@@ -30,7 +40,7 @@ async function setupApiMocks(page) {
           'Cache-Control': 'no-cache',
           'Connection': 'keep-alive'
         },
-        body: ': heartbeat\n\n'
+        body: 'event: ready\ndata: {}\n\n'
       })
     }
     if (path === '/events/ticket' || path === '/stream-tickets') {
@@ -321,9 +331,9 @@ async function setupApiMocks(page) {
                 name: '@CryptoVipBot',
                 action_interval: 2,
                 actions: [
-                  { action_type: 'text', content: '/checkin' },
-                  { action_type: 'ai_click', content: '识别图片中的计算题并推断正确答案按钮' },
-                  { action_type: 'button', content: '确认领奖' }
+                  { action: 1, text: '/checkin' },
+                  { action: 7, ai_prompt: '识别图片中的计算题并推断正确答案按钮' },
+                  { action: 3, text: '确认领奖' }
                 ]
               }
             ]
@@ -353,9 +363,9 @@ async function setupApiMocks(page) {
                 name: '@DailyBonusBot',
                 action_interval: 3,
                 actions: [
-                  { action_type: 'text', content: '/sign' },
-                  { action_type: 'button', content: '立即签到' },
-                  { action_type: 'text', content: '/daily_reward' }
+                  { action: 1, text: '/sign' },
+                  { action: 3, text: '立即签到' },
+                  { action: 1, text: '/daily_reward' }
                 ]
               }
             ]
@@ -410,7 +420,7 @@ async function setupApiMocks(page) {
                 name: '@LuckyDiceBot',
                 action_interval: 4,
                 actions: [
-                  { action_type: 'dice', content: '🎲' }
+                  { action: 2, dice: '🎲' }
                 ]
               }
             ]
@@ -472,15 +482,15 @@ async function setupApiMocks(page) {
           total_runs: 1284,
           total_success: 1266,
           total_failed: 18,
-          overall_success_rate: 98.6,
+          overall_success_rate: 0.986,
           trends: [
-            { date: '10-19', total: 182, success: 180, failed: 2, success_rate: 98.9 },
-            { date: '10-20', total: 185, success: 183, failed: 2, success_rate: 98.9 },
-            { date: '10-21', total: 180, success: 178, failed: 2, success_rate: 98.8 },
-            { date: '10-22', total: 184, success: 181, failed: 3, success_rate: 98.3 },
-            { date: '10-23', total: 183, success: 180, failed: 3, success_rate: 98.4 },
-            { date: '10-24', total: 186, success: 184, failed: 2, success_rate: 98.9 },
-            { date: '10-25', total: 184, success: 180, failed: 4, success_rate: 97.8 }
+            { date: '2026-10-19', total: 182, success: 180, failed: 2, success_rate: 0.989 },
+            { date: '2026-10-20', total: 185, success: 183, failed: 2, success_rate: 0.989 },
+            { date: '2026-10-21', total: 180, success: 178, failed: 2, success_rate: 0.988 },
+            { date: '2026-10-22', total: 184, success: 181, failed: 3, success_rate: 0.983 },
+            { date: '2026-10-23', total: 183, success: 180, failed: 3, success_rate: 0.984 },
+            { date: '2026-10-24', total: 186, success: 184, failed: 2, success_rate: 0.989 },
+            { date: '2026-10-25', total: 184, success: 180, failed: 4, success_rate: 0.978 }
           ],
           categories: {
             network_timeout: 8,
@@ -565,7 +575,7 @@ async function setupApiMocks(page) {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          version: 'v2.5.0',
+          version: '2.5.0',
           git_commit: '7b9e1a2',
           build_time: '2026-10-25T00:00:00Z',
           is_latest: true
@@ -626,6 +636,8 @@ async function setupApiMocks(page) {
         contentType: 'application/json',
         body: JSON.stringify({
           timezone: 'Asia/Shanghai',
+          webdav_url: 'https://cloud.example.com/remote.php/dav/files/demo',
+          webdav_username: 'demo',
           sign_interval: 3,
           task_timeout: 60,
           task_cooldown: 10,
@@ -719,59 +731,59 @@ async function setupApiMocks(page) {
         contentType: 'application/json',
         body: JSON.stringify([
           {
-            id: 'log_1',
+            id: 1,
             task_name: 'VIP群打卡 & AI视觉答题',
             account_name: 'Beta_Crypto',
             chat_name: '@CryptoVipBot',
-            status: 'success',
+            success: true,
             created_at: new Date(Date.now() - 1000 * 30).toISOString(),
             duration_seconds: 3.4,
-            summary: 'AI OCR 识别验证码成功: 17 + 8 = 25，已选定正确选项',
-            steps_count: 3
+            message: 'AI OCR 识别验证码成功: 17 + 8 = 25，已选定正确选项',
+            flow_line_count: 3
           },
           {
-            id: 'log_2',
+            id: 2,
             task_name: '重要频道关键词实时监听',
             account_name: 'Alpha_Signer',
             chat_name: '@AlphaNewsChannel',
-            status: 'success',
+            success: true,
             created_at: new Date(Date.now() - 1000 * 180).toISOString(),
             duration_seconds: 0.5,
-            summary: "命中关键词 'airdrop'，已通过 Telegram Bot 转发推送",
-            steps_count: 1
+            message: "命中关键词 'airdrop'，已通过 Telegram Bot 转发推送",
+            flow_line_count: 1
           },
           {
-            id: 'log_3',
+            id: 3,
             task_name: '每日自动签到 & 领金币',
             account_name: 'Alpha_Signer',
             chat_name: '@DailyBonusBot',
-            status: 'success',
+            success: true,
             created_at: new Date(Date.now() - 1000 * 600).toISOString(),
             duration_seconds: 2.1,
-            summary: '签到成功，获得金币 +50，连续签到 18 天',
-            steps_count: 3
+            message: '签到成功，获得金币 +50，连续签到 18 天',
+            flow_line_count: 3
           },
           {
-            id: 'log_4',
+            id: 4,
             task_name: '每日自动签到 & 领金币',
             account_name: 'Beta_Crypto',
             chat_name: '@DailyBonusBot',
-            status: 'success',
+            success: true,
             created_at: new Date(Date.now() - 1000 * 750).toISOString(),
             duration_seconds: 1.8,
-            summary: '签到完成，耗时 1.8 秒',
-            steps_count: 3
+            message: '签到完成，耗时 1.8 秒',
+            flow_line_count: 3
           },
           {
-            id: 'log_5',
+            id: 5,
             task_name: '节点保活与骰子博弈',
             account_name: 'Gamma_Worker',
             chat_name: '@LuckyDiceBot',
-            status: 'success',
+            success: true,
             created_at: new Date(Date.now() - 1000 * 3600).toISOString(),
             duration_seconds: 4.2,
-            summary: '骰子掷出 6 点，日常互动成功完成',
-            steps_count: 1
+            message: '骰子掷出 6 点，日常互动成功完成',
+            flow_line_count: 1
           }
         ])
       })
@@ -810,175 +822,117 @@ async function setupApiMocks(page) {
   })
 }
 
-async function main() {
-  console.log('Starting Vite server for frontend at port 5199...')
-  const server = await createServer({
-    root: frontendDir,
-    server: {
-      port: 5199,
-      host: '127.0.0.1'
-    }
-  })
-  await server.listen()
-  console.log('Vite server running at http://127.0.0.1:5199')
+const baseURL = 'http://127.0.0.1:5199'
 
-  const browser = await chromium.launch({
-    executablePath: '/usr/bin/chromium',
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox']
-  })
-
-  // Desktop context (1440x900 @ 2x deviceScaleFactor)
+async function createPage(browser, options) {
   const context = await browser.newContext({
-    viewport: { width: 1440, height: 900 },
     deviceScaleFactor: 2,
     colorScheme: 'dark',
-    locale: 'zh-CN'
+    locale: 'zh-CN',
+    timezoneId: 'Asia/Shanghai',
+    ...options,
   })
 
   const page = await context.newPage()
-
-  await page.addInitScript(({ token }) => {
-    window.localStorage.setItem('tg-signer-token', token)
-    window.localStorage.setItem('theme', 'dark')
-    window.localStorage.setItem('tg-signer-lang', 'zh-CN')
-    document.documentElement.classList.add('dark')
-  }, { token: MOCK_JWT })
-
+  page.setDefaultTimeout(10000)
+  await page.addInitScript((token) => {
+    localStorage.setItem('tg-signer-token', token)
+    localStorage.setItem('theme', 'dark')
+    localStorage.setItem('tg-signer-locale', 'zh')
+  }, MOCK_JWT)
   await setupApiMocks(page)
+  return page
+}
 
-  console.log('Capturing screenshots...')
+async function openView(page, route, ready) {
+  await page.goto(baseURL + route)
+  await ready.waitFor({ state: 'visible' })
+  await page.evaluate(() => document.fonts.ready)
+}
 
-  // 1. Dashboard
-  console.log('1. Navigating to Dashboard...')
-  await page.goto('http://127.0.0.1:5199/dashboard')
-  await page.waitForSelector('.ui-stat-card, h1, h2', { timeout: 10000 })
-  await page.waitForTimeout(1500)
-  await page.screenshot({ path: path.join(outputDir, '01-dashboard.png'), fullPage: false })
-  console.log('✓ Saved 01-dashboard.png')
-
-  // 2. Tasks
-  console.log('2. Navigating to Tasks...')
-  await page.goto('http://127.0.0.1:5199/tasks')
-  await page.waitForSelector('.ui-card, button', { timeout: 10000 })
-  await page.waitForTimeout(1500)
-  await page.screenshot({ path: path.join(outputDir, '02-tasks.png'), fullPage: false })
-  console.log('✓ Saved 02-tasks.png')
-
-  // 3. Task Edit Modal (Action Flow)
-  console.log('3. Opening Task Edit Modal...')
-  try {
-    const editBtn = page.locator('button').filter({ hasText: '编辑' }).first()
-    if (await editBtn.isVisible()) {
-      await editBtn.click()
-      await page.waitForSelector('input#task-form-name, .ui-modal-container', { timeout: 5000 })
-      await page.waitForTimeout(1000)
-      await page.screenshot({ path: path.join(outputDir, '03-task-editor.png'), fullPage: false })
-      console.log('✓ Saved 03-task-editor.png')
-      const cancelBtn = page.locator('button').filter({ hasText: '取消' }).first()
-      if (await cancelBtn.isVisible()) await cancelBtn.click()
-      await page.waitForTimeout(500)
-    }
-  } catch (err) {
-    console.warn('Task Edit modal capture skipped:', err.message)
-  }
-
-  // 4. Accounts
-  console.log('4. Navigating to Accounts...')
-  await page.goto('http://127.0.0.1:5199/accounts')
-  await page.waitForSelector('.ui-card, button', { timeout: 10000 })
-  await page.waitForTimeout(1500)
-  await page.screenshot({ path: path.join(outputDir, '04-accounts.png'), fullPage: false })
-  console.log('✓ Saved 04-accounts.png')
-
-  // 5. Account QR / Login Modal
-  console.log('5. Opening Add Account Modal...')
-  try {
-    const fabBtn = page.locator('button.ui-fab')
-    if (await fabBtn.isVisible()) {
-      await fabBtn.click()
-      await page.waitForTimeout(400)
-      const qrBtn = page.locator('button').filter({ hasText: '扫码登录' }).first()
-      if (await qrBtn.isVisible()) {
-        await qrBtn.click()
-        await page.waitForTimeout(800)
-        await page.screenshot({ path: path.join(outputDir, '05-account-modal.png'), fullPage: false })
-        console.log('✓ Saved 05-account-modal.png')
-        const closeBtn = page.locator('button').filter({ hasText: '取消' }).first()
-        if (await closeBtn.isVisible()) await closeBtn.click()
-        await page.waitForTimeout(500)
-      }
-    }
-  } catch (err) {
-    console.warn('Account modal capture skipped:', err.message)
-  }
-
-  // 6. Logs & Observability
-  console.log('6. Navigating to Logs...')
-  await page.goto('http://127.0.0.1:5199/logs')
-  await page.waitForSelector('.ui-card, table, .ui-empty', { timeout: 10000 })
-  await page.waitForTimeout(1500)
-  await page.screenshot({ path: path.join(outputDir, '06-logs.png'), fullPage: false })
-  console.log('✓ Saved 06-logs.png')
-
-  // 7. Settings & WebDAV
-  console.log('7. Navigating to Settings...')
-  await page.goto('http://127.0.0.1:5199/settings')
-  await page.waitForSelector('.ui-card, h2, h3', { timeout: 10000 })
-  await page.waitForTimeout(1500)
-  await page.screenshot({ path: path.join(outputDir, '07-settings.png'), fullPage: false })
-  console.log('✓ Saved 07-settings.png')
-
-  // 8. Mobile responsive view
-  console.log('8. Capturing Mobile Responsive view...')
-  const mobileContext = await browser.newContext({
-    viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 2,
-    isMobile: true,
-    hasTouch: true,
-    colorScheme: 'dark',
-    locale: 'zh-CN'
+async function capture(target, filename) {
+  await target.screenshot({
+    path: path.join(outputDir, filename + '.png'),
+    animations: 'disabled',
   })
-  const mobilePage = await mobileContext.newPage()
-  await mobilePage.addInitScript(({ token }) => {
-    window.localStorage.setItem('tg-signer-token', token)
-    window.localStorage.setItem('theme', 'dark')
-    window.localStorage.setItem('tg-signer-lang', 'zh-CN')
-    document.documentElement.classList.add('dark')
-  }, { token: MOCK_JWT })
+  console.log(`Saved ${filename}.png`)
+}
 
-  await setupApiMocks(mobilePage)
+async function main() {
+  const server = await createServer({
+    root: frontendDir,
+    server: { port: 5199, host: '127.0.0.1', strictPort: true },
+  })
+  let browser
+  try {
+    await server.listen()
+    browser = await chromium.launch({
+      executablePath: process.env.CHROMIUM_EXECUTABLE_PATH || undefined,
+    })
+    const page = await createPage(browser, { viewport: { width: 1440, height: 900 } })
 
-  await mobilePage.goto('http://127.0.0.1:5199/dashboard')
-  await mobilePage.waitForSelector('.ui-stat-card, h1, h2', { timeout: 10000 })
-  await mobilePage.waitForTimeout(1500)
-  await mobilePage.screenshot({ path: path.join(outputDir, '08-mobile.png'), fullPage: false })
-  console.log('✓ Saved 08-mobile.png')
+    const trend = page.getByText('1284', { exact: true })
+    await openView(page, '/dashboard', trend)
+    await capture(page, 'dashboard')
 
-  // Generate aliases
-  const aliases = [
-    ['01-dashboard.png', 'dashboard.png'],
-    ['02-tasks.png', 'tasks.png'],
-    ['03-task-editor.png', 'task-editor.png'],
-    ['04-accounts.png', 'accounts.png'],
-    ['05-account-modal.png', 'account-modal.png'],
-    ['06-logs.png', 'logs.png'],
-    ['07-settings.png', 'settings.png'],
-    ['08-mobile.png', 'mobile.png'],
-  ]
-  for (const [src, dst] of aliases) {
-    const srcPath = path.join(outputDir, src)
-    if (fs.existsSync(srcPath)) {
-      fs.copyFileSync(srcPath, path.join(outputDir, dst))
+    const editTask = page.getByRole('button', { name: '编辑', exact: true }).first()
+    await openView(page, '/tasks', editTask)
+    await capture(page, 'tasks')
+    await editTask.click()
+    const editor = page.getByRole('dialog', { name: '编辑任务', exact: true })
+    await editor.getByText('动作序列', { exact: true }).scrollIntoViewIfNeeded()
+    await capture(page, 'task-editor')
+
+    const qrLogin = page.getByRole('button', { name: '扫码登录', exact: true })
+    const firstAccount = page.getByText('Alpha_Signer', { exact: true }).first()
+    await openView(page, '/accounts', firstAccount)
+    await capture(page, 'accounts')
+    await page.getByRole('button', { name: '添加账号', exact: true }).click()
+    await qrLogin.click()
+    const accountModal = page.getByRole('dialog', { name: '扫码登录', exact: true })
+    await accountModal.getByRole('button', { name: '获取二维码' }).waitFor()
+    await capture(accountModal, 'account-modal')
+
+    const logEntry = page.getByRole('button', { name: /Beta_Crypto VIP群打卡/ }).first()
+    await openView(page, '/logs', logEntry)
+    await capture(page, 'logs')
+
+    const remoteBackup = page.getByRole('button', { name: 'WebDAV 远端备份', exact: true })
+    await openView(page, '/settings', remoteBackup)
+    await remoteBackup.click()
+    const dataManagement = page.getByRole('heading', { name: '数据管理', exact: true })
+    await dataManagement.evaluate((heading) => {
+      const section = heading.closest('section')
+      window.scrollTo({ top: window.scrollY + section.getBoundingClientRect().top - 76, behavior: 'instant' })
+    })
+    await capture(page, 'settings')
+
+    const jevHeading = page.getByRole('heading', { name: /JEV/ })
+    await capture(page.locator('section').filter({ has: jevHeading }), 'jev-settings')
+
+    const mobilePage = await createPage(browser, {
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    })
+    await openView(mobilePage, '/dashboard', mobilePage.getByText('1284', { exact: true }))
+    await capture(mobilePage, 'mobile')
+
+    const legacyNames = [
+      'dashboard', 'tasks', 'task-editor', 'accounts',
+      'account-modal', 'logs', 'settings', 'mobile',
+    ]
+    for (const [index, name] of legacyNames.entries()) {
+      const legacyFilename = `0${index + 1}-${name}.png`
+      fs.copyFileSync(path.join(outputDir, name + '.png'), path.join(outputDir, legacyFilename))
     }
+  } finally {
+    await browser?.close()
+    await server.close()
   }
-
-  await browser.close()
-  await server.close()
-  console.log('All screenshots and aliases generated successfully!')
 }
 
 main().catch((err) => {
   console.error('Screenshot generation failed:', err)
-  process.exit(1)
+  process.exitCode = 1
 })

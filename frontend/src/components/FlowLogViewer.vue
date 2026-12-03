@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted } from 'vue'
-import { Copy, Check } from 'lucide-vue-next'
+import { Copy, Check } from '@lucide/vue'
 import { ref } from 'vue'
 import {
   buildTaskLogViewModel,
@@ -92,17 +92,17 @@ const copyLogs = async () => {
   }
 }
 
-/** 实时/原始行着色（Onyx 集成终端固定深色表面查证状态色） */
+/** 实时/原始行着色（Abyssal 集成终端固定深色表面状态色） */
 function lineTone(text: string): string {
   const s = text.toLowerCase()
   if (/失败|错误|exception|error|failed|traceback/.test(s)) {
-    return 'text-[#DE5555] font-medium'
+    return 'text-[var(--sp-terminal-danger)] font-medium'
   }
   if (/成功|完成|success|done|ok\b/.test(s)) {
-    return 'text-[#7AAE66]'
+    return 'text-[var(--sp-terminal-success)]'
   }
   if (/警告|warning|warn|超时|timeout|retry|重试/.test(s)) {
-    return 'text-[#F3C949]'
+    return 'text-[var(--sp-terminal-warning)]'
   }
   return 'text-[var(--sp-terminal-muted)]'
 }
@@ -124,7 +124,8 @@ function lineTone(text: string): string {
         <div class="ui-section-label">{{ t('taskLogs.lastResponse') }}</div>
       </div>
       <div
-        class="p-3 bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/50 rounded-[var(--sp-radius)] text-xs whitespace-pre-wrap break-all max-h-40 overflow-y-auto text-emerald-900 dark:text-emerald-100 font-mono"
+        data-testid="last-target-response"
+        class="p-3 bg-[var(--sp-success-soft)] border border-[var(--sp-success)]/30 rounded-[var(--sp-radius)] text-xs whitespace-pre-wrap break-all max-h-40 overflow-y-auto text-[var(--sp-success-text)] font-mono"
         :class="compact ? 'text-[11px]' : ''"
       >
         <div v-for="(item, i) in lastTargetItems" :key="i" class="leading-relaxed">
@@ -133,7 +134,7 @@ function lineTone(text: string): string {
       </div>
     </div>
 
-    <!-- 结构化流程 (Onyx Integrated Dark Terminal) -->
+    <!-- 结构化流程 (Abyssal Integrated Dark Terminal) -->
     <div v-if="viewModel.blocks.length > 0 || (lines && lines.length > 0)">
       <div class="flex items-center justify-between mb-1.5">
         <div class="ui-section-label">{{ t('taskLogs.logDetail') }}</div>
@@ -166,7 +167,7 @@ function lineTone(text: string): string {
             <div v-else class="ui-terminal-block">
               <div class="flex items-center gap-2 px-3 py-1.5 border-b border-[var(--sp-terminal-border)] bg-[var(--sp-terminal-surface)]">
                 <span
-                  class="inline-flex items-center justify-center w-4 h-4 text-[10px] font-mono font-semibold rounded-[var(--sp-radius-sm)] bg-[#2F71E333] text-[#6A9FCB] border border-[#2F71E3]/40 shrink-0"
+                  class="inline-flex items-center justify-center w-4 h-4 text-[10px] font-mono font-semibold rounded-[var(--sp-radius-sm)] bg-[var(--sp-terminal-accent-soft)] text-[var(--sp-terminal-accent)] border border-[var(--sp-terminal-accent-border)] shrink-0"
                 >
                   {{ block.label }}
                 </span>

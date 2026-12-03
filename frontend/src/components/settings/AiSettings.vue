@@ -3,7 +3,7 @@
  * AI 配置区块：provider / base_url / model / api_key 与备用节点，测试连接按钮。
  * 任务执行策略与 AI 视觉参数已迁至独立卡片 TaskRuntimeSettings。
  */
-import { Sparkles, Eye, EyeOff, Plus, X } from 'lucide-vue-next'
+import { Sparkles, Eye, EyeOff, Plus, X } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
 import SettingsFieldHint from './SettingsFieldHint.vue'
 import type { AiFormState } from '../../lib/settings-form'
@@ -176,7 +176,7 @@ const removeFallbackProvider = (index: number) => {
               : 'sk-...'"
             class="ui-input pr-10"
           >
-          <button type="button" class="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)] dark:hover:text-[var(--sp-text)]" :aria-label="reveal.aiKey ? t('settings.hideSecret') : t('settings.showSecret')" @click="emit('toggle-reveal', 'aiKey')">
+          <button type="button" class="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)]" :aria-label="reveal.aiKey ? t('settings.hideSecret') : t('settings.showSecret')" @click="emit('toggle-reveal', 'aiKey')">
             <EyeOff v-if="reveal.aiKey" class="w-4 h-4" /><Eye v-else class="w-4 h-4" />
           </button>
         </div>

@@ -29,4 +29,21 @@ describe('i18n html lang 同步', () => {
     await import('../i18n')
     expect(document.documentElement.lang).toBe('zh-CN')
   })
+
+  it('loadLocaleMessages 按需懒加载 en-US 词典并注入 vue-i18n', async () => {
+    const mod = await import('../i18n')
+    await mod.loadLocaleMessages('en-US')
+    const msgs = mod.default.global.getLocaleMessage('en-US') as Record<string, unknown>
+    expect(msgs && Object.keys(msgs).length).toBeGreaterThan(0)
+  })
+
+  it('英文首选语言通过 ensureInitialLocaleLoaded 在挂载前完成词典准备，避免首屏中文回退', async () => {
+    localStorage.setItem('tg-signer-locale', 'en')
+    const mod = await import('../i18n')
+    await mod.ensureInitialLocaleLoaded()
+    expect(String(mod.default.global.locale.value)).toBe('en-US')
+    const msgs = mod.default.global.getLocaleMessage('en-US') as Record<string, unknown>
+    expect(msgs && Object.keys(msgs).length).toBeGreaterThan(0)
+    expect(mod.default.global.t('nav.dashboard')).not.toBe('仪表盘')
+  })
 })

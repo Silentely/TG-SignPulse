@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { BookOpen, Plus, Trash2, Edit2, Play, Sparkles, X, RefreshCw, Layers, ChevronDown, Gauge, BarChart3 } from 'lucide-vue-next'
+import { BookOpen, Plus, Layers, Gauge, BarChart3 } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
 import { useToast } from '../../composables/useToast'
 import { useAuthStore } from '../../stores/auth'
@@ -18,6 +18,10 @@ import {
   type BuiltinDataDictMeta,
   type DataDictStats,
 } from '../../lib/api/data-dict'
+import DataDictBuiltinPanel from './DataDictBuiltinPanel.vue'
+import DataDictListPanel from './DataDictListPanel.vue'
+import DataDictEditorModal from './DataDictEditorModal.vue'
+import DataDictSampleModal from './DataDictSampleModal.vue'
 
 const { t } = useI18n()
 const { success, error } = useToast()
@@ -27,16 +31,11 @@ const loading = ref(false)
 const dicts = ref<DataDictMeta[]>([])
 const builtins = ref<BuiltinDataDictMeta[]>([])
 const builtinsLoading = ref(false)
-const builtinsExpanded = ref(true)
 const creatingBuiltin = ref('')
-const expandedBuiltin = ref('')
 
 /** 使用统计（接口失败时保持 null，UI 降级为「—」） */
 const stats = ref<DataDictStats | null>(null)
 const statsLoading = ref(false)
-
-const availableBuiltins = computed(() => builtins.value.filter((item) => !item.exists))
-const referencedBuiltinCount = computed(() => builtins.value.length - availableBuiltins.value.length)
 
 /** 累计词条总数（来自已加载字典列表） */
 const totalEntries = computed(() =>
@@ -51,22 +50,6 @@ const unusedDictCount = computed(() => {
   return (Array.isArray(dicts.value) ? dicts.value : []).filter(
     (dict) => !stats.value?.dicts?.[dict.name]?.count,
   ).length
-})
-const usageOf = (name: string): number | null => {
-  const value = stats.value?.dicts?.[name]?.count
-  return typeof value === 'number' ? value : null
-}
-
-const dictQuery = ref('')
-const filteredDicts = computed(() => {
-  const list = Array.isArray(dicts.value) ? dicts.value : []
-  const query = dictQuery.value.trim().toLowerCase()
-  if (!query) return list
-  return list.filter(
-    (dict) =>
-      dict.name.toLowerCase().includes(query) ||
-      (dict.remark || '').toLowerCase().includes(query),
-  )
 })
 
 // Modal / Drawer state
@@ -133,21 +116,12 @@ const handleCreateFromBuiltin = async (name: string) => {
   try {
     await createDataDictFromBuiltin(token, name)
     success(t('settings.dataDictBuiltinCreateSuccess', { name }))
-    if (expandedBuiltin.value === name) expandedBuiltin.value = ''
     await Promise.all([loadDicts(), loadBuiltins(), loadStats()])
   } catch (err: unknown) {
     error(getLocalizedErrorMessage(err, t, t('common.loadFailed')))
   } finally {
     creatingBuiltin.value = ''
   }
-}
-
-const toggleBuiltinEntries = (name: string) => {
-  expandedBuiltin.value = expandedBuiltin.value === name ? '' : name
-}
-
-const toggleBuiltins = () => {
-  builtinsExpanded.value = !builtinsExpanded.value
 }
 
 const openCreateModal = () => {
@@ -247,7 +221,10 @@ const handleDelete = async (name: string) => {
   }
 }
 
+let sampleSeq = 0
+
 const openSampleModal = (name: string) => {
+  sampleSeq++
   sampleDictName.value = name
   sampleMode.value = 'random'
   sampleResult.value = ''
@@ -259,14 +236,19 @@ const runSample = async () => {
   const token = authStore.token
   if (!token || !sampleDictName.value) return
 
+  const seq = ++sampleSeq
   sampling.value = true
   try {
     const res = await sampleDataDictEntry(token, sampleDictName.value, sampleMode.value)
+    if (seq !== sampleSeq || !showSampleModal.value) return
     sampleResult.value = res.entry
   } catch (err: unknown) {
+    if (seq !== sampleSeq || !showSampleModal.value) return
     error(getLocalizedErrorMessage(err, t, t('tasks.triggerFailed')))
   } finally {
-    sampling.value = false
+    if (seq === sampleSeq) {
+      sampling.value = false
+    }
   }
 }
 
@@ -307,21 +289,21 @@ onMounted(() => {
       <!-- 左栏：使用概览 + 内置字典 -->
       <div class="min-w-0 space-y-4">
         <div class="grid grid-cols-3 gap-2">
-          <div class="p-2.5 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface-muted)] min-w-0">
+          <div class="p-2.5 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] min-w-0">
             <div class="flex items-center gap-1 text-[10px] text-[var(--sp-text-muted)]">
               <BarChart3 class="w-3 h-3 shrink-0" aria-hidden="true" />
               <span class="truncate">{{ t('settings.dataDictStatsDicts') }}</span>
             </div>
             <div class="mt-1 text-base font-semibold text-[var(--sp-text)] tabular-nums">{{ dicts.length || 0 }}</div>
           </div>
-          <div class="p-2.5 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface-muted)] min-w-0">
+          <div class="p-2.5 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] min-w-0">
             <div class="flex items-center gap-1 text-[10px] text-[var(--sp-text-muted)]">
               <Layers class="w-3 h-3 shrink-0" aria-hidden="true" />
               <span class="truncate">{{ t('settings.dataDictStatsEntries') }}</span>
             </div>
             <div class="mt-1 text-base font-semibold text-[var(--sp-text)] tabular-nums">{{ totalEntries }}</div>
           </div>
-          <div class="p-2.5 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface-muted)] min-w-0">
+          <div class="p-2.5 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] min-w-0">
             <div class="flex items-center gap-1 text-[10px] text-[var(--sp-text-muted)]">
               <Gauge class="w-3 h-3 shrink-0" aria-hidden="true" />
               <span class="truncate">{{ t('settings.dataDictStatsDraws') }}</span>
@@ -337,368 +319,49 @@ onMounted(() => {
           {{ t('settings.dataDictUsageNever') }}: {{ unusedDictCount }}
         </p>
 
-    <!-- Built-in presets -->
-    <div class="mb-4 p-3.5 border border-dashed border-[var(--sp-border)] dark:border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] bg-[var(--sp-surface)]/[0.03]">
-      <button
-        type="button"
-        class="w-full flex items-center gap-1.5 text-xs text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] font-medium text-left"
-        :aria-expanded="builtinsExpanded"
-        aria-controls="builtin-dict-panel"
-        @click="toggleBuiltins"
-      >
-        <Sparkles class="w-3.5 h-3.5 text-[var(--sp-warning)] shrink-0" />
-        <span class="shrink-0">{{ t('settings.dataDictBuiltin') }}</span>
-        <span
-          v-if="referencedBuiltinCount > 0"
-          class="ui-badge ui-badge-success !text-[10px] shrink-0"
-        >
-          {{ t('settings.dataDictBuiltinReferenced', { count: referencedBuiltinCount }) }}
-        </span>
-        <span class="min-w-0 flex-1 text-[10px] text-[var(--sp-text-muted)] font-normal truncate">
-          ({{ t('settings.dataDictBuiltinHint') }})
-        </span>
-        <ChevronDown
-          class="w-3.5 h-3.5 shrink-0 text-[var(--sp-text-muted)] transition-transform"
-          :class="builtinsExpanded ? '' : '-rotate-90'"
-          aria-hidden="true"
+        <DataDictBuiltinPanel
+          :builtins="builtins"
+          :loading="builtinsLoading"
+          :creating-builtin="creatingBuiltin"
+          @create="handleCreateFromBuiltin"
         />
-      </button>
-
-      <div v-show="builtinsExpanded" id="builtin-dict-panel">
-        <div v-if="builtinsLoading && builtins.length === 0" class="py-3 text-center text-xs text-[var(--sp-text-muted)]">
-          <RefreshCw class="w-3.5 h-3.5 animate-spin mx-auto mb-1.5 opacity-60" />
-          {{ t('common.loading') }}
-        </div>
-
-        <div
-          v-else-if="builtins.length > 0 && availableBuiltins.length === 0"
-          class="mt-2.5 px-3 py-2 text-[11px] text-[var(--sp-text-muted)] border border-dashed border-[var(--sp-border)] rounded-[var(--sp-radius)] text-center"
-        >
-          {{ t('settings.dataDictBuiltinAllReferenced') }}
-        </div>
-
-        <div v-else class="mt-2.5 space-y-2">
-          <div
-            v-for="item in availableBuiltins"
-            :key="item.name"
-            class="border border-[var(--sp-border)] dark:border-[var(--sp-border)] rounded-[var(--sp-radius)] overflow-hidden"
-          >
-            <div class="flex items-center justify-between gap-3 px-3 py-2 bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface-muted)]">
-              <button
-                type="button"
-                class="min-w-0 flex-1 flex items-center gap-2 text-left"
-                :aria-expanded="expandedBuiltin === item.name"
-                :aria-controls="`builtin-entries-${item.name}`"
-                @click="toggleBuiltinEntries(item.name)"
-              >
-                <span class="font-mono font-semibold text-sm text-[var(--sp-info-text)]">{{ item.name }}</span>
-                <span class="ui-badge ui-badge-warn shrink-0">
-                  {{ t('settings.dataDictCount', { count: item.count }) }}
-                </span>
-                <span class="hidden sm:inline text-[11px] text-[var(--sp-text-muted)] truncate">{{ item.remark }}</span>
-              </button>
-              <button
-                type="button"
-                class="ui-btn-primary !px-2.5 !py-1 !text-[11px] flex items-center gap-1 shrink-0"
-                :disabled="creatingBuiltin === item.name"
-                @click="handleCreateFromBuiltin(item.name)"
-              >
-                <Plus class="w-3 h-3" />
-                <span>{{ t('settings.dataDictBuiltinAdd') }}</span>
-              </button>
-            </div>
-            <div v-if="expandedBuiltin === item.name" :id="`builtin-entries-${item.name}`" class="px-3 py-2 border-t border-[var(--sp-border)] dark:border-[var(--sp-border)]">
-              <div class="flex flex-wrap gap-1.5">
-                <span
-                  v-for="entry in item.entries"
-                  :key="entry"
-                  class="px-2 py-0.5 text-[11px] rounded-[var(--sp-radius)] bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] border border-[var(--sp-border)] dark:border-[var(--sp-border)]"
-                >
-                  {{ entry }}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-
       </div>
 
       <!-- 右栏：我的字典 -->
-      <div class="min-w-0">
-    <!-- Dicts list -->
-    <div class="mt-1 mb-2 flex items-center justify-between gap-2">
-      <h3 class="min-w-0 truncate text-xs font-medium text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">
-        {{ t('settings.dataDictListTitle') }}
-        <span class="ml-1 text-[10px] font-normal text-[var(--sp-text-muted)]">
-          {{ t('settings.dataDictListSummary', { count: dicts.length || 0 }) }}
-        </span>
-      </h3>
-      <input
-        v-if="(dicts.length || 0) > 5"
-        v-model="dictQuery"
-        type="text"
-        class="ui-input !h-7 !px-2 !text-[11px] !w-24 sm:!w-36 shrink-0"
-        :placeholder="t('settings.dataDictSearchPlaceholder')"
-        :aria-label="t('settings.dataDictSearchPlaceholder')"
-      >
+      <DataDictListPanel
+        :dicts="dicts"
+        :loading="loading"
+        :stats="stats"
+        @sample="openSampleModal"
+        @edit="openEditModal"
+        @delete="handleDelete"
+      />
     </div>
 
-    <div v-if="loading && dicts.length === 0" class="py-6 text-center text-xs text-[var(--sp-text-muted)]">
-      <RefreshCw class="w-4 h-4 animate-spin mx-auto mb-2 opacity-60" />
-      {{ t('common.loading') }}
-    </div>
+    <DataDictEditorModal
+      :open="showModal"
+      :is-editing="isEditing"
+      :saving="saving"
+      :name="formName"
+      :remark="formRemark"
+      :entries="formEntries"
+      :form-error="formError"
+      @update:name="formName = $event"
+      @update:remark="formRemark = $event"
+      @update:entries="formEntries = $event"
+      @close="showModal = false"
+      @save="handleSave"
+    />
 
-    <div v-else-if="dicts.length === 0" class="py-8 text-center text-xs text-[var(--sp-text-muted)] dark:text-[var(--sp-text-secondary)] border border-dashed border-[var(--sp-border)] dark:border-[var(--sp-border)] rounded-[var(--sp-radius-lg)]">
-      <Layers class="w-6 h-6 mx-auto mb-2 text-[var(--sp-text-muted)] dark:text-[var(--sp-text-secondary)]" />
-      {{ t('settings.dataDictEmpty') }}
-    </div>
-
-    <div v-else-if="filteredDicts.length === 0" class="py-6 text-center text-xs text-[var(--sp-text-muted)] border border-dashed border-[var(--sp-border)] rounded-[var(--sp-radius-lg)]">
-      {{ t('settings.dataDictSearchEmpty') }}
-    </div>
-
-    <div v-else class="max-h-[min(60vh,420px)] overflow-y-auto pr-1 -mr-1 space-y-3">
-      <div
-        v-for="dict in filteredDicts"
-        :key="dict.name"
-        class="p-3.5 border border-[var(--sp-border)] dark:border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface-muted)] hover:border-[var(--sp-border-strong)] dark:border-[var(--sp-border)] transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-      >
-        <div class="min-w-0 flex-1">
-          <div class="flex items-center gap-2 flex-wrap">
-            <span class="font-mono font-semibold text-sm text-[var(--sp-info-text)]">
-              {{ dict.name }}
-            </span>
-            <span class="ui-badge ui-badge-accent">
-              {{ t('settings.dataDictCount', { count: dict.count }) }}
-            </span>
-            <span
-              v-if="(usageOf(dict.name) ?? 0) > 0"
-              class="ui-badge ui-badge-success"
-              :title="t('settings.dataDictStatsDraws')"
-            >
-              {{ t('settings.dataDictUsage', { count: usageOf(dict.name) }) }}
-            </span>
-            <span
-              v-else-if="stats"
-              class="px-2 py-0.5 text-[11px] rounded-full bg-[var(--sp-surface-muted)] text-[var(--sp-text-muted)] border border-[var(--sp-border)]"
-            >
-              {{ t('settings.dataDictUsageNever') }}
-            </span>
-            <span v-if="dict.updated_at" class="text-[10px] text-[var(--sp-text-muted)]">
-              {{ dict.updated_at.replace('T', ' ').slice(0, 19) }}
-            </span>
-          </div>
-          <p v-if="dict.remark" class="text-xs text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] mt-1 truncate">
-            {{ dict.remark }}
-          </p>
-          <div class="mt-1 text-[11px] font-mono text-[var(--sp-text-muted)] dark:text-[var(--sp-text-secondary)] select-all">
-            &#123;dict:{{ dict.name }}&#125; &middot; &#123;dict:{{ dict.name }}:round_robin&#125;
-          </div>
-        </div>
-
-        <div class="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
-          <button
-            type="button"
-            class="ui-btn-secondary !p-1.5 !text-xs text-[var(--sp-text-secondary)] hover:text-[var(--sp-info-text)]"
-            :title="t('settings.dataDictSample')"
-            @click="openSampleModal(dict.name)"
-          >
-            <Sparkles class="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            class="ui-btn-secondary !p-1.5 !text-xs text-[var(--sp-text-secondary)] hover:text-[var(--sp-success-text)]"
-            :title="t('settings.dataDictEdit')"
-            @click="openEditModal(dict.name)"
-          >
-            <Edit2 class="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            class="ui-btn-secondary !p-1.5 !text-xs text-[var(--sp-danger-text)] hover:bg-[var(--sp-danger-soft)] hover:border-[var(--sp-danger)]/40"
-            :title="t('tasks.delete')"
-            @click="handleDelete(dict.name)"
-          >
-            <Trash2 class="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
-    </div>
-
-      </div>
-    </div>
-
-    <!-- Edit/Add Modal -->
-    <div
-      v-if="showModal"
-      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-    >
-      <div class="ui-card w-full max-w-lg p-6 space-y-4 shadow-xl border border-[var(--sp-border)] dark:border-[var(--sp-border)]">
-        <div class="flex items-center justify-between border-b border-[var(--sp-border)] dark:border-[var(--sp-border)] pb-3">
-          <h3 class="text-sm font-semibold text-[var(--sp-text)] font-semibold">
-            {{ isEditing ? t('settings.dataDictEdit') : t('settings.dataDictAdd') }}
-          </h3>
-          <button
-            type="button"
-            class="text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)] dark:hover:text-[var(--sp-text)]"
-            @click="showModal = false"
-          >
-            <X class="w-4 h-4" />
-          </button>
-        </div>
-
-        <div v-if="formError" class="ui-alert-error text-xs">
-          {{ formError }}
-        </div>
-
-        <div class="space-y-3">
-          <div class="space-y-1">
-            <label class="ui-label" for="dict-name">{{ t('settings.dataDictName') }}</label>
-            <input
-              id="dict-name"
-              v-model="formName"
-              type="text"
-              class="ui-input font-mono text-sm"
-              :placeholder="t('settings.dataDictNamePlaceholder')"
-              :disabled="isEditing"
-            >
-          </div>
-
-          <div class="space-y-1">
-            <label class="ui-label" for="dict-remark">{{ t('settings.dataDictRemark') }}</label>
-            <input
-              id="dict-remark"
-              v-model="formRemark"
-              type="text"
-              class="ui-input text-sm"
-              :placeholder="t('settings.dataDictRemarkPlaceholder')"
-            >
-          </div>
-
-          <div class="space-y-1">
-            <div class="flex justify-between items-center">
-              <label class="ui-label" for="dict-entries">{{ t('settings.dataDictEntries') }}</label>
-              <span class="text-[11px] text-[var(--sp-text-muted)]">
-                {{ t('settings.dataDictEntryLines', { count: formEntries.split('\n').filter(s => s.trim()).length }) }}
-              </span>
-            </div>
-            <textarea
-              id="dict-entries"
-              v-model="formEntries"
-              rows="6"
-              class="ui-input text-xs font-mono resize-y"
-              :placeholder="t('settings.dataDictEntriesPlaceholder')"
-            />
-            <p class="text-[11px] text-[var(--sp-text-muted)] mt-1">
-              {{ t('settings.dataDictMacroHint', { name: formName || 'name' }) }}
-            </p>
-          </div>
-        </div>
-
-        <div class="flex justify-end gap-2 pt-2 border-t border-[var(--sp-border)] dark:border-[var(--sp-border)]">
-          <button
-            type="button"
-            class="ui-btn-secondary !px-4 !py-1.5 !text-xs"
-            :disabled="saving"
-            @click="showModal = false"
-          >
-            {{ t('common.cancel') }}
-          </button>
-          <button
-            type="button"
-            class="ui-btn-primary !px-4 !py-1.5 !text-xs"
-            :disabled="saving"
-            @click="handleSave"
-          >
-            {{ saving ? t('common.saving') : t('common.save') }}
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Sample Preview Modal -->
-    <div
-      v-if="showSampleModal"
-      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-    >
-      <div class="ui-card w-full max-w-md p-6 space-y-4 shadow-xl border border-[var(--sp-border)] dark:border-[var(--sp-border)]">
-        <div class="flex items-center justify-between border-b border-[var(--sp-border)] dark:border-[var(--sp-border)] pb-3">
-          <div class="flex items-center gap-2">
-            <Sparkles class="w-4 h-4 text-[var(--sp-accent)]" />
-            <h3 class="text-sm font-semibold text-[var(--sp-text)] font-semibold">
-              {{ t('settings.dataDictSample') }} - {{ sampleDictName }}
-            </h3>
-          </div>
-          <button
-            type="button"
-            class="text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]"
-            @click="showSampleModal = false"
-          >
-            <X class="w-4 h-4" />
-          </button>
-        </div>
-
-        <div class="flex items-center gap-4 text-xs">
-          <label class="flex items-center gap-1.5 cursor-pointer">
-            <input
-              v-model="sampleMode"
-              type="radio"
-              value="random"
-              class="accent-[var(--sp-accent)]"
-              @change="runSample"
-            >
-            <span>{{ t('settings.dataDictSampleRandom') }}</span>
-          </label>
-          <label class="flex items-center gap-1.5 cursor-pointer">
-            <input
-              v-model="sampleMode"
-              type="radio"
-              value="round_robin"
-              class="accent-[var(--sp-accent)]"
-              @change="runSample"
-            >
-            <span>{{ t('settings.dataDictSampleRoundRobin') }}</span>
-          </label>
-        </div>
-
-        <div class="p-3.5 rounded-[var(--sp-radius-lg)] bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] dark:border-[var(--sp-border)] min-h-[4rem] flex flex-col justify-center">
-          <div v-if="sampling" class="flex items-center gap-2 text-xs text-[var(--sp-text-muted)]">
-            <RefreshCw class="w-3.5 h-3.5 animate-spin" />
-            {{ t('common.loading') }}
-          </div>
-          <div v-else-if="sampleResult" class="text-xs font-medium text-[var(--sp-text-secondary)] dark:text-[var(--sp-text)] whitespace-pre-wrap break-words">
-            {{ sampleResult }}
-          </div>
-          <div v-else class="text-xs text-[var(--sp-text-muted)]">
-            {{ t('common.noData') }}
-          </div>
-        </div>
-
-        <div class="flex justify-end gap-2 pt-2 border-t border-[var(--sp-border)] dark:border-[var(--sp-border)]">
-          <button
-            type="button"
-            class="ui-btn-secondary !px-4 !py-1.5 !text-xs"
-            @click="showSampleModal = false"
-          >
-            {{ t('common.close') }}
-          </button>
-          <button
-            type="button"
-            class="ui-btn-primary !px-4 !py-1.5 !text-xs flex items-center gap-1"
-            :disabled="sampling"
-            @click="runSample"
-          >
-            <Play class="w-3 h-3" />
-            <span>{{ t('settings.dataDictSample') }}</span>
-          </button>
-        </div>
-      </div>
-    </div>
+    <DataDictSampleModal
+      :open="showSampleModal"
+      :dict-name="sampleDictName"
+      :mode="sampleMode"
+      :result="sampleResult"
+      :sampling="sampling"
+      @update:mode="sampleMode = $event"
+      @close="showSampleModal = false"
+      @sample="runSample"
+    />
   </section>
 </template>

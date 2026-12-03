@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onUnmounted, computed, watch, nextTick, useId } from 'vue'
-import { ChevronDown, Check } from 'lucide-vue-next'
+import { ChevronDown, Check } from '@lucide/vue'
 import { useI18n } from '../composables/useI18n'
 
 const props = defineProps<{

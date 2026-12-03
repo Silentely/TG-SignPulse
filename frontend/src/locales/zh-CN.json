@@ -8,7 +8,12 @@
     "settings": "系统设置",
     "profile": "个人中心",
     "mainNav": "主导航",
-    "openMenu": "打开菜单"
+    "openMenu": "打开菜单",
+    "groups": {
+      "dispatch": "调度",
+      "telemetry": "运行监控",
+      "system": "系统"
+    }
   },
   "apiErrors": {
     "NETWORK_TIMEOUT": "请求超时",
@@ -71,8 +76,14 @@
   "dashboard": {
     "runbookTitle": "运行诊断",
     "runbookDiagnose": "诊断最近任务",
+    "runbookState": "运行状态",
+    "runbookFailureReason": "失败原因",
     "runbookConfidence": "证据来源",
-    "runbookActions": "安全操作",
+    "runbookSourceState": "任务运行状态",
+    "runbookSourceLog": "最近执行日志",
+    "runbookSourceUnknown": "未知来源",
+    "runbookActions": "可用操作",
+    "runbookRefreshCache": "刷新任务列表缓存（本次诊断未执行）",
     "runbookHint": "对最近运行中或历史任务生成诊断。",
     "runbookLoadFailed": "诊断加载失败。",
     "activeAccounts": "活跃账号",
@@ -89,6 +100,10 @@
     "recentLogs": "最近任务日志",
     "openInLogs": "在日志页查看",
     "noUpcoming": "暂无待执行调度",
+    "schedulerRolePrimary": "主节点",
+    "schedulerRoleReplica": "只读副本",
+    "upcomingReplicaUnavailable": "当前为只读副本实例，无法查看主节点的调度队列",
+    "upcomingSchedulerUninitialized": "当前实例调度器尚未初始化，暂无法获取调度列表",
     "jobKindSign": "签到",
     "jobKindSystem": "系统",
     "jobKindLegacy": "旧任务",
@@ -554,7 +569,10 @@
     "confirmAdd": "确认添加",
     "addFromTemplate": "从模板新建任务",
     "templatePrefillHint": "已预填模板动作与时间，请选择目标会话后再保存",
-    "needChat": "请至少选择一个有效的目标会话"
+    "needChat": "请至少选择一个有效的目标会话",
+    "unsavedTitle": "放弃未保存的更改？",
+    "unsavedMessage": "当前任务表单有未保存的修改，关闭后将丢失这些内容。",
+    "discardChanges": "放弃更改"
   },
   "taskLogs": {
     "title": "任务执行日志",
@@ -1616,7 +1634,15 @@
     "entryNode": "入口",
     "errorsTitle": "拓扑校验错误",
     "warningsTitle": "拓扑校验告警",
-    "diagramPreview": "Mermaid 拓扑表示"
+    "diagramPreview": "Mermaid 拓扑表示",
+    "viewGraph": "图形视图",
+    "viewSource": "源码视图",
+    "zoomIn": "放大",
+    "zoomOut": "缩小",
+    "zoomReset": "重置缩放",
+    "copySource": "复制源码",
+    "copiedSource": "已复制",
+    "renderFallback": "图形渲染失败，已自动回退至 Mermaid 源码视图"
   },
   "ruleSuggestions": {
     "title": "Jev 智能规则维护建议",

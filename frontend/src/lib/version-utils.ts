@@ -148,6 +148,7 @@ async function fetchWithTimeout(
         : e instanceof Error
           ? e.message
           : 'GitHub releases network error',
+      { cause: e },
     )
   } finally {
     if (timer !== null) clearTimeout(timer)

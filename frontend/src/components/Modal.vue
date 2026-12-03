@@ -21,7 +21,7 @@ const isTopModalToken = (token: number) =>
 </script>
 
 <script setup lang="ts">
-import { X } from 'lucide-vue-next'
+import { X } from '@lucide/vue'
 import { onMounted, onUnmounted, watch, nextTick, ref } from 'vue'
 import { useI18n } from '../composables/useI18n'
 import { useEscClose } from '../composables/useEscClose'
@@ -199,7 +199,7 @@ onUnmounted(() => {
           @click="emit('close')"
         />
 
-        <!-- Modal Panel (Antigravity Elevated Surface) -->
+        <!-- Modal Panel (Signal Dispatch Elevated Surface) -->
         <div
           ref="panelRef"
           role="dialog"

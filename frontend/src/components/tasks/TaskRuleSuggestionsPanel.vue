@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Check, X, AlertTriangle, Sparkles, RefreshCw, ExternalLink } from 'lucide-vue-next'
+import { Check, X, AlertTriangle, Sparkles, RefreshCw, ExternalLink } from '@lucide/vue'
 import {
   listRuleSuggestions,
   applyRuleSuggestion,
@@ -9,6 +9,7 @@ import {
   type RuleSuggestion,
 } from '../../lib/api/semantic'
 import { useI18n } from '../../composables/useI18n'
+import { getErrorMessage, type ApiError } from '../../lib/types'
 
 const props = withDefaults(
   defineProps<{
@@ -29,7 +30,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-let router: any = null
+let router: ReturnType<typeof useRouter> | null = null
 try {
   router = useRouter()
 } catch {
@@ -65,8 +66,8 @@ const fetchSuggestions = async () => {
       status: 'pending',
     })
     suggestions.value = items || []
-  } catch (err: any) {
-    errorMsg.value = err?.message || t('ruleSuggestions.loadFailed')
+  } catch (err: unknown) {
+    errorMsg.value = getErrorMessage(err, t('ruleSuggestions.loadFailed'))
   } finally {
     loading.value = false
   }
@@ -82,11 +83,13 @@ const handleApply = async (s: RuleSuggestion) => {
     })
     suggestions.value = suggestions.value.filter((item) => item.id !== s.id)
     emit('applied', s)
-  } catch (err: any) {
-    if (err?.status === 409 || String(err?.message || '').includes('SEMANTIC_CONFIG_CHANGED')) {
+  } catch (err: unknown) {
+    const status = err && typeof err === 'object' && 'status' in err ? (err as ApiError).status : undefined
+    const msg = getErrorMessage(err, '')
+    if (status === 409 || msg.includes('SEMANTIC_CONFIG_CHANGED')) {
       errorMsg.value = t('ruleSuggestions.errorConflict')
     } else {
-      errorMsg.value = err?.message || t('ruleSuggestions.applyFailed')
+      errorMsg.value = msg || t('ruleSuggestions.applyFailed')
     }
   } finally {
     actionLoading.value[s.id] = false
@@ -102,8 +105,8 @@ const handleDismiss = async (s: RuleSuggestion) => {
       task_name: props.taskName,
     })
     suggestions.value = suggestions.value.filter((item) => item.id !== s.id)
-  } catch (err: any) {
-    errorMsg.value = err?.message || t('ruleSuggestions.dismissFailed')
+  } catch (err: unknown) {
+    errorMsg.value = getErrorMessage(err, t('ruleSuggestions.dismissFailed'))
   } finally {
     actionLoading.value[s.id] = false
   }
@@ -121,15 +124,15 @@ onMounted(() => {
 <template>
   <div
     v-if="!hideWhenEmpty || suggestions.length > 0"
-    class="ui-card p-3 mb-3 text-sm border-amber-500/20 dark:border-amber-500/30 bg-[var(--sp-surface)] dark:bg-[var(--sp-surface-elevated)] space-y-2.5"
+    class="ui-card p-3 mb-3 text-sm border-[var(--sp-warning)]/30 bg-[var(--sp-surface)] space-y-2.5"
   >
     <div class="flex items-center justify-between pb-2 border-b border-[var(--sp-border)]">
       <div class="flex items-center gap-2 font-medium text-[var(--sp-text)]">
-        <Sparkles class="w-4 h-4 text-amber-500 dark:text-amber-400" />
+        <Sparkles class="w-4 h-4 text-[var(--sp-warning)]" />
         <span>{{ t('ruleSuggestions.title') }}</span>
         <span
           v-if="suggestions.length > 0"
-          class="px-1.5 py-0.5 text-xs rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 font-mono font-medium"
+          class="px-1.5 py-0.5 text-xs rounded-full bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)] border border-[var(--sp-warning)]/25 font-mono font-medium"
         >
           {{ suggestions.length }}
         </span>
@@ -138,7 +141,7 @@ onMounted(() => {
         <button
           v-if="showNavigateToTasks"
           type="button"
-          class="text-xs text-sky-600 dark:text-sky-400 hover:text-sky-500 dark:hover:text-sky-300 hover:underline inline-flex items-center gap-1 cursor-pointer mr-1"
+          class="text-xs text-[var(--sp-accent-text)] hover:opacity-80 hover:underline inline-flex items-center gap-1 cursor-pointer mr-1"
           :title="t('ruleSuggestions.goToTasks')"
           @click="handleNavigateToTasks"
         >
@@ -160,7 +163,7 @@ onMounted(() => {
     <!-- 错误或冲突提示 -->
     <div
       v-if="errorMsg"
-      class="flex items-start gap-2 p-2.5 rounded bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 text-rose-700 dark:text-rose-300 text-xs"
+      class="flex items-start gap-2 p-2.5 rounded bg-[var(--sp-danger-soft)] border border-[var(--sp-danger)]/30 text-[var(--sp-danger-text)] text-xs"
     >
       <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />
       <span class="flex-1">{{ errorMsg }}</span>
@@ -180,7 +183,7 @@ onMounted(() => {
       <div
         v-for="s in suggestions"
         :key="s.id"
-        class="p-2.5 rounded bg-[var(--sp-surface-subtle)] dark:bg-[var(--sp-surface)] border border-[var(--sp-border)] flex flex-col gap-2"
+        class="p-2.5 rounded bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)] flex flex-col gap-2"
       >
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-1.5">
@@ -200,16 +203,16 @@ onMounted(() => {
         </div>
 
         <!-- 差异对比 -->
-        <div class="grid grid-cols-2 gap-2 text-xs font-mono bg-[var(--sp-surface)] dark:bg-[var(--sp-surface-elevated)] p-2 rounded border border-[var(--sp-border)]">
+        <div class="grid grid-cols-2 gap-2 text-xs font-mono bg-[var(--sp-surface)] p-2 rounded border border-[var(--sp-border)]">
           <div class="overflow-hidden">
             <div class="text-[10px] text-[var(--sp-text-muted)] mb-0.5 uppercase tracking-wider">{{ t('ruleSuggestions.currentConfig') }}</div>
-            <div class="text-rose-600 dark:text-rose-400 truncate" :title="String(s.patch.old)">
+            <div class="text-[var(--sp-danger-text)] truncate" :title="String(s.patch.old)">
               {{ s.patch.old !== undefined ? JSON.stringify(s.patch.old) : '-' }}
             </div>
           </div>
           <div class="overflow-hidden">
             <div class="text-[10px] text-[var(--sp-text-muted)] mb-0.5 uppercase tracking-wider">{{ t('ruleSuggestions.suggestedValue') }}</div>
-            <div class="text-emerald-600 dark:text-emerald-400 truncate" :title="String(s.patch.value)">
+            <div class="text-[var(--sp-success-text)] truncate" :title="String(s.patch.value)">
               {{ JSON.stringify(s.patch.value) }}
             </div>
           </div>

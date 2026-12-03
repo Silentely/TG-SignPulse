@@ -120,6 +120,10 @@ jobs:
       - name: Install frontend deps
         run: pnpm install --frozen-lockfile --filter "./frontend..."
 
+      - name: Lint
+        working-directory: frontend
+        run: pnpm run lint
+
       - name: Typecheck
         working-directory: frontend
         run: pnpm run typecheck

@@ -2,7 +2,7 @@
 /**
  * 签到日志弹窗：实时流 + 历史执行记录。
  */
-import { Play } from 'lucide-vue-next'
+import { Play } from '@lucide/vue'
 import FlowLogViewer from '../FlowLogViewer.vue'
 import type { SignTaskHistoryItem } from '../../lib/api'
 import { useI18n } from '../../composables/useI18n'
@@ -69,8 +69,8 @@ const extractPluginFromLog = (log: SignTaskHistoryItem): { pluginName?: string; 
   <!-- Loading / empty -->
   <div v-if="loading && logs.length === 0 && realtimeLogs.length === 0" class="animate-pulse space-y-2 !py-4" role="status" :aria-label="t('common.loading')">
     <div v-for="i in 3" :key="i" class="flex items-center gap-3 px-2 py-2">
-      <span class="h-3 w-24 shrink-0 rounded bg-[var(--sp-surface-muted)] dark:bg-[var(--sp-surface-muted)]" />
-      <span class="h-3 flex-1 min-w-0 rounded bg-[var(--sp-surface-muted)] dark:bg-[var(--sp-surface-muted)]" />
+      <span class="h-3 w-24 shrink-0 rounded bg-[var(--sp-surface-muted)]" />
+      <span class="h-3 flex-1 min-w-0 rounded bg-[var(--sp-surface-muted)]" />
     </div>
   </div>
 
@@ -87,7 +87,7 @@ const extractPluginFromLog = (log: SignTaskHistoryItem): { pluginName?: string; 
       class="ui-card p-3 text-sm"
     >
       <div class="flex items-center justify-between mb-2 gap-2">
-        <span class="font-medium flex items-center gap-3 text-[var(--sp-text)] dark:text-[var(--sp-text)] flex-wrap">
+        <span class="font-medium flex items-center gap-3 text-[var(--sp-text)] flex-wrap">
           <span>{{ t('taskLogs.account') }}{{ log.account_name || t('taskLogs.unknown') }}</span>
           <span
             class="ui-badge"
@@ -97,12 +97,12 @@ const extractPluginFromLog = (log: SignTaskHistoryItem): { pluginName?: string; 
             {{ log.success ? t('taskLogs.success') : t('taskLogs.failed') }}
           </span>
         </span>
-        <span class="text-xs text-[var(--sp-text-muted)] dark:text-[var(--sp-text-secondary)] font-mono shrink-0">{{ formatDate(log.time || log.created_at || '') }}</span>
+        <span class="text-xs text-[var(--sp-text-muted)] font-mono shrink-0">{{ formatDate(log.time || log.created_at || '') }}</span>
       </div>
 
-      <div v-if="log.last_target_message || log.bot_message" class="mt-2 text-sm text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)]">
+      <div v-if="log.last_target_message || log.bot_message" class="mt-2 text-sm text-[var(--sp-text-secondary)]">
         <div class="ui-section-label mb-1">{{ t('taskLogs.lastResponse') }}</div>
-        <div class="whitespace-pre-wrap break-all p-2 bg-[var(--sp-surface)] dark:bg-[var(--sp-surface-elevated)] border border-[var(--sp-border)] dark:border-[var(--sp-border)] rounded-[var(--sp-radius)] text-xs text-[var(--sp-text)] font-mono">
+        <div class="whitespace-pre-wrap break-all p-2 bg-[var(--sp-surface)] border border-[var(--sp-border)] rounded-[var(--sp-radius)] text-xs text-[var(--sp-text)] font-mono">
           {{ log.last_target_message || log.bot_message }}
         </div>
       </div>
@@ -111,7 +111,7 @@ const extractPluginFromLog = (log: SignTaskHistoryItem): { pluginName?: string; 
         <button
           v-if="(log.flow_logs && log.flow_logs.length > 0) || log.message || log.summary"
           type="button"
-          class="text-xs text-sky-600 dark:text-sky-400 hover:underline"
+          class="text-xs text-[var(--sp-accent-text)] hover:underline"
           @click="emit('toggle-expand', idx)"
         >
           {{ expandedIdx === idx ? t('taskLogs.collapseDetail') : t('taskLogs.expandDetail') }}
@@ -128,7 +128,7 @@ const extractPluginFromLog = (log: SignTaskHistoryItem): { pluginName?: string; 
               ...(extractPluginFromLog(log).input ? { testInput: extractPluginFromLog(log).input } : {}),
             },
           }"
-          class="inline-flex items-center gap-1 text-xs text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 font-medium transition-colors"
+          class="inline-flex items-center gap-1 text-xs text-[var(--sp-accent-text)] hover:opacity-80 font-medium transition-colors"
         >
           <Play class="w-3 h-3 fill-current" />
           {{ t('settings.pluginsReplayInPlayground') }}

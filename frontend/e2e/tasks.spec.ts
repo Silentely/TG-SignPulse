@@ -100,7 +100,13 @@ test.describe('Tasks Management & Creation Flow', () => {
         await page.keyboard.press('Escape');
       }
 
-      await expect(modal).toBeHidden();
+      // 表单已有未保存修改：应触发二次确认弹窗，点击放弃更改后关闭全部弹窗
+      const confirmDialog = page.getByRole('dialog', { name: /(放弃未保存|Unsaved|Discard)/i });
+      await expect(confirmDialog).toBeVisible();
+      await confirmDialog.getByRole('button', { name: /(放弃更改|Discard)/i }).click();
+
+      await expect(confirmDialog).toBeHidden();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
     });
   });
 

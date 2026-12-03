@@ -7,6 +7,8 @@ import { ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { listAccounts, type AccountInfo } from '../lib/api'
 import { getAuthToken } from '../lib/api/core'
+import { fetchFreshQuery, queryClient } from '../lib/query-client'
+import { queryKeys } from '../lib/query-keys'
 import { useAuthStore } from './auth'
 
 /** TTL 内 ensureAccounts 直接复用缓存 */
@@ -29,6 +31,7 @@ export const useAccountsStore = defineStore('accounts', () => {
       accounts.value = []
       total.value = 0
       fetchedAt.value = 0
+      queryClient.removeQueries({ queryKey: queryKeys.accounts.all })
     },
     // flush: 'sync' —— store 内 watch 不挂在组件树上，pre 队列时机不可靠
     { flush: 'sync' },
@@ -39,7 +42,7 @@ export const useAccountsStore = defineStore('accounts', () => {
     if (!token) return accounts.value
     loading.value = true
     try {
-      const res = await listAccounts(token)
+      const res = await fetchFreshQuery(queryKeys.accounts.list(), () => listAccounts(token))
       accounts.value = res.accounts || []
       total.value = res.total ?? accounts.value.length
       fetchedAt.value = Date.now()

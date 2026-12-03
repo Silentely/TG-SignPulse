@@ -8,10 +8,11 @@
  * - 渲染状态行：✅ 连接成功 · 3.9s / ❌ 连接失败 · 401 · Invalid api key
  */
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import { Cpu, Eye, EyeOff, ChevronDown, ChevronUp } from 'lucide-vue-next'
+import { Cpu, Eye, EyeOff, ChevronDown, ChevronUp } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
 import { useToast } from '../../composables/useToast'
 import { getAuthToken } from '../../lib/api/core'
+import { getErrorMessage } from '../../lib/types'
 import {
   getSemanticConfig,
   updateSemanticConfig,
@@ -137,7 +138,7 @@ const handleSave = async (showSuccessToast = true): Promise<boolean> => {
   saving.value = true
   try {
     const isOfficial = form.value.mode === 'official'
-    const patch: Record<string, any> = {
+    const patch: Partial<SemanticConfig> & { api_key?: string } = {
       enabled: form.value.enabled,
       mode: form.value.mode,
       base_url: isOfficial ? 'https://api.typesafe.ai/v1' : form.value.base_url.trim(),
@@ -156,8 +157,8 @@ const handleSave = async (showSuccessToast = true): Promise<boolean> => {
       toast.success(t('settings.jevSaveSuccess'))
     }
     return true
-  } catch (err: any) {
-    toast.error(err?.message || t('settings.jevSaveFailed'))
+  } catch (err: unknown) {
+    toast.error(getErrorMessage(err, t('settings.jevSaveFailed')))
     return false
   } finally {
     saving.value = false
@@ -208,10 +209,10 @@ const handleTest = async () => {
         text: parts.join(' · '),
       }
     }
-  } catch (err: any) {
+  } catch (err: unknown) {
     testResult.value = {
       type: 'error',
-      text: `❌ ${t('settings.jevConnectFailed')} · ${err?.message || 'Network error'}`,
+      text: `❌ ${t('settings.jevConnectFailed')} · ${getErrorMessage(err, 'Network error')}`,
     }
   } finally {
     testing.value = false
@@ -333,7 +334,7 @@ defineExpose({
           />
           <button
             type="button"
-            class="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)] dark:hover:text-[var(--sp-text)]"
+            class="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)]"
             :aria-label="revealKey ? t('settings.hideSecret') : t('settings.showSecret')"
             @click="revealKey = !revealKey"
           >

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onUnmounted, nextTick, useId } from 'vue'
-import { ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-vue-next'
+import { ChevronDown, ChevronLeft, ChevronRight, X } from '@lucide/vue'
 import { useI18n } from '../composables/useI18n'
 import { useEscClose } from '../composables/useEscClose'
 
@@ -272,7 +272,7 @@ const displayValue = computed(() => {
             class="h-8 w-8 mx-auto flex items-center justify-center text-xs rounded-[var(--sp-radius-sm)] transition-colors cursor-pointer"
             :class="[
               !item.day ? 'invisible' : '',
-              item.isSelected ? 'bg-[var(--sp-accent)] text-[var(--ag-accent-fg)] font-medium shadow-xs' : '',
+              item.isSelected ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)] font-medium shadow-xs' : '',
               item.isToday && !item.isSelected ? 'border border-[var(--sp-accent)] text-[var(--sp-accent-text)] bg-[var(--sp-accent-soft)] font-medium' : '',
               !item.isSelected && !item.isToday && item.day ? 'text-[var(--sp-text-secondary)] hover:bg-[var(--sp-surface-muted)] hover:text-[var(--sp-text)]' : '',
             ]"

@@ -1,191 +1,131 @@
 # TG-SignPulse Design System Specification (`DESIGN.md`)
 
-> **权威视觉规范 — Google Antigravity IDE（Onyx Dark / Onyx Light）风格体系**
-> 本规范将 Google Antigravity IDE（反重力 IDE）的桌面端智能体工作台审美转译为 TG-SignPulse Web 控制台的设计契约。
-> 色板主值来源于第三方 VS Code 主题包对 Antigravity 2.29 的提取并与官方截图交叉核对（**非官方 token**，高可信），标注为 **`[查证·第三方主题包+官方截图核对]`**；其余衍生与工程补全项标注为 **`[推断]`**。
+> **项目专属视觉语言 —「Signal Dispatch Desk（信号调度台）」**
+> 本规范基于 TG-SignPulse 的产品定位（Telegram 多账号自动化签到、定时/随机调度、关键词监听、AI 识图验证与 JEV 语义决策运维面板）独立建立，彻底替代此前借用的通用 IDE 主题，沉淀为本仓库单一权威设计契约。
 
 ---
 
-## 1. 核心设计原则（Design Principles）
+## 1. 产品定位与视觉人格（Product Identity）
 
-1. **极致冷静的 Onyx 炭黑工作台（Calm Onyx Workbench）** `[查证·第三方主题包+官方截图核对]`
-   - 暗色主参考采用高对比低杂色的中性炭黑阶梯：画布 `#070708` → 外壳 `#111114` → 卡片/弹层 `#131317` → 输入 `#15151A` → 边框 `#1C1C21`，杜绝偏紫或发灰的软绵中间色。
-   - 亮色采用纯净白画布 `#FFFFFF` 与 `#FAFAFA` 外壳、`#E8E8EC` 细线分隔，保持同等克制与专业感。
-
-2. **色调阶梯分层优先于重阴影（Tonal Elevation Over Heavy Shadows）** `[查证·第三方主题包+官方截图核对]`
-   - 面板、侧栏、卡片与输入控件之间主要依靠紧凑的**明度阶梯**与 **1px 细边框**建立结构层级，仅弹窗、下拉菜单、日历浮层与 Toast 使用克制环境阴影。
-
-3. **实心蓝主强调与严格状态语义分离（Solid Blue Accent & Semantic Clarity）** `[查证·第三方主题包+官方截图核对]`
-   - 主交互强调色采用实心蓝（暗色 `#2F71E3`、亮色 `#2F75C3`，均配白色文字 `#FFFFFF`），与成功、警告、错误、链接语义严格分离。
-
-4. **全量兼容既有 `--sp-*` 令牌与无障碍对比度（Token Continuity & WCAG AA）** `[推断]`
-   - 所有 `--ag-*` 新令牌均完整映射到既有 `--sp-*` 变量，不删除任何既有变量名与 `.ui-*` 类名。
-   - 正文对表面对比度及按钮文字对按钮底色对比度均经实测达标 **≥ 4.5:1**（WCAG AA）。
-
-5. **集成终端领域隔离（Integrated Terminal Integrity）** `[推断]`
-   - 运行日志与终端输出区（`.ui-terminal` / `.ui-terminal-block`）在明/暗模式下均保持统一的中性深黑终端表面，维持等宽日志扫描体验。
+- **产品承诺与目标用户**：面向自托管运维者与高阶用户的 Telegram 多账号自动化调度与遥测控制台，日常高频场景为：巡检账号连通/会话失效状态、监控每日签到成功率与 JEV 语义熔断器、编排动作流与随机时间窗、排查 SSE 实时日志与失败分类。
+- **使用语境与密度**：中高信息密度桌面运维控制台（`1440×900` / `1024×768`）+ 随时可查的 PWA 移动端（`390×844`），全天候支持明/暗双主题无缝切换。
+- **视觉人格（4 项核心属性）**：
+  1. **遥测脉冲感（Telemetric & Signal-Led）**：把实时心跳、执行趋势、调度队列与 JEV 熔断状态提升为首屏仪器读数，而非弱化在二级入口。
+  2. **精密仪表几何（Instrument Precision）**：紧凑建筑圆角（`4px`–`10px`）、1px 细线分隔、等宽时间戳/ID 与 `tabular-nums` 对齐，提升扫读效率。
+  3. **深海电报青 × 温润纸灰（Maritime Signal Teal）**：以 Telegram 信号/脉冲意象衍生出的深海信号青（亮 `#0C766A` / 暗 `#0D7A6E` + `#38D9C5`）搭配温润雪花石浅底（`#F3F5F5`）与深海石板暗底（`#0A0F11`），告别千篇一律的炭黑蓝（Onyx + Cobalt Blue）。
+  4. **作业流优先（Workflow-First Hierarchy）**：打破“4 张孤立 KPI 卡 → 全宽折线图 → 4 张图标快捷卡”的通用模板，采用一体化遥测状态条与非对称调度看板。
+- **明确的非目标（Patterns to Avoid）**：
+  - 禁止复刻通用 IDE / Linear / Antigravity 风格的中性炭黑（`#070708`/`#111114`）+ 钴蓝（`#2F71E3`）。
+  - 禁止消费级大圆角（`14px–24px`）、大面积毛玻璃堆叠、纯装饰性渐变或无信息价值的 Bento 拼贴。
+  - 禁止为了视觉差异而破坏既有 Vue 路由、ARIA 语义、键盘导航、i18n 双语或现有单元测试契约。
 
 ---
 
-## 2. 颜色令牌系统（Color Tokens）
+## 2. 备选方案对比与选型理由（Direction Comparison）
 
-> **说明**：下表中标注 `[查证·第三方主题包+官方截图核对]` 的色值提取自第三方 VS Code 主题包（Antigravity 2.29）并与官方截图交叉核对，**属非官方 token**；其余衍生阶梯与柔底透明度标注为 `[推断]`。所有令牌定义于 `frontend/src/style.css` 的 `:root`（Onyx Light）与 `.dark`（Onyx Dark）作用域，并全量映射保留既有 `--sp-*` 变量。
+| 方案 | 结构维度 | 视觉维度 | 结论与理由 |
+| :--- | :--- | :--- | :--- |
+| **A. Signal Dispatch Desk（已采纳）** | 240px 分组运维侧栏（调度 / 运行监控 / 系统）+ 一体化遥测状态条 + `8:4` 趋势/诊断带 + `7:5` 实况/队列带 + 分栏遥测登录页 | 深海信号青 + 雪花石浅底 / 深海石板暗底 + `4–10px` 紧凑圆角 + 点阵底纹与脉冲波形徽标 | 最契合多账号调度与可观测作业流；在保持 6 大模块与移动端抽屉易用性的同时，形成清晰独特的页面轮廓与视觉辨识度。 |
+| **B. Top-Nav Minimalist Workbench（弃用）** | 取消左侧栏，改为单行顶部导航 + 次级子导航条 | 暖白纸面 + 高对比黑白墨水 + 橘红强调 | 6 个主路由叠加语言/主题/版本/GitHub/个人中心在 `1024px` 紧凑桌面端及中英文切换下易拥挤，且削弱移动端抽屉与既有肌肉记忆。 |
+| **C. Dark-Only Broadcast NOC（弃用）** | 全暗三栏大屏 + 全局常驻右侧日志抽屉 | 纯黑 `#050708` + 荧光黄绿 `#E5FF54` + `2px` 锐角 | 违背 TG-SignPulse 亮/暗双主题一等支持要求，在 `1024px` 下压缩任务编排与日志表横向空间。 |
 
-### 2.1 暗色主题 — Onyx Dark（主参考）
+---
 
-| 语义角色 | `--ag-*` 令牌 | `--sp-*` 映射 | 色值 | 来源 |
-| :--- | :--- | :--- | :--- | :--- |
-| 画布 / 应用底色 | `--ag-canvas` / `--ag-bg` | `--sp-canvas` / `--sp-bg` | `#070708` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 外壳 / 侧栏 / 顶栏 | `--ag-shell` / `--ag-surface-subtle` | `--sp-surface-subtle` | `#111114` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 卡片 / 弹层表面 | `--ag-surface` / `--ag-surface-elevated` | `--sp-surface` / `--sp-surface-elevated` / `--sp-surface-raised` / `--sp-bg-elevated` / `--sp-bg-elevated-2` | `#131317` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 输入 / Composer / 静音层 | `--ag-surface-muted` / `--ag-surface-overlay` | `--sp-surface-muted` / `--sp-bg-muted` / `--sp-surface-overlay` | `#15151A` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 边框 / 分隔线 | `--ag-border` | `--sp-border` | `#1C1C21` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 微弱分割线 | `--ag-border-subtle` | `--sp-border-subtle` | `#18181D` | `[推断]` |
-| 强调 / 悬停边框 | `--ag-border-strong` | `--sp-border-strong` | `#2A2A32` | `[推断]` |
-| 主文字 | `--ag-text-primary` | `--sp-text-primary` / `--sp-text` / `--sp-fg` | `#FFFFFF` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 次级文字 | `--ag-text-secondary` | `--sp-text-secondary` / `--sp-fg-secondary` | `#BCBDC6` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 弱化 / 元信息文字 | `--ag-text-muted` | `--sp-text-muted` / `--sp-fg-muted` | `#87888F` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 禁用文字 | `--ag-text-disabled` | `--sp-text-disabled` / `--sp-fg-disabled` | `#56575E` | `[推断]` |
-| 主强调色（实心蓝） | `--ag-accent` | `--sp-accent` | `#2F71E3` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 主强调悬停 | `--ag-accent-hover` | `--sp-accent-hover` | `#2560CC` | `[推断]`（加深以保证白字对比度 ≥ 4.5:1） |
-| 主强调键上文字 | `--ag-accent-fg` | — | `#FFFFFF` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 主强调柔底 | `--ag-accent-soft` | `--sp-accent-soft` | `#2F71E333` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 链接 / 信息语义 | `--ag-link` | `--sp-info` | `#6A9FCB` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 信息柔底 | `--ag-info-soft` | `--sp-info-soft` | `rgba(106, 159, 203, 0.16)` | `[推断]` |
-| 成功语义 | `--ag-success` | `--sp-success` | `#7AAE66` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 成功柔底 | `--ag-success-soft` | `--sp-success-soft` | `rgba(122, 174, 102, 0.16)` | `[推断]` |
-| 警告语义 | `--ag-warning` | `--sp-warning` | `#F3C949` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 警告柔底 | `--ag-warning-soft` | `--sp-warning-soft` | `rgba(243, 201, 73, 0.16)` | `[推断]` |
-| 错误 / 危险语义 | `--ag-danger` | `--sp-danger` | `#DE5555` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 错误柔底 | `--ag-danger-soft` | `--sp-danger-soft` | `rgba(222, 85, 85, 0.16)` | `[推断]` |
-| 紫色兼容位 | `--ag-violet` | `--sp-violet` | `#8B7CE8` | `[推断]`（仅作既有 `--sp-violet` 兼容） |
+## 3. 外部设计参考、角色分工与复用边界（Reference Provenance）
 
-### 2.2 亮色主题 — Onyx Light
+本次设计综合检索并核验了 3 个独立产品家族的真实测量系统（通过 `emblematic` MCP、`inspo` MCP 与 `ui-ux-pro-max` Skill）：
 
-| 语义角色 | `--ag-*` 令牌 | `--sp-*` 映射 | 色值 | 来源 |
-| :--- | :--- | :--- | :--- | :--- |
-| 画布 / 应用底色 | `--ag-canvas` / `--ag-bg` | `--sp-canvas` / `--sp-bg` | `#FFFFFF` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 外壳 / 侧栏 / 顶栏 | `--ag-shell` / `--ag-surface-subtle` | `--sp-surface-subtle` / `--sp-bg-elevated-2` | `#FAFAFA` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 卡片 / 弹层表面 | `--ag-surface` / `--ag-surface-elevated` | `--sp-surface` / `--sp-surface-elevated` / `--sp-surface-raised` / `--sp-surface-overlay` / `--sp-bg-elevated` | `#FFFFFF` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 输入 / 静音层 | `--ag-surface-muted` | `--sp-surface-muted` / `--sp-bg-muted` | `#F4F4F6` | `[推断]`（中性灰，无紫调） |
-| 边框 / 分隔线 | `--ag-border` | `--sp-border` | `#E8E8EC` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 微弱分割线 | `--ag-border-subtle` | `--sp-border-subtle` | `#F0F0F3` | `[推断]` |
-| 强调 / 悬停边框 | `--ag-border-strong` | `--sp-border-strong` | `#D4D4DC` | `[推断]` |
-| 主文字 | `--ag-text-primary` | `--sp-text-primary` / `--sp-text` / `--sp-fg` | `#0A0A0C` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 次级文字 | `--ag-text-secondary` | `--sp-text-secondary` / `--sp-fg-secondary` | `#3F3F46` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 弱化 / 元信息文字 | `--ag-text-muted` | `--sp-text-muted` / `--sp-fg-muted` | `#71717A` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 禁用文字 | `--ag-text-disabled` | `--sp-text-disabled` / `--sp-fg-disabled` | `#A1A1AA` | `[推断]` |
-| 主强调色（实心蓝） | `--ag-accent` | `--sp-accent` | `#2F75C3` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 主强调悬停 | `--ag-accent-hover` | `--sp-accent-hover` | `#2563A8` | `[推断]` |
-| 主强调键上文字 | `--ag-accent-fg` | — | `#FFFFFF` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 主强调柔底 | `--ag-accent-soft` | `--sp-accent-soft` | `rgba(47, 117, 195, 0.12)` | `[推断]` |
-| 链接 / 信息语义 | `--ag-link` | `--sp-info` | `#3E8ED1` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 信息柔底 | `--ag-info-soft` | `--sp-info-soft` | `rgba(62, 142, 209, 0.12)` | `[推断]` |
-| 成功语义 | `--ag-success` | `--sp-success` | `#58983F` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 成功柔底 | `--ag-success-soft` | `--sp-success-soft` | `rgba(88, 152, 63, 0.12)` | `[推断]` |
-| 警告语义 | `--ag-warning` | `--sp-warning` | `#AC830B` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 警告柔底 | `--ag-warning-soft` | `--sp-warning-soft` | `rgba(172, 131, 11, 0.12)` | `[推断]` |
-| 错误 / 危险语义 | `--ag-danger` | `--sp-danger` | `#F05151` | `[查证·第三方主题包+官方截图核对]`（非官方 token） |
-| 错误柔底 | `--ag-danger-soft` | `--sp-danger-soft` | `rgba(240, 81, 81, 0.12)` | `[推断]` |
-| 紫色兼容位 | `--ag-violet` | `--sp-violet` | `#6D28D9` | `[推断]`（仅作既有 `--sp-violet` 兼容） |
+1. **ClickHouse**（`https://clickhouse.com/` — Emblematic 实测）
+   - **角色**：实时遥测与数据密度原则。
+   - **借鉴原则**：1px 细线边框分层、紧凑几何圆角（4–8px）、单主强调色纪律与等宽数据排版。
+   - **明确边界**：不复制其营销着陆页布局或 `#FAFF69` 荧光黄绿主色。
+2. **Column**（`https://column.com/` — Emblematic 实测）
+   - **角色**：精密基础设施控制台的明暗层次与等宽占比。
+   - **借鉴原则**：浅色模式下“微灰画布 + 纯白卡片 + 凹槽输入”的清晰图底分层（Figure-Ground Separation），高频使用等宽字体呈现 ID/时间/数值，以及海沫青绿与深海石板的冷静气质。
+   - **明确边界**：不复制其金融营销页结构或 `#111A4A` 深靛蓝主按钮。
+3. **n8n**（`https://n8n.io/` — Emblematic + Inspo `n8n-io`）
+   - **角色**：自动化编排产品的微元素与状态可读性。
+   - **借鉴原则**：技术点阵底纹（`radial-gradient` dot-grid）、大写等宽分组标签与清晰工作流状态反馈。
+   - **明确边界**：不复制其 `24px` 大圆角消费感卡片或粉色/珊瑚橙主色。
+4. **GitButler**（`https://gitbutler.com` — Inspo `gitbutler-com`）
+   - **角色**：青绿色系技术工具的差异化色彩验证。
+   - **借鉴原则**：验证了信号青/绿松石色系在研发与运维工具中既具备高辨识度，又天然区别于通用钴蓝/黑白模板。
 
-### 2.3 集成终端表面（Terminal / Logs，全主题固定中性深黑） `[推断]`
-- `--sp-terminal-bg`: `#070708`
-- `--sp-terminal-surface`: `#111114`
-- `--sp-terminal-border`: `#1C1C21`
-- `--sp-terminal-text`: `#FFFFFF`
-- `--sp-terminal-muted`: `#87888F`
+---
 
-### 2.4 对比度实测记录（WCAG 2.1） `[推断·脚本实测]`
+## 4. 颜色令牌系统与 WCAG 2.2 AA 实测（Color Tokens）
+
+所有权威令牌定义于 [`frontend/src/styles/tokens.css`](file:///data/home/Projects/TG-SignPulse/frontend/src/styles/tokens.css)（`:root` 亮色 Alabaster Signal / `.dark` 暗色 Abyssal Telemetry），并保留全部 `--ag-*` 兼容别名。
+
+### 4.1 亮色主题 — Alabaster Signal（`:root`）
+
+| 语义角色 | 令牌 | 色值 | 用途 |
+| :--- | :--- | :--- | :--- |
+| 画布 / 底色 | `--sp-canvas` / `--sp-bg` | `#F3F5F5` | 页面主画布，与纯白卡片形成清晰图底对比 |
+| 外壳 / 侧栏 | `--sp-shell` | `#ECEFEF` | 固定左侧运维导轨表面 |
+| 卡片 / 浮层 | `--sp-surface` | `#FFFFFF` | 遥测条、内容面板、弹窗与下拉菜单 |
+| 凹槽 / 输入 | `--sp-surface-muted` | `#E8EDED` | 输入框、分段切换底槽、次要按钮 |
+| 边框阶梯 | `--sp-border` / `-subtle` / `-strong` | `#D6DFE0` / `#E4EAEB` / `#BAC8CA` | 1px 细线结构分隔 |
+| 文字阶梯 | `--sp-text-primary` / `-secondary` / `-muted` / `-disabled` | `#0F1C1E` / `#3B4E52` / `#5B6E72` / `#8CA0A4` | 四级冷静石板墨色 |
+| 主强调（信号青） | `--sp-accent` / `-hover` / `-text` / `-fg` | `#0C766A` / `#095F55` / `#0B6B60` / `#FFFFFF` | 主操作按钮、激活态标识、品牌徽标 |
+| 语义状态色 | `--sp-success-text` / `--sp-warning-text` / `--sp-danger-text` / `--sp-link` | `#166534` / `#92400E` / `#B91C1C` / `#0B6B8A` | 严格区分成功/警告/失败/信息 |
+
+### 4.2 暗色主题 — Abyssal Telemetry（`.dark`）
+
+| 语义角色 | 令牌 | 色值 | 用途 |
+| :--- | :--- | :--- | :--- |
+| 画布 / 底色 | `--sp-canvas` / `--sp-bg` | `#0A0F11` | 深海石板底色（带克制青灰底调，区别于纯黑） |
+| 外壳 / 侧栏 | `--sp-shell` | `#0F171A` | 侧栏与顶栏外壳表面 |
+| 卡片 / 浮层 | `--sp-surface` / `-elevated` | `#131D21` / `#172328` | 面板与弹层表面 |
+| 凹槽 / 输入 | `--sp-surface-muted` | `#182429` | 输入控件与次要按钮 |
+| 边框阶梯 | `--sp-border` / `-subtle` / `-strong` | `#1F2F35` / `#18252A` / `#2D434B` | 1px 深海细线 |
+| 文字阶梯 | `--sp-text-primary` / `-secondary` / `-muted` / `-disabled` | `#EDF4F5` / `#AFC2C7` / `#7F979D` / `#51686E` | 柔和冷白文字，降低夜间眩光 |
+| 主强调（信号青） | `--sp-accent` / `-hover` / `-text` / `-fg` | `#0D7A6E` / `#0A645A` / `#38D9C5` / `#FFFFFF` | 实心按钮保持白字 ≥ 5.2:1，高亮文本/图标用 `#38D9C5` |
+| 集成终端（全主题固定） | `--sp-terminal-bg` / `-surface` / `-border` | `#080D0F` / `#0E1619` / `#1E2E34` | 日志流与终端输出区在明/暗模式下稳定隔离 |
+
+### 4.3 WCAG 2.2 AA 对比度脚本实测
 
 | 组合 | 实测对比度 | 判定 |
 | :--- | :--- | :--- |
-| Dark 主文字 `#FFFFFF` / 画布 `#070708` | **20.14:1** | AAA (≥ 7:1) |
-| Dark 主文字 `#FFFFFF` / 卡片 `#131317` | **18.53:1** | AAA (≥ 7:1) |
-| Dark 次文字 `#BCBDC6` / 卡片 `#131317` | **9.91:1** | AAA (≥ 7:1) |
-| Dark 弱文字 `#87888F` / 卡片 `#131317` | **5.25:1** | AA (≥ 4.5:1) |
-| Dark 弱文字 `#87888F` / 外壳 `#111114` | **5.34:1** | AA (≥ 4.5:1) |
-| Dark 按钮白字 `#FFFFFF` / 主强调 `#2F71E3` | **4.57:1** | AA (≥ 4.5:1) |
-| Dark 按钮白字 `#FFFFFF` / 悬停 `#2560CC` | **5.80:1** | AA (≥ 4.5:1) |
-| Dark 链接 `#6A9FCB` / 卡片 `#131317` | **6.56:1** | AA (≥ 4.5:1) |
-| Dark 状态 成功 `#7AAE66` / 警告 `#F3C949` / 错误 `#DE5555` on `#131317` | **7.12:1 / 11.70:1 / 4.89:1** | 全部 ≥ 4.5:1 |
-| Light 主文字 `#0A0A0C` / 画布 `#FFFFFF` | **19.78:1** | AAA (≥ 7:1) |
-| Light 次文字 `#3F3F46` / 画布 `#FFFFFF`（外壳 `#FAFAFA`） | **10.44:1**（**10.01:1**） | AAA (≥ 7:1) |
-| Light 弱文字 `#71717A` / 画布 `#FFFFFF`（外壳 `#FAFAFA`） | **4.83:1**（**4.63:1**） | AA (≥ 4.5:1) |
-| Light 按钮白字 `#FFFFFF` / 主强调 `#2F75C3` | **4.72:1** | AA (≥ 4.5:1) |
-| Light 按钮白字 `#FFFFFF` / 悬停 `#2563A8` | **6.12:1** | AA (≥ 4.5:1) |
-| Light 状态色 `#58983F` / `#AC830B` / `#F05151` / `#3E8ED1` on `#FFFFFF` | **3.51:1 / 3.50:1 / 3.50:1 / 3.50:1** | 满足图标/徽章 UI 组件 ≥ 3:1；正文与按钮统一使用 ≥ 4.5:1 组合 |
-
-> 注：暗色下 `#2F71E3` 作为文字直接落在 `#131317` 卡片上仅 4.05:1，因此暗色激活导航项（`.ui-nav-active`）与选中下拉项文字统一采用 `#FFFFFF`（对 `#2F71E333` 叠底对比度 > 14:1），链接文字采用 `#6A9FCB`（6.56:1），确保全界面文字对比度均 ≥ 4.5:1。
+| Light 主文字 `#0F1C1E` / 画布 `#F3F5F5`（卡片 `#FFFFFF`） | **15.92:1**（**17.43:1**） | AAA |
+| Light 次文字 `#3B4E52` / 弱文字 `#5B6E72` on `#FFFFFF` | **8.76:1** / **5.36:1** | AAA / AA |
+| Light 弱文字 `#5B6E72` on 外壳 `#ECEFEF` | **4.63:1** | AA |
+| Light 主按钮 `#FFFFFF` on `#0C766A`（悬停 `#095F55`） | **5.50:1**（**7.55:1**） | AA / AAA |
+| Dark 主文字 `#EDF4F5` / 画布 `#0A0F11`（卡片 `#131D21`） | **17.31:1**（**15.39:1**） | AAA |
+| Dark 次文字 `#AFC2C7` / 弱文字 `#7F979D` on `#131D21` | **9.27:1** / **5.56:1** | AAA / AA |
+| Dark 主按钮 `#FFFFFF` on `#0D7A6E`（悬停 `#0A645A`） | **5.22:1**（**7.01:1**） | AA / AAA |
+| Dark 高亮青 `#38D9C5` / 链接 `#58C4DC` on `#131D21` | **9.71:1** / **8.44:1** | AAA |
+| Dark 状态色 成功 `#4ADE80` / 警告 `#FBBF24` / 错误 `#F87171` on `#131D21` | **9.83:1 / 10.27:1 / 6.20:1** | 全部 ≥ 4.5:1 |
 
 ---
 
-## 3. 字体与字号层级（Typography）
+## 5. 字体、几何与动效规范（Typography, Geometry & Motion）
 
-### 3.1 字体栈
-- **UI 无衬线（`--ag-font-sans`）** `[推断]`:
-  `'Google Sans Flex', 'Google Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif`
-- **代码与等宽（`--ag-font-mono`）** `[推断]`:
-  `'Google Sans Code', 'JetBrains Mono', 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`
-
-### 3.2 字号与字重层级 `[推断]`
-| 层级 | 字号 / 行高 | 字重 | 字距 | 适用场景 |
-| :--- | :--- | :--- | :--- | :--- |
-| 页面标题 | `16px / 24px` (`1rem`) | `500`–`600` | `-0.01em` | 顶栏标题、登录主标题 (`18px`) |
-| 区块标题 | `14px / 20px` (`0.875rem`) | `500`–`600` | `0` | 弹窗标题、卡片标题 |
-| 正文与表单 | `14px / 20px` (`0.875rem`) | `400` | `0` | 表单输入、按钮、正文描述 |
-| 导航与次级 | `13px / 18px` (`0.8125rem`) | `400`–`500` | `0.005em` | 侧栏导航项、工具栏标签 |
-| 辅助与说明 | `12px / 18px` (`0.75rem`) | `400`–`500` | `0.01em` | 表单标签、提示文案、行内操作 |
-| 微标与分区签 | `11px / 16px` (`0.6875rem`) | `600` | `0.06em` | `.ui-section-label`、徽章、表格列头 |
+- **字体栈**：
+  - UI 无衬线：`--sp-font-sans`（`'IBM Plex Sans', 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif`）
+  - 等宽数据：`--sp-font-mono`（`'JetBrains Mono', 'IBM Plex Mono', 'SFMono-Regular', ui-monospace, Menlo, monospace`），配合 `.sp-tabular`（`font-variant-numeric: tabular-nums`）确保 KPI、日期时间与日志列严格对齐。
+- **应用壳与几何阶梯**：
+  - 侧栏宽 `--sp-sidebar-w: 15rem`（`240px`），顶栏高 `--sp-header-h: 3.25rem`（`52px`）。
+  - 圆角阶梯：`sm 4px` / `base 6px` / `md 8px` / `lg & card 10px` / `pill 9999px`。
+- **动效与无障碍**：
+  - 标准缓动 `--sp-ease: cubic-bezier(0.2, 0, 0, 1)`，过渡时长 `120ms–160ms`；全局响应 `prefers-reduced-motion: reduce`；键盘 `:focus-visible` 统一 `2px solid var(--sp-border-focus)`。
 
 ---
 
-## 4. 间距与圆角（Spacing & Radii） `[推断]`
+## 6. 项目标志性特征（Signature Traits）
 
-- **间距基准**: 严格遵循 4px 栅格（`4 / 8 / 12 / 16 / 20 / 24 / 32px`）。
-- **应用壳尺寸**: 顶栏高度 `--sp-header-h: 3.5rem` (`56px`)，侧栏宽度 `--sp-sidebar-w: 16rem` (`256px`)。
-- **圆角阶梯**:
-  - `--sp-radius-sm`: `6px` (`0.375rem`) — 状态徽章、筛选 Chip、行内紧凑操作
-  - `--sp-radius`: `8px` (`0.5rem`) — 按钮、输入框、下拉触发器、侧栏导航项
-  - `--sp-radius-md`: `10px` (`0.625rem`) — 下拉菜单面板、日历弹出层、全局 Toast
-  - `--sp-radius-lg`: `12px` (`0.75rem`) — 嵌套子面板、通用大容器
-  - `--sp-radius-card`: `14px` (`0.875rem`) — 主内容卡片、弹窗面板、登录卡片
-  - `--sp-radius-pill`: `9999px` — 开关、脉动点、FAB 按钮
+1. **一体化遥测状态条（`.sp-telemetry-strip` / `DashboardStatsCards.vue`）**：将 4 项核心运维指标收拢为单容器细线分割的横向仪表栏，配左侧语义刻线与等宽 `tabular-nums` 读数，取代通用模板中 4 张孤立 KPI 卡片。
+2. **自定义脉冲波形徽标与技术点阵底纹（`SignPulseMark.vue` + `.sp-dot-grid`）**：以心电/信号脉冲折线 + 终端光点 SVG 徽标替代通用文字方块；登录页桌面端采用 `5:7` 分栏结构（左：点阵遥测能力面板；右：聚焦认证表单），移动端（`390×844`）自动收拢为单栏认证卡。
+3. **非对称调度看板与分组运维侧栏（`Dashboard.vue` + `Layout.vue`）**：侧栏按运维职能划分为调度、运行监控、系统三组，分组与顶栏页面标题随界面语言切换；仪表盘采用「遥测条 → `8:4` 趋势与 Runbook 诊断侧板 → `7:5` 实况与即将执行队列（1024px 紧凑屏自动切 `50/50` 防截断）→ 健康预警 → 实时日志流」层次。
 
 ---
 
-## 5. 边框与阴影（Borders & Elevation） `[推断]`
+## 7. 反同质化审查与浏览器验证记录（Anti-Homogenization & Verification）
 
-- **边框**: 统一 `1px solid var(--sp-border)`（暗 `#1C1C21` / 亮 `#E8E8EC`）；悬停强调使用 `--sp-border-strong`；聚焦态使用 `--sp-accent` + `0 0 0 3px var(--sp-accent-soft)`。
-- **阴影**:
-  - Light: `--sp-shadow-sm: 0 1px 2px rgba(10, 10, 12, 0.04)`，`--sp-shadow-md: 0 6px 20px rgba(10, 10, 12, 0.07), 0 1px 3px rgba(10, 10, 12, 0.04)`，`--sp-shadow-lg: 0 16px 40px rgba(10, 10, 12, 0.12), 0 4px 12px rgba(10, 10, 12, 0.06)`。
-  - Dark: `--sp-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45)`，`--sp-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.03)`，`--sp-shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.70), 0 0 0 1px rgba(255, 255, 255, 0.04)`。
-
----
-
-## 6. 组件规范（Component Specifications） `[推断]`
-
-- **应用壳（`Layout.vue`）**: 侧栏与顶栏统一消费外壳色（暗 `#111114` / 亮 `#FAFAFA`）+ `1px` 分隔线；激活导航使用 `--sp-accent-soft` 柔底 + 左侧 3px 实心蓝条；顶栏右侧工具组采用紧凑描边胶囊。
-- **按钮与表单**: 主按钮使用实心蓝 `--sp-accent` + 纯白字 `#FFFFFF`；输入框使用 `--sp-surface-muted`（暗 `#15151A` / 亮 `#F4F4F6`），聚焦切换至 `--sp-surface` + 蓝色描边柔环。
-- **浮层与反馈**: `Modal` / `ConfirmDialog` / `CustomSelect` / `MultiSelect` / `DatePicker` / `GlobalToast` / `PageRetry` / `FilterChip` / `FilterEmptyState` / `ToneBadge` 全部消费语义令牌，完整保留原有 ARIA 与键盘交互。
-- **登录页（`Login.vue`）**: 居中认证卡片（`max-w-[400px]`），搭配克制的顶部蓝调氛围光，移动端 `390×844` 下严格保证 `scrollWidth === clientWidth`。
-
----
-
-## 7. 动效规范（Motion） `[推断]`
-
-- 标准过渡 `150ms cubic-bezier(0.2, 0, 0, 1)`；浮层入场 `180ms cubic-bezier(0.16, 1, 0.3, 1)`，离场 `120ms ease-in`；全局响应 `prefers-reduced-motion: reduce`。
-
----
-
-## 8. 可访问性规范（Accessibility） `[推断]`
-
-- 正文与主按钮均通过 WCAG AA（≥ 4.5:1）实测；全局 `:focus-visible` 显示 `2px solid var(--sp-accent)`；抽屉、弹窗、下拉、日历与 Toast 保持完整键盘与读屏语义。
-
----
-
-## 9. 响应式断点（Responsive） `[推断]`
-
-- 移动端 `< 640px`（`390×844`）：抽屉侧栏、顶栏汉堡按钮、16px 水平内边距，零横向溢出。
-- 平板端 `640px–1023px`：抽屉侧栏、24px 水平内边距。
-- 桌面端 `≥ 1024px`（`1440×900`）：固定 256px 侧栏、32px 水平内边距，隐藏移动端菜单/关闭按钮。
+- **模板收敛自检（单项目审查；未执行跨私有仓库对比）**：
+  - **页面轮廓**：已消除“4 KPI 卡 → 全宽图 → 4 快捷卡 → 50/50 栅格”及居中单卡登录页的模板轮廓。
+  - **色彩与几何**：从 Onyx 炭黑 + 钴蓝（`#2F71E3`）+ `14px` 圆角全面切换为深海信号青（`#0C766A`/`#0D7A6E`）+ 雪花石/深海石板 + `6–10px` 仪器圆角。
+  - **保留的合理共性**：保留左侧抽屉式导航、标准表单控件语义、WCAG 对比度、Vue Router / Pinia / i18n 结构与全部 `.ui-*` 工程原语，遵循“复用组件行为，独立视觉表达”。
+- **浏览器多视口实测（Playwright Chromium 无头实渲染 + 逐图人工核验）**：
+  - 覆盖视口：`1440×900`（Login 明/暗、Dashboard 明/暗）、`1024×768`（Dashboard 暗）、`390×844`（Login 亮、Dashboard 亮）。
+  - 实测结果：全部 7 组视口 `scrollWidth === clientWidth`（零横向溢出）、`0` 未捕获页面异常；并在首轮截图中实际检出并修复了 `1024×768` 下「即将执行签到」时间列与标签挤压问题及登录页桌面端左侧副标题重复问题。

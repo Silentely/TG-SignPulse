@@ -8,7 +8,12 @@
     "settings": "Settings",
     "profile": "Profile",
     "mainNav": "Main navigation",
-    "openMenu": "Open menu"
+    "openMenu": "Open menu",
+    "groups": {
+      "dispatch": "Dispatch",
+      "telemetry": "Telemetry",
+      "system": "System"
+    }
   },
   "apiErrors": {
     "NETWORK_TIMEOUT": "Request timed out",
@@ -71,8 +76,14 @@
   "dashboard": {
     "runbookTitle": "Operational diagnosis",
     "runbookDiagnose": "Diagnose recent task",
+    "runbookState": "Run status",
+    "runbookFailureReason": "Failure reason",
     "runbookConfidence": "Evidence",
-    "runbookActions": "Safe actions",
+    "runbookSourceState": "Task runtime state",
+    "runbookSourceLog": "Recent run log",
+    "runbookSourceUnknown": "Unknown source",
+    "runbookActions": "Available actions",
+    "runbookRefreshCache": "Refresh the task list cache (not run during this diagnosis)",
     "runbookHint": "Run a diagnosis for the most recent active or logged task.",
     "runbookLoadFailed": "Unable to load the diagnosis.",
     "activeAccounts": "Active Accounts",
@@ -89,6 +100,10 @@
     "recentLogs": "Recent Task Logs",
     "openInLogs": "View in Logs",
     "noUpcoming": "No scheduled jobs",
+    "schedulerRolePrimary": "Primary",
+    "schedulerRoleReplica": "Replica",
+    "upcomingReplicaUnavailable": "Connected to a read-only replica; primary scheduler queue is unavailable here",
+    "upcomingSchedulerUninitialized": "Scheduler is not initialized on this instance yet",
     "jobKindSign": "Sign",
     "jobKindSystem": "System",
     "jobKindLegacy": "Legacy",
@@ -554,7 +569,10 @@
     "confirmAdd": "Confirm",
     "addFromTemplate": "New task from template",
     "templatePrefillHint": "Template actions and schedule prefilled — pick a target chat before saving",
-    "needChat": "Select at least one valid target chat"
+    "needChat": "Select at least one valid target chat",
+    "unsavedTitle": "Discard unsaved changes?",
+    "unsavedMessage": "You have unsaved changes in this task form. Closing now will discard them.",
+    "discardChanges": "Discard"
   },
   "taskLogs": {
     "title": "Task Execution Logs",
@@ -1616,7 +1634,15 @@
     "entryNode": "Entry",
     "errorsTitle": "Validation Errors",
     "warningsTitle": "Validation Warnings",
-    "diagramPreview": "Mermaid Diagram"
+    "diagramPreview": "Mermaid Diagram",
+    "viewGraph": "Graph",
+    "viewSource": "Source",
+    "zoomIn": "Zoom In",
+    "zoomOut": "Zoom Out",
+    "zoomReset": "Reset Zoom",
+    "copySource": "Copy Source",
+    "copiedSource": "Copied",
+    "renderFallback": "Diagram rendering failed; fell back to Mermaid source view"
   },
   "ruleSuggestions": {
     "title": "Jev Smart Rule Suggestions",

@@ -24,3 +24,14 @@
    .venv/bin/ruff check .
    ```
    只有确认两者 100% 通过（0 errors, all files formatted）后方可提交与推送，防止 CI 镜像构建失败阻断。
+
+## Frontend 代码提交与静态检查规范（强制门禁）
+
+修改 `frontend/` 下任意代码后，在执行 `git commit` 前必须运行并确认以下三项 100% 通过（与 `.github/workflows/docker.yml` 中 `frontend-test` 门禁一致）：
+
+```bash
+cd frontend
+pnpm run lint
+pnpm run typecheck
+pnpm test
+```

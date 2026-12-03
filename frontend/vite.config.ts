@@ -11,12 +11,12 @@ export default defineConfig({
       includeAssets: ['favicon.svg'],
       manifest: {
         name: 'TG-SignPulse',
-        short_name: 'SignPulse',
+        short_name: 'TG-SignPulse',
         description: 'Telegram Automation Panel',
         // 与 index.html 首帧脚本的深色主题一致：深色启动屏避免安装后闪白；
         // 运行时标签栏颜色由 useTheme 动态同步 theme-color meta
-        theme_color: '#0f172a',
-        background_color: '#0f172a',
+        theme_color: '#0F171A',
+        background_color: '#0F171A',
         lang: 'zh-CN',
         display: 'standalone',
         start_url: '/',
@@ -35,6 +35,12 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
+        // 排除按需懒加载的备用语言包与重型编辑器/图表显式命名 chunk，避免首次打开后台过度预缓存
+        globIgnores: [
+          '**/assets/en-US-*.js',
+          '**/assets/vendor-codemirror-*.js',
+          '**/assets/vendor-mermaid-*.js',
+        ],
         runtimeCaching: [
           {
             // 仅缓存常规 GET API；排除鉴权/SSE 流/运行时状态/配置/任务/插件/命中记录等
@@ -63,6 +69,31 @@ export default defineConfig({
       }
     })
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('/node_modules/@codemirror/') || id.includes('/node_modules/@lezer/')) {
+            return 'vendor-codemirror'
+          }
+          if (id.includes('/node_modules/mermaid/')) {
+            return 'vendor-mermaid'
+          }
+          if (
+            id.includes('/node_modules/vue/') ||
+            id.includes('/node_modules/@vue/') ||
+            id.includes('/node_modules/vue-router/') ||
+            id.includes('/node_modules/pinia/') ||
+            id.includes('/node_modules/vue-i18n/') ||
+            id.includes('/node_modules/@intlify/') ||
+            id.includes('/node_modules/@tanstack/')
+          ) {
+            return 'vendor-vue'
+          }
+        },
+      },
+    },
+  },
   server: {
     proxy: {
       '/api': {
@@ -79,7 +110,13 @@ export default defineConfig({
     setupFiles: ['src/test/setup.ts'],
     coverage: {
       provider: 'v8',
-      include: ['src/lib/**/*.ts', 'src/stores/**/*.ts', 'src/composables/**/*.ts'],
+      include: [
+        'src/lib/**/*.ts',
+        'src/stores/**/*.ts',
+        'src/composables/**/*.ts',
+        'src/components/**/*.vue',
+        'src/views/**/*.vue',
+      ],
       exclude: ['src/test/**', 'src/**/*.d.ts'],
     },
   },

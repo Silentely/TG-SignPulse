@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { RefreshCw, ShieldCheck } from 'lucide-vue-next'
+import { RefreshCw, ShieldCheck } from '@lucide/vue'
 import Modal from '../Modal.vue'
 import { listAccountOfficialMessages, type OfficialMessageInfo } from '../../lib/api'
 import { getAuthToken } from '../../lib/api/core'
@@ -59,9 +59,9 @@ watch(
 <template>
   <Modal :isOpen="isOpen" :title="title" @close="emit('close')">
     <div class="space-y-4">
-      <div class="flex items-start justify-between gap-3 p-3 rounded-[var(--sp-radius)] bg-[var(--sp-info-soft)] border border-[var(--ag-link)]/30">
+      <div class="flex items-start justify-between gap-3 p-3 rounded-[var(--sp-radius)] bg-[var(--sp-info-soft)] border border-[var(--sp-link)]/30">
         <div class="flex items-start gap-2 min-w-0">
-          <ShieldCheck class="w-4 h-4 text-[var(--ag-link)] mt-0.5 shrink-0" />
+          <ShieldCheck class="w-4 h-4 text-[var(--sp-link)] mt-0.5 shrink-0" />
           <div class="text-xs text-[var(--sp-text)] leading-relaxed">
             <div class="font-medium">{{ t('accounts.officialMessagesHintTitle') }}</div>
             <div class="mt-1 text-[var(--sp-text-secondary)]">{{ t('accounts.officialMessagesHint') }}</div>
@@ -97,10 +97,10 @@ watch(
           class="ui-card p-3"
         >
           <div class="flex items-center justify-between gap-3 mb-2">
-            <span class="text-xs font-medium text-[var(--sp-text-secondary)] dark:text-[var(--sp-text)]">Telegram · 777000</span>
+            <span class="text-xs font-medium text-[var(--sp-text-secondary)]">Telegram · 777000</span>
             <span class="text-[10px] text-[var(--sp-text-muted)] shrink-0">{{ formatTime(message.date) }}</span>
           </div>
-          <pre class="whitespace-pre-wrap break-words text-sm leading-relaxed text-[var(--sp-text-secondary)] dark:text-[var(--sp-text)] font-sans">{{ message.text || t('accounts.emptyMessage') }}</pre>
+          <pre class="whitespace-pre-wrap break-words text-sm leading-relaxed text-[var(--sp-text-secondary)] font-sans">{{ message.text || t('accounts.emptyMessage') }}</pre>
         </div>
       </div>
     </div>

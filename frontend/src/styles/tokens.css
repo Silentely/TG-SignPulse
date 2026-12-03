@@ -1,0 +1,182 @@
+/* ── 设计令牌：TG-SignPulse「Signal Dispatch Desk」视觉语言 ────────────────
+   权威规范与 WCAG 2.2 AA 实测见 frontend/DESIGN.md
+   - Light（Alabaster Signal）：画布 #F3F5F5 / 外壳 #ECEFEF / 卡片 #FFFFFF / 凹槽 #E8EDED / 主青 #0C766A
+   - Dark（Abyssal Telemetry）：画布 #0A0F11 / 外壳 #0F171A / 卡片 #131D21 / 凹槽 #182429 / 主青 #0D7A6E
+   - Terminal/Console：深海集成终端表面 (#080D0F / #0E1619 / #1E2E34)
+   - 所有既有 --sp-* 与 --ag-* 变量全量保留，确保组件与测试零破坏兼容
+────────────────────────────────────────────────────────────────────────── */
+:root {
+  /* Typography */
+  --sp-font-sans: 'IBM Plex Sans', 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --sp-font-mono: 'JetBrains Mono', 'IBM Plex Mono', 'SFMono-Regular', ui-monospace, Menlo, Monaco, Consolas, monospace;
+
+  /* Alabaster Signal (Light) Surfaces */
+  --sp-canvas: #F3F5F5;
+  --sp-bg: #F3F5F5;
+  --sp-shell: #ECEFEF;
+  --sp-surface: #FFFFFF;
+  --sp-surface-subtle: #F7F9F9;
+  --sp-surface-muted: #E8EDED;
+  --sp-surface-elevated: #FFFFFF;
+  --sp-surface-overlay: #FFFFFF;
+  --sp-bg-elevated: #FFFFFF;
+
+  /* Alabaster Signal Borders */
+  --sp-border: #D6DFE0;
+  --sp-border-subtle: #E4EAEB;
+  --sp-border-strong: #BAC8CA;
+  --sp-border-focus: #0C766A;
+
+  /* Alabaster Signal Typography */
+  --sp-text-primary: #0F1C1E;
+  --sp-text-secondary: #3B4E52;
+  --sp-text-muted: #5B6E72;
+  --sp-text-disabled: #8CA0A4;
+  --sp-text: var(--sp-text-primary);
+
+  /* Maritime Signal Teal & Semantic Palette (Light) */
+  --sp-accent: #0C766A;
+  --sp-accent-hover: #095F55;
+  --sp-accent-soft: rgba(12, 118, 106, 0.10);
+  --sp-accent-fg: #FFFFFF;
+  --sp-accent-text: #0B6B60;
+  --sp-link: #0B6B8A;
+
+  --sp-success: #1F8A4C;
+  --sp-success-text: #166534;
+  --sp-success-soft: rgba(31, 138, 76, 0.11);
+  --sp-danger: #D93838;
+  --sp-danger-text: #B91C1C;
+  --sp-danger-soft: rgba(217, 56, 56, 0.10);
+  --sp-warning: #C07A0A;
+  --sp-warning-text: #92400E;
+  --sp-warning-soft: rgba(192, 122, 10, 0.12);
+  --sp-info: #0E7490;
+  --sp-info-text: #0B6B8A;
+  --sp-info-soft: rgba(14, 116, 144, 0.10);
+  --sp-violet: #6D28D9;
+
+  /* Elevation (Crisp Hairline-First Depth) */
+  --sp-shadow-sm: 0 1px 2px rgba(15, 28, 30, 0.04);
+  --sp-shadow-md: 0 6px 18px rgba(15, 28, 30, 0.07), 0 1px 2px rgba(15, 28, 30, 0.04);
+  --sp-shadow-lg: 0 16px 36px rgba(15, 28, 30, 0.11), 0 4px 10px rgba(15, 28, 30, 0.05);
+
+  /* Architectural Instrument Radii */
+  --sp-radius-sm: 0.25rem;    /* 4px */
+  --sp-radius: 0.375rem;      /* 6px */
+  --sp-radius-md: 0.5rem;     /* 8px */
+  --sp-radius-lg: 0.625rem;   /* 10px */
+  --sp-radius-card: 0.625rem; /* 10px */
+  --sp-radius-pill: 9999px;
+
+  /* Motion */
+  --sp-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Layout dimensions */
+  --sp-header-h: 3.25rem;     /* 52px */
+  --sp-sidebar-w: 15rem;      /* 240px */
+
+  /* Dot Grid Pattern */
+  --sp-dot-color: rgba(15, 28, 30, 0.11);
+
+  /* Integrated Terminal Stepped Surfaces (Abyssal Fixed Dark) */
+  --sp-terminal-bg: #080D0F;
+  --sp-terminal-surface: #0E1619;
+  --sp-terminal-border: #1E2E34;
+  --sp-terminal-text: #EDF4F5;
+  --sp-terminal-fg: #AFC2C7;
+  --sp-terminal-muted: #7F979D;
+  --sp-terminal-success: #4ADE80;
+  --sp-terminal-success-soft: rgba(74, 222, 128, 0.16);
+  --sp-terminal-danger: #F87171;
+  --sp-terminal-danger-soft: rgba(248, 113, 113, 0.16);
+  --sp-terminal-warning: #FBBF24;
+  --sp-terminal-accent: #38D9C5;
+  --sp-terminal-accent-soft: rgba(45, 212, 191, 0.16);
+  --sp-terminal-accent-border: rgba(45, 212, 191, 0.38);
+
+  /* Backward-compatible --ag-* aliases */
+  --ag-font-sans: var(--sp-font-sans);
+  --ag-font-mono: var(--sp-font-mono);
+  --ag-canvas: var(--sp-canvas);
+  --ag-bg: var(--sp-bg);
+  --ag-shell: var(--sp-shell);
+  --ag-surface: var(--sp-surface);
+  --ag-surface-subtle: var(--sp-surface-subtle);
+  --ag-surface-muted: var(--sp-surface-muted);
+  --ag-surface-elevated: var(--sp-surface-elevated);
+  --ag-surface-overlay: var(--sp-surface-overlay);
+  --ag-border: var(--sp-border);
+  --ag-border-subtle: var(--sp-border-subtle);
+  --ag-border-strong: var(--sp-border-strong);
+  --ag-text-primary: var(--sp-text-primary);
+  --ag-text-secondary: var(--sp-text-secondary);
+  --ag-text-muted: var(--sp-text-muted);
+  --ag-text-disabled: var(--sp-text-disabled);
+  --ag-accent: var(--sp-accent);
+  --ag-accent-hover: var(--sp-accent-hover);
+  --ag-accent-soft: var(--sp-accent-soft);
+  --ag-accent-fg: var(--sp-accent-fg);
+  --ag-accent-text: var(--sp-accent-text);
+  --ag-link: var(--sp-link);
+  --ag-ease: var(--sp-ease);
+
+  color-scheme: light;
+}
+
+.dark {
+  /* Abyssal Telemetry (Dark) Surfaces */
+  --sp-canvas: #0A0F11;
+  --sp-bg: #0A0F11;
+  --sp-shell: #0F171A;
+  --sp-surface: #131D21;
+  --sp-surface-subtle: #10191C;
+  --sp-surface-muted: #182429;
+  --sp-surface-elevated: #172328;
+  --sp-surface-overlay: #182429;
+  --sp-bg-elevated: #131D21;
+
+  /* Abyssal Telemetry Borders */
+  --sp-border: #1F2F35;
+  --sp-border-subtle: #18252A;
+  --sp-border-strong: #2D434B;
+  --sp-border-focus: #2DD4BF;
+
+  /* Abyssal Telemetry Typography */
+  --sp-text-primary: #EDF4F5;
+  --sp-text-secondary: #AFC2C7;
+  --sp-text-muted: #7F979D;
+  --sp-text-disabled: #51686E;
+
+  /* Maritime Signal Teal & Semantic Palette (Dark) */
+  --sp-accent: #0D7A6E;
+  --sp-accent-hover: #0A645A;
+  --sp-accent-soft: rgba(45, 212, 191, 0.13);
+  --sp-accent-fg: #FFFFFF;
+  --sp-accent-text: #38D9C5;
+  --sp-link: #58C4DC;
+
+  --sp-success: #4ADE80;
+  --sp-success-text: #4ADE80;
+  --sp-success-soft: rgba(74, 222, 128, 0.14);
+  --sp-danger: #F87171;
+  --sp-danger-text: #F87171;
+  --sp-danger-soft: rgba(248, 113, 113, 0.15);
+  --sp-warning: #FBBF24;
+  --sp-warning-text: #FBBF24;
+  --sp-warning-soft: rgba(251, 191, 36, 0.15);
+  --sp-info: #58C4DC;
+  --sp-info-text: #58C4DC;
+  --sp-info-soft: rgba(88, 196, 220, 0.15);
+  --sp-violet: #A78BFA;
+
+  /* Abyssal Elevation */
+  --sp-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.42);
+  --sp-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(56, 217, 197, 0.05);
+  --sp-shadow-lg: 0 20px 44px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(56, 217, 197, 0.07);
+
+  /* Dot Grid Pattern */
+  --sp-dot-color: rgba(175, 194, 199, 0.11);
+
+  color-scheme: dark;
+}

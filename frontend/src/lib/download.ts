@@ -1,3 +1,4 @@
+/* eslint-disable no-control-regex */
 /**
  * 浏览器文件下载与网络错误归一化共享工具。
  *
@@ -31,6 +32,27 @@ export function sanitizeDownloadFilename(filename?: string | null, fallback = "d
     cleaned = `_${cleaned}`;
   }
   return cleaned || fallback;
+}
+
+/**
+ * 通过原生链接触发浏览器直接流式下载，避免将大文件整包缓冲为 Blob/ArrayBuffer。
+ */
+export function triggerUrlDownload(url: string, filename: string): void {
+  if (typeof document === "undefined") return;
+  const safeFilename = sanitizeDownloadFilename(filename);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = safeFilename;
+  a.rel = "noopener";
+  a.style.display = "none";
+  try {
+    document.body.appendChild(a);
+    a.click();
+  } finally {
+    if (a.parentNode) {
+      a.parentNode.removeChild(a);
+    }
+  }
 }
 
 /**

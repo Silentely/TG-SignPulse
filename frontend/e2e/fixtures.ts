@@ -11,7 +11,7 @@ export const MOCK_JWT = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhZG1pbi
  */
 export async function loginViaUI(page: Page, username = ADMIN_USERNAME, password = ADMIN_PASSWORD) {
   await page.goto('/login');
-  await expect(page.getByRole('heading', { name: 'SIGNPULSE' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'TG-SignPulse' })).toBeVisible();
 
   const userInput = page.locator('#login-username');
   const passInput = page.locator('#login-password');

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { X, CheckCircle2, AlertCircle, AlertTriangle, Info } from 'lucide-vue-next'
+import { X, CheckCircle2, AlertCircle, AlertTriangle, Info } from '@lucide/vue'
 import { useToast } from '../composables/useToast'
 import { useI18n } from '../composables/useI18n'
 

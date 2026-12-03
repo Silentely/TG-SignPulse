@@ -183,8 +183,8 @@ describe('buildTaskFormPayload', () => {
           value: '/checkin',
           aiPrompt: '',
           wait_for_reply: true,
-          reply_success_patterns: ['出席率\s*成功'],
-          reply_failure_patterns: ['出席率\s*失败', '签到失败', '操作失败'],
+          reply_success_patterns: ['出席率\\s*成功'],
+          reply_failure_patterns: ['自定义失败\\s*正则', '操作失败'],
           reply_timeout_seconds: 30,
         },
       ],
@@ -208,8 +208,8 @@ describe('buildTaskFormPayload', () => {
     expect(payload.chats?.[0]?.steps?.[0]?.action_type).toBe('SEND_TEXT')
     expect(payload.chats?.[0]?.steps?.[0]?.next_step_id).toBe('step_0_wait')
     expect(payload.chats?.[0]?.steps?.[1]?.node_type).toBe('wait_event')
-    expect(payload.chats?.[0]?.steps?.[1]?.success_patterns).toEqual(['出席率\s*成功'])
-    expect(payload.chats?.[0]?.steps?.[1]?.failure_patterns).toEqual(['出席率\s*失败', '签到失败', '操作失败'])
+    expect(payload.chats?.[0]?.steps?.[1]?.success_patterns).toEqual(['出席率\\s*成功'])
+    expect(payload.chats?.[0]?.steps?.[1]?.failure_patterns).toEqual(['自定义失败\\s*正则', '操作失败'])
     expect(payload.chats?.[0]?.steps?.[1]?.timeout_seconds).toBe(30)
     expect(payload.chats?.[0]?.steps?.[1]?.next_step_id).toBe('COMPLETE')
   })

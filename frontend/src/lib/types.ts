@@ -15,6 +15,7 @@ export interface DashboardLog {
   task: string;
   status: 'success' | 'error';
   text: string;
+  error?: string;
   /** ISO 时间，用于日志深链 */
   created_at?: string;
   /** 失败分类（SSE / 历史） */
@@ -77,6 +78,32 @@ export interface LoginLogUiItem {
   text: string;
 }
 
+import type {
+  SemanticPolicy,
+  SemanticPolicyMode,
+  SemanticSuggestionPatch,
+  FlowValidationIssue,
+  PreviewFlowResponse,
+  FlowActionParams,
+  FlowGraph,
+  FlowStep,
+  FlowStepConfig,
+  FlowChatConfig,
+} from './flow-types'
+
+export type {
+  SemanticPolicy,
+  SemanticPolicyMode,
+  SemanticSuggestionPatch,
+  FlowValidationIssue,
+  PreviewFlowResponse,
+  FlowActionParams,
+  FlowGraph,
+  FlowStep,
+  FlowStepConfig,
+  FlowChatConfig,
+}
+
 // ─── TaskForm 动作类型 ───
 export type TaskActionType =
   | 'send_text'
@@ -97,7 +124,7 @@ export interface TaskActionItem {
   aiPrompt: string;
   commandPrefix?: string;
   plugin_name?: string;
-  params?: Record<string, any>;
+  params?: Record<string, unknown>;
   mode?: 'reactive' | 'active';
   timeout?: number;
   continue_on_error?: boolean;
@@ -110,9 +137,9 @@ export interface TaskActionItem {
   reply_retry_keywords?: string[];
   reply_retry_interval?: number;
   reply_retry_max_attempts?: number;
-  semantic_result?: Record<string, any>;
-  semantic_button?: Record<string, any>;
-  semantic_triage?: Record<string, any>;
+  semantic_result?: SemanticPolicy;
+  semantic_button?: SemanticPolicy;
+  semantic_triage?: SemanticPolicy;
 }
 
 // 后端原始 action 结构
@@ -137,7 +164,7 @@ export interface RawTaskAction {
   server_chan_send_key?: string;
   continue_actions?: RawTaskAction[];
   plugin_name?: string;
-  params?: Record<string, any>;
+  params?: Record<string, unknown>;
   mode?: 'reactive' | 'active';
   timeout?: number;
   continue_on_error?: boolean;
@@ -150,9 +177,9 @@ export interface RawTaskAction {
   reply_retry_keywords?: string[];
   reply_retry_interval?: number;
   reply_retry_max_attempts?: number;
-  semantic_result?: Record<string, any>;
-  semantic_button?: Record<string, any>;
-  semantic_triage?: Record<string, any>;
+  semantic_result?: SemanticPolicy;
+  semantic_button?: SemanticPolicy;
+  semantic_triage?: SemanticPolicy;
 }
 
 // 构建 API 请求体时的中间类型
@@ -177,7 +204,7 @@ export interface BuiltAction {
   server_chan_send_key?: string;
   continue_actions?: BuiltAction[];
   plugin_name?: string;
-  params?: Record<string, any>;
+  params?: Record<string, unknown>;
   mode?: 'reactive' | 'active';
   timeout?: number;
   continue_on_error?: boolean;
@@ -190,9 +217,9 @@ export interface BuiltAction {
   reply_retry_keywords?: string[];
   reply_retry_interval?: number;
   reply_retry_max_attempts?: number;
-  semantic_result?: Record<string, any>;
-  semantic_button?: Record<string, any>;
-  semantic_triage?: Record<string, any>;
+  semantic_result?: SemanticPolicy;
+  semantic_button?: SemanticPolicy;
+  semantic_triage?: SemanticPolicy;
 }
 
 // ─── API 错误类型 ───
@@ -415,42 +442,4 @@ export function getLocalizedErrorMessage(
     if (localized && localized !== key) return localized
   }
   return getErrorMessage(e, fallback)
-}
-
-
-// Flow 控制节点相关类型定义
-export interface FlowValidationIssue {
-  level: "error" | "warning";
-  node_id?: string | null;
-  message: string;
-}
-
-export interface PreviewFlowResponse {
-  valid: boolean;
-  node_count: number;
-  entry_node_id?: string | null;
-  mermaid: string;
-  errors: FlowValidationIssue[];
-  warnings: FlowValidationIssue[];
-}
-
-export interface FlowStepConfig {
-  step_id: string;
-  node_type?: string;
-  action_type?: string | number;
-  params?: Record<string, any>;
-  config?: Record<string, any>;
-  next_step_id?: string | null;
-  cases?: Record<string, string>;
-  default_target?: string | null;
-  filter_patterns?: string[];
-  match_target?: string | null;
-  mismatch_target?: string | null;
-  delay_seconds?: number;
-  variable_name?: string;
-  regex?: string;
-  source?: string;
-  subflow_graph?: Record<string, any>;
-  branches?: Array<Record<string, any>>;
-  timeout_seconds?: number;
 }

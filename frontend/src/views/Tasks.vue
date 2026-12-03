@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, watch, computed, markRaw } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Plus, Radio, Clock, Shuffle, X, Zap } from 'lucide-vue-next'
+import { Plus, Radio, Clock, Shuffle, X, Zap } from '@lucide/vue'
 import { listSignTasks } from '../lib/api'
 import { withToken } from '../lib/api/core'
+import { fetchFreshQuery } from '../lib/query-client'
+import { queryKeys } from '../lib/query-keys'
 import { useLatestResponseGuard } from '../lib/latest-response'
 import { BUILT_IN_TEMPLATES } from '../lib/task-templates'
 import type { SignTask } from '../lib/api'
@@ -181,7 +183,10 @@ const loadTasks = async () => {
     if (tasks.value.length === 0) pageLoading.value = true
     try {
       const accountName = route.query.account as string | undefined
-      const res = await listSignTasks(token, accountName)
+      const res = await fetchFreshQuery(
+        [...queryKeys.tasks.list(), accountName ?? ''],
+        () => listSignTasks(token, accountName),
+      )
       if (!tasksGuard.isCurrent(seq)) return // 过期响应：筛选已变化，丢弃
       loadFailed.value = false
       const labels = {

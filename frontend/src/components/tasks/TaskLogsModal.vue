@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch, computed, onUnmounted } from 'vue'
-import { Download, RefreshCw, Loader2 } from 'lucide-vue-next'
+import { Download, RefreshCw, Loader2 } from '@lucide/vue'
 import Modal from '../Modal.vue'
 import TaskLogsHitsPanel from './TaskLogsHitsPanel.vue'
 import TaskLogsHistoryPanel from './TaskLogsHistoryPanel.vue'
@@ -52,10 +52,10 @@ const getTaskAccountName = (task: TaskUiItem): string => {
 
 const lineTone = (text: string): string => {
   const s = text.toLowerCase()
-  if (/失败|错误|exception|error|failed|traceback/.test(s)) return 'text-[#DE5555] font-medium'
-  if (/成功|完成|success|done|ok\b/.test(s)) return 'text-[#7AAE66]'
-  if (/警告|warning|warn|超时|timeout|retry|重试/.test(s)) return 'text-[#F3C949]'
-  return 'text-[#BCBDC6]'
+  if (/失败|错误|exception|error|failed|traceback/.test(s)) return 'text-[var(--sp-terminal-danger)] font-medium'
+  if (/成功|完成|success|done|ok\b/.test(s)) return 'text-[var(--sp-terminal-success)]'
+  if (/警告|warning|warn|超时|timeout|retry|重试/.test(s)) return 'text-[var(--sp-terminal-warning)]'
+  return 'text-[var(--sp-terminal-fg)]'
 }
 
 const isListenTask = computed(() => props.task?.isListenMode || props.task?.raw?.execution_mode === 'listen')
@@ -298,7 +298,7 @@ const hitLink = (hit: KeywordHitRecord) => safeHitUrl(hit.url)
           class="px-2.5 py-1 text-xs rounded-[var(--sp-radius-sm)] font-medium transition-colors cursor-pointer"
           :aria-selected="panelTab === 'history'"
           :class="panelTab === 'history'
-            ? 'bg-[var(--sp-accent)] text-[var(--ag-accent-fg)]'
+            ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)]'
             : 'text-[var(--sp-text-muted)] hover:bg-[var(--sp-surface-muted)] hover:text-[var(--sp-text)]'"
           @click="panelTab = 'history'"
         >
@@ -310,7 +310,7 @@ const hitLink = (hit: KeywordHitRecord) => safeHitUrl(hit.url)
           class="px-2.5 py-1 text-xs rounded-[var(--sp-radius-sm)] font-medium transition-colors cursor-pointer"
           :aria-selected="panelTab === 'hits'"
           :class="panelTab === 'hits'
-            ? 'bg-[var(--sp-accent)] text-[var(--ag-accent-fg)]'
+            ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)]'
             : 'text-[var(--sp-text-muted)] hover:bg-[var(--sp-surface-muted)] hover:text-[var(--sp-text)]'"
           @click="panelTab = 'hits'"
         >

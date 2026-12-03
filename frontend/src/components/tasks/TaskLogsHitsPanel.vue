@@ -37,7 +37,7 @@ const emit = defineEmits<{
         type="button"
         class="px-2 py-1 rounded-sm border"
         :aria-pressed="hitsView === 'list'"
-        :class="hitsView === 'list' ? 'border-sky-400 text-sky-700 dark:text-sky-300' : 'border-[var(--sp-border)] dark:border-[var(--sp-border)] text-[var(--sp-text-muted)]'"
+        :class="hitsView === 'list' ? 'border-[var(--sp-accent)] text-[var(--sp-accent-text)]' : 'border-[var(--sp-border)] text-[var(--sp-text-muted)]'"
         @click="emit('update:hitsView', 'list')"
       >
         {{ t('taskLogs.hitsList') }}
@@ -46,7 +46,7 @@ const emit = defineEmits<{
         type="button"
         class="px-2 py-1 rounded-sm border"
         :aria-pressed="hitsView === 'groups'"
-        :class="hitsView === 'groups' ? 'border-sky-400 text-sky-700 dark:text-sky-300' : 'border-[var(--sp-border)] dark:border-[var(--sp-border)] text-[var(--sp-text-muted)]'"
+        :class="hitsView === 'groups' ? 'border-[var(--sp-accent)] text-[var(--sp-accent-text)]' : 'border-[var(--sp-border)] text-[var(--sp-text-muted)]'"
         @click="emit('update:hitsView', 'groups')"
       >
         {{ t('taskLogs.hitsGroups') }}
@@ -66,7 +66,7 @@ const emit = defineEmits<{
     <span class="text-[10px] text-[var(--sp-text-muted)] hidden md:inline">{{ t('taskLogs.hitsAutoRefreshHint') }}</span>
     <button
       type="button"
-      class="ml-auto text-[11px] text-rose-600 dark:text-rose-400 hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
+      class="ml-auto text-[11px] text-[var(--sp-danger-text)] hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
       :disabled="hitsClearing"
       @click="!hitsClearing && emit('clear-hits')"
     >
@@ -77,9 +77,9 @@ const emit = defineEmits<{
 
   <div v-if="hitsLoading" class="animate-pulse space-y-2 !py-4" role="status" :aria-label="t('common.loading')">
     <div v-for="i in 4" :key="i" class="flex items-center gap-3 px-2 py-2">
-      <span class="h-3 w-32 shrink-0 rounded bg-[var(--sp-surface-muted)] dark:bg-[var(--sp-surface-muted)]" />
-      <span class="h-3 w-20 shrink-0 rounded bg-[var(--sp-surface-muted)] dark:bg-[var(--sp-surface-muted)]" />
-      <span class="h-3 flex-1 min-w-0 rounded bg-[var(--sp-surface-muted)] dark:bg-[var(--sp-surface-muted)]" />
+      <span class="h-3 w-32 shrink-0 rounded bg-[var(--sp-surface-muted)]" />
+      <span class="h-3 w-20 shrink-0 rounded bg-[var(--sp-surface-muted)]" />
+      <span class="h-3 flex-1 min-w-0 rounded bg-[var(--sp-surface-muted)]" />
     </div>
   </div>
   <div v-else-if="hitsView === 'list' && hitRecords.length === 0" class="ui-empty !py-10">
@@ -96,15 +96,15 @@ const emit = defineEmits<{
       class="ui-card p-3 text-xs space-y-1.5"
     >
       <div class="flex items-center justify-between gap-2">
-        <span class="font-mono text-sky-700 dark:text-sky-300 truncate">{{ hit.keyword || '-' }}</span>
-        <span class="text-[var(--sp-text-muted)] dark:text-[var(--sp-text-secondary)] font-mono shrink-0">{{ formatDate(hit.time) }}</span>
+        <span class="font-mono text-[var(--sp-accent-text)] truncate">{{ hit.keyword || '-' }}</span>
+        <span class="text-[var(--sp-text-muted)] font-mono shrink-0">{{ formatDate(hit.time) }}</span>
       </div>
-      <div class="text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] truncate">
+      <div class="text-[var(--sp-text-secondary)] truncate">
         {{ hit.chat_title || hit.chat_id || '-' }}
         <span v-if="hit.sender" class="text-[var(--sp-text-muted)]"> · {{ hit.sender }}</span>
         <span v-if="hit.push_channel" class="text-[var(--sp-text-muted)]"> · {{ hit.push_channel }}</span>
       </div>
-      <div class="text-[var(--sp-text-secondary)] dark:text-[var(--sp-text-secondary)] whitespace-pre-wrap break-all line-clamp-3">
+      <div class="text-[var(--sp-text-secondary)] whitespace-pre-wrap break-all line-clamp-3">
         {{ hit.message_text || '-' }}
       </div>
       <template v-if="hitLink(hit)">
@@ -112,7 +112,7 @@ const emit = defineEmits<{
           :href="hitLink(hit)!"
           target="_blank"
           rel="noopener noreferrer"
-          class="text-sky-600 dark:text-sky-400 hover:underline"
+          class="text-[var(--sp-accent-text)] hover:underline"
         >{{ t('taskLogs.hitsOpenMessage') }}</a>
       </template>
     </div>
@@ -137,17 +137,17 @@ const emit = defineEmits<{
       class="ui-card p-3 space-y-2"
     >
       <div class="flex items-center justify-between gap-2 text-xs">
-        <span class="font-medium text-[var(--sp-text)] dark:text-[var(--sp-text)] truncate">{{ group.label }}</span>
+        <span class="font-medium text-[var(--sp-text)] truncate">{{ group.label }}</span>
         <span class="ui-badge ui-badge-neutral !text-[11px] font-mono">{{ group.count }}</span>
       </div>
-      <div class="space-y-1.5 border-t border-[var(--sp-border)] dark:border-[var(--sp-border)] pt-2">
+      <div class="space-y-1.5 border-t border-[var(--sp-border)] pt-2">
         <div
           v-for="hit in group.items"
           :key="hit.id"
           class="text-[11px] flex items-start justify-between gap-2"
         >
           <div class="min-w-0">
-            <span class="font-mono text-sky-700 dark:text-sky-300">{{ hit.keyword || '-' }}</span>
+            <span class="font-mono text-[var(--sp-accent-text)]">{{ hit.keyword || '-' }}</span>
             <span class="text-[var(--sp-text-muted)] ml-1 truncate">{{ hit.message_text || '' }}</span>
           </div>
           <span class="text-[var(--sp-text-muted)] font-mono shrink-0">{{ formatDate(hit.time) }}</span>

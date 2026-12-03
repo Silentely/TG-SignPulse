@@ -3,7 +3,7 @@
  * Telegram API 配置区块：自定义 api_id / api_hash，包含显示密码切换与重置默认按钮。
  * 父组件 Settings.vue 持有 tgConfig 状态与 revealSecrets 状态，通过 v-model 同步。
  */
-import { KeyRound, Eye, EyeOff } from 'lucide-vue-next'
+import { KeyRound, Eye, EyeOff } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
 import type { TgFormState } from '../../lib/settings-form'
 
@@ -66,7 +66,7 @@ const onInput = (key: keyof TgFormState, e: Event) => {
         <label class="ui-label" for="settings-api-hash">{{ t('settings.apiHash') }}</label>
         <div class="relative">
           <input id="settings-api-hash" :value="modelValue.api_hash" @input="onInput('api_hash', $event)" :type="reveal.tgApiHash ? 'text' : 'password'" :placeholder="hasApiHash ? t('accountApi.keepHashPlaceholder', { hash: apiHashMasked || '****' }) : t('settings.apiHashPlaceholder')" class="ui-input pr-10">
-          <button type="button" class="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)] dark:hover:text-[var(--sp-text)]" :aria-label="reveal.tgApiHash ? t('settings.hideSecret') : t('settings.showSecret')" @click="emit('toggle-reveal', 'tgApiHash')">
+          <button type="button" class="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--sp-text-muted)] hover:text-[var(--sp-text-secondary)]" :aria-label="reveal.tgApiHash ? t('settings.hideSecret') : t('settings.showSecret')" @click="emit('toggle-reveal', 'tgApiHash')">
             <EyeOff v-if="reveal.tgApiHash" class="w-4 h-4" /><Eye v-else class="w-4 h-4" />
           </button>
         </div>

@@ -407,3 +407,40 @@ describe('api.request - 401 处理', () => {
       code: 'NETWORK_ABORTED',
     })
   })
+
+  it('未显式传 token 时自动注入当前令牌，公开登录路径跳过，传 null 时显式清除已有 Authorization 头', async () => {
+    const authStore = useAuthStore()
+    authStore.setToken('auto-tok-123')
+
+    const seenHeaders: Array<Record<string, string>> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        seenHeaders.push({ ...(init?.headers as Record<string, string>) })
+        return Promise.resolve(
+          new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        )
+      }),
+    )
+
+    const core = await import('../lib/api/core')
+
+    // 1. 常规业务路径未传 token -> 自动注入
+    await core.request('/accounts')
+    expect(seenHeaders[0].Authorization).toBe('Bearer auto-tok-123')
+
+    // 2. 精确公开登录路径 -> 不注入
+    await core.request('/auth/login?from=web', { method: 'POST' })
+    expect(seenHeaders[1].Authorization).toBeUndefined()
+
+    // 3. 相似非公开路径（避免 startsWith 误判）-> 仍注入
+    await core.request('/auth/login-extra')
+    expect(seenHeaders[2].Authorization).toBe('Bearer auto-tok-123')
+
+    // 4. 显式传 null -> 删除已有 Authorization 头
+    await core.fetchWithAuth('/accounts', { Authorization: 'Bearer stale' }, {}, null)
+    expect(seenHeaders[3].Authorization).toBeUndefined()
+  })

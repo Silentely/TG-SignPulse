@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
+import { queryClient } from '../lib/query-client'
 import { storageGet, storageRemove, storageSet } from '../lib/safe-storage'
 
 const TOKEN_KEY = 'tg-signer-token'
@@ -17,6 +18,7 @@ export const useAuthStore = defineStore('auth', () => {
   function clearToken() {
     token.value = null
     storageRemove(TOKEN_KEY)
+    queryClient.clear()
   }
 
   function logout() {

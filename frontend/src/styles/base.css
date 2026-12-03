@@ -1,0 +1,92 @@
+/* 基础平滑滚动、顶栏避让与文字抗锯齿 */
+html {
+  font-family: var(--sp-font-sans);
+  scroll-behavior: smooth;
+  scroll-padding-top: 4rem;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+code,
+pre,
+kbd,
+samp,
+.font-mono {
+  font-family: var(--sp-font-mono);
+}
+
+.sp-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 交互元素点击响应优化（消除移动端 300ms 点击延迟） */
+button,
+a,
+input,
+select,
+textarea,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+/* 页面底色：由语义 Canvas/BG 直接提供 */
+body {
+  background-color: var(--sp-bg);
+  color: var(--sp-text);
+  font-family: var(--sp-font-sans);
+  min-height: 100vh;
+}
+
+/* ── 滚动条 ────────────────────────────────────────────────────────── */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--sp-border-strong) transparent;
+}
+.dark * {
+  scrollbar-color: rgba(127, 151, 157, 0.32) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--sp-border-strong);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--sp-text-muted);
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(127, 151, 157, 0.30);
+}
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(127, 151, 157, 0.55);
+}
+
+/* Native select dark mode */
+select option {
+  background: var(--sp-surface);
+  color: var(--sp-text);
+}
+.dark select option {
+  background: var(--sp-surface-elevated);
+  color: var(--sp-text);
+}
+.dark select optgroup {
+  background: var(--sp-surface-elevated);
+  color: var(--sp-text-muted);
+}
+
+/* 键盘焦点可见环 */
+:focus:not(:focus-visible) {
+  outline: none;
+}
+:focus-visible {
+  outline: 2px solid var(--sp-border-focus);
+  outline-offset: 2px;
+}

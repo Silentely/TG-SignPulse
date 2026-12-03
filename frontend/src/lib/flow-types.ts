@@ -1,0 +1,102 @@
+/**
+ * PulseFlow 工作流与语义判定共享类型定义。
+ */
+
+export type SemanticPolicyMode = 'off' | 'observe' | 'assist' | 'auto' | (string & {})
+
+export interface SemanticPolicy {
+  mode?: SemanticPolicyMode
+  goal?: string
+  min_probability?: number
+  min_margin?: number
+  [key: string]: unknown
+}
+
+export interface SemanticSuggestionPatch {
+  op: string
+  path: string
+  old?: unknown
+  value: unknown
+}
+
+export interface FlowValidationIssue {
+  level: 'error' | 'warning'
+  node_id?: string | null
+  message: string
+}
+
+export interface PreviewFlowResponse {
+  valid: boolean
+  node_count: number
+  entry_node_id?: string | null
+  mermaid: string
+  errors: FlowValidationIssue[]
+  warnings: FlowValidationIssue[]
+}
+
+export interface FlowActionParams {
+  text?: string
+  dice?: string
+  ai_prompt?: string
+  bot_username?: string
+  command_prefix?: string
+  plugin_name?: string
+  params?: Record<string, unknown>
+  mode?: 'reactive' | 'active'
+  semantic_button?: SemanticPolicy
+  semantic_triage?: SemanticPolicy
+  continue_on_error?: boolean
+  [key: string]: unknown
+}
+
+export interface FlowGraph {
+  version?: number
+  entry_node_id?: string | null
+  nodes?: Record<string, Record<string, unknown>> | Array<Record<string, unknown>>
+  edges?: Array<Record<string, unknown>>
+  [key: string]: unknown
+}
+
+export interface FlowStep {
+  step_id?: string
+  id?: string
+  node_type?: 'action' | 'delay' | 'wait_event' | (string & {})
+  type?: string
+  action_type?: string | number
+  action?: string | number
+  params?: FlowActionParams
+  config?: FlowActionParams
+  next_step_id?: string | null
+  on_failure_step_id?: string | null
+  skip_if?: string
+  terminal_policy?: string
+  delay_seconds?: number
+  seconds?: number
+  event_type?: string
+  success_patterns?: string[]
+  failure_patterns?: string[]
+  filter_patterns?: string[]
+  retry_keywords?: string[]
+  retry_interval?: number
+  max_retries?: number
+  semantic_result?: SemanticPolicy
+  cases?: Record<string, string>
+  default_target?: string | null
+  match_target?: string | null
+  mismatch_target?: string | null
+  variable_name?: string
+  regex?: string
+  source?: string
+  subflow_graph?: FlowGraph
+  branches?: Array<Record<string, unknown>>
+  timeout_seconds?: number
+  [key: string]: unknown
+}
+
+export type FlowStepConfig = FlowStep
+
+export interface FlowChatConfig {
+  steps?: FlowStep[]
+  flow_graph?: FlowGraph
+  initial_step_id?: string
+}

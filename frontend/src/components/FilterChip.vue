@@ -4,7 +4,7 @@
  * 之前各页面各自堆一套 tailwind 配色（sky/orange/violet/teal/amber/rose/gray），
  * 结构完全一致：图标 + 截断文案 + 关闭叉；抽出来统一走 ui-chip-* 色板。
  */
-import { X } from 'lucide-vue-next'
+import { X } from '@lucide/vue'
 
 defineProps<{
   /** 色板名，对应 style.css 中的 ui-chip-<tone> */
