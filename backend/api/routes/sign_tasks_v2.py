@@ -8,6 +8,7 @@ import asyncio
 import logging
 import shutil
 import time
+from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import (
@@ -359,6 +360,39 @@ def list_sign_tasks(
     )
 
 
+class PreviewScheduleRequest(BaseModel):
+    expression: str
+
+
+class PreviewScheduleResponse(BaseModel):
+    next_fire_time: datetime | None = Field(..., nullable=True)
+    timezone: str
+
+
+def _parse_schedule_trigger(expression: str):
+    from backend.scheduler import create_cron_trigger
+
+    try:
+        return create_cron_trigger(expression)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="INVALID_SCHEDULE"
+        ) from exc
+
+
+@router.post("/preview-schedule", response_model=PreviewScheduleResponse)
+def preview_schedule(
+    payload: PreviewScheduleRequest,
+    current_user=Depends(get_current_user),
+):
+    trigger = _parse_schedule_trigger(payload.expression)
+    now = datetime.now(trigger.timezone)
+    return PreviewScheduleResponse(
+        next_fire_time=trigger.get_next_fire_time(None, now),
+        timezone=str(trigger.timezone),
+    )
+
+
 @router.post("/preview-flow", response_model=PreviewFlowResponse)
 def preview_flow(
     chat: ChatConfig,
@@ -433,6 +467,8 @@ def create_sign_task(
     current_user=Depends(get_current_user),
 ):
     try:
+        if (payload.execution_mode or "fixed") == "fixed":
+            _parse_schedule_trigger(payload.sign_at)
         chats_dict = [_model_dump(chat) for chat in payload.chats]
         task = get_sign_task_service().create_task(
             task_name=payload.name,
@@ -525,6 +561,20 @@ def update_sign_task(
         )
         if not existing:
             raise HTTPException(status_code=404, detail="TASK_NOT_FOUND")
+
+        mask = payload.field_mask
+        if (
+            payload.sign_at is not None
+            and payload.sign_at != existing.get("sign_at")
+            and (mask is None or "sign_at" in mask)
+        ):
+            mode = (
+                payload.execution_mode
+                if mask is None or "execution_mode" in mask
+                else None
+            )
+            if (mode or existing.get("execution_mode") or "fixed") == "fixed":
+                _parse_schedule_trigger(payload.sign_at)
 
         # Resolve a real account_name for update_task (skip wildcard)
         from backend.services.sign_task_group import first_real_account

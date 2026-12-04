@@ -1,6 +1,7 @@
 /**
  * 签到任务管理 API：CRUD、执行、运行状态、历史、批量操作、聊天查询。
  */
+import type { components } from "./openapi.generated";
 import { MEDIUM_TIMEOUT_MS, getAuthToken, request, requestBlob } from "./core";
 import type { RawTaskAction, PreviewFlowResponse, FlowStep, FlowGraph } from "../types";
 
@@ -371,3 +372,10 @@ export async function previewFlow(
     token ?? getAuthToken(),
   );
 }
+
+export const previewTaskSchedule = (expression: string, signal: AbortSignal) =>
+  request<components["schemas"]["PreviewScheduleResponse"]>(
+    "/sign-tasks/preview-schedule",
+    { method: "POST", body: JSON.stringify({ expression }), signal },
+    getAuthToken(),
+  );

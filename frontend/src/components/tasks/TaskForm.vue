@@ -22,6 +22,7 @@ import { getErrorCode, getLocalizedErrorMessage } from '../../lib/types'
 import { notifyApiError } from '../../lib/notify'
 import { nextActionId } from '../../lib/task-form-utils'
 import { buildTaskFormPayload, buildTaskMetadataPatch, buildTargetFlowPatch, taskTargetKey } from '../../lib/task-form-payload'
+import { buildScheduleCron, parseTaskSchedule } from '../../lib/task-schedule'
 import { devLog } from '../../lib/devLog'
 
 const { t } = useI18n()
@@ -42,7 +43,7 @@ const selectedAccounts = ref<string[]>([])
 const allAccountsMode = ref(false)
 const accountOptions = computed(() => accounts.value.map((a) => ({ label: a.name, value: a.name })))
 const scheduleMode = ref<'scheduled' | 'listen'>('scheduled')
-const timeRange = ref('08:00-19:00')
+const schedule = ref(parseTaskSchedule('08:00-19:00'))
 const taskName = ref('')
 const taskTags = ref<string[]>([])
 const tagsInput = ref('')
@@ -125,9 +126,9 @@ const hydrateFromTask = (task: SignTask) => {
   nextTaskDelaySeconds.value = task.next_task_delay_seconds ?? 2
   showAdvanced.value = shouldAutoExpandAdvanced(task)
   scheduleMode.value = task.execution_mode === 'listen' ? 'listen' : 'scheduled'
-  timeRange.value = task.execution_mode === 'range'
+  schedule.value = parseTaskSchedule(task.execution_mode === 'range'
     ? `${task.range_start}-${task.range_end}`
-    : (task.sign_at || '08:00-19:00')
+    : (task.sign_at || '08:00-19:00'))
 
   const taskAccs = task.account_names?.length ? task.account_names : [task.account_name]
   if (taskAccs.includes('*')) {
@@ -304,7 +305,7 @@ const buildPayload = () => {
     selectedAccounts: selectedAccounts.value,
     allAccountsMode: allAccountsMode.value,
     scheduleMode: scheduleMode.value,
-    timeRange: timeRange.value,
+    timeRange: buildScheduleCron(schedule.value) ?? '',
     retryCount: retryCount.value,
     targetChats: targetChats.value,
     fallbackChatId: selectedChatId.value || 0,
@@ -364,7 +365,7 @@ const validateForSubmit = (): boolean => {
 const baselineSnapshot = ref<string | null>(null)
 const currentSnapshot = computed(() => JSON.stringify({
   taskName: taskName.value, selectedAccounts: selectedAccounts.value, allAccountsMode: allAccountsMode.value,
-  scheduleMode: scheduleMode.value, timeRange: timeRange.value, retryCount: retryCount.value,
+  scheduleMode: scheduleMode.value, schedule: schedule.value, retryCount: retryCount.value,
   createMode: createMode.value, taskTags: taskTags.value, tagsInput: tagsInput.value,
   targetChats: targetChats.value.map(({ chatId, chatName, messageThreadId, senderFilter, sourceAccount }) => (
     { chatId, chatName, messageThreadId, senderFilter, sourceAccount }
@@ -389,7 +390,7 @@ onMounted(() => { loadAccounts() })
       v-model:selected-accounts="selectedAccounts"
       v-model:all-accounts-mode="allAccountsMode"
       v-model:schedule-mode="scheduleMode"
-      v-model:time-range="timeRange"
+      v-model:schedule="schedule"
       v-model:task-tags="taskTags"
       v-model:tags-input="tagsInput"
       :account-options="accountOptions"

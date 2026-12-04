@@ -4,6 +4,7 @@
  */
 import type { CreateSignTaskRequest, SignTask, SignTaskChat, UpdateSignTaskRequest } from './api'
 import type { BuiltAction, FlowChatConfig, FlowGraph, FlowStep, RawTaskAction, TaskActionItem } from './types'
+import { scheduleFields } from './task-schedule'
 import { buildActions, actionsToFlowSteps } from './task-form-utils'
 
 /** Only form-owned metadata is eligible for this patch. Flow and runtime defaults
@@ -168,24 +169,6 @@ export function buildListenAction(
 export function buildTaskFormPayload(
   input: TaskFormPayloadInput,
 ): CreateSignTaskRequest {
-  let em: 'fixed' | 'range' | 'listen' = 'fixed'
-  let sa = '08:00'
-  let rs = ''
-  let re = ''
-  if (input.scheduleMode === 'listen') {
-    em = 'listen'
-  } else {
-    const p = input.timeRange.split('-')
-    if (p.length === 2) {
-      em = 'range'
-      rs = p[0].trim()
-      re = p[1].trim()
-      sa = rs
-    } else {
-      sa = input.timeRange.trim() || '08:00'
-    }
-  }
-
   const ba = buildActions(input.actions)
   let ca: BuiltAction[] = ba
   if (input.scheduleMode === 'listen') {
@@ -276,10 +259,7 @@ export function buildTaskFormPayload(
     name: input.taskName || primaryName || `task_${Date.now()}`,
     account_name: input.selectedAccounts[0] || '',
     account_names: input.allAccountsMode ? ['*'] : input.selectedAccounts,
-    sign_at: sa,
-    execution_mode: em,
-    range_start: rs,
-    range_end: re,
+    ...scheduleFields(input.scheduleMode, input.timeRange),
     random_seconds: 0,
     jitter_seconds: input.jitterSeconds !== undefined && String(input.jitterSeconds).trim() !== '' ? Number(input.jitterSeconds) : undefined,
     retry_count: input.retryCount,

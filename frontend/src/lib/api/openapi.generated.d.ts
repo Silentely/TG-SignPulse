@@ -848,6 +848,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sign-tasks/preview-schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Schedule */
+        post: operations["preview_schedule_api_sign_tasks_preview_schedule_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sign-tasks/preview-flow": {
         parameters: {
             query?: never;
@@ -5145,6 +5162,21 @@ export interface components {
              */
             warnings: components["schemas"]["FlowValidationIssue"][];
         };
+        /** PreviewScheduleRequest */
+        PreviewScheduleRequest: {
+            /** Expression */
+            expression: string;
+        };
+        /** PreviewScheduleResponse */
+        PreviewScheduleResponse: {
+            /**
+             * Next Fire Time
+             * Format: date-time
+             */
+            next_fire_time: string | null;
+            /** Timezone */
+            timezone: string;
+        };
         /**
          * QrLoginCancelRequest
          * @description 扫码登录取消请求
@@ -7885,6 +7917,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignTaskOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_schedule_api_sign_tasks_preview_schedule_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewScheduleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewScheduleResponse"];
                 };
             };
             /** @description Validation Error */

@@ -3,8 +3,10 @@
  * 任务表单：01 基础信息区块（任务名 / 关联账号 / 调度模式 / 时间范围 / 分类标签）。
  * 底部通过默认插槽承接高级选项折叠区块，保持与主表单一致的卡片边界。
  */
-import { ref } from 'vue'
+import { ref, useTemplateRef } from 'vue'
 import CustomSelect from '../CustomSelect.vue'
+import TaskScheduleFields from './TaskScheduleFields.vue'
+import type { TaskSchedule } from '../../lib/task-schedule'
 import MultiSelect from '../MultiSelect.vue'
 import { useI18n } from '../../composables/useI18n'
 
@@ -21,14 +23,14 @@ const taskName = defineModel<string>('taskName', { required: true })
 const selectedAccounts = defineModel<string[]>('selectedAccounts', { required: true })
 const allAccountsMode = defineModel<boolean>('allAccountsMode', { required: true })
 const scheduleMode = defineModel<'scheduled' | 'listen'>('scheduleMode', { required: true })
-const timeRange = defineModel<string>('timeRange', { required: true })
+const schedule = defineModel<TaskSchedule>('schedule', { required: true })
+const scheduleFieldsRef = useTemplateRef<InstanceType<typeof TaskScheduleFields>>('scheduleFields')
 const taskTags = defineModel<string[]>('taskTags', { required: true })
 const tagsInput = defineModel<string>('tagsInput', { required: true })
 
 const { t } = useI18n()
 
 const taskNameError = ref('')
-const timeRangeError = ref('')
 const tagsError = ref('')
 
 const validateTaskName = () => {
@@ -46,18 +48,6 @@ const validateTaskName = () => {
     return
   }
   taskNameError.value = ''
-}
-
-/** 定时模式时间范围格式校验：HH:MM 或 HH:MM-HH:MM；监听模式不校验 */
-const validateTimeRange = () => {
-  if (scheduleMode.value === 'listen') {
-    timeRangeError.value = ''
-    return
-  }
-  const v = timeRange.value.trim()
-  timeRangeError.value = /^\d{2}:\d{2}(-\d{2}:\d{2})?$/.test(v)
-    ? ''
-    : t('taskForm.timeRangeInvalid')
 }
 
 const syncTagsFromInput = () => {
@@ -97,8 +87,8 @@ const handleTagsKeydown = (e: KeyboardEvent) => {
 const validate = (): boolean => {
   syncTagsFromInput()
   validateTaskName()
-  validateTimeRange()
-  return !taskNameError.value && !timeRangeError.value && !tagsError.value
+  const validSchedule = scheduleFieldsRef.value?.validate() ?? true
+  return !taskNameError.value && validSchedule && !tagsError.value
 }
 
 defineExpose({ syncTagsFromInput, validate })
@@ -150,19 +140,19 @@ defineExpose({ syncTagsFromInput, validate })
         />
       </div>
 
-      <div class="space-y-1.5">
+      <TaskScheduleFields
+        v-if="scheduleMode === 'scheduled'"
+        ref="scheduleFields"
+        v-model="schedule"
+      />
+      <div v-else class="space-y-1.5">
         <label class="ui-label-strong" for="task-form-time-range">{{ t('taskForm.timeRange') }}</label>
         <input
           id="task-form-time-range"
-          v-model="timeRange"
-          :disabled="scheduleMode === 'listen'"
-          :placeholder="scheduleMode === 'listen' ? t('taskForm.timeRangeListenPlaceholder') : t('taskForm.timeRangePlaceholder')"
+          disabled
+          :placeholder="t('taskForm.timeRangeListenPlaceholder')"
           class="ui-input disabled:opacity-50 disabled:bg-[var(--sp-surface-subtle)]"
-          :class="timeRangeError ? '!border-[var(--sp-danger)]' : ''"
-          :aria-invalid="!!timeRangeError"
-          @blur="validateTimeRange"
         />
-        <p v-if="timeRangeError" class="text-[10px] text-[var(--sp-danger-text)]" role="alert">{{ timeRangeError }}</p>
       </div>
 
       <div class="space-y-1.5 md:col-span-2">
