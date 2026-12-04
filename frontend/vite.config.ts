@@ -56,6 +56,7 @@ export default defineConfig({
               !url.pathname.startsWith('/api/user/') &&
               !url.pathname.startsWith('/api/config/') &&
               !url.pathname.startsWith('/api/sign-tasks') &&
+              !url.pathname.startsWith('/api/task-templates') &&
               !url.pathname.startsWith('/api/plugins') &&
               !url.pathname.startsWith('/api/semantic') &&
               !url.pathname.includes('/run'),

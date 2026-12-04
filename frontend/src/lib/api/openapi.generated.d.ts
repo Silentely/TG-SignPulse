@@ -1160,6 +1160,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/task-templates/{template_id}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Duplicate Template */
+        post: operations["duplicate_template_api_task_templates__template_id__duplicate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/task-templates/{template_id}/tasks": {
         parameters: {
             query?: never;
@@ -6247,6 +6264,17 @@ export interface components {
             /** Warnings */
             warnings?: string[];
         };
+        /** TemplateTaskReference */
+        TemplateTaskReference: {
+            /** Name */
+            name: string;
+            /** Account Name */
+            account_name: string;
+            /** Account Names */
+            account_names: string[];
+            /** Enabled */
+            enabled: boolean;
+        };
         /** TemplateUpdate */
         TemplateUpdate: {
             /** Name */
@@ -8564,6 +8592,37 @@ export interface operations {
             };
         };
     };
+    duplicate_template_api_task_templates__template_id__duplicate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_template_tasks_api_task_templates__template_id__tasks_get: {
         parameters: {
             query?: never;
@@ -8581,7 +8640,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["TemplateTaskReference"][];
                 };
             };
             /** @description Validation Error */

@@ -13,6 +13,9 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from backend.core.pydantic_compat import model_validate
+from backend.schemas.sign_task import SignTaskOut
+from backend.services.sign_task_config_build import normalize_stored_task_fields
 from backend.utils.atomic_io import (
     path_write_lock,
     read_json_safe,
@@ -201,17 +204,21 @@ def sync_template_to_tasks(
                 config = read_json_safe(config_file, default=None)
                 if not isinstance(config, dict):
                     continue
-                merged = dict(config)
-                for key, value in template_fields.items():
-                    if key in TEMPLATE_PRIVATE_FIELDS:
-                        continue
-                    merged[key] = value
-                # 私有字段以任务自身为准(模板中即使误带也不会覆盖)
-                for key in TEMPLATE_PRIVATE_FIELDS:
-                    if key in config:
-                        merged[key] = config[key]
-                merged["template_id"] = template_id
+                if _clean_template_id(config.get("template_id")) != template_id:
+                    continue
+                merged = {**config, **template_fields}
                 if merged == config:
+                    continue
+                try:
+                    normalized = normalize_stored_task_fields(merged)
+                    model_validate(SignTaskOut, {"name": task_name, **normalized})
+                except (TypeError, ValueError, OverflowError) as exc:
+                    warning = (
+                        f"任务 {account_name}/{task_name} 未同步：配置无效（{exc}）"
+                    )
+                    logger.warning("%s", warning)
+                    if warnings is not None:
+                        warnings.append(warning)
                     continue
                 write_json_atomic(config_file, merged)
 

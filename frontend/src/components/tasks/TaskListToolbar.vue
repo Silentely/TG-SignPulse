@@ -30,6 +30,7 @@ const emit = defineEmits<{
   (e: 'batch', action: 'enable' | 'disable' | 'run' | 'delete'): void
   (e: 'toggle-template-menu'): void
   (e: 'pick-template', id: string): void
+  (e: 'open-shared-templates'): void
   (e: 'open-add'): void
   (e: 'clear-list-filters'): void
   (e: 'clear-account-filter'): void
@@ -207,6 +208,9 @@ onUnmounted(() => document.removeEventListener('click', closeTemplateMenuOnOutsi
           </button>
         </div>
       </div>
+      <button type="button" class="ui-btn-secondary !px-2.5 !py-1.5 !text-xs cursor-pointer" @click="emit('open-shared-templates')">
+        {{ t('sharedTemplates.title') }}
+      </button>
       <button type="button" class="ui-btn-primary !px-2.5 !py-1.5 !text-xs cursor-pointer" @click="emit('open-add')">
         <Plus class="w-3.5 h-3.5" /> {{ t('taskModal.addTitle') }}
       </button>

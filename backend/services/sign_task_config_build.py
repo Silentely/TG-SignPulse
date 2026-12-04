@@ -1,14 +1,16 @@
 """
-签到配置字典构造与账号引用改名
+签到配置字典构造、存储字段读取与账号引用改名
 
 从 SignTaskService create/update/rename 路径抽离的纯函数。
 """
 
 from __future__ import annotations
 
+from math import isfinite
 from typing import Any, Dict, List, Mapping, MutableMapping, Optional
 
 from backend.services.notification_channels import normalize_channel_ids
+from tg_signer.semantic.models import config_revision
 
 # 共享默认值：build_sign_task_config 与 resolve_update_field_values 统一引用，
 # 避免两处默认值漂移。
@@ -101,6 +103,74 @@ def normalize_task_tags(tags: Optional[List[str]]) -> List[str]:
     if total_length > MAX_TASK_TAGS_TOTAL_LENGTH:
         raise ValueError(f"任务标签总长度最多允许 {MAX_TASK_TAGS_TOTAL_LENGTH} 个字符")
     return result
+
+
+def _parse_stored_number(
+    field: str,
+    value: Any,
+    number_type: type[int] | type[float],
+    *,
+    empty_default: int | None = None,
+) -> int | float:
+    if empty_default is not None and (value is None or value == "" or value == 0):
+        return empty_default
+    try:
+        number = number_type(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} 必须是有效数字") from exc
+    if isinstance(number, float) and not isfinite(number):
+        raise ValueError(f"{field} 必须是有限数字")
+    return number
+
+
+def normalize_stored_task_fields(config: Dict[str, Any]) -> Dict[str, Any]:
+    """读取磁盘任务的配置字段，供正常读取与模板写前检查共用。"""
+    delay = config.get("next_task_delay_seconds")
+    return {
+        "sign_at": config.get("sign_at", ""),
+        "chats": config.get("chats", []),
+        "random_seconds": config.get("random_seconds", 0),
+        "jitter_seconds": _parse_stored_number(
+            "jitter_seconds", config.get("jitter_seconds"), int, empty_default=0
+        ),
+        "sign_interval": config.get("sign_interval", 1),
+        "enabled": config.get("enabled", True),
+        "execution_mode": config.get("execution_mode", "fixed"),
+        "range_start": config.get("range_start", ""),
+        "range_end": config.get("range_end", ""),
+        "notify_on_failure": config.get("notify_on_failure", True),
+        "notify_on_success": config.get("notify_on_success", True),
+        "task_group_id": str(config.get("task_group_id") or ""),
+        "template_id": str(config.get("template_id") or "").strip(),
+        "retry_count": _parse_stored_number(
+            "retry_count", config.get("retry_count", 3), int
+        ),
+        "tags": list(
+            dict.fromkeys(
+                str(tag).strip()
+                for tag in (config.get("tags") or [])
+                if str(tag).strip()
+            )
+        ),
+        "adaptive_schedule_enabled": bool(
+            config.get("adaptive_schedule_enabled", False)
+        ),
+        "adaptive_schedule_patterns": list(
+            config.get("adaptive_schedule_patterns") or []
+        ),
+        "adaptive_schedule_padding_seconds": _parse_stored_number(
+            "adaptive_schedule_padding_seconds",
+            config.get("adaptive_schedule_padding_seconds"),
+            int,
+            empty_default=30,
+        ),
+        "next_task_on_success": str(config.get("next_task_on_success") or "").strip(),
+        "next_task_delay_seconds": _parse_stored_number(
+            "next_task_delay_seconds", delay if delay is not None else 2.0, float
+        ),
+        "revision": config_revision(config),
+        "execution_engine": config.get("execution_engine"),
+    }
 
 
 def build_sign_task_config(

@@ -23,6 +23,7 @@ from backend.core.config import get_settings
 from backend.core.database import get_session_local
 from backend.models.wildcard_tombstone import WildcardTombstoneModel
 from backend.services.sign_task_backend import BackendUserSigner
+from backend.services.sign_task_config_build import normalize_stored_task_fields
 from backend.services.sign_task_config_inspect import (
     task_has_keyword_monitor,
     task_requires_updates,
@@ -806,70 +807,6 @@ class SignTaskService(SignTaskCrudMixin):
         fallback = resolved_account_name or self._infer_account_name(config, task_dir)
         return self._normalize_account_names(account_name=fallback)
 
-    def _build_task_response(
-        self,
-        *,
-        task_name: str,
-        primary_account_name: str,
-        account_names: List[str],
-        sign_at: str,
-        chats: List[Dict[str, Any]],
-        random_seconds: int,
-        jitter_seconds: int = 0,
-        sign_interval: int,
-        enabled: bool = True,
-        last_run: Optional[Dict[str, Any]] = None,
-        execution_mode: str = "fixed",
-        range_start: str = "",
-        range_end: str = "",
-        notify_on_failure: bool = True,
-        notify_on_success: bool = True,
-        task_group_id: str = "",
-        last_run_account_name: str = "",
-        retry_count: int = 3,
-        tags: Optional[List[str]] = None,
-        adaptive_schedule_enabled: bool = False,
-        adaptive_schedule_patterns: Optional[List[str]] = None,
-        adaptive_schedule_padding_seconds: int = 30,
-        next_task_on_success: str = "",
-        next_task_delay_seconds: float = 2.0,
-    ) -> Dict[str, Any]:
-        normalized_accounts = self._normalize_account_names(
-            account_names, primary_account_name
-        )
-        return {
-            "name": task_name,
-            # Keep the owning account on raw task records. Aggregated task views
-            # intentionally collapse to the first linked account elsewhere.
-            "account_name": primary_account_name,
-            "account_names": normalized_accounts,
-            "sign_at": sign_at,
-            "random_seconds": random_seconds,
-            "jitter_seconds": jitter_seconds,
-            "sign_interval": sign_interval,
-            "chats": chats,
-            "enabled": enabled,
-            "last_run": last_run,
-            "execution_mode": execution_mode,
-            "range_start": range_start,
-            "range_end": range_end,
-            "notify_on_failure": notify_on_failure,
-            "notify_on_success": notify_on_success,
-            "task_group_id": task_group_id,
-            "last_run_account_name": last_run_account_name,
-            "retry_count": retry_count,
-            "tags": list(
-                dict.fromkeys(str(t).strip() for t in (tags or []) if str(t).strip())
-            ),
-            "adaptive_schedule_enabled": bool(adaptive_schedule_enabled),
-            "adaptive_schedule_patterns": list(adaptive_schedule_patterns or []),
-            "adaptive_schedule_padding_seconds": int(adaptive_schedule_padding_seconds),
-            "next_task_on_success": str(next_task_on_success or "").strip(),
-            "next_task_delay_seconds": float(
-                next_task_delay_seconds if next_task_delay_seconds is not None else 2.0
-            ),
-        }
-
     def _aggregate_tasks(self, tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         from backend.services.sign_task_group import aggregate_tasks
 
@@ -1451,50 +1388,19 @@ class SignTaskService(SignTaskCrudMixin):
                     task_dir, account_name=resolved_account_name
                 )
 
-            normalized = self._build_task_response(
-                task_name=task_dir.name,
-                primary_account_name=resolved_account_name,
-                account_names=resolved_account_names,
-                sign_at=config.get("sign_at", ""),
-                chats=config.get("chats", []),
-                random_seconds=config.get("random_seconds", 0),
-                jitter_seconds=int(config.get("jitter_seconds", 0) or 0),
-                sign_interval=config.get("sign_interval", 1),
-                enabled=config.get("enabled", True),
-                last_run=last_run,
-                execution_mode=config.get("execution_mode", "fixed"),
-                range_start=config.get("range_start", ""),
-                range_end=config.get("range_end", ""),
-                notify_on_failure=config.get("notify_on_failure", True),
-                notify_on_success=config.get("notify_on_success", True),
-                task_group_id=str(config.get("task_group_id") or ""),
-                last_run_account_name=str(
+            normalized = {
+                "name": task_dir.name,
+                # Raw records keep the owning account. Aggregation resolves linked accounts.
+                "account_name": resolved_account_name,
+                "account_names": self._normalize_account_names(
+                    resolved_account_names, resolved_account_name
+                ),
+                "last_run": last_run,
+                "last_run_account_name": str(
                     (last_run or {}).get("account_name") or resolved_account_name
                 ),
-                retry_count=int(config.get("retry_count", 3)),
-                tags=config.get("tags", []),
-                adaptive_schedule_enabled=bool(
-                    config.get("adaptive_schedule_enabled", False)
-                ),
-                adaptive_schedule_patterns=list(
-                    config.get("adaptive_schedule_patterns") or []
-                ),
-                adaptive_schedule_padding_seconds=int(
-                    config.get("adaptive_schedule_padding_seconds", 30) or 30
-                ),
-                next_task_on_success=str(
-                    config.get("next_task_on_success") or ""
-                ).strip(),
-                next_task_delay_seconds=float(
-                    config.get("next_task_delay_seconds", 2.0)
-                    if config.get("next_task_delay_seconds") is not None
-                    else 2.0
-                ),
-            )
-            from tg_signer.semantic.models import config_revision
-
-            normalized["revision"] = config_revision(config)
-            normalized["execution_engine"] = config.get("execution_engine")
+                **normalize_stored_task_fields(config),
+            }
             if return_raw:
                 return normalized, config
             return normalized

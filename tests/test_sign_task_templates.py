@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -24,6 +25,7 @@ from backend.services.sign_task_templates import (
     list_tasks_using_template,
     sync_template_to_tasks,
 )
+from backend.utils.atomic_io import path_write_lock, write_json_atomic
 
 
 class _FakeSvc:
@@ -65,6 +67,15 @@ def _write_task(workdir: Path, account: str, name: str, **fields) -> dict:
 def _read_task(workdir: Path, account: str, name: str) -> dict:
     path = workdir / "signs" / account / name / "config.json"
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def real_task_service(tmp_path, monkeypatch):
+    from backend.core.config import get_settings
+    from backend.services.sign_tasks import SignTaskService
+
+    monkeypatch.setattr(get_settings(), "signer_workdir", tmp_path)
+    return SignTaskService()
 
 
 def test_template_store_crud(tmp_path):
@@ -356,3 +367,142 @@ def test_concurrent_template_creates_preserve_all_entries(tmp_path):
         list(pool.map(lambda index: store.create_template(name=f"t{index}"), range(32)))
 
     assert len(store.list_templates()) == 32
+
+
+def test_template_routes_preview_sync_and_duplicate_real_tasks(
+    tmp_path, monkeypatch, real_task_service
+):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.api.routes.task_templates import router
+    from backend.core.auth import get_current_user
+
+    svc = real_task_service
+    store = TaskTemplateStore(tmp_path)
+    source = store.create_template(
+        name="每日签到", description="测试模板", fields={"chats": [{"chat_id": 1}]}
+    )
+    original_task = _write_task(
+        tmp_path, "acc1", "task_a", template_id=source["id"], enabled=False
+    )
+    unbound_task = _write_task(tmp_path, "acc2", "task_b")
+    monkeypatch.setattr(
+        "backend.api.routes.task_templates.get_sign_task_service", lambda: svc
+    )
+    app = FastAPI()
+    app.include_router(router, prefix="/task-templates")
+    app.dependency_overrides[get_current_user] = lambda: {"username": "admin"}
+    client = TestClient(app)
+    source_url = f"/task-templates/{source['id']}"
+
+    refs = client.get(f"{source_url}/tasks")
+    assert refs.status_code == 200
+    assert refs.json() == [
+        {
+            "name": "task_a",
+            "account_name": "acc1",
+            "account_names": ["acc1"],
+            "enabled": False,
+        }
+    ]
+    assert {
+        task["name"]: task["template_id"] for task in svc.list_tasks(force_refresh=True)
+    } == {"task_a": source["id"], "task_b": ""}
+
+    synced_chats = [{"chat_id": 3}]
+    saved = client.put(source_url, json={"fields": {"chats": synced_chats}})
+    assert saved.status_code == 200
+    assert saved.json()["synced_tasks"] == [{"name": "task_a", "account_name": "acc1"}]
+    assert saved.json()["warnings"] == []
+    synced_task = {**original_task, "chats": synced_chats}
+    assert _read_task(tmp_path, "acc1", "task_a") == synced_task
+    assert _read_task(tmp_path, "acc2", "task_b") == unbound_task
+
+    response = client.post(f"{source_url}/duplicate")
+    assert response.status_code == 201
+    copy = response.json()
+    assert copy["id"] != source["id"]
+    assert copy["name"] != source["name"]
+    assert copy["description"] == "测试模板"
+    assert copy["fields"] == {"chats": synced_chats}
+
+    copy_url = f"/task-templates/{copy['id']}"
+    assert client.get(f"{copy_url}/tasks").json() == []
+    assert client.get(f"{source_url}/tasks").json() == refs.json()
+    updated = client.put(copy_url, json={"fields": {"chats": [{"chat_id": 2}]}})
+    assert updated.status_code == 200
+    assert updated.json()["synced_tasks"] == []
+    assert store.get_template(copy["id"])["fields"] == {"chats": [{"chat_id": 2}]}
+    assert store.get_template(source["id"]) == saved.json()["template"]
+    assert _read_task(tmp_path, "acc1", "task_a") == synced_task
+
+    assert client.post("/task-templates/missing/duplicate").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
+        ("retry_count", "abc"),
+        ("jitter_seconds", "abc"),
+        ("jitter_seconds", []),
+        ("sign_interval", "abc"),
+        ("adaptive_schedule_padding_seconds", "abc"),
+        ("adaptive_schedule_padding_seconds", {}),
+        ("next_task_delay_seconds", "abc"),
+        ("next_task_delay_seconds", "NaN"),
+        ("chats", "abc"),
+    ],
+)
+def test_template_sync_rejects_unreadable_config(
+    tmp_path, real_task_service, field, bad_value
+):
+    original = _write_task(
+        tmp_path, "acc1", "task_a", template_id="tpl1", enabled=False
+    )
+    warnings = []
+
+    synced = sync_template_to_tasks(
+        real_task_service,
+        {"id": "tpl1", "fields": {"retry_count": 4, field: bad_value}},
+        warnings=warnings,
+    )
+
+    assert synced == []
+    assert _read_task(tmp_path, "acc1", "task_a") == original
+    assert list_tasks_using_template(real_task_service, "tpl1") == [
+        {
+            "name": "task_a",
+            "account_name": "acc1",
+            "account_names": ["acc1"],
+            "enabled": False,
+        }
+    ]
+    assert len(warnings) == 1
+    assert "acc1/task_a" in warnings[0]
+    assert field in warnings[0]
+
+
+def test_template_sync_preserves_binding_changed_after_scan(
+    tmp_path, monkeypatch, real_task_service
+):
+    original = _write_task(tmp_path, "acc1", "task_a", template_id="tpl1")
+    rebound = {**original, "template_id": "tpl2", "chats": [{"chat_id": 2}]}
+
+    @contextmanager
+    def rebind_before_lock(config_file):
+        # 模拟扫描到 tpl1 之后、同步获取写锁之前，有另一位写入者先完成改绑。
+        with path_write_lock(config_file):
+            write_json_atomic(config_file, rebound)
+        with path_write_lock(config_file):
+            yield
+
+    monkeypatch.setattr(
+        "backend.services.sign_task_templates.path_write_lock", rebind_before_lock
+    )
+    synced = sync_template_to_tasks(
+        real_task_service, {"id": "tpl1", "fields": {"chats": [{"chat_id": 3}]}}
+    )
+
+    assert synced == []
+    assert _read_task(tmp_path, "acc1", "task_a") == rebound

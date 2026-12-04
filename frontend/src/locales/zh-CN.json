@@ -377,6 +377,26 @@
     "clickToViewLiveLogs": "点击查看实时运行日志",
     "runAlreadyFinished": "该任务运行已结束"
   },
+  "sharedTemplates": {
+    "title": "共享模板",
+    "empty": "暂无共享模板",
+    "editNamed": "编辑 {name}",
+    "duplicate": "复制",
+    "duplicateNamed": "复制 {name}",
+    "duplicateFailed": "复制模板失败",
+    "listFailed": "无法加载共享模板",
+    "referencesFailed": "无法加载引用任务",
+    "impact": "影响 {count} 个任务",
+    "back": "返回模板列表",
+    "name": "模板名称",
+    "nameRequired": "请输入模板名称",
+    "description": "模板描述",
+    "fields": "公共任务配置（JSON）",
+    "invalidFields": "公共任务配置必须是有效的 JSON 对象",
+    "saved": "模板已保存",
+    "saveFailed": "保存模板失败",
+    "syncWarnings": "模板已保存，部分任务同步时出现问题"
+  },
   "taskForm": {
     "jevButtonAssist": "JEV 按钮语义匹配",
     "jevButtonGoal": "按钮目标，例如：返回机器人主菜单",

@@ -377,6 +377,26 @@
     "clickToViewLiveLogs": "Click to view live logs",
     "runAlreadyFinished": "Task run has already finished"
   },
+  "sharedTemplates": {
+    "title": "Shared templates",
+    "empty": "No shared templates",
+    "editNamed": "Edit {name}",
+    "duplicate": "Duplicate",
+    "duplicateNamed": "Duplicate {name}",
+    "duplicateFailed": "Could not duplicate the template",
+    "listFailed": "Could not load shared templates",
+    "referencesFailed": "Could not load linked tasks",
+    "impact": "Affected tasks ({count})",
+    "back": "Back to templates",
+    "name": "Template name",
+    "nameRequired": "Enter a template name",
+    "description": "Template description",
+    "fields": "Shared task configuration (JSON)",
+    "invalidFields": "Shared task configuration must be a valid JSON object",
+    "saved": "Template saved",
+    "saveFailed": "Could not save the template",
+    "syncWarnings": "Template saved with task sync warnings"
+  },
   "taskForm": {
     "jevButtonAssist": "JEV semantic button matching",
     "jevButtonGoal": "Button goal, e.g. return to the bot main menu",

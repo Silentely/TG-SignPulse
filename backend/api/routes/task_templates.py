@@ -1,4 +1,4 @@
-"""任务模板最小 API:创建 / 列出 / 更新模板,列出引用某模板的任务。
+"""任务模板 API:创建 / 列出 / 更新 / 复制模板,列出引用某模板的任务。
 
 模板存储在 ``<workdir>/task_templates.json``;更新模板时会把公共字段
 同步到所有引用它的任务(账号私有字段与 enabled 等任务级开关保持不变)。
@@ -56,6 +56,13 @@ class TemplateSyncResult(BaseModel):
     template: TemplateOut
     synced_tasks: List[Dict[str, Any]] = Field(default_factory=list)
     warnings: List[str] = Field(default_factory=list)
+
+
+class TemplateTaskReference(BaseModel):
+    name: str
+    account_name: str
+    account_names: List[str]
+    enabled: bool
 
 
 @router.get("", response_model=List[TemplateOut])
@@ -116,7 +123,24 @@ def update_template(
     return result
 
 
-@router.get("/{template_id}/tasks")
+@router.post(
+    "/{template_id}/duplicate",
+    response_model=TemplateOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def duplicate_template(template_id: str, current_user=Depends(get_current_user)):
+    store = _get_store()
+    source = store.get_template(template_id)
+    if source is None:
+        raise HTTPException(status_code=404, detail="TEMPLATE_NOT_FOUND")
+    return store.create_template(
+        name=f"{source['name']}_copy",
+        description=source.get("description", ""),
+        fields=source.get("fields"),
+    )
+
+
+@router.get("/{template_id}/tasks", response_model=List[TemplateTaskReference])
 def list_template_tasks(template_id: str, current_user=Depends(get_current_user)):
     store = _get_store()
     if store.get_template(template_id) is None:

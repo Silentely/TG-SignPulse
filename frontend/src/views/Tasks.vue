@@ -20,6 +20,7 @@ import AddTaskModal from '../components/tasks/AddTaskModal.vue'
 import EditTaskModal from '../components/tasks/EditTaskModal.vue'
 import TaskLogsModal from '../components/tasks/TaskLogsModal.vue'
 import CloneTaskModal from '../components/tasks/CloneTaskModal.vue'
+import SharedTaskTemplatesModal from '../components/tasks/SharedTaskTemplatesModal.vue'
 import TaskListCard from '../components/tasks/TaskListCard.vue'
 import TaskListToolbar from '../components/tasks/TaskListToolbar.vue'
 import FilterEmptyState from '../components/FilterEmptyState.vue'
@@ -45,6 +46,7 @@ const accountsStore = useAccountsStore()
 const tasks = ref<TaskUiItem[]>([])
 const pageLoading = ref(true)
 const showAddModal = ref(false)
+const showSharedTemplates = ref(false)
 const addTemplateId = ref<string | null>(null)
 /** 账号深链筛选（query.account） */
 const accountFilter = computed(() => {
@@ -455,6 +457,9 @@ const openLogs = (task: TaskUiItem, tab: 'history' | 'hits' | null = null, accou
               </button>
             </div>
           </div>
+          <button type="button" class="ui-btn-secondary !text-xs !px-3 !py-2 cursor-pointer" @click="showSharedTemplates = true">
+            {{ t('sharedTemplates.title') }}
+          </button>
           <button type="button" class="ui-btn-primary !text-xs !px-3 !py-2 cursor-pointer" @click="openAddBlank">
             <Plus class="w-3.5 h-3.5" /> {{ t('taskModal.addTitle') }}
           </button>
@@ -480,6 +485,7 @@ const openLogs = (task: TaskUiItem, tab: 'history' | 'hits' | null = null, accou
       @batch="runBatch"
       @toggle-template-menu="toggleTemplateMenu"
       @pick-template="pickTemplate"
+      @open-shared-templates="showSharedTemplates = true"
       @open-add="openAddBlank"
       @clear-list-filters="clearListFilters"
       @clear-account-filter="clearAccountFilter"
@@ -534,6 +540,11 @@ const openLogs = (task: TaskUiItem, tab: 'history' | 'hits' | null = null, accou
     </div>
 
     <!-- Modals -->
+    <SharedTaskTemplatesModal
+      :is-open="showSharedTemplates"
+      @close="showSharedTemplates = false"
+      @saved="loadTasks"
+    />
     <AddTaskModal
       :isOpen="showAddModal"
       :template-id="addTemplateId"

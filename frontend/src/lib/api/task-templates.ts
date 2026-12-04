@@ -1,0 +1,38 @@
+import { request } from './core'
+import type { ApiSchema } from './openapi-types'
+
+export type TaskTemplate = Omit<ApiSchema<'TemplateOut'>, 'fields'> & {
+  fields?: Record<string, unknown>
+}
+export type TemplateTaskReference = ApiSchema<'TemplateTaskReference'>
+type TemplateUpdate = Omit<ApiSchema<'TemplateUpdate'>, 'fields'> & {
+  fields?: Record<string, unknown>
+}
+type TemplateSyncResult = Omit<ApiSchema<'TemplateSyncResult'>, 'template'> & {
+  template: TaskTemplate
+}
+
+const templatesPath = '/task-templates'
+
+export function listTaskTemplates() {
+  return request<TaskTemplate[]>(templatesPath, { cache: 'no-store' })
+}
+
+export function listTemplateTaskReferences(id: string) {
+  return request<TemplateTaskReference[]>(`${templatesPath}/${encodeURIComponent(id)}/tasks`, {
+    cache: 'no-store',
+  })
+}
+
+export function duplicateTaskTemplate(id: string) {
+  return request<TaskTemplate>(`${templatesPath}/${encodeURIComponent(id)}/duplicate`, {
+    method: 'POST',
+  })
+}
+
+export function updateTaskTemplate(id: string, payload: TemplateUpdate) {
+  return request<TemplateSyncResult>(`${templatesPath}/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  })
+}
