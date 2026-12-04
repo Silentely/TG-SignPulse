@@ -39,6 +39,8 @@ docs/
 │   ├── tasks.md
 │   ├── keyword-monitor.md
 │   ├── ai.md
+│   ├── jev.md
+│   ├── plugins.md
 │   └── backup-webdav.md
 ├── deploy/            # 部署
 │   ├── docker.md

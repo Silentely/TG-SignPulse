@@ -34,6 +34,7 @@ http://localhost:5173
 - `/api/user` — 用户管理
 - `/api/accounts` — 账号管理
 - `/api/sign-tasks` — 签到任务配置（**主路径**，文件存储）
+- `/api/task-templates` — 任务模板管理、复制与引用查询
 - `/api/batch/sign-tasks` — 签到任务批量操作（enable/disable/delete/run）
 - `/api/ops` — 运维：调度预览、备份状态/导出、内存统计
 - `/api/logs` — 执行日志

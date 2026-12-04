@@ -97,11 +97,11 @@ Node：`engines` 要求 `>=22.23.1 <23`（与根 `.nvmrc` 一致）。
 ### API 层
 
 - 入口：`src/lib/api.ts` → re-export `lib/api/index.ts`
-- 域文件：`auth` / `accounts` / `sign-tasks` / `keyword-hits` / `config` / `settings` / `logs` / `ops` / `stream-tickets`
+- 域文件：`auth` / `accounts` / `sign-tasks` / `task-templates` / `keyword-hits` / `config` / `settings` / `logs` / `ops` / `plugins` / `data-dict` / `semantic` / `stream-tickets`
 - 核心：`lib/api/core.ts`（`request`、Bearer、401 跳转；**不**从 barrel 对外暴露工具函数）
 - 类型：`lib/types.ts`（`SignTask` 为主；ORM 风格 `Task`/`TaskLog` 已 deprecated）
 
-### Composables（15）
+### Composables（23）
 
 | 文件 | 职责 |
 |------|------|
@@ -118,7 +118,7 @@ Node：`engines` 要求 `>=22.23.1 <23`（与根 `.nvmrc` 一致）。
 | `useEscClose.ts` | Esc 关闭的窗口监听生命周期：active 判定 + canClose 守卫 |
 | `useFormDirtyGuard.ts` | 通用表单脏状态防丢保护（关闭确认 + `beforeunload` + `onBeforeRouteLeave`） |
 
-## 组件结构（34 个）
+## 组件结构（87 个）
 
 ```
 src/components/
@@ -133,8 +133,9 @@ src/components/
 │             PluginEditorModal(+PythonCodeEditor), PluginTestModal, PluginCreate/Clone/Doc/
 │             History/Storage/DevGuide/MarketReadmeModal（状态在 `composables/usePlugins*.ts`）
 ├── tasks/：Add/Edit/CloneTaskModal（含未保存关闭拦截）, TaskForm(+Actions/StepCard/PluginConfig/
-│          PluginDebugModal/ReplyRules/Listen/Target), FlowMermaidPreviewModal,
-│          TaskListCard, TaskListToolbar, TaskLogsModal(+History/Hits)
+│          PluginDebugModal/ReplyRules/Listen/Target), TaskScheduleFields, FlowMermaidPreviewModal,
+│          SharedTaskTemplatesModal, TaskListCard, TaskListToolbar,
+│          TaskLogsModal(+History/Hits/Calendar), TaskSignCalendar
 └── settings/：UserProfileModal, General/Ai/Jev/BotNotify/TelegramApi/
                DataManagement/DataDict/TaskRuntime/AboutSettings, SettingsFieldHint（`PluginsSettings.vue` 保留薄转发层）
 ```

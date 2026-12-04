@@ -70,7 +70,8 @@ uvicorn backend.main:app --host 127.0.0.1 --port 8080
 | `/api/auth` | `auth.py` | 3 | 登录、当前用户、重置 TOTP |
 | `/api/user` | `user.py` | 9 | 密码/用户名/TOTP 等用户设置 |
 | `/api/accounts` | `accounts.py` | 24 | 账号 CRUD、登录、状态 Job、设备、官方消息、头像、日志 |
-| `/api/sign-tasks` | `sign_tasks_v2.py` | 16 + 1 WS | 签到任务主路径（CRUD/执行/日志/对话） |
+| `/api/sign-tasks` | `sign_tasks_v2.py` | 20 + 1 WS | 签到任务主路径（CRUD/执行/日志/日历/对话） |
+| `/api/task-templates` | `task_templates.py` | 5 | 任务模板管理、复制与引用查询 |
 | `/api/ops` | `ops.py` | 10 | 调度预览、备份/WebDAV、内存、运行时、版本 |
 | `/api/logs` | `logs.py` | 7 | 登录审计、任务历史日志 |
 | `/api/config` | `config.py` | 17 | 全局设置、AI、Telegram API、导入导出 |
@@ -109,11 +110,17 @@ uvicorn backend.main:app --host 127.0.0.1 --port 8080
 | 类别 | 路径要点 |
 |------|----------|
 | CRUD | `GET/POST ""`、`GET/PUT/DELETE /{task_name}`、`PATCH .../toggle-enabled`、克隆 |
+| 预览 | `POST /preview-schedule`（下次触发时间）、`POST /preview-flow`（流程校验） |
 | 执行 | `/run/start`、`/run/status`、`/run/cancel`；`GET /runs/active` |
-| 日志 | `/logs`、`/history`；`WS /ws/{task_name}` |
+| 日志 | `/logs`、`/history`、`/history/calendar`（按调度时区聚合签到日历）；`WS /ws/{task_name}` |
 | 对话 | `/chats/{account}`、search、avatar |
+| 其他 | `/notify-channels` 通知渠道可用性 |
 
-支持 `account_names` 与通配符 `*` 聚合模式。
+支持 `account_names` 与通配符 `*` 聚合模式；日历接口要求显式 `account_name`，不接受 `*`。
+
+#### `task_templates.py` — 5 端点
+
+模板列出/创建/更新，`POST /{template_id}/duplicate` 复制模板，`GET /{template_id}/tasks` 查询引用任务；更新时校验合并后的任务配置，失败项通过 `warnings` 返回。
 
 #### `config.py` — 17 端点
 
@@ -185,6 +192,7 @@ fastapi、uvicorn、sqlalchemy、apscheduler、pyjwt、bcrypt/passlib、pyotp、
 
 - `auth.py` — LoginRequest、TokenResponse、UserOut 等
 - `account.py` — AccountCreate/Update/Out
+- `sign_task.py` — `SignTaskOut` / `ActiveRunSummary` / `LastRunInfo` 共享读模型
 - `sign_batch.py` — 签到任务批量请求/响应
 
 路由内还有大量内联 BaseModel（尤其 `sign_tasks_v2`、`config`、`ops`）。
@@ -196,6 +204,8 @@ fastapi、uvicorn、sqlalchemy、apscheduler、pyjwt、bcrypt/passlib、pyotp、
 | `sign_tasks.py` | 签到门面：CRUD、执行编排、活跃日志（组合 Mixin） |
 | `sign_task_runner.py` | 单任务流水线（锁/冷却/重试/补抓），约 717 行 |
 | `sign_task_history_*.py` | 历史 format/io/index/query/ops |
+| `sign_task_templates.py` | 任务模板存储、引用查询与模板字段同步 |
+| `sign_task_calendar.py` | 按调度时区把历史聚合为每日签到日历状态 |
 | `sign_task_crud.py` | `SignTaskCrudMixin`：create/clone/update/rename/delete |
 | `sign_task_config_build.py` | 纯函数：config.json 构造、调度计划、改名、写响应 |
 | `sign_task_group.py` | 纯函数：多账号聚合、`task_group_id` 键、关联筛选 |
