@@ -1179,6 +1179,40 @@ class SignTaskService(SignTaskCrudMixin):
             global_proxy = None
         return resolve_effective_proxy(account_name, global_proxy=global_proxy)
 
+    def get_task_calendar_entries(
+        self, task_name: str, account_name: str
+    ) -> list[dict[str, Any]]:
+        from backend.services.sign_task_history_io import (
+            filter_history_entries,
+            legacy_history_file_path,
+            load_history_payload_from_file,
+        )
+
+        history_file = self.history_store.resolve_history_file(account_name, task_name)
+        if history_file is None:
+            return []
+
+        entries = filter_history_entries(
+            load_history_payload_from_file(history_file, strict=True),
+            account_name=account_name,
+        )
+        if history_file == legacy_history_file_path(
+            self.history_store.history_dir, task_name
+        ) and any(not entry.get("account_name") for entry in entries):
+            # Task-only history predates account-scoped filenames. Untagged
+            # rows can be attributed only when there is a single known owner.
+            owners = {
+                account
+                for task in self.list_tasks()
+                if task.get("name") == task_name
+                for account in self._normalize_account_names(
+                    task.get("account_names"), task.get("account_name")
+                )
+            }
+            if owners != {account_name}:
+                return [entry for entry in entries if entry.get("account_name")]
+        return entries
+
     def get_task_history_logs(
         self, task_name: str, account_name: Optional[str] = None, limit: int = 20
     ) -> List[Dict[str, Any]]:

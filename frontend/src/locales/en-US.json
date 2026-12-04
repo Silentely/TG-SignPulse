@@ -625,6 +625,25 @@
     "unsavedMessage": "You have unsaved changes in this task form. Closing now will discard them.",
     "discardChanges": "Discard"
   },
+  "signCalendar": {
+    "title": "Sign-in calendar",
+    "account": "Account",
+    "noAccount": "No accounts are available for this task.",
+    "previousMonth": "Previous month",
+    "nextMonth": "Next month",
+    "timezone": "Schedule time zone {timezone}",
+    "legend": "Sign-in status legend",
+    "confirmed": "Confirmed",
+    "failed": "Failed",
+    "pending": "Partial or awaiting confirmation",
+    "no_record": "No record",
+    "emptyMonth": "No retained runs for this month.",
+    "emptyDay": "No retained runs for this day.",
+    "openRun": "View run details",
+    "collapseRun": "Hide run details",
+    "loadFailed": "Could not load the sign-in calendar.",
+    "detailFailed": "Could not load run details."
+  },
   "taskLogs": {
     "title": "Task Execution Logs",
     "running": "Running",

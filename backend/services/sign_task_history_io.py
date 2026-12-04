@@ -108,13 +108,19 @@ def history_file_owner(history_file: Path) -> Optional[str]:
     return decoded or None
 
 
-def load_history_payload_from_file(history_file: Path) -> List[Any]:
+def load_history_payload_from_file(
+    history_file: Path, *, strict: bool = False
+) -> List[Any]:
     # 历史文件损坏或读取失败时表现为历史凭空消失，read_json_safe 会留下告警线索
     data = read_json_safe(history_file, default=None)
     if isinstance(data, list):
+        if strict and any(not isinstance(item, dict) for item in data):
+            raise ValueError("Invalid history entries")
         return data
     if isinstance(data, dict):
         return [data]
+    if strict:
+        raise ValueError("Invalid or unreadable history file")
     return []
 
 

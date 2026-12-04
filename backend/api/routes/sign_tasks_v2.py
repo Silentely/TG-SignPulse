@@ -8,7 +8,7 @@ import asyncio
 import logging
 import shutil
 import time
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import (
@@ -25,7 +25,13 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, validator
 
 from backend.core.auth import get_current_user
+from backend.scheduler import sign_task_calendar_timezone
 from backend.schemas.sign_task import ActiveRunSummary, SignTaskOut
+from backend.services.sign_task_calendar import (
+    DayStatus,
+    RunStatus,
+    build_sign_task_calendar,
+)
 from backend.services.sign_task_chats import validate_chat_id
 from backend.services.sign_tasks import get_sign_task_service
 from backend.services.stream_tickets import (
@@ -33,6 +39,8 @@ from backend.services.stream_tickets import (
     get_stream_ticket_store,
 )
 from backend.services.task_config_io import TaskConfigConflict
+from backend.utils.names import validate_storage_name
+from backend.utils.time import utc_now
 from tg_signer.config import WorkflowConfigError
 
 router = APIRouter()
@@ -850,6 +858,56 @@ def get_sign_task_history(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(e),
         ) from e
+
+
+class SignTaskCalendarRun(BaseModel):
+    time: str
+    local_time: str
+    status: RunStatus
+
+
+class SignTaskCalendarDay(BaseModel):
+    date: date
+    status: DayStatus
+    runs: list[SignTaskCalendarRun]
+
+
+class SignTaskCalendar(BaseModel):
+    month: date
+    timezone: str
+    days: list[SignTaskCalendarDay]
+
+
+@router.get("/{task_name}/history/calendar", response_model=SignTaskCalendar)
+def get_sign_task_calendar(
+    task_name: str,
+    account_name: str = Query(..., min_length=1),
+    month: date | None = None,
+    current_user=Depends(get_current_user),
+):
+    try:
+        task_name = validate_storage_name(task_name, field_name="task_name")
+        account_name = validate_storage_name(account_name, field_name="account_name")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if account_name == "*":
+        raise HTTPException(status_code=422, detail="ACCOUNT_REQUIRED")
+    service = get_sign_task_service()
+    task = service.get_task(task_name, account_name=account_name)
+    if not task:
+        raise HTTPException(status_code=404, detail="TASK_NOT_FOUND")
+
+    tz = sign_task_calendar_timezone()
+    try:
+        entries = service.get_task_calendar_entries(task_name, account_name)
+        return build_sign_task_calendar(
+            entries, month=month or utc_now().astimezone(tz).date(), tz=tz
+        )
+    except (OSError, ValueError, OverflowError) as exc:
+        _sync_logger.warning("读取签到日历失败: %s", exc)
+        raise HTTPException(
+            status_code=500, detail="TASK_CALENDAR_LOAD_FAILED"
+        ) from exc
 
 
 @router.get("/chats/{account_name}", response_model=List[ChatOut])

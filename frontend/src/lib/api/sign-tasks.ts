@@ -4,6 +4,7 @@
 import type { components } from "./openapi.generated";
 import { MEDIUM_TIMEOUT_MS, getAuthToken, request, requestBlob } from "./core";
 import type { RawTaskAction, PreviewFlowResponse, FlowStep, FlowGraph } from "../types";
+import type { ApiJsonResponse } from "./openapi-types";
 
 export interface SignTaskChat {
   chat_id: number;
@@ -264,6 +265,21 @@ export const getSignTaskLogs = (token: string, name: string, accountName?: strin
     if (accountName) params.append("account_name", accountName);
     const url = `/sign-tasks/${encodeURIComponent(name)}/logs${params.toString() ? `?${params.toString()}` : ""}`;
     return request<string[]>(url, {}, token);
+};
+
+export const getSignTaskCalendar = (
+  token: string,
+  name: string,
+  accountName: string,
+  month?: string,
+) => {
+  const params = new URLSearchParams({ account_name: accountName });
+  if (month) params.set("month", month);
+  return request<ApiJsonResponse<"/api/sign-tasks/{task_name}/history/calendar", "get">>(
+    `/sign-tasks/${encodeURIComponent(name)}/history/calendar?${params.toString()}`,
+    {},
+    token,
+  );
 };
 
 export interface SignTaskHistoryItem {

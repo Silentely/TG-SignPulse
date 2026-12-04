@@ -4,6 +4,7 @@ import { Download, RefreshCw, Loader2 } from '@lucide/vue'
 import Modal from '../Modal.vue'
 import TaskLogsHitsPanel from './TaskLogsHitsPanel.vue'
 import TaskLogsHistoryPanel from './TaskLogsHistoryPanel.vue'
+import TaskSignCalendar from './TaskSignCalendar.vue'
 import TaskRuleSuggestionsPanel from './TaskRuleSuggestionsPanel.vue'
 import VirtualLogViewer from '../common/VirtualLogViewer.vue'
 import { getSignTaskHistory } from '../../lib/api'
@@ -19,13 +20,14 @@ import { normalizeFlowLogLines } from '../../lib/task-log-format'
 import { formatShortDateTime } from '../../lib/datetime'
 import { devLog } from '../../lib/devLog'
 import { failureCategoryLabel } from '../../lib/run-status'
-import { resolveTaskAccountName } from '../../lib/task-list-map'
+import { resolveTaskAccountName, resolveTaskAccountNames, resolveTaskRealAccounts } from '../../lib/task-list-map'
 
 const { t } = useI18n()
 
 const props = defineProps<{
   isOpen: boolean
   task: TaskUiItem | null
+  allAccounts?: string[]
   runAccount?: string  // Account selected for running (overrides task default)
   /** 打开时默认 Tab：history | hits（监听任务有效） */
   initialTab?: 'history' | 'hits' | null
@@ -37,8 +39,12 @@ const emit = defineEmits<{
 
 const logs = ref<SignTaskHistoryItem[]>([])
 const loading = ref(false)
-/** 监听任务：命中记录 Tab */
-const panelTab = ref<'history' | 'hits'>('history')
+const panelTab = ref<'history' | 'hits' | 'calendar'>('history')
+const calendarAccounts = computed(() => {
+  if (!props.task) return []
+  const accounts = resolveTaskRealAccounts(props.task, props.allAccounts ?? [])
+  return [...new Set([...accounts, ...resolveTaskAccountNames(props.task)])]
+})
 
 /** 展开查看原始流日志的历史条目索引 */
 const expandedIdx = ref<number | null>(null)
@@ -271,6 +277,7 @@ const hitLink = (hit: KeywordHitRecord) => safeHitUrl(hit.url)
           <Download v-else class="w-4 h-4" />
         </button>
         <button
+          v-if="panelTab !== 'calendar'"
           type="button"
           class="ui-icon-btn disabled:opacity-50"
           :aria-label="t('common.refresh')"
@@ -285,13 +292,12 @@ const hitLink = (hit: KeywordHitRecord) => safeHitUrl(hit.url)
 
     <div class="px-1 min-h-[400px] max-h-[60vh] overflow-y-auto flex flex-col">
       <TaskRuleSuggestionsPanel
-        v-if="props.task?.name"
+        v-if="props.task?.name && panelTab !== 'calendar'"
         :account-name="getTaskAccountName(props.task)"
         :task-name="props.task?.name"
         class="mb-3"
       />
-      <!-- 监听任务：历史 / 命中 Tab -->
-      <div v-if="isListenTask" class="mb-3 flex flex-wrap items-center gap-1 border-b border-[var(--sp-border)] pb-2" role="tablist">
+      <div v-if="task" class="mb-3 flex flex-wrap items-center gap-1 border-b border-[var(--sp-border)] pb-2" role="tablist">
         <button
           type="button"
           role="tab"
@@ -305,6 +311,20 @@ const hitLink = (hit: KeywordHitRecord) => safeHitUrl(hit.url)
           {{ t('taskLogs.history') }}
         </button>
         <button
+          v-if="!isListenTask"
+          type="button"
+          role="tab"
+          class="px-2.5 py-1 text-xs rounded-[var(--sp-radius-sm)] font-medium transition-colors cursor-pointer"
+          :aria-selected="panelTab === 'calendar'"
+          :class="panelTab === 'calendar'
+            ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)]'
+            : 'text-[var(--sp-text-muted)] hover:bg-[var(--sp-surface-muted)] hover:text-[var(--sp-text)]'"
+          @click="panelTab = 'calendar'"
+        >
+          {{ t('signCalendar.title') }}
+        </button>
+        <button
+          v-if="isListenTask"
           type="button"
           role="tab"
           class="px-2.5 py-1 text-xs rounded-[var(--sp-radius-sm)] font-medium transition-colors cursor-pointer"
@@ -336,6 +356,14 @@ const hitLink = (hit: KeywordHitRecord) => safeHitUrl(hit.url)
         @update:hit-group-by="hitGroupBy = $event"
         @clear-hits="clearHits"
         @load-more="loadMoreHits"
+      />
+
+      <TaskSignCalendar
+        v-else-if="panelTab === 'calendar' && isOpen && task"
+        :key="task.name"
+        :task-name="task.name"
+        :accounts="calendarAccounts"
+        :preferred-account="getTaskAccountName(task)"
       />
 
       <div v-else class="space-y-4">

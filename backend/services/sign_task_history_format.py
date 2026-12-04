@@ -26,7 +26,7 @@ def build_history_list_item(
     """构造列表/最近日志用的统一结构。"""
     flow_logs = normalize_flow_logs(item.get("flow_logs"))
     repaired_flows = [repair(str(line)) for line in flow_logs]
-    timestamp = str(item.get("time") or "")
+    timestamp = str(item.get("time") or item.get("created_at") or "")
     raw_flc = item.get("flow_line_count")
     try:
         flow_line_count = int(raw_flc if raw_flc is not None else len(flow_logs))

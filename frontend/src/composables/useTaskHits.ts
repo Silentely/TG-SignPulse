@@ -26,7 +26,7 @@ export function useTaskHits(options: {
   accountName: ComputedRef<string | undefined>
   isListenTask: ComputedRef<boolean>
   isOpen: ComputedRef<boolean>
-  panelTab: Ref<'history' | 'hits'>
+  panelTab: Ref<'history' | 'hits' | 'calendar'>
 }) {
   const { t } = useI18n()
   const toast = useToast()

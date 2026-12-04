@@ -625,6 +625,25 @@
     "unsavedMessage": "当前任务表单有未保存的修改，关闭后将丢失这些内容。",
     "discardChanges": "放弃更改"
   },
+  "signCalendar": {
+    "title": "签到日历",
+    "account": "账号",
+    "noAccount": "此任务没有可查看的账号。",
+    "previousMonth": "上个月",
+    "nextMonth": "下个月",
+    "timezone": "调度时区 {timezone}",
+    "legend": "签到结果图例",
+    "confirmed": "确认成功",
+    "failed": "失败",
+    "pending": "部分完成或结果待确认",
+    "no_record": "无记录",
+    "emptyMonth": "此月没有保留的运行记录。",
+    "emptyDay": "当天没有保留的运行记录。",
+    "openRun": "查看运行详情",
+    "collapseRun": "收起运行详情",
+    "loadFailed": "签到日历读取失败。",
+    "detailFailed": "运行详情读取失败。"
+  },
   "taskLogs": {
     "title": "任务执行日志",
     "running": "执行中",

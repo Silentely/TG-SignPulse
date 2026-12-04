@@ -1066,6 +1066,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sign-tasks/{task_name}/history/calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Sign Task Calendar */
+        get: operations["get_sign_task_calendar_api_sign_tasks__task_name__history_calendar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sign-tasks/chats/{account_name}": {
         parameters: {
             query?: never;
@@ -5677,6 +5694,45 @@ export interface components {
              */
             message: string;
         };
+        /** SignTaskCalendar */
+        SignTaskCalendar: {
+            /**
+             * Month
+             * Format: date
+             */
+            month: string;
+            /** Timezone */
+            timezone: string;
+            /** Days */
+            days: components["schemas"]["SignTaskCalendarDay"][];
+        };
+        /** SignTaskCalendarDay */
+        SignTaskCalendarDay: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "confirmed" | "failed" | "pending" | "no_record";
+            /** Runs */
+            runs: components["schemas"]["SignTaskCalendarRun"][];
+        };
+        /** SignTaskCalendarRun */
+        SignTaskCalendarRun: {
+            /** Time */
+            time: string;
+            /** Local Time */
+            local_time: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "confirmed" | "failed" | "pending";
+        };
         /** SignTaskCreate */
         SignTaskCreate: {
             /**
@@ -8391,6 +8447,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaskHistoryItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_sign_task_calendar_api_sign_tasks__task_name__history_calendar_get: {
+        parameters: {
+            query: {
+                account_name: string;
+                month?: string;
+            };
+            header?: never;
+            path: {
+                task_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignTaskCalendar"];
                 };
             };
             /** @description Validation Error */

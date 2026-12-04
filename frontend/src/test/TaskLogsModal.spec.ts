@@ -99,6 +99,7 @@ vi.mock('../api/sign-tasks', () => ({
 }))
 
 import TaskLogsModal from '../components/tasks/TaskLogsModal.vue'
+import TaskSignCalendar from '../components/tasks/TaskSignCalendar.vue'
 
 const dummyTask = {
   id: 't-test',
@@ -201,5 +202,46 @@ describe('TaskLogsModal Component Tests', () => {
     // Click hits tab — panelTab watch triggers loadHits once (no duplicate direct call)
     await tabs[1].trigger('click')
     expect(hitsSpy.loadHits).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens the sign-in calendar from a scheduled task log and switches back to history', async () => {
+    const wrapper = mount(TaskLogsModal, {
+      props: {
+        isOpen: true,
+        task: {
+          ...dummyTask,
+          isListenMode: false,
+          raw: { ...dummyTask.raw, execution_mode: 'fixed', account_names: ['acc-1', 'acc-2'] },
+        },
+        runAccount: 'acc-2',
+      },
+      global: {
+        stubs: {
+          Modal: { template: '<div><slot name="header-extra" /><slot /></div>' },
+          TaskLogsHistoryPanel: true,
+          TaskRuleSuggestionsPanel: true,
+          TaskSignCalendar: true,
+        },
+      },
+    })
+
+    const historyTab = wrapper.findAll('[role="tab"]').find(tab => tab.text() === 'taskLogs.history')
+    const calendarTab = wrapper.findAll('[role="tab"]').find(tab => tab.text() === 'signCalendar.title')
+    expect(historyTab?.attributes('aria-selected')).toBe('true')
+    expect(calendarTab?.isVisible()).toBe(true)
+    expect(wrapper.findComponent(TaskSignCalendar).exists()).toBe(false)
+
+    await calendarTab?.trigger('click')
+    expect(calendarTab?.attributes('aria-selected')).toBe('true')
+    expect(wrapper.getComponent(TaskSignCalendar).props()).toMatchObject({
+      taskName: 'test-task',
+      accounts: ['acc-1', 'acc-2'],
+      preferredAccount: 'acc-2',
+    })
+
+    await historyTab?.trigger('click')
+    expect(historyTab?.attributes('aria-selected')).toBe('true')
+    expect(wrapper.findComponent(TaskSignCalendar).exists()).toBe(false)
+    wrapper.unmount()
   })
 })

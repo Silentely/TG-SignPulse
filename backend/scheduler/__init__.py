@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
+from tzlocal import get_localzone
 
 scheduler: AsyncIOScheduler | None = None
 _ADAPTIVE_NEXT_RUNS: dict[str, datetime] = {}
@@ -57,6 +58,15 @@ def _resolve_scheduler_timezone():
             "解析调度器时区失败，使用本地时区: %s", exc
         )
         return None
+
+
+def sign_task_calendar_timezone():
+    """读取签到任务调度当前使用的时区。"""
+    return (
+        _resolve_scheduler_timezone()
+        or getattr(scheduler, "timezone", None)
+        or get_localzone()
+    )
 
 
 def create_cron_trigger(

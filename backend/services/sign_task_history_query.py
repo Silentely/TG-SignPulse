@@ -86,7 +86,7 @@ def find_history_item_by_time(
     for item in raw_entries:
         if not isinstance(item, dict):
             continue
-        if str(item.get("time") or "") != want:
+        if str(item.get("time") or item.get("created_at") or "") != want:
             continue
         return build_history_list_item(
             item,

@@ -557,6 +557,7 @@ const openLogs = (task: TaskUiItem, tab: 'history' | 'hits' | null = null, accou
       :isOpen="showLogsModal"
       :task="logsTask"
       :runAccount="logsRunAccount"
+      :all-accounts="allAccounts"
       :initial-tab="logsInitialTab"
       @close="closeLogsModal"
     />
