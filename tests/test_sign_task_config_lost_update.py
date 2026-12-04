@@ -233,3 +233,140 @@ class TestSignTaskMetadataUsesLock:
         stored = json.loads(config_file.read_text(encoding="utf-8"))
         assert stored["sign_at"] == "10:00"
         assert stored["last_run"]["time"] == "2026-09-28T08:00:00Z"
+
+
+class TestSignTaskClearLastRunUsesLock:
+    """清理历史时的 last_run 读-改-写必须在路径锁内。
+
+    原实现读取 config 后直接删字段再原子写：并发保存任务的线程在两者之间
+    写入的新字段会被清理方的旧快照覆盖；配置多时表现为「刚保存的修改又变回去」。
+    """
+
+    @pytest.fixture
+    def service(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("APP_DATA_DIR", str(tmp_path / "data"))
+        monkeypatch.setenv("SIGN_TASK_FORCE_IN_MEMORY", "1")
+        from backend.core import config as config_module
+        from backend.services import sign_tasks as sign_tasks_module
+        from backend.services.sign_tasks import get_sign_task_service
+
+        config_module.get_settings.cache_clear()
+        monkeypatch.setattr(sign_tasks_module, "_sign_task_service", None)
+        svc = get_sign_task_service()
+        svc.invalidate_tasks_cache()
+        return svc
+
+    def _create_task(self, svc, monkeypatch):
+        import backend.services.sign_tasks as st_module
+
+        monkeypatch.setattr(st_module, "list_account_names", lambda: ["acc1"])
+        svc.create_task(
+            task_name="t",
+            sign_at="08:00",
+            chats=[],
+            account_name="acc1",
+            account_names=["acc1"],
+        )
+        config_file = svc.signs_dir / "acc1" / "t" / "config.json"
+        write_json_atomic(
+            config_file,
+            {
+                **json.loads(config_file.read_text(encoding="utf-8")),
+                "last_run": {"time": "2026-09-28T08:00:00Z", "success": True},
+            },
+        )
+        return config_file
+
+    def test_clear_last_run_blocks_while_lock_held(self, service, monkeypatch):
+        config_file = self._create_task(service, monkeypatch)
+        lock = path_write_lock(config_file)
+
+        held = threading.Event()
+        release = threading.Event()
+        finished = threading.Event()
+
+        def holder():
+            with lock:
+                held.set()
+                release.wait(timeout=10)
+
+        def cleaner():
+            held.wait(timeout=10)
+            service._clear_task_last_run_metadata("t", "acc1")
+            finished.set()
+
+        t_hold = threading.Thread(target=holder)
+        t_clear = threading.Thread(target=cleaner)
+        t_hold.start()
+        t_clear.start()
+        held.wait(timeout=10)
+
+        assert finished.wait(timeout=0.5) is False, "清理未受路径锁保护"
+
+        release.set()
+        t_hold.join(timeout=10)
+        t_clear.join(timeout=10)
+        assert not t_hold.is_alive() and not t_clear.is_alive()
+
+        stored = json.loads(config_file.read_text(encoding="utf-8"))
+        assert "last_run" not in stored
+
+    def test_clear_last_run_preserves_concurrent_field(self, service, monkeypatch):
+        config_file = self._create_task(service, monkeypatch)
+
+        def task(index: int):
+            if index == 0:
+                service._clear_task_last_run_metadata("t", "acc1")
+                return
+            with path_write_lock(config_file):
+                data = read_json_safe(config_file, default={}) or {}
+                data["sign_at"] = "10:00"
+                write_json_atomic(config_file, data)
+
+        run_threads_together(task, 2)
+
+        stored = json.loads(config_file.read_text(encoding="utf-8"))
+        assert stored["sign_at"] == "10:00"
+        assert "last_run" not in stored
+
+    def test_clear_last_run_holds_lock_across_read_modify_write(
+        self, service, monkeypatch
+    ):
+        """读完之后、写之前仍须持有路径锁（整个读-改-写在锁内）。
+
+        只验证「读操作会短暂持锁」不足以证明安全：旧实现 read 返回后即释放，
+        并发保存可在 read 与 write 之间插入，随后被清理方的旧快照覆盖。
+        """
+        self._create_task(service, monkeypatch)
+        from backend.services import sign_task_history_io as hio
+        from backend.services import sign_task_history_ops as hops
+        from backend.services import sign_tasks as st
+        from backend.utils import atomic_io
+
+        probe = {}
+        real_read = atomic_io.read_json_safe
+
+        def spy(path, default=None):
+            data = real_read(path, default=default)
+
+            def check_held():
+                lock = path_write_lock(path)
+                acquired = lock.acquire(timeout=0.2)
+                probe["held_after_read"] = not acquired
+                if acquired:
+                    lock.release()
+
+            t = threading.Thread(target=check_held)
+            t.start()
+            t.join(timeout=5)
+            return data
+
+        for module in (st, hops, hio):
+            if hasattr(module, "read_json_safe"):
+                monkeypatch.setattr(module, "read_json_safe", spy)
+
+        service._clear_task_last_run_metadata("t", "acc1")
+
+        assert probe.get("held_after_read") is True, (
+            "read 返回后路径锁已释放：并发保存可插入并被旧快照覆盖"
+        )

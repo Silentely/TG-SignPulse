@@ -332,14 +332,12 @@ class SignTaskCrudMixin:
         self.invalidate_tasks_cache(account_name=account_name)
 
         try:
-            from backend.services.sign_task_crud_helpers import resolve_schedule_plan
+            from backend.services.sign_task_config_build import resolve_schedule_plan
 
             schedule_plan = resolve_schedule_plan(
-                sign_at=updated.get("sign_at", ""),
-                enabled=updated.get("enabled", True),
-                execution_mode=updated.get("execution_mode", "fixed"),
-                range_start=updated.get("range_start", ""),
-                range_end=updated.get("range_end", ""),
+                str(updated.get("execution_mode") or "fixed"),
+                sign_at=str(updated.get("sign_at") or ""),
+                range_start=str(updated.get("range_start") or ""),
             )
             from backend.scheduler import (
                 add_or_update_sign_task_job,
@@ -1235,14 +1233,18 @@ class SignTaskCrudMixin:
             config_file = account_dir / task_name / "config.json"
             if not config_file.exists():
                 continue
-            config = read_json_safe(config_file, default=None)
-            if not isinstance(config, dict):
-                continue
-            stored = config.get("account_names")
-            if not isinstance(stored, list) or "*" not in stored:
-                continue
-            remaining = [str(a).strip() for a in stored if str(a).strip() != "*"]
+            # 读取与判断必须和写入共用同一把路径锁：否则并发 update_task
+            # 写入的新配置会被这里基于旧快照的写回覆盖。
             with path_write_lock(config_file):
+                if not config_file.exists():
+                    continue
+                config = read_json_safe(config_file, default=None)
+                if not isinstance(config, dict):
+                    continue
+                stored = config.get("account_names")
+                if not isinstance(stored, list) or "*" not in stored:
+                    continue
+                remaining = [str(a).strip() for a in stored if str(a).strip() != "*"]
                 if remaining:
                     config["account_names"] = remaining
                     try:

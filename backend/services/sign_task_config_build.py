@@ -124,7 +124,12 @@ def _parse_stored_number(
 
 
 def normalize_stored_task_fields(config: Dict[str, Any]) -> Dict[str, Any]:
-    """读取磁盘任务的配置字段，供正常读取与模板写前检查共用。"""
+    """读取磁盘任务的配置字段，供正常读取与模板写前检查共用。
+
+    返回的键必须覆盖全部持久化的可编辑字段：读取路径（``get_task`` /
+    ``list_tasks``）与更新合并基线（``update_task`` 的 ``existing``）都以此为准，
+    漏掉字段会让接口读不到、并在下一次更新时被默认值覆盖写回。
+    """
     delay = config.get("next_task_delay_seconds")
     return {
         "sign_at": config.get("sign_at", ""),
@@ -140,6 +145,7 @@ def normalize_stored_task_fields(config: Dict[str, Any]) -> Dict[str, Any]:
         "range_end": config.get("range_end", ""),
         "notify_on_failure": config.get("notify_on_failure", True),
         "notify_on_success": config.get("notify_on_success", True),
+        "notify_channel_ids": normalize_channel_ids(config.get("notify_channel_ids")),
         "task_group_id": str(config.get("task_group_id") or ""),
         "template_id": str(config.get("template_id") or "").strip(),
         "retry_count": _parse_stored_number(
@@ -170,6 +176,7 @@ def normalize_stored_task_fields(config: Dict[str, Any]) -> Dict[str, Any]:
         ),
         "revision": config_revision(config),
         "execution_engine": config.get("execution_engine"),
+        "metric_rules": _normalize_metric_rules(config.get("metric_rules")),
     }
 
 

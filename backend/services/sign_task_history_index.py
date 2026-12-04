@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from backend.utils.atomic_io import read_json_safe, write_text_atomic
+from backend.utils.atomic_io import path_write_lock, write_text_atomic
 
 logger = logging.getLogger("backend.sign_task_history_index")
 
@@ -127,7 +127,12 @@ def get_memory_recent(
     *,
     limit: Optional[int] = 50,
 ) -> Optional[List[Dict[str, Any]]]:
-    """若内存缓存与目录匹配且非空，返回副本；否则 None（调用方应读盘）。"""
+    """若内存缓存与目录匹配且非空，返回副本；否则 None（调用方应读盘）。
+
+    内存镜像可能只有局部快照（例如首次查询用 limit=5 从索引填充），
+    因此只有请求条数能由现有条目完全满足时才命中；否则返回 None
+    让调用方读盘，避免把缓存条数当成全部历史。
+    """
     with _memory_lock:
         if _memory_dir != str(run_history_dir.resolve()):
             return None
@@ -135,7 +140,10 @@ def get_memory_recent(
             return None
         if limit is None:
             return list(_memory_recent)
-        return list(_memory_recent[: max(1, int(limit))])
+        wanted = max(1, int(limit))
+        if wanted > len(_memory_recent):
+            return None
+        return list(_memory_recent[:wanted])
 
 
 def clear_memory_cache() -> None:
@@ -181,21 +189,26 @@ def append_index_entry(
     max_lines: int = DEFAULT_MAX_LINES,
     publish_event: bool = True,
 ) -> None:
-    """追加一条索引；超出 max_lines 时截断尾部旧行。"""
+    """追加一条索引；超出 max_lines 时截断尾部旧行。
+
+    追加与随后的截断必须持有同一把索引路径锁：截断是「读全文 → 原子替换」，
+    若另一个线程在两者之间追加一行，该行会写进被替换掉的旧 inode 而永久丢失。
+    """
     run_history_dir = Path(run_history_dir)
     run_history_dir.mkdir(parents=True, exist_ok=True)
     path = index_file_path(run_history_dir)
     line = json.dumps(entry, ensure_ascii=False) + "\n"
     try:
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(line)
+        with path_write_lock(path):
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(line)
+            _maybe_trim_index_file(path, max_lines=max_lines)
     except OSError as exc:
         logger.warning("写入历史索引失败 path=%s: %s", path, exc)
         return
 
     _prepend_memory(run_history_dir, entry)
     _clear_filtered_cache()  # 新条目落地后过滤缓存失效
-    _maybe_trim_index_file(path, max_lines=max_lines)
     # 实时推送：有 SSE 订阅者时即时通知（无订阅则为空操作）
     if publish_event:
         try:
@@ -207,19 +220,20 @@ def append_index_entry(
 
 
 def _maybe_trim_index_file(path: Path, *, max_lines: int) -> None:
-    """文件行数粗略超过阈值时，只保留最后 max_lines 行。"""
+    """文件行数粗略超过阈值时，只保留最后 max_lines 行（调用方持路径锁）。"""
     try:
         # 快速路径：文件不大时直接读
         size = path.stat().st_size
         # 粗估：每行 ~200 字节，超过 3 倍阈值再截断
         if size < max(max_lines, 1) * 200 * 3:
             return
-        with open(path, "r", encoding="utf-8") as f:
-            lines = f.readlines()
-        if len(lines) <= max_lines:
-            return
-        kept = lines[-max_lines:]
-        write_text_atomic(path, "".join(kept))
+        with path_write_lock(path):
+            with open(path, "r", encoding="utf-8") as f:
+                lines = f.readlines()
+            if len(lines) <= max_lines:
+                return
+            kept = lines[-max_lines:]
+            write_text_atomic(path, "".join(kept))
     except OSError as exc:
         logger.debug("截断历史索引失败: %s", exc)
 
@@ -274,7 +288,8 @@ def read_index_entries(
         ts = str(obj.get("time") or obj.get("created_at") or "")
         if prefix and not ts.startswith(prefix):
             continue
-        # 规范化字段
+        # 规范化字段；workflow_path/metrics 由写入侧按需保留，这里必须透传，
+        # 否则从索引读取的最近日志会丢掉流程轨迹与数值指标。
         entry = build_index_entry(
             time=ts,
             account_name=str(obj.get("account_name") or ""),
@@ -282,6 +297,10 @@ def read_index_entries(
             success=bool(obj.get("success", False)),
             message=str(obj.get("message") or ""),
             failure_category=str(obj.get("failure_category") or ""),
+            workflow_path=obj.get("workflow_path"),
+            metrics=obj.get("metrics")
+            if isinstance(obj.get("metrics"), dict)
+            else None,
         )
         collected.append(entry)
         if limit_val is not None and len(collected) >= limit_val:
@@ -314,50 +333,55 @@ def remove_index_entries_matching(
     if not acc and not task and not ts:
         return 0
 
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            lines = f.readlines()
-    except OSError:
-        return 0
-
-    kept: List[str] = []
-    removed = 0
-    for line in lines:
-        text = line.strip()
-        if not text:
-            continue
+    # 读-改-写全程持索引路径锁，否则期间新追加（本次 run 完成）的行会被
+    # 替换动作写丢。
+    with path_write_lock(path):
+        if not path.exists():
+            return 0
         try:
-            obj = json.loads(text)
-        except (json.JSONDecodeError, TypeError, ValueError):
-            kept.append(line if line.endswith("\n") else line + "\n")
-            continue
-        if not isinstance(obj, dict):
-            kept.append(line if line.endswith("\n") else line + "\n")
-            continue
-        match = True
-        if acc and str(obj.get("account_name") or "") != acc:
-            match = False
-        if task and str(obj.get("task_name") or "") != task:
-            match = False
-        if ts:
-            entry_ts = str(obj.get("time") or obj.get("created_at") or "")
-            if entry_ts != ts:
-                match = False
-        if match:
-            removed += 1
-            continue
-        kept.append(json.dumps(obj, ensure_ascii=False) + "\n")
+            with open(path, "r", encoding="utf-8") as f:
+                lines = f.readlines()
+        except OSError:
+            return 0
 
-    if removed == 0:
-        return 0
-    try:
-        if kept:
-            write_text_atomic(path, "".join(kept))
-        else:
-            path.unlink(missing_ok=True)
-    except OSError as exc:
-        logger.warning("重写历史索引失败: %s", exc)
-        return 0
+        kept: List[str] = []
+        removed = 0
+        for line in lines:
+            text = line.strip()
+            if not text:
+                continue
+            try:
+                obj = json.loads(text)
+            except (json.JSONDecodeError, TypeError, ValueError):
+                kept.append(line if line.endswith("\n") else line + "\n")
+                continue
+            if not isinstance(obj, dict):
+                kept.append(line if line.endswith("\n") else line + "\n")
+                continue
+            match = True
+            if acc and str(obj.get("account_name") or "") != acc:
+                match = False
+            if task and str(obj.get("task_name") or "") != task:
+                match = False
+            if ts:
+                entry_ts = str(obj.get("time") or obj.get("created_at") or "")
+                if entry_ts != ts:
+                    match = False
+            if match:
+                removed += 1
+                continue
+            kept.append(json.dumps(obj, ensure_ascii=False) + "\n")
+
+        if removed == 0:
+            return 0
+        try:
+            if kept:
+                write_text_atomic(path, "".join(kept))
+            else:
+                path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("重写历史索引失败: %s", exc)
+            return 0
 
     clear_memory_cache()
     return removed
@@ -366,10 +390,30 @@ def remove_index_entries_matching(
 def clear_index(run_history_dir: Path) -> None:
     path = index_file_path(run_history_dir)
     try:
-        path.unlink(missing_ok=True)
+        with path_write_lock(path):
+            path.unlink(missing_ok=True)
     except OSError as exc:
         logger.warning("删除历史索引失败: %s", exc)
     clear_memory_cache()
+
+
+def _read_history_payload_unlocked(path: Path) -> List[Any]:
+    """读取历史文件但不获取该路径的写锁。
+
+    仅用于索引重建：重建全程持有索引路径锁，若再去获取历史文件锁，会与
+    ``record_run``（先持历史文件锁、后取索引锁）形成反向加锁而死锁。
+    历史文件本身以原子替换写入，无锁读取仍能拿到完整快照。
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return []
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        return [data]
+    return []
 
 
 def rebuild_index_from_history_files(
@@ -389,49 +433,45 @@ def rebuild_index_from_history_files(
         clear_index(run_history_dir)
         return 0
 
-    entries: List[Dict[str, Any]] = []
-    for history_file in run_history_dir.glob("*.json"):
-        if history_file.name.startswith("_"):
-            continue
-        # 文件名 acc__task.json 或 legacy task.json
-        stem = history_file.stem
-        if "__" in stem:
-            acc_part, task_part = stem.split("__", 1)
-        else:
-            acc_part, task_part = "", stem
-
-        if load_file_entries is not None:
-            raw = load_file_entries(history_file)
-        else:
-            data = read_json_safe(history_file, default=None)
-            if isinstance(data, list):
-                raw = data
-            elif isinstance(data, dict):
-                raw = [data]
-            else:
-                raw = []
-
-        for item in raw:
-            if not isinstance(item, dict):
-                continue
-            acc = str(item.get("account_name") or acc_part or "")
-            task = str(item.get("task_name") or task_part or "")
-            entries.append(
-                entry_from_history_item(item, task_name=task, account_name=acc)
-            )
-
-    # 按 time 升序写入，使文件尾部为最新
-    entries.sort(key=lambda e: str(e.get("time") or ""))
-    if len(entries) > max_lines:
-        entries = entries[-max_lines:]
-
     path = index_file_path(run_history_dir)
-    try:
-        content = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries)
-        write_text_atomic(path, content)
-    except OSError as exc:
-        logger.warning("重建历史索引失败: %s", exc)
-        return 0
+    # 重建同样要串行化：否则重建期间完成并追加的索引行会被整体替换写丢。
+    with path_write_lock(path):
+        entries: List[Dict[str, Any]] = []
+        for history_file in run_history_dir.glob("*.json"):
+            if history_file.name.startswith("_"):
+                continue
+            # 文件名 acc__task.json 或 legacy task.json
+            stem = history_file.stem
+            if "__" in stem:
+                acc_part, task_part = stem.split("__", 1)
+            else:
+                acc_part, task_part = "", stem
+
+            if load_file_entries is not None:
+                raw = load_file_entries(history_file)
+            else:
+                raw = _read_history_payload_unlocked(history_file)
+
+            for item in raw:
+                if not isinstance(item, dict):
+                    continue
+                acc = str(item.get("account_name") or acc_part or "")
+                task = str(item.get("task_name") or task_part or "")
+                entries.append(
+                    entry_from_history_item(item, task_name=task, account_name=acc)
+                )
+
+        # 按 time 升序写入，使文件尾部为最新
+        entries.sort(key=lambda e: str(e.get("time") or ""))
+        if len(entries) > max_lines:
+            entries = entries[-max_lines:]
+
+        try:
+            content = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries)
+            write_text_atomic(path, content)
+        except OSError as exc:
+            logger.warning("重建历史索引失败: %s", exc)
+            return 0
 
     # 内存：newest first
     newest_first = list(reversed(entries))

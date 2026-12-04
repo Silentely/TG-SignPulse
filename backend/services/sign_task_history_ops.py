@@ -164,11 +164,9 @@ class SignTaskHistoryMixin:
             return
 
         try:
-            config = read_json_safe(config_file, default=None)
-            if not isinstance(config, dict) or "last_run" not in config:
-                return
-            del config["last_run"]
-            write_json_atomic(config_file, config)
+            from backend.services.sign_task_history_io import clear_last_run_metadata
+
+            clear_last_run_metadata(config_file)
         except Exception as exc:
             _logger.debug("清理 last_run 元数据失败: %s (%s)", config_file, exc)
 

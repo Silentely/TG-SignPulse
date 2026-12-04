@@ -190,3 +190,46 @@ def test_list_recent_from_index_does_not_rebuild_if_index_exists_and_empty(
     assert not rebuild_called, (
         "rebuild_index_from_history_files should NOT be called when index exists"
     )
+
+
+def test_partial_memory_snapshot_does_not_cap_larger_query(tmp_path: Path):
+    """内存镜像可能只缓存了局部条数，更大 limit 必须回退读盘而非被截断。"""
+    for i in range(10):
+        append_index_entry(
+            tmp_path,
+            build_index_entry(
+                time=f"2026-01-01T00:00:{i:02d}",
+                account_name="acc1",
+                task_name="daily",
+                success=True,
+                message="ok",
+            ),
+        )
+    # 模拟进程重启：磁盘索引仍在，内存缓存为空
+    clear_memory_cache()
+
+    first = list_recent_from_index(tmp_path, limit=5)
+    assert len(first) == 5
+    # 首次查询会把 5 条写进内存镜像；更大的 limit 不能被镜像截断
+    assert len(list_recent_from_index(tmp_path, limit=10)) == 10
+    assert len(list_recent_from_index(tmp_path, limit=None)) >= 10
+
+
+def test_read_index_entries_keeps_workflow_path_and_metrics(tmp_path: Path):
+    """索引行已保存 workflow_path/metrics，读取侧必须透传。"""
+    append_index_entry(
+        tmp_path,
+        build_index_entry(
+            time="2026-01-01T00:00:01",
+            account_name="acc1",
+            task_name="daily",
+            success=True,
+            message="ok",
+            workflow_path=["start", "done"],
+            metrics={"points": 12},
+        ),
+    )
+
+    recent = read_index_entries(tmp_path, limit=1)
+    assert recent[0]["workflow_path"] == ["start", "done"]
+    assert recent[0]["metrics"] == {"points": 12}

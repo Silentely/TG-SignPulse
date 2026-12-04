@@ -341,6 +341,22 @@ def resolve_task_config_dir(
     return preferred
 
 
+def clear_last_run_metadata(config_file: Path) -> bool:
+    """在路径锁内移除 config.json 的 ``last_run``；无该字段时返回 False。
+
+    清理历史会同步清掉任务的 ``last_run``。这里是「读 → 删字段 → 原子写」
+    的完整读-改-写，必须与 ``update_task`` 等写入共用同一把路径锁，
+    否则清理方会用旧快照覆盖并发保存的调度/聊天等字段。
+    """
+    with path_write_lock(config_file):
+        config = read_json_safe(config_file, default=None)
+        if not isinstance(config, dict) or "last_run" not in config:
+            return False
+        del config["last_run"]
+        write_json_atomic(config_file, config)
+        return True
+
+
 def patch_tasks_cache_last_run(
     tasks_cache: Optional[List[Any]],
     *,

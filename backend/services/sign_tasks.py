@@ -294,8 +294,12 @@ class SignTaskService(SignTaskCrudMixin):
     def _message_indicates_strong_failure(cls, text: str) -> bool:
         return message_indicates_strong_failure(text)
 
-    def invalidate_tasks_cache(self) -> None:
-        """主动失效任务列表缓存（配置导入/批量变更后调用）。"""
+    def invalidate_tasks_cache(self, account_name: Optional[str] = None) -> None:
+        """主动失效任务列表缓存（配置导入/批量变更后调用）。
+
+        ``account_name`` 仅为兼容旧调用签名保留：任务列表缓存按整体（键 ``all``）
+        存放，无法按账号局部失效，因此无论是否传入都整体失效，保证读到最新配置。
+        """
         self._tasks_cache = None
         try:
             self._tasks_list_ttl.clear()
@@ -940,11 +944,9 @@ class SignTaskService(SignTaskCrudMixin):
             return
 
         try:
-            config = read_json_safe(config_file, default=None)
-            if not isinstance(config, dict) or "last_run" not in config:
-                return
-            del config["last_run"]
-            write_json_atomic(config_file, config)
+            from backend.services.sign_task_history_io import clear_last_run_metadata
+
+            clear_last_run_metadata(config_file)
         except Exception as exc:
             _service_logger.debug("清理 last_run 元数据失败: %s (%s)", config_file, exc)
 
