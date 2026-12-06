@@ -96,10 +96,10 @@ onMounted(() => {
 
 function defaultLineTone(text: string): string {
   const s = String(text || '').toLowerCase()
-  if (/失败|错误|exception|error|failed|traceback/.test(s)) return 'text-rose-400 font-medium'
-  if (/成功|完成|success|done|ok\b/.test(s)) return 'text-emerald-400'
-  if (/警告|warning|warn|超时|timeout|retry|重试/.test(s)) return 'text-amber-400'
-  return 'text-green-400'
+  if (/失败|错误|exception|error|failed|traceback/.test(s)) return 'text-[var(--sp-terminal-danger)] font-medium'
+  if (/成功|完成|success|done|ok\b/.test(s)) return 'text-[var(--sp-terminal-success)]'
+  if (/警告|warning|warn|超时|timeout|retry|重试/.test(s)) return 'text-[var(--sp-terminal-warning)]'
+  return 'text-[var(--sp-terminal-fg)]'
 }
 
 const resolveLineTone = (text: string) => {

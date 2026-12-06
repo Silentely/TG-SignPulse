@@ -101,9 +101,10 @@
 
 ## 5. 字体、几何与动效规范（Typography, Geometry & Motion）
 
-- **字体栈**：
+- **字体栈（本地字体优先、无外链依赖）**：
   - UI 无衬线：`--sp-font-sans`（`'IBM Plex Sans', 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif`）
   - 等宽数据：`--sp-font-mono`（`'JetBrains Mono', 'IBM Plex Mono', 'SFMono-Regular', ui-monospace, Menlo, monospace`），配合 `.sp-tabular`（`font-variant-numeric: tabular-nums`）确保 KPI、日期时间与日志列严格对齐。
+  - 为保障自托管/内网离线部署首屏零外链阻塞，项目不引入外部 WebFont CDN；本机未安装首选字体时自动回退至操作系统无衬线与等宽字体栈。
 - **应用壳与几何阶梯**：
   - 侧栏宽 `--sp-sidebar-w: 15rem`（`240px`），顶栏高 `--sp-header-h: 3.25rem`（`52px`）。
   - 圆角阶梯：`sm 4px` / `base 6px` / `md 8px` / `lg & card 10px` / `pill 9999px`。

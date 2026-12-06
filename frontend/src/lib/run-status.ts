@@ -107,13 +107,13 @@ export function badgeTone(status?: SignTaskRunStatusLike | null): BadgeTone {
 export function badgeToneClass(tone: BadgeTone): string {
   switch (tone) {
     case 'amber':
-      return 'border-amber-200 text-amber-800 bg-amber-50 dark:border-amber-800 dark:text-amber-300 dark:bg-amber-950/40'
+      return 'ui-badge-warn'
     case 'sky':
-      return 'border-sky-200 text-sky-800 bg-sky-50 dark:border-sky-800 dark:text-sky-300 dark:bg-sky-950/40'
+      return 'ui-chip-sky'
     case 'emerald':
-      return 'border-emerald-200 text-emerald-800 bg-emerald-50 dark:border-emerald-800 dark:text-emerald-300 dark:bg-emerald-950/40'
+      return 'ui-badge-success'
     case 'rose':
-      return 'border-rose-200 text-rose-800 bg-rose-50 dark:border-rose-800 dark:text-rose-300 dark:bg-rose-950/40'
+      return 'ui-badge-error'
     default:
       return 'ui-badge-neutral'
   }

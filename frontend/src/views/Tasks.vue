@@ -467,7 +467,7 @@ const openLogs = (task: TaskUiItem, tab: 'history' | 'hits' | null = null, accou
       </div>
     </div>
 
-    <div v-else class="flex flex-col gap-3 pb-24">
+    <div v-else class="flex flex-col gap-3 pb-24 lg:pb-8">
     <TaskListToolbar
       v-model:search-query="searchQuery"
       v-model:mode-filter="modeFilter"
@@ -527,7 +527,7 @@ const openLogs = (task: TaskUiItem, tab: 'history' | 'hits' | null = null, accou
     />
     </div>
     
-    <div class="fixed ui-safe-fab z-40 flex flex-col items-end gap-2">
+    <div class="fixed ui-safe-fab z-40 flex flex-col items-end gap-2 lg:hidden">
       <button 
         type="button"
         class="ui-fab cursor-pointer"

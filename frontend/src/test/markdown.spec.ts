@@ -108,7 +108,7 @@ describe('renderMarkdown', () => {
   it('renders blockquotes properly', () => {
     const md = '> Note: this is a blockquote\n> spanning multiple lines.'
     const html = renderMarkdown(md)
-    expect(html).toContain('<blockquote class="border-l-4 border-indigo-500/70')
+    expect(html).toContain('<blockquote class="border-l-4 border-[var(--sp-accent)]/70')
     expect(html).toContain('Note: this is a blockquote spanning multiple lines.')
   })
 

@@ -176,10 +176,9 @@ Vitest 的 jsdom 环境和 Node/Undici 可能分别提供 `Blob`、`File`、`Res
 
 ## 前端 UI 设计系统规范
 
-项目 Web 前端基于 Vue 3 + Tailwind CSS v4，并建立了统一的设计系统（融合 Linear、SST 与 Warp 视觉语言）：
+项目 Web 前端基于 Vue 3 + Tailwind CSS v4，并建立了项目专属的「Signal Dispatch Desk（信号调度台）」设计系统：
 
-- 完整规范详见 [frontend/DESIGN.md](../../frontend/DESIGN.md)。
-- 视觉参考详见 [frontend/DESIGN.reference.md](../../frontend/DESIGN.reference.md)。
+- 完整规范与外部参考出处详见 [frontend/DESIGN.md](../../frontend/DESIGN.md)。
 
 ### 组件与设置子页开发强制要求
 

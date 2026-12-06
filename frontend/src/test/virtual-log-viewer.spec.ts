@@ -101,10 +101,10 @@ describe('VirtualLogViewer', () => {
     })
 
     const rendered = wrapper.findAll('.log-line')
-    expect(rendered[0].classes()).toContain('text-rose-400')
-    expect(rendered[1].classes()).toContain('text-emerald-400')
-    expect(rendered[2].classes()).toContain('text-amber-400')
-    expect(rendered[3].classes()).toContain('text-green-400')
+    expect(rendered[0].classes()).toContain('text-[var(--sp-terminal-danger)]')
+    expect(rendered[1].classes()).toContain('text-[var(--sp-terminal-success)]')
+    expect(rendered[2].classes()).toContain('text-[var(--sp-terminal-warning)]')
+    expect(rendered[3].classes()).toContain('text-[var(--sp-terminal-fg)]')
   })
 
   it('supports custom lineTone callback', () => {

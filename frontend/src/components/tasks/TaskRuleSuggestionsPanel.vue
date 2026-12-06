@@ -165,7 +165,7 @@ onMounted(() => {
       v-if="errorMsg"
       class="flex items-start gap-2 p-2.5 rounded bg-[var(--sp-danger-soft)] border border-[var(--sp-danger)]/30 text-[var(--sp-danger-text)] text-xs"
     >
-      <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />
+      <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5 text-[var(--sp-danger-text)]" />
       <span class="flex-1">{{ errorMsg }}</span>
     </div>
 
@@ -174,7 +174,7 @@ onMounted(() => {
       v-if="!loading && suggestions.length === 0"
       class="py-2.5 text-center text-xs text-[var(--sp-text-muted)] flex items-center justify-center gap-1.5"
     >
-      <Check class="w-3.5 h-3.5 text-emerald-500 opacity-70" />
+      <Check class="w-3.5 h-3.5 text-[var(--sp-success-text)] opacity-80" />
       <span>{{ t('ruleSuggestions.empty') }}</span>
     </div>
 
@@ -231,7 +231,7 @@ onMounted(() => {
           </button>
           <button
             type="button"
-            class="ui-btn-primary !py-1 !px-2.5 !text-xs !bg-emerald-600 hover:!bg-emerald-500 text-white inline-flex items-center gap-1 font-medium shadow-none"
+            class="ui-btn-primary !py-1 !px-2.5 !text-xs inline-flex items-center gap-1 font-medium shadow-none"
             :disabled="actionLoading[s.id]"
             @click="handleApply(s)"
           >

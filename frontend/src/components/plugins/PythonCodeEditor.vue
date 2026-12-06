@@ -293,8 +293,8 @@ const initCodeMirror = async () => {
           color: '#EDF4F5',
         },
         '.cm-matchingBracket, .cm-nonmatchingBracket': {
-          backgroundColor: 'rgba(47, 113, 227, 0.22)',
-          outline: '1px solid rgba(96, 165, 250, 0.45)',
+          backgroundColor: 'rgba(56, 217, 197, 0.22)',
+          outline: '1px solid rgba(56, 217, 197, 0.48)',
         },
       },
       { dark: true },
@@ -303,34 +303,34 @@ const initCodeMirror = async () => {
     const onyxLightTheme = CMView.theme(
       {
         '&': {
-          backgroundColor: '#FAFAFA',
-          color: '#0A0A0C',
+          backgroundColor: '#FFFFFF',
+          color: '#0F1C1E',
         },
         '.cm-content': {
-          caretColor: '#2F75C3',
+          caretColor: '#0C766A',
         },
         '.cm-cursor, .cm-dropCursor': {
-          borderLeftColor: '#2F75C3',
+          borderLeftColor: '#0C766A',
         },
         '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection':
           {
-            backgroundColor: 'rgba(47, 117, 195, 0.20)',
+            backgroundColor: 'rgba(12, 118, 106, 0.16)',
           },
         '.cm-gutters': {
-          backgroundColor: '#F4F4F6',
-          color: '#71717A',
-          borderRight: '1px solid #E8E8EC',
+          backgroundColor: '#F7F9F9',
+          color: '#5B6E72',
+          borderRight: '1px solid #D6DFE0',
         },
         '.cm-activeLine': {
-          backgroundColor: 'rgba(47, 117, 195, 0.07)',
+          backgroundColor: 'rgba(12, 118, 106, 0.06)',
         },
         '.cm-activeLineGutter': {
-          backgroundColor: '#EAEAEF',
-          color: '#0A0A0C',
+          backgroundColor: '#E8EDED',
+          color: '#0F1C1E',
         },
         '.cm-matchingBracket, .cm-nonmatchingBracket': {
-          backgroundColor: 'rgba(47, 117, 195, 0.16)',
-          outline: '1px solid rgba(47, 117, 195, 0.4)',
+          backgroundColor: 'rgba(12, 118, 106, 0.16)',
+          outline: '1px solid rgba(12, 118, 106, 0.42)',
         },
       },
       { dark: false },
@@ -351,15 +351,15 @@ const initCodeMirror = async () => {
 
     const onyxLightHighlight = HighlightStyle.define([
       { tag: [tags.keyword, tags.controlKeyword, tags.moduleKeyword], color: '#6D28D9' },
-      { tag: [tags.operatorKeyword, tags.definitionKeyword], color: '#2F75C3' },
-      { tag: [tags.string, tags.special(tags.string)], color: '#2E6B2B' },
-      { tag: [tags.number, tags.bool, tags.null, tags.atom], color: '#B45309' },
-      { tag: [tags.comment, tags.lineComment, tags.blockComment], color: '#71717A', fontStyle: 'italic' },
-      { tag: [tags.function(tags.variableName), tags.definition(tags.variableName)], color: '#1F5AA6' },
+      { tag: [tags.operatorKeyword, tags.definitionKeyword], color: '#0C766A' },
+      { tag: [tags.string, tags.special(tags.string)], color: '#166534' },
+      { tag: [tags.number, tags.bool, tags.null, tags.atom], color: '#92400E' },
+      { tag: [tags.comment, tags.lineComment, tags.blockComment], color: '#5B6E72', fontStyle: 'italic' },
+      { tag: [tags.function(tags.variableName), tags.definition(tags.variableName)], color: '#0B6B8A' },
       { tag: [tags.className, tags.typeName, tags.namespace], color: '#0E7490' },
-      { tag: [tags.propertyName, tags.attributeName], color: '#2563A8' },
-      { tag: [tags.operator, tags.punctuation], color: '#52525B' },
-      { tag: [tags.variableName, tags.self], color: '#0A0A0C' },
+      { tag: [tags.propertyName, tags.attributeName], color: '#0B6B60' },
+      { tag: [tags.operator, tags.punctuation], color: '#3B4E52' },
+      { tag: [tags.variableName, tags.self], color: '#0F1C1E' },
     ])
 
     const darkExtensions: Extension[] = [onyxDarkTheme, syntaxHighlighting(onyxDarkHighlight)]

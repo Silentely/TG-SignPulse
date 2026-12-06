@@ -82,7 +82,7 @@ function renderInline(rawText: string): string {
   text = text.replace(/`([^`]+)`/g, (_, code) => {
     const idx = codePlaceholders.length
     codePlaceholders.push(
-      `<code class="px-1.5 py-0.5 bg-[var(--sp-canvas)] dark:bg-slate-800 border border-[var(--sp-border)] rounded font-mono text-[11px] text-indigo-600 dark:text-indigo-400">${code}</code>`
+      `<code class="px-1.5 py-0.5 bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] rounded font-mono text-[11px] text-[var(--sp-accent-text)]">${code}</code>`
     )
     return `\x00INLINECODE${idx}\x00`
   })
@@ -100,7 +100,7 @@ function renderInline(rawText: string): string {
       const isAnchor = safe.startsWith('#')
       const targetAttrs = isAnchor ? '' : ' target="_blank" rel="noopener noreferrer"'
       linkPlaceholders.push(
-        `<a href="${escapeHtml(safe)}"${targetAttrs} class="text-indigo-600 dark:text-indigo-400 hover:underline font-medium">${formattedText}</a>`
+        `<a href="${escapeHtml(safe)}"${targetAttrs} class="text-[var(--sp-link)] hover:underline font-medium">${formattedText}</a>`
       )
     }
     return `\x00LINK${idx}\x00`
@@ -141,7 +141,7 @@ function parseTable(lines: string[]): string {
 
   let html = '<div class="my-3 overflow-x-auto rounded border border-[var(--sp-border)]">'
   html += '<table class="w-full text-left text-xs border-collapse">'
-  html += '<thead class="bg-[var(--sp-canvas)] dark:bg-slate-800 text-[var(--sp-text-secondary)] font-medium">'
+  html += '<thead class="bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] font-medium">'
   html += '<tr>'
   headerCells.forEach((c, i) => {
     const align = alignCells[i] || 'left'
@@ -149,7 +149,7 @@ function parseTable(lines: string[]): string {
     html += `<th class="p-2 border-b border-[var(--sp-border)] ${alignClass}">${renderInline(c)}</th>`
   })
   html += '</tr></thead>'
-  html += '<tbody class="divide-y divide-[var(--sp-border)] bg-[var(--sp-surface)] dark:bg-slate-900/30">'
+  html += '<tbody class="divide-y divide-[var(--sp-border)] bg-[var(--sp-surface)]">'
   rowLines.forEach((row) => {
     const cells = row
       .split('|')
@@ -182,7 +182,7 @@ export function renderMarkdown(markdown: string): string {
     const escaped = escapeHtml(content.trimEnd())
     const langAttr = lang ? ` data-language="${escapeHtml(lang)}"` : ''
     codeBlocks.push(
-      `<pre class="my-2.5 p-3 bg-[var(--sp-canvas)] dark:bg-slate-900 border border-[var(--sp-border)] rounded-[var(--sp-radius-md,6px)] font-mono text-[11px] overflow-x-auto text-[var(--sp-text-primary)] select-text"${langAttr}><code>${escaped}</code></pre>`
+      `<pre class="my-2.5 p-3 bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)] rounded-[var(--sp-radius-md,6px)] font-mono text-[11px] overflow-x-auto text-[var(--sp-text-primary)] select-text"${langAttr}><code>${escaped}</code></pre>`
     )
     return `\n\x00CODEBLOCK${idx}\x00\n`
   })
@@ -273,7 +273,7 @@ export function renderMarkdown(markdown: string): string {
         i++
       }
       out.push(
-        `<blockquote class="border-l-4 border-indigo-500/70 pl-3 py-1.5 my-2 text-[var(--sp-text-secondary)] bg-[var(--sp-canvas)]/50 rounded-r text-xs italic">${renderInline(
+        `<blockquote class="border-l-4 border-[var(--sp-accent)]/70 pl-3 py-1.5 my-2 text-[var(--sp-text-secondary)] bg-[var(--sp-surface-subtle)] rounded-r text-xs italic">${renderInline(
           quoteLines.join(' ')
         )}</blockquote>`
       )

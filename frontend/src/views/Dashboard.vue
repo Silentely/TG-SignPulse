@@ -69,21 +69,39 @@ const openFailureCategory = (category: string) => {
 
 <template>
   <div class="space-y-6 max-w-7xl mx-auto">
-    <!-- Page Loading skeleton -->
+    <!-- Page Loading skeleton（与 Signal Dispatch Desk 一体化遥测条 + 8:4 + 7:5 对齐） -->
     <div v-if="pageLoading" class="space-y-6" aria-busy="true" aria-live="polite">
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
-        <div v-for="i in 4" :key="i" class="ui-card p-5 min-h-[96px] space-y-4">
+      <div class="sp-telemetry-strip">
+        <div v-for="i in 4" :key="i" class="sp-telemetry-cell min-h-[84px] space-y-3">
           <div class="ui-skeleton h-3 w-16" />
-          <div class="ui-skeleton h-8 w-20" />
+          <div class="ui-skeleton h-7 w-20" />
         </div>
       </div>
-      <div class="ui-card p-5 space-y-3">
-        <div class="ui-skeleton h-3 w-28" />
-        <div v-for="i in 3" :key="i" class="ui-skeleton h-8 w-full" />
+      <div class="grid grid-cols-1 xl:grid-cols-12 gap-4">
+        <div class="xl:col-span-8 ui-card p-5 space-y-4 min-h-[260px]">
+          <div class="flex items-center justify-between">
+            <div class="ui-skeleton h-4 w-36" />
+            <div class="ui-skeleton h-7 w-24" />
+          </div>
+          <div class="ui-skeleton h-40 w-full" />
+        </div>
+        <div class="xl:col-span-4 ui-card p-5 space-y-3 min-h-[260px]">
+          <div class="ui-skeleton h-4 w-24" />
+          <div class="grid grid-cols-2 gap-2.5">
+            <div v-for="i in 4" :key="i" class="ui-skeleton h-12 w-full" />
+          </div>
+          <div class="ui-skeleton h-14 w-full" />
+        </div>
       </div>
-      <div class="ui-card p-5 space-y-3 min-h-[240px]">
-        <div class="ui-skeleton h-3 w-24" />
-        <div v-for="i in 6" :key="i" class="ui-skeleton h-7 w-full" />
+      <div class="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-12 gap-4">
+        <div class="xl:col-span-7 ui-card p-5 space-y-3 min-h-[180px]">
+          <div class="ui-skeleton h-4 w-32" />
+          <div v-for="i in 4" :key="i" class="ui-skeleton h-7 w-full" />
+        </div>
+        <div class="xl:col-span-5 ui-card p-5 space-y-3 min-h-[180px]">
+          <div class="ui-skeleton h-4 w-28" />
+          <div v-for="i in 4" :key="i" class="ui-skeleton h-7 w-full" />
+        </div>
       </div>
     </div>
 

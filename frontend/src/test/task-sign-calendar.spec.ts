@@ -141,7 +141,11 @@ describe('TaskSignCalendar', () => {
     try {
       const wrapper = mountCalendar()
       await flushPromises()
-      await wrapper.get('select').setValue('alice')
+      await wrapper.get('button[aria-label="Account"]').trigger('click')
+      const aliceOption = Array.from(document.body.querySelectorAll<HTMLElement>('[role="option"]'))
+        .find(item => item.textContent?.trim() === 'alice')
+      expect(aliceOption).toBeTruthy()
+      aliceOption!.click()
       await flushPromises()
       await wrapper.get('button[aria-label="2026-12-01 · Confirmed"]').trigger('click')
 

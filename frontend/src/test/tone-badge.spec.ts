@@ -24,22 +24,22 @@ describe('ToneBadge', () => {
 
   it('运行中按 phase 区分 sky / amber', () => {
     const sky = mount(ToneBadge, { props: { status: run({ phase: 'executing' }) } })
-    expect(sky.classes()).toContain('bg-sky-50')
+    expect(sky.classes()).toContain('ui-chip-sky')
     expect(sky.classes()).not.toContain('ui-badge-neutral')
 
     const amber = mount(ToneBadge, { props: { status: run({ phase: 'cooldown' }) } })
-    expect(amber.classes()).toContain('bg-amber-50')
+    expect(amber.classes()).toContain('ui-badge-warn')
   })
 
   it('finished 按 success 区分 emerald / rose', () => {
     const ok = mount(ToneBadge, { props: { status: run({ state: 'finished', success: true }) } })
-    expect(ok.classes()).toContain('bg-emerald-50')
+    expect(ok.classes()).toContain('ui-badge-success')
 
     const fail = mount(ToneBadge, { props: { status: run({ state: 'finished', success: false }) } })
-    expect(fail.classes()).toContain('bg-rose-50')
+    expect(fail.classes()).toContain('ui-badge-error')
 
     const timeout = mount(ToneBadge, { props: { status: run({ state: 'timeout' }) } })
-    expect(timeout.classes()).toContain('bg-rose-50')
+    expect(timeout.classes()).toContain('ui-badge-error')
   })
 
   it('extraClass 与色板 class 同时保留', () => {
@@ -49,7 +49,7 @@ describe('ToneBadge', () => {
     })
     expect(wrapper.classes()).toContain('!text-[11px]')
     expect(wrapper.classes()).toContain('truncate')
-    expect(wrapper.classes()).toContain('bg-sky-50')
+    expect(wrapper.classes()).toContain('ui-chip-sky')
   })
 
   it('pulse 控制脉冲圆点，title 透传到根节点', () => {

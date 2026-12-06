@@ -100,13 +100,13 @@
   justify-content: center;
   gap: 0.5rem;
   background: var(--sp-accent);
-  color: var(--ag-accent-fg);
+  color: var(--sp-accent-fg);
   border: 1px solid transparent;
   border-radius: var(--sp-radius);
   padding: 0.5rem 1rem;
   font-size: 0.875rem;
   font-weight: 500;
-  transition: background-color 0.15s var(--ag-ease), opacity 0.15s var(--ag-ease), transform 0.1s var(--ag-ease), box-shadow 0.15s var(--ag-ease);
+  transition: background-color 0.15s var(--sp-ease), opacity 0.15s var(--sp-ease), transform 0.1s var(--sp-ease), box-shadow 0.15s var(--sp-ease);
 }
 .ui-btn-primary:hover:not(:disabled) {
   background: var(--sp-accent-hover);
@@ -133,7 +133,7 @@
   padding: 0.5rem 1rem;
   font-size: 0.875rem;
   font-weight: 500;
-  transition: background-color 0.15s var(--ag-ease), border-color 0.15s var(--ag-ease), opacity 0.15s var(--ag-ease), transform 0.1s var(--ag-ease);
+  transition: background-color 0.15s var(--sp-ease), border-color 0.15s var(--sp-ease), opacity 0.15s var(--sp-ease), transform 0.1s var(--sp-ease);
 }
 .ui-btn-secondary:hover:not(:disabled) {
   background: var(--sp-surface-elevated);
@@ -160,7 +160,7 @@
   padding: 0.5rem 1rem;
   font-size: 0.875rem;
   font-weight: 500;
-  transition: background-color 0.15s var(--ag-ease), border-color 0.15s var(--ag-ease), opacity 0.15s var(--ag-ease);
+  transition: background-color 0.15s var(--sp-ease), border-color 0.15s var(--sp-ease), opacity 0.15s var(--sp-ease);
 }
 .ui-btn-danger:hover:not(:disabled) {
   background: var(--sp-danger-soft);
@@ -185,7 +185,7 @@
   background: transparent;
   border: none;
   cursor: pointer;
-  transition: color 0.15s var(--ag-ease), background-color 0.15s var(--ag-ease), opacity 0.15s var(--ag-ease), transform 0.1s var(--ag-ease);
+  transition: color 0.15s var(--sp-ease), background-color 0.15s var(--sp-ease), opacity 0.15s var(--sp-ease), transform 0.1s var(--sp-ease);
 }
 .ui-row-action:active:not(:disabled) {
   transform: scale(0.97);
@@ -279,7 +279,7 @@
   font-size: 0.8125rem;
   font-weight: 500;
   color: var(--sp-text-muted);
-  transition: background-color 0.15s var(--ag-ease), color 0.15s var(--ag-ease), box-shadow 0.15s var(--ag-ease);
+  transition: background-color 0.15s var(--sp-ease), color 0.15s var(--sp-ease), box-shadow 0.15s var(--sp-ease);
 }
 .ui-segment-btn:hover:not(:disabled) {
   color: var(--sp-text);
@@ -327,7 +327,7 @@
   padding: 0 0.35rem;
   font-size: 0.625rem;
   font-weight: 700;
-  font-family: var(--ag-font-mono);
+  font-family: var(--sp-font-mono);
   letter-spacing: 0.04em;
   color: var(--sp-accent-text);
   background: var(--sp-accent-soft);
@@ -375,7 +375,7 @@ textarea.ui-input {
   height: 2rem;
   color: var(--sp-text-muted);
   border-radius: var(--sp-radius);
-  transition: color 0.15s var(--ag-ease), background-color 0.15s var(--ag-ease), transform 0.1s var(--ag-ease);
+  transition: color 0.15s var(--sp-ease), background-color 0.15s var(--sp-ease), transform 0.1s var(--sp-ease);
 }
 .ui-icon-btn:active:not(:disabled) {
   transform: scale(0.94);
@@ -399,7 +399,7 @@ textarea.ui-input {
   padding: 0.5rem 0.75rem;
   font-size: 0.875rem;
   outline: none;
-  transition: border-color 0.15s var(--ag-ease), background-color 0.15s var(--ag-ease), box-shadow 0.15s var(--ag-ease);
+  transition: border-color 0.15s var(--sp-ease), background-color 0.15s var(--sp-ease), box-shadow 0.15s var(--sp-ease);
 }
 .ui-input::placeholder {
   color: var(--sp-text-muted);
@@ -426,11 +426,11 @@ textarea.ui-input {
   align-items: center;
   justify-content: center;
   background: var(--sp-accent);
-  color: var(--ag-accent-fg);
+  color: var(--sp-accent-fg);
   border: 1px solid color-mix(in srgb, var(--sp-accent) 70%, transparent);
   border-radius: var(--sp-radius-pill);
   box-shadow: var(--sp-shadow-md);
-  transition: transform 0.15s var(--ag-ease), box-shadow 0.15s var(--ag-ease), background-color 0.15s var(--ag-ease);
+  transition: transform 0.15s var(--sp-ease), box-shadow 0.15s var(--sp-ease), background-color 0.15s var(--sp-ease);
 }
 .ui-fab:hover {
   background: var(--sp-accent-hover);
@@ -542,15 +542,10 @@ textarea.ui-input {
   border-radius: var(--sp-radius-sm);
 }
 .ui-chip-teal {
-  background: #f0fdfa;
-  color: #0f766e;
-  border: 1px solid #99f6e4;
+  background: var(--sp-accent-soft);
+  color: var(--sp-accent-text);
+  border: 1px solid color-mix(in srgb, var(--sp-accent) 28%, transparent);
   border-radius: var(--sp-radius-sm);
-}
-.dark .ui-chip-teal {
-  background: rgba(19, 78, 74, 0.35);
-  color: #5eead4;
-  border-color: rgba(45, 212, 191, 0.28);
 }
 .ui-chip-gray {
   background: var(--sp-surface-muted);
@@ -614,7 +609,7 @@ textarea.ui-input {
 
 /* 列表行 hover */
 .ui-list-row {
-  transition: background-color 0.12s var(--ag-ease);
+  transition: background-color 0.12s var(--sp-ease);
 }
 .ui-list-row:hover {
   background: color-mix(in srgb, var(--sp-text) 3%, transparent);
@@ -740,7 +735,7 @@ textarea.ui-input {
   border: 1px solid var(--sp-border);
   color: var(--sp-text);
   outline: none;
-  transition: border-color 0.15s var(--ag-ease), box-shadow 0.15s var(--ag-ease), background-color 0.15s var(--ag-ease);
+  transition: border-color 0.15s var(--sp-ease), box-shadow 0.15s var(--sp-ease), background-color 0.15s var(--sp-ease);
 }
 .ui-select-trigger:hover:not(:disabled) {
   border-color: var(--sp-border-strong);
@@ -777,7 +772,7 @@ textarea.ui-input {
   font-size: 0.875rem;
   color: var(--sp-text-secondary);
   cursor: pointer;
-  transition: background-color 0.12s var(--ag-ease), color 0.12s var(--ag-ease);
+  transition: background-color 0.12s var(--sp-ease), color 0.12s var(--sp-ease);
 }
 .ui-dropdown-item:hover:not(:disabled) {
   background: var(--sp-surface-muted);
@@ -863,7 +858,7 @@ textarea.ui-input {
   flex-shrink: 0;
   align-items: center;
   border-radius: 999px;
-  transition: background-color 0.15s var(--ag-ease);
+  transition: background-color 0.15s var(--sp-ease);
   background: var(--sp-border-strong);
 }
 .ui-switch-on {
@@ -877,7 +872,7 @@ textarea.ui-input {
   border-radius: 999px;
   background: #FFFFFF;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
-  transition: transform 0.15s var(--ag-ease);
+  transition: transform 0.15s var(--sp-ease);
 }
 .ui-switch-on .ui-switch-knob {
   transform: translateX(1rem);

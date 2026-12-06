@@ -279,7 +279,7 @@ const onTopicChange = (val: string | number) => {
         </button>
         <button
           type="button"
-          class="shrink-0 pl-0.5 pr-1.5 py-1 text-[11px] text-[var(--sp-text-muted)] hover:text-rose-500 rounded-sm"
+          class="shrink-0 pl-0.5 pr-1.5 py-1 text-[11px] text-[var(--sp-text-muted)] hover:text-[var(--sp-danger-text)] rounded-sm"
           :aria-label="t('taskForm.removeTargetChat', { name: chat.chatName || chat.chatId || String(idx + 1) })"
           :title="t('taskForm.removeTargetChat', { name: chat.chatName || chat.chatId || String(idx + 1) })"
           @click="emit('remove-target', idx)"
@@ -290,7 +290,7 @@ const onTopicChange = (val: string | number) => {
     <!-- Chat Folders 快速筛选 -->
     <div v-if="folders.length > 1" class="mb-3 flex items-center gap-1.5 flex-wrap">
       <span class="text-[11px] text-[var(--sp-text-muted)] font-medium shrink-0 flex items-center gap-1">
-        <Folder class="w-3.5 h-3.5 text-sky-500" />
+        <Folder class="w-3.5 h-3.5 text-[var(--sp-info-text)]" />
         {{ t('taskForm.filterByFolder') }}:
       </span>
       <button

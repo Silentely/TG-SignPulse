@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { Check, ChevronLeft, ChevronRight, CircleHelp, Minus, X } from '@lucide/vue'
 import FlowLogViewer from '../FlowLogViewer.vue'
+import CustomSelect from '../CustomSelect.vue'
 import { getSignTaskCalendar, getTaskHistoryLogDetail } from '../../lib/api'
 import type { ApiSchema, TaskHistoryLogDetail } from '../../lib/api'
 import { getAuthToken } from '../../lib/api/core'
@@ -33,7 +34,10 @@ const statuses = {
   confirmed: { icon: Check, tone: 'ui-badge-success' },
   failed: { icon: X, tone: 'ui-badge-error' },
   pending: { icon: CircleHelp, tone: 'ui-badge-warn' },
-  no_record: { icon: Minus, tone: '' },
+  no_record: {
+    icon: Minus,
+    tone: 'bg-[var(--sp-surface-subtle)] text-[var(--sp-text-muted)] border-[var(--sp-border-subtle)]',
+  },
 } as const
 
 const language = computed(() => locale.value === 'zh' ? 'zh-CN' : 'en-US')
@@ -109,12 +113,15 @@ async function selectDay(day: Day) {
 <template>
   <section class="space-y-3" :aria-label="t('signCalendar.title')">
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <label v-if="accounts.length" class="flex min-w-0 items-center gap-2 text-xs text-[var(--sp-text-secondary)]">
-        {{ t('signCalendar.account') }}
-        <select v-model="account" class="ui-select-trigger max-w-[12rem] !h-9 truncate">
-          <option v-for="name in accounts" :key="name" :value="name">{{ name }}</option>
-        </select>
-      </label>
+      <div v-if="accounts.length" class="flex min-w-0 items-center gap-2 text-xs text-[var(--sp-text-secondary)]">
+        <span class="shrink-0 whitespace-nowrap font-medium">{{ t('signCalendar.account') }}</span>
+        <CustomSelect
+          v-model="account"
+          :aria-label="t('signCalendar.account')"
+          :options="accounts.map(name => ({ value: name, label: name }))"
+          class="w-44 max-w-[12rem]"
+        />
+      </div>
       <div v-if="visibleMonth" class="ml-auto flex items-center gap-2">
         <button type="button" class="ui-icon-btn" :aria-label="t('signCalendar.previousMonth')" @click="moveMonth(-1)">
           <ChevronLeft class="h-4 w-4" aria-hidden="true" />
@@ -160,7 +167,12 @@ async function selectDay(day: Day) {
         </li>
       </ul>
 
-      <section v-if="selectedDay" ref="dayDetails" class="ui-card space-y-2 p-3" :aria-label="selectedDay.date">
+      <section
+        v-if="selectedDay"
+        ref="dayDetails"
+        class="rounded-[var(--sp-radius-md)] border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] space-y-2 p-3"
+        :aria-label="selectedDay.date"
+      >
         <div class="flex flex-wrap items-center gap-2 border-b border-[var(--sp-border)] pb-2">
           <h3 class="text-sm font-semibold tabular-nums">{{ selectedDay.date }}</h3>
           <span class="ui-badge" :class="statuses[selectedDay.status].tone">{{ t('signCalendar.' + selectedDay.status) }}</span>
