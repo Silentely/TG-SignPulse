@@ -1,7 +1,7 @@
-/* ── 设计令牌：TG-SignPulse「Signal Dispatch Desk」视觉语言 ────────────────
+/* ── 设计令牌：TG-SignPulse「签到控制台（Check-in Pulse Console）」视觉语言 ──
    权威规范与 WCAG 2.2 AA 实测见 frontend/DESIGN.md
-   - Light（Alabaster Signal）：画布 #F3F5F5 / 外壳 #ECEFEF / 卡片 #FFFFFF / 凹槽 #E8EDED / 主青 #0C766A
-   - Dark（Abyssal Telemetry）：画布 #0A0F11 / 外壳 #0F171A / 卡片 #131D21 / 凹槽 #182429 / 主青 #0D7A6E
+   - Light（Alabaster Pulse）：画布 #F3F5F5 / 外壳 #ECEFEF / 卡片 #FFFFFF / 凹槽 #E8EDED / 主青 #0C766A
+   - Dark（Abyssal Pulse）：画布 #0A0F11 / 外壳 #0F171A / 卡片 #131D21 / 凹槽 #182429 / 主青 #0D7A6E
    - Terminal/Console：深海集成终端表面 (#080D0F / #0E1619 / #1E2E34)
    - 所有既有 --sp-* 与 --ag-* 变量全量保留，确保组件与测试零破坏兼容
 ────────────────────────────────────────────────────────────────────────── */
@@ -10,7 +10,7 @@
   --sp-font-sans: 'IBM Plex Sans', 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --sp-font-mono: 'JetBrains Mono', 'IBM Plex Mono', 'SFMono-Regular', ui-monospace, Menlo, Monaco, Consolas, monospace;
 
-  /* Alabaster Signal (Light) Surfaces */
+  /* Alabaster Pulse (Light) Surfaces */
   --sp-canvas: #F3F5F5;
   --sp-bg: #F3F5F5;
   --sp-shell: #ECEFEF;
@@ -21,20 +21,20 @@
   --sp-surface-overlay: #FFFFFF;
   --sp-bg-elevated: #FFFFFF;
 
-  /* Alabaster Signal Borders */
+  /* Alabaster Pulse Borders */
   --sp-border: #D6DFE0;
   --sp-border-subtle: #E4EAEB;
   --sp-border-strong: #BAC8CA;
   --sp-border-focus: #0C766A;
 
-  /* Alabaster Signal Typography */
+  /* Alabaster Pulse Typography */
   --sp-text-primary: #0F1C1E;
   --sp-text-secondary: #3B4E52;
   --sp-text-muted: #5B6E72;
   --sp-text-disabled: #8CA0A4;
   --sp-text: var(--sp-text-primary);
 
-  /* Maritime Signal Teal & Semantic Palette (Light) */
+  /* Telegram Pulse Teal & Semantic Palette (Light) */
   --sp-accent: #0C766A;
   --sp-accent-hover: #095F55;
   --sp-accent-soft: rgba(12, 118, 106, 0.10);
@@ -148,7 +148,7 @@
   --sp-text-muted: #7F979D;
   --sp-text-disabled: #51686E;
 
-  /* Maritime Signal Teal & Semantic Palette (Dark) */
+  /* Telegram Pulse Teal & Semantic Palette (Dark) */
   --sp-accent: #0D7A6E;
   --sp-accent-hover: #0A645A;
   --sp-accent-soft: rgba(45, 212, 191, 0.13);

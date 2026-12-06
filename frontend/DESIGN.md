@@ -1,6 +1,6 @@
 # TG-SignPulse Design System Specification (`DESIGN.md`)
 
-> **项目专属视觉语言 —「Signal Dispatch Desk（信号调度台）」**
+> **项目专属视觉语言 —「TG-SignPulse 签到控制台（Check-in Pulse Console）」**
 > 本规范基于 TG-SignPulse 的产品定位（Telegram 多账号自动化签到、定时/随机调度、关键词监听、AI 识图验证与 JEV 语义决策运维面板）独立建立，彻底替代此前借用的通用 IDE 主题，沉淀为本仓库单一权威设计契约。
 
 ---
@@ -10,9 +10,9 @@
 - **产品承诺与目标用户**：面向自托管运维者与高阶用户的 Telegram 多账号自动化调度与遥测控制台，日常高频场景为：巡检账号连通/会话失效状态、监控每日签到成功率与 JEV 语义熔断器、编排动作流与随机时间窗、排查 SSE 实时日志与失败分类。
 - **使用语境与密度**：中高信息密度桌面运维控制台（`1440×900` / `1024×768`）+ 随时可查的 PWA 移动端（`390×844`），全天候支持明/暗双主题无缝切换。
 - **视觉人格（4 项核心属性）**：
-  1. **遥测脉冲感（Telemetric & Signal-Led）**：把实时心跳、执行趋势、调度队列与 JEV 熔断状态提升为首屏仪器读数，而非弱化在二级入口。
+  1. **签到节拍感（Check-in Pulse & Live Visibility）**：把每日定时/随机签到节拍、执行趋势、待执行队列与 JEV 熔断状态提升为首屏核心读数，而非弱化在二级入口。
   2. **精密仪表几何（Instrument Precision）**：紧凑建筑圆角（`4px`–`10px`）、1px 细线分隔、等宽时间戳/ID 与 `tabular-nums` 对齐，提升扫读效率。
-  3. **深海电报青 × 温润纸灰（Maritime Signal Teal）**：以 Telegram 信号/脉冲意象衍生出的深海信号青（亮 `#0C766A` / 暗 `#0D7A6E` + `#38D9C5`）搭配温润雪花石浅底（`#F3F5F5`）与深海石板暗底（`#0A0F11`），告别千篇一律的炭黑蓝（Onyx + Cobalt Blue）。
+  3. **深海电报青 × 温润纸灰（Telegram Pulse Teal）**：以 Telegram 自动签到与运行脉动意象衍生出的深海青（亮 `#0C766A` / 暗 `#0D7A6E` + `#38D9C5`）搭配温润雪花石浅底（`#F3F5F5`）与深海石板暗底（`#0A0F11`），告别千篇一律的炭黑蓝（Onyx + Cobalt Blue）。
   4. **作业流优先（Workflow-First Hierarchy）**：打破“4 张孤立 KPI 卡 → 全宽折线图 → 4 张图标快捷卡”的通用模板，采用一体化遥测状态条与非对称调度看板。
 - **明确的非目标（Patterns to Avoid）**：
   - 禁止复刻通用 IDE / Linear / Antigravity 风格的中性炭黑（`#070708`/`#111114`）+ 钴蓝（`#2F71E3`）。
@@ -25,7 +25,7 @@
 
 | 方案 | 结构维度 | 视觉维度 | 结论与理由 |
 | :--- | :--- | :--- | :--- |
-| **A. Signal Dispatch Desk（已采纳）** | 240px 分组运维侧栏（调度 / 运行监控 / 系统）+ 一体化遥测状态条 + `8:4` 趋势/诊断带 + `7:5` 实况/队列带 + 分栏遥测登录页 | 深海信号青 + 雪花石浅底 / 深海石板暗底 + `4–10px` 紧凑圆角 + 点阵底纹与脉冲波形徽标 | 最契合多账号调度与可观测作业流；在保持 6 大模块与移动端抽屉易用性的同时，形成清晰独特的页面轮廓与视觉辨识度。 |
+| **A. Check-in Pulse Console（已采纳）** | 240px 分组运维侧栏（调度 / 运行监控 / 系统）+ 一体化状态摘要条 + `8:4` 趋势/诊断带 + `7:5` 实况/队列带 + 自动签到流水线分栏登录页 | 深海青 + 雪花石浅底 / 深海石板暗底 + `4–10px` 紧凑圆角 + 点阵底纹与脉冲波形徽标 | 最契合 Telegram 多账号自动签到与任务编排作业流；在保持 6 大模块与移动端抽屉易用性的同时，形成清晰独特的页面轮廓与视觉辨识度。 |
 | **B. Top-Nav Minimalist Workbench（弃用）** | 取消左侧栏，改为单行顶部导航 + 次级子导航条 | 暖白纸面 + 高对比黑白墨水 + 橘红强调 | 6 个主路由叠加语言/主题/版本/GitHub/个人中心在 `1024px` 紧凑桌面端及中英文切换下易拥挤，且削弱移动端抽屉与既有肌肉记忆。 |
 | **C. Dark-Only Broadcast NOC（弃用）** | 全暗三栏大屏 + 全局常驻右侧日志抽屉 | 纯黑 `#050708` + 荧光黄绿 `#E5FF54` + `2px` 锐角 | 违背 TG-SignPulse 亮/暗双主题一等支持要求，在 `1024px` 下压缩任务编排与日志表横向空间。 |
 
@@ -55,9 +55,9 @@
 
 ## 4. 颜色令牌系统与 WCAG 2.2 AA 实测（Color Tokens）
 
-所有权威令牌定义于 [`frontend/src/styles/tokens.css`](file:///data/home/Projects/TG-SignPulse/frontend/src/styles/tokens.css)（`:root` 亮色 Alabaster Signal / `.dark` 暗色 Abyssal Telemetry），并保留全部 `--ag-*` 兼容别名。
+所有权威令牌定义于 [`frontend/src/styles/tokens.css`](file:///data/home/Projects/TG-SignPulse/frontend/src/styles/tokens.css)（`:root` 亮色 Alabaster Pulse / `.dark` 暗色 Abyssal Pulse），并保留全部 `--ag-*` 兼容别名。
 
-### 4.1 亮色主题 — Alabaster Signal（`:root`）
+### 4.1 亮色主题 — Alabaster Pulse（`:root`）
 
 | 语义角色 | 令牌 | 色值 | 用途 |
 | :--- | :--- | :--- | :--- |
@@ -70,7 +70,7 @@
 | 主强调（信号青） | `--sp-accent` / `-hover` / `-text` / `-fg` | `#0C766A` / `#095F55` / `#0B6B60` / `#FFFFFF` | 主操作按钮、激活态标识、品牌徽标 |
 | 语义状态色 | `--sp-success-text` / `--sp-warning-text` / `--sp-danger-text` / `--sp-link` | `#166534` / `#92400E` / `#B91C1C` / `#0B6B8A` | 严格区分成功/警告/失败/信息 |
 
-### 4.2 暗色主题 — Abyssal Telemetry（`.dark`）
+### 4.2 暗色主题 — Abyssal Pulse（`.dark`）
 
 | 语义角色 | 令牌 | 色值 | 用途 |
 | :--- | :--- | :--- | :--- |
@@ -116,7 +116,7 @@
 ## 6. 项目标志性特征（Signature Traits）
 
 1. **一体化遥测状态条（`.sp-telemetry-strip` / `DashboardStatsCards.vue`）**：将 4 项核心运维指标收拢为单容器细线分割的横向仪表栏，配左侧语义刻线与等宽 `tabular-nums` 读数，取代通用模板中 4 张孤立 KPI 卡片。
-2. **自定义脉冲波形徽标与技术点阵底纹（`SignPulseMark.vue` + `.sp-dot-grid`）**：以心电/信号脉冲折线 + 终端光点 SVG 徽标替代通用文字方块；登录页桌面端采用 `5:7` 分栏结构（左：点阵遥测能力面板；右：聚焦认证表单），移动端（`390×844`）自动收拢为单栏认证卡。
+2. **自定义脉冲波形徽标与自动签到流水线登录页（`SignPulseMark.vue` + `.sp-dot-grid` + `Login.vue`）**：以签到脉冲波形 + 终端光点 SVG 徽标替代通用文字方块；登录页桌面端采用 `5:7` 分栏结构（左：支持中英文 i18n 的 Telegram 自动签到动作流与 7 日签到节拍微预览；右：聚焦管理员登录表单），移动端（`390×844`）自动收拢为单栏认证卡。
 3. **非对称调度看板与分组运维侧栏（`Dashboard.vue` + `Layout.vue`）**：侧栏按运维职能划分为调度、运行监控、系统三组，分组与顶栏页面标题随界面语言切换；仪表盘采用「遥测条 → `8:4` 趋势与 Runbook 诊断侧板 → `7:5` 实况与即将执行队列（1024px 紧凑屏自动切 `50/50` 防截断）→ 健康预警 → 实时日志流」层次。
 
 ---

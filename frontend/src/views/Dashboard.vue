@@ -69,7 +69,7 @@ const openFailureCategory = (category: string) => {
 
 <template>
   <div class="space-y-6 max-w-7xl mx-auto">
-    <!-- Page Loading skeleton（与 Signal Dispatch Desk 一体化遥测条 + 8:4 + 7:5 对齐） -->
+    <!-- Page Loading skeleton（与一体化状态条 + 8:4 + 7:5 布局对齐） -->
     <div v-if="pageLoading" class="space-y-6" aria-busy="true" aria-live="polite">
       <div class="sp-telemetry-strip">
         <div v-for="i in 4" :key="i" class="sp-telemetry-cell min-h-[84px] space-y-3">

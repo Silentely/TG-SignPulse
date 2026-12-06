@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Globe, Moon, Sun, Eye, EyeOff, Radio, ShieldCheck, Clock, Cpu } from '@lucide/vue'
+import { Globe, Moon, Sun, Eye, EyeOff, Clock, Send, Sparkles, Check } from '@lucide/vue'
 import Github from '../components/icons/GithubIcon.vue'
 import SignPulseMark from '../components/icons/SignPulseMark.vue'
 import { login } from '../lib/api'
@@ -135,14 +135,14 @@ const openGithub = () => {
 
 <template>
   <div class="relative min-h-screen flex flex-col items-center justify-center bg-[var(--sp-bg)] text-[var(--sp-text)] font-sans px-4 py-8 sm:py-10 overflow-x-clip">
-    <!-- 顶部低饱和信号青微光，克制不喧宾夺主 -->
+    <!-- 顶部低饱和深海青微光，克制不喧宾夺主 -->
     <div
       class="pointer-events-none absolute inset-x-0 top-0 h-72 bg-[radial-gradient(ellipse_55%_60%_at_50%_0%,var(--sp-accent-soft),transparent_72%)]"
       aria-hidden="true"
     />
 
-    <div class="relative w-full max-w-[420px] md:max-w-[820px] ui-card shadow-[var(--sp-shadow-md)] overflow-hidden grid grid-cols-1 md:grid-cols-12">
-      <!-- 桌面端左侧：遥测脉冲技术面板（移动端隐藏以保持 390×844 聚焦） -->
+    <div class="relative w-full max-w-[420px] md:max-w-[840px] ui-card shadow-[var(--sp-shadow-md)] overflow-hidden grid grid-cols-1 md:grid-cols-12">
+      <!-- 桌面端左侧：TG-SignPulse 自动签到流水线与节拍微预览（移动端隐藏以保持 390×844 聚焦） -->
       <section
         class="hidden md:flex md:col-span-5 flex-col justify-between p-7 bg-[var(--sp-surface-subtle)] border-r border-[var(--sp-border)] sp-dot-grid relative"
         aria-hidden="true"
@@ -150,40 +150,74 @@ const openGithub = () => {
         <div>
           <div class="flex items-center gap-2.5">
             <SignPulseMark size="md" />
-            <div>
+            <div class="min-w-0">
               <div class="font-mono font-semibold text-sm tracking-wide text-[var(--sp-text)]">TG-SignPulse</div>
-              <div class="font-mono text-[10px] tracking-[0.12em] text-[var(--sp-accent-text)] uppercase mt-0.5">
-                SIGNAL DISPATCH DESK
+              <div class="text-[11px] text-[var(--sp-accent-text)] font-medium mt-0.5 truncate">
+                {{ t('login.brandTagline') }}
               </div>
             </div>
           </div>
 
-          <div class="mt-6 space-y-2.5">
-            <div class="flex items-center gap-2.5 px-3 py-2 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface)]/90">
-              <Clock class="w-3.5 h-3.5 text-[var(--sp-accent-text)] shrink-0" />
-              <span class="font-mono text-[11px] text-[var(--sp-text-secondary)] truncate">CRON / RANGE JITTER SCHEDULER</span>
+          <!-- 自动签到动作流微缩卡片 -->
+          <div class="mt-6 rounded-[var(--sp-radius-md)] border border-[var(--sp-border)] bg-[var(--sp-surface)]/95 p-3.5 space-y-3">
+            <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--sp-border-subtle)]">
+              <span class="text-xs font-semibold text-[var(--sp-text)] truncate">
+                {{ t('login.previewTask') }}
+              </span>
+              <span class="font-mono text-[10px] px-1.5 py-0.5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-accent-soft)] text-[var(--sp-accent-text)] sp-tabular shrink-0">
+                08:00–09:30
+              </span>
             </div>
-            <div class="flex items-center gap-2.5 px-3 py-2 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface)]/90">
-              <Cpu class="w-3.5 h-3.5 text-[var(--sp-link)] shrink-0" />
-              <span class="font-mono text-[11px] text-[var(--sp-text-secondary)] truncate">JEV SEMANTIC &amp; AI OCR ENGINE</span>
-            </div>
-            <div class="flex items-center gap-2.5 px-3 py-2 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface)]/90">
-              <Radio class="w-3.5 h-3.5 text-[var(--sp-success-text)] shrink-0" />
-              <span class="font-mono text-[11px] text-[var(--sp-text-secondary)] truncate">SSE REALTIME TELEMETRY LOGS</span>
-            </div>
-            <div class="flex items-center gap-2.5 px-3 py-2 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface)]/90">
-              <ShieldCheck class="w-3.5 h-3.5 text-[var(--sp-warning-text)] shrink-0" />
-              <span class="font-mono text-[11px] text-[var(--sp-text-secondary)] truncate">MULTI-ACCOUNT PROXY &amp; TOTP</span>
+
+            <ol class="space-y-2.5 text-[11px] text-[var(--sp-text-secondary)]">
+              <li class="flex items-center gap-2.5">
+                <span class="w-5 h-5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] flex items-center justify-center shrink-0">
+                  <Clock class="w-3 h-3 text-[var(--sp-accent-text)]" />
+                </span>
+                <span class="truncate">{{ t('login.previewStepSchedule') }}</span>
+              </li>
+              <li class="flex items-center gap-2.5">
+                <span class="w-5 h-5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] flex items-center justify-center shrink-0">
+                  <Send class="w-3 h-3 text-[var(--sp-link)]" />
+                </span>
+                <span class="truncate">{{ t('login.previewStepCommand') }}</span>
+              </li>
+              <li class="flex items-center gap-2.5">
+                <span class="w-5 h-5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] flex items-center justify-center shrink-0">
+                  <Sparkles class="w-3 h-3 text-[var(--sp-success-text)]" />
+                </span>
+                <span class="truncate">{{ t('login.previewStepVerify') }}</span>
+              </li>
+            </ol>
+
+            <!-- 近 7 日签到节拍条 -->
+            <div class="pt-2.5 border-t border-[var(--sp-border-subtle)]">
+              <div class="flex items-center justify-between text-[10px] text-[var(--sp-text-muted)] mb-1.5">
+                <span>{{ t('login.previewCalendar') }}</span>
+                <span class="font-mono text-[var(--sp-success-text)] sp-tabular">6/7 · {{ t('login.previewDone') }}</span>
+              </div>
+              <div class="grid grid-cols-7 gap-1">
+                <span
+                  v-for="day in 6"
+                  :key="day"
+                  class="h-6 rounded-[var(--sp-radius-sm)] bg-[var(--sp-success-soft)] border border-[var(--sp-success)]/25 text-[var(--sp-success-text)] flex items-center justify-center"
+                >
+                  <Check class="w-3 h-3" />
+                </span>
+                <span class="h-6 rounded-[var(--sp-radius-sm)] bg-[var(--sp-accent-soft)] border border-[var(--sp-accent)]/40 flex items-center justify-center">
+                  <span class="ui-pulse-dot" />
+                </span>
+              </div>
             </div>
           </div>
         </div>
 
-        <div class="pt-5 border-t border-[var(--sp-border)] flex items-center justify-between font-mono text-[10px] text-[var(--sp-text-muted)]">
-          <span class="inline-flex items-center gap-1.5">
-            <span class="ui-pulse-dot" />
-            <span>TELEMETRY READY</span>
+        <div class="pt-5 border-t border-[var(--sp-border)] flex items-center justify-between gap-2 text-[11px] text-[var(--sp-text-muted)]">
+          <span class="inline-flex items-center gap-1.5 min-w-0 truncate">
+            <span class="ui-pulse-dot shrink-0" />
+            <span class="truncate">{{ t('login.footerStatus') }}</span>
           </span>
-          <span>TLS / TOTP</span>
+          <span class="font-mono text-[10px] shrink-0">{{ t('login.footerSecurity') }}</span>
         </div>
       </section>
 
@@ -194,11 +228,17 @@ const openGithub = () => {
             <div class="flex items-center justify-center md:hidden gap-2.5 mb-3">
               <SignPulseMark size="md" />
             </div>
-            <h1 class="text-lg font-semibold text-[var(--sp-text)] font-mono tracking-wide">
+            <h1 class="text-lg font-semibold text-[var(--sp-text)] tracking-tight md:hidden font-mono">
               TG-SignPulse
             </h1>
-            <p class="text-xs text-[var(--sp-text-muted)] mt-1.5 leading-relaxed">
+            <h1 class="hidden md:block text-lg font-semibold text-[var(--sp-text)] tracking-tight">
+              {{ t('login.formTitle') }}
+            </h1>
+            <p class="text-xs text-[var(--sp-text-muted)] mt-1.5 leading-relaxed md:hidden">
               {{ t('login.subtitle') }}
+            </p>
+            <p class="hidden md:block text-xs text-[var(--sp-text-muted)] mt-1.5 leading-relaxed">
+              {{ t('login.formHint') }}
             </p>
           </div>
 

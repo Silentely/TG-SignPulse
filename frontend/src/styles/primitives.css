@@ -1,4 +1,4 @@
-/* ── 共享 UI primitives（Signal Dispatch Desk 精密仪表风格） ────────── */
+/* ── 共享 UI primitives（TG-SignPulse 签到控制台精密仪表风格） ────────── */
 
 /* 表面卡片 (10px 建筑倒角，1px 细线边框) */
 .ui-card {
@@ -12,7 +12,7 @@
               background-color 0.15s var(--sp-ease);
 }
 
-/* 侧边栏（Signal Dispatch 外壳：亮 #ECEFEF / 暗 #0F171A） */
+/* 侧边栏（控制台外壳：亮 #ECEFEF / 暗 #0F171A） */
 .ui-sidebar {
   background: rgba(236, 239, 239, 0.96);
   border-right: 1px solid var(--sp-border);
@@ -93,7 +93,7 @@
   color: var(--sp-text-muted);
 }
 
-/* 主按钮：Signal Teal 实心青 + 纯白字（暗 #0D7A6E 5.22:1 / 亮 #0C766A 5.50:1） */
+/* 主按钮：深海青实心按钮 + 纯白字（暗 #0D7A6E 5.22:1 / 亮 #0C766A 5.50:1） */
 .ui-btn-primary {
   display: inline-flex;
   align-items: center;
@@ -618,7 +618,7 @@ textarea.ui-input {
   background: rgba(255, 255, 255, 0.04);
 }
 
-/* 顶栏毛玻璃（Signal Dispatch 外壳：亮 #ECEFEF / 暗 #0F171A） */
+/* 顶栏毛玻璃（控制台外壳：亮 #ECEFEF / 暗 #0F171A） */
 .ui-header-glass {
   background: rgba(243, 245, 245, 0.88);
   backdrop-filter: blur(12px) saturate(1.1);
