@@ -145,13 +145,12 @@ const openGithub = () => {
       <!-- 桌面端左侧：TG-SignPulse 自动签到流水线与节拍微预览（移动端隐藏以保持 390×844 聚焦） -->
       <section
         class="hidden md:flex md:col-span-5 flex-col justify-between p-7 bg-[var(--sp-surface-subtle)] border-r border-[var(--sp-border)] sp-dot-grid relative"
-        aria-hidden="true"
       >
         <div>
           <div class="flex items-center gap-2.5">
             <SignPulseMark size="md" />
             <div class="min-w-0">
-              <div class="font-mono font-semibold text-sm tracking-wide text-[var(--sp-text)]">TG-SignPulse</div>
+              <h1 class="font-mono font-semibold text-sm tracking-wide text-[var(--sp-text)]">TG-SignPulse</h1>
               <div class="text-[11px] text-[var(--sp-accent-text)] font-medium mt-0.5 truncate">
                 {{ t('login.brandTagline') }}
               </div>
@@ -231,9 +230,9 @@ const openGithub = () => {
             <h1 class="text-lg font-semibold text-[var(--sp-text)] tracking-tight md:hidden font-mono">
               TG-SignPulse
             </h1>
-            <h1 class="hidden md:block text-lg font-semibold text-[var(--sp-text)] tracking-tight">
+            <h2 class="hidden md:block text-lg font-semibold text-[var(--sp-text)] tracking-tight">
               {{ t('login.formTitle') }}
-            </h1>
+            </h2>
             <p class="text-xs text-[var(--sp-text-muted)] mt-1.5 leading-relaxed md:hidden">
               {{ t('login.subtitle') }}
             </p>
