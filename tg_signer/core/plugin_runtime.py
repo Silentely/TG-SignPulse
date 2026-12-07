@@ -310,7 +310,13 @@ class SubprocessPluginAdapter(PluginRuntime):
             except Exception:
                 pass
 
+        from tg_signer.plugins.manager import get_default_plugin_lifecycle_manager
+
+        lifecycle_mgr = get_default_plugin_lifecycle_manager()
         try:
+            lifecycle_mgr.validate_legacy_execution(
+                plugin_name, actual_execution_mode="subprocess"
+            )
             host_cls = getattr(_ph, "PluginProcessHost", PluginProcessHost)
             host = host_cls(
                 plugin_name=plugin_name,
@@ -323,6 +329,7 @@ class SubprocessPluginAdapter(PluginRuntime):
             adapted = adapt_plugin_result(
                 result, identity=getattr(context, "identity", None)
             )
+            lifecycle_mgr.record_legacy_execution_outcome(plugin_name, success=True)
             return PluginResult(
                 success=True,
                 return_value=result,
@@ -336,12 +343,18 @@ class SubprocessPluginAdapter(PluginRuntime):
             )
         except TimeoutError as exc:
             duration = time.perf_counter() - start_time
+            err_msg = (
+                str(exc)
+                or f"Plugin '{plugin_name}' timed out after {effective_timeout}s"
+            )
+            lifecycle_mgr.record_legacy_execution_outcome(
+                plugin_name, success=False, error=err_msg
+            )
             return PluginResult(
                 success=False,
                 return_value=None,
                 logs=captured_logs,
-                error=str(exc)
-                or f"Plugin '{plugin_name}' timed out after {effective_timeout}s",
+                error=err_msg,
                 execution_time=duration,
                 is_timeout=True,
                 exception=exc,
@@ -354,6 +367,9 @@ class SubprocessPluginAdapter(PluginRuntime):
             tier = classify_plugin_error(exc)
             # 账号不可用错误只影响当前账号，不得判定能力不可用，亦不得触发熔断
             should_break = tier != PluginErrorTier.ACCOUNT_UNAVAILABLE
+            lifecycle_mgr.record_legacy_execution_outcome(
+                plugin_name, success=False, error=str(exc)
+            )
             return PluginResult(
                 success=False,
                 return_value=None,

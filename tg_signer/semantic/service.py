@@ -27,6 +27,21 @@ class SemanticService:
         self._semaphore = asyncio.Semaphore(max_concurrency)
         self._run_call_counts: dict[str, int] = {}
         self._minute_window: list[float] = []
+        self._decision_engine: Any = None
+
+    def get_decision_engine(self) -> Any:
+        """返回绑定当前 JEV 服务的 DecisionEngine 门面（惰性初始化避免循环导入）。"""
+        if self._decision_engine is None:
+            from tg_signer.decision.engine import DecisionEngine
+            from tg_signer.decision.jev_adapter import (
+                JEVSemanticEngine,
+                SystemOneAdapter,
+            )
+
+            self._decision_engine = DecisionEngine(
+                jev_engine=JEVSemanticEngine(SystemOneAdapter(service=self))
+            )
+        return self._decision_engine
 
     def finish_run(self, run_id: str) -> None:
         self._run_call_counts.pop(run_id, None)
@@ -54,7 +69,7 @@ class SemanticService:
         if self.max_calls_per_minute > 0:
             self._minute_window.append(time.monotonic())
 
-    async def evaluate(
+    async def _evaluate_jev_direct(
         self,
         request: DecisionRequest,
         *,
@@ -115,6 +130,52 @@ class SemanticService:
                 pass
 
         return decision
+
+    async def evaluate(
+        self,
+        request: DecisionRequest,
+        *,
+        deadline: float,
+        run_id: str,
+    ) -> Decision:
+        """经由统一 DecisionEngine / DecisionRouter 路由执行语义决策，保持原返回契约不变。"""
+        from tg_signer.decision.models import (
+            ActionScopePolicy,
+            DecisionInput,
+            DecisionTier,
+        )
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            # 保留既有 DEADLINE_EXCEEDED 精确语义与回调
+            return await self._evaluate_jev_direct(
+                request, deadline=deadline, run_id=run_id
+            )
+
+        engine = self.get_decision_engine()
+        inp = DecisionInput(
+            kind=request.kind,
+            scope=request.scope,
+            state=dict(request.state),
+            choices=dict(request.choices),
+            instructions=request.instructions,
+            request_key=request.request_key,
+            config_revision=request.config_revision,
+            run_id=run_id,
+            allowed_tiers=(DecisionTier.L1_JEV, DecisionTier.L3_SAFE_STOP),
+            action_policy=ActionScopePolicy(require_manual_on_injection=False),
+            allow_cache=False,  # 由既有 JevClient.cache 保持原缓存语义
+        )
+        outcome = await engine.decide(inp, timeout_seconds=remaining)
+        if outcome.raw_decision is not None:
+            return outcome.raw_decision
+        return Decision(
+            status="invalid" if outcome.status != "ok" else "ok",
+            selected=outcome.selected,
+            probabilities=dict(outcome.probabilities),
+            confidence=outcome.confidence,
+            reason_code=outcome.reason_code,
+        )
 
     async def close(self) -> None:
         self._run_call_counts.clear()

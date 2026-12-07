@@ -1625,6 +1625,13 @@ class PluginService:
 
         PluginRegistry.set_disabled(name, disabled=not target_enabled)
         PluginRegistry.set_gate_off_enabled_plugins(gate_off_enabled)
+        try:
+            from tg_signer.plugins.manager import get_default_plugin_lifecycle_manager
+
+            lifecycle_mgr = get_default_plugin_lifecycle_manager()
+            lifecycle_mgr.persist_state(name, target_enabled)
+        except Exception:
+            pass
 
         return _meta_to_info(meta)
 
