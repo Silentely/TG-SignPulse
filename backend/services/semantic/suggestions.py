@@ -4,6 +4,12 @@ import copy
 import re
 from typing import Any
 
+from tg_signer.decision.self_healing import (
+    RuleHealingProposal,
+    RuleHealingValidator,
+    SelfHealingGuardError,
+)
+
 ALLOWED_PATCH_LEAVES = {
     "success_text": ("reply_success_patterns", "success_patterns"),
     "button_label": ("text",),
@@ -135,39 +141,50 @@ def locate_rule(
     )
 
 
+def _infer_healing_kind(leaf_name: str) -> str:
+    for kind, leaves in ALLOWED_PATCH_LEAVES.items():
+        if leaf_name in leaves:
+            return kind
+    return "button_label"
+
+
 def apply_checked_patch(
-    config: dict[str, Any], patch: dict[str, Any]
+    config: dict[str, Any],
+    patch: dict[str, Any],
+    *,
+    is_task_running: bool = False,
 ) -> dict[str, Any]:
-    """在保护边界内核验并安全应用单个 RFC 6901 补丁"""
+    """在保护边界内核验并安全应用单个 RFC 6901 补丁（经由 RuleHealingValidator 静态校验与运行态守卫）。"""
+    if is_task_running:
+        raise ValueError(
+            "TASK_CURRENTLY_RUNNING: 目标任务正在执行中，严禁直接应用自愈补丁"
+        )
+
     path = str(patch.get("path") or "").strip()
     if not path.startswith("/"):
         raise ValueError("SEMANTIC_PATCH_UNSUPPORTED: 路径必须为绝对 JSON Pointer")
 
-    # 越权路径防护：严禁越出 /chats/
-    forbidden_prefixes = (
-        "/sign_at",
-        "/random_seconds",
-        "/sign_interval",
-        "/account",
-        "/session",
-        "/credentials",
-    )
-    if any(
-        path.startswith(prefix) for prefix in forbidden_prefixes
-    ) or not path.startswith("/chats/"):
-        raise ValueError(f"SEMANTIC_PATCH_UNSUPPORTED: 路径 '{path}' 超出允许修改范围")
-
     tokens = [
         t.replace("~1", "/").replace("~0", "~") for t in path.strip("/").split("/")
     ]
-    if len(tokens) < 3:
-        raise ValueError(f"SEMANTIC_PATCH_UNSUPPORTED: 路径深度不足 '{path}'")
+    leaf_name = tokens[-1] if tokens else ""
+    inferred_kind = _infer_healing_kind(leaf_name)
 
-    leaf_name = tokens[-1]
-    if leaf_name not in ALL_ALLOWED_LEAF_NAMES:
-        raise ValueError(
-            f"SEMANTIC_PATCH_UNSUPPORTED: 叶子字段 '{leaf_name}' 不允许被修改"
-        )
+    # 统一经由 tg_signer.decision.self_healing.RuleHealingValidator 执行静态白名单校验
+    proposal = RuleHealingProposal(
+        proposal_id="checked-patch",
+        task_name="checked-patch",
+        account_name="",
+        kind=inferred_kind,
+        path=path,
+        old_value=patch.get("old"),
+        proposed_value=patch.get("value"),
+        source_config_revision="",
+    )
+    try:
+        RuleHealingValidator().validate_static(proposal)
+    except SelfHealingGuardError as exc:
+        raise ValueError(f"SEMANTIC_PATCH_UNSUPPORTED: {exc.message}") from exc
 
     op = patch.get("op", "replace")
     if op not in ("replace", "add"):

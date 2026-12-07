@@ -619,3 +619,133 @@ def test_security_json_extraction_and_self_healing_monitor_intent_and_reject():
     validator.reject(prop, reason="operator_declined")
     assert prop.status == RuleHealingStatus.REJECTED
     assert prop.rejection_reason == "operator_declined"
+
+
+@pytest.mark.asyncio
+async def test_decision_cache_preserves_real_tier_and_respects_allowed_tiers_and_min_confidence():
+    registry = ProviderRegistry()
+    registry.register(
+        ProviderSpec(
+            id="llm-text",
+            base_url="https://llm.example.com/v1",
+            api_key="k",
+            model="gpt-4o-mini",
+        )
+    )
+    calls = 0
+
+    async def _llm_transport(
+        spec: ProviderSpec, payload: dict[str, Any], timeout: float
+    ) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        return {
+            "choices": [
+                {"message": {"content": '{"selected": "success", "confidence": 0.80}'}}
+            ],
+            "usage": {"prompt_tokens": 20, "completion_tokens": 10},
+        }
+
+    engine = DecisionEngine(
+        provider_registry=registry,
+        llm_provider=LLMDecisionProvider(registry, transport=_llm_transport),
+    )
+
+    inp = _make_input(
+        allowed_tiers=(DecisionTier.L2_LLM, DecisionTier.L3_SAFE_STOP),
+        min_confidence=0.70,
+    )
+    first = await engine.decide(inp)
+    assert first.is_accepted
+    assert first.tier == DecisionTier.L2_LLM
+    assert first.trace.cache_hit is False
+    assert calls == 1
+
+    # 同配置二次命中缓存：必须保留真实 tier=L2_LLM，绝不伪装成 L1_JEV
+    second = await engine.decide(inp)
+    assert second.is_accepted
+    assert second.tier == DecisionTier.L2_LLM
+    assert second.trace.cache_hit is True
+    assert calls == 1
+
+    # 若 allowed_tiers 排除 L2_LLM，则不得命中 L2 缓存条目
+    l1_only = _make_input(
+        allowed_tiers=(DecisionTier.L1_JEV, DecisionTier.L3_SAFE_STOP),
+        min_confidence=0.70,
+    )
+    third = await engine.decide(l1_only)
+    assert third.tier == DecisionTier.L3_SAFE_STOP
+    assert third.trace.cache_hit is False
+
+    # 若提高 min_confidence 超过缓存置信度 0.80，则不得命中缓存
+    higher_conf = _make_input(
+        allowed_tiers=(DecisionTier.L2_LLM, DecisionTier.L3_SAFE_STOP),
+        min_confidence=0.95,
+    )
+    fourth = await engine.decide(higher_conf)
+    assert fourth.trace.cache_hit is False
+    assert calls == 2
+
+
+@pytest.mark.asyncio
+async def test_integration_existing_semantic_service_and_suggestions_route_through_decision_engine(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from backend.services.semantic.suggestions import apply_checked_patch
+    from tg_signer.semantic.service import SemanticService
+
+    router_calls: list[Any] = []
+    orig_select_tiers = DecisionRouter.select_tiers
+
+    def _spy_select_tiers(inp: DecisionInput, **kwargs: Any) -> list[DecisionTier]:
+        router_calls.append(inp.scope)
+        return orig_select_tiers(inp, **kwargs)
+
+    monkeypatch.setattr(DecisionRouter, "select_tiers", staticmethod(_spy_select_tiers))
+
+    fake_client = _FakeJevClient(
+        [Decision(status="ok", selected="success", confidence=0.98, model="jev-1.13.0")]
+    )
+    svc = SemanticService(fake_client)  # type: ignore[arg-type]
+    req = DecisionRequest(
+        kind="result",
+        scope="acc1:task1:1:0:step_0",
+        state={"message_text": "签到成功"},
+        choices={"success": "成功", "failure": "失败"},
+        instructions="判断结果",
+        request_key="rk-1",
+        config_revision="rev-1",
+    )
+    dec = await svc.evaluate(req, deadline=9e12, run_id="run-int-1")
+    assert dec.status == "ok"
+    assert dec.selected == "success"
+    # 断言既有 SemanticService.evaluate 确实经过 DecisionRouter 与 DecisionEngine
+    assert router_calls == ["acc1:task1:1:0:step_0"]
+    assert len(svc.get_decision_engine().recent_traces()) == 1
+
+    # 断言既有 suggestions.apply_checked_patch 确实经过 RuleHealingValidator.validate_static
+    validate_calls: list[str] = []
+    orig_validate = RuleHealingValidator.validate_static
+
+    def _spy_validate(
+        self: RuleHealingValidator, proposal: RuleHealingProposal
+    ) -> RuleHealingProposal:
+        validate_calls.append(proposal.path)
+        return orig_validate(self, proposal)
+
+    monkeypatch.setattr(RuleHealingValidator, "validate_static", _spy_validate)
+
+    cfg = {"chats": [{"actions": [{"text": "旧按钮"}]}]}
+    updated = apply_checked_patch(
+        cfg, {"op": "replace", "path": "/chats/0/actions/0/text", "value": "新按钮"}
+    )
+    assert updated["chats"][0]["actions"][0]["text"] == "新按钮"
+    assert validate_calls == ["/chats/0/actions/0/text"]
+
+    # 运行中任务禁止应用自愈补丁
+    with pytest.raises(ValueError, match="TASK_CURRENTLY_RUNNING"):
+        apply_checked_patch(
+            cfg,
+            {"op": "replace", "path": "/chats/0/actions/0/text", "value": "新按钮"},
+            is_task_running=True,
+        )

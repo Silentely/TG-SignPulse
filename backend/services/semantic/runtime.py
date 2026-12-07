@@ -8,6 +8,8 @@ from typing import Any
 
 from backend.services.semantic.config import JevConfigStore
 from backend.services.semantic.store import SemanticStore
+from tg_signer.decision.engine import DecisionEngine
+from tg_signer.decision.jev_adapter import JEVSemanticEngine, SystemOneAdapter
 from tg_signer.semantic.breaker import CircuitBreaker
 from tg_signer.semantic.cache import JevDecisionCache
 from tg_signer.semantic.client import JevClient
@@ -33,6 +35,7 @@ class SemanticRuntime:
         self._breaker = CircuitBreaker()
         self._cache = JevDecisionCache(namespace="gen_0")
         self._service: SemanticService | None = None
+        self._decision_engine: DecisionEngine | None = None
         self._generation: int = -1
         self._queue: asyncio.Queue[tuple[DecisionRequest, str, str, float]] = (
             asyncio.Queue(maxsize=100)
@@ -52,6 +55,7 @@ class SemanticRuntime:
             if self._service is not None:
                 self._track_close_service(self._service)
                 self._service = None
+                self._decision_engine = None
             return None
 
         if self._service is None or self._generation != cfg.generation:
@@ -75,12 +79,24 @@ class SemanticRuntime:
                 max_calls_per_run=cfg.max_calls_per_run,
                 max_calls_per_minute=cfg.max_calls_per_minute,
             )
+            self._decision_engine = DecisionEngine(
+                jev_engine=JEVSemanticEngine(SystemOneAdapter(service=self._service))
+            )
+            self._service._decision_engine = self._decision_engine
             self._generation = cfg.generation
         return self._service
 
     @property
     def service(self) -> SemanticService | None:
         return self._ensure_service()
+
+    @property
+    def decision_engine(self) -> DecisionEngine:
+        """暴露统一 DecisionEngine 门面（无可用 JEV 时仍可用于 L0/L2/L3 路由）。"""
+        self._ensure_service()
+        if self._decision_engine is None:
+            self._decision_engine = DecisionEngine()
+        return self._decision_engine
 
     def get_stats(self) -> dict[str, Any]:
         if (

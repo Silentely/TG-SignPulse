@@ -53,6 +53,11 @@ class SystemOneAdapter:
         run_id: str = "",
     ) -> Decision:
         if self._service is not None:
+            direct = getattr(self._service, "_evaluate_jev_direct", None)
+            if callable(direct):
+                return await direct(
+                    request, deadline=deadline, run_id=run_id or "decision-engine"
+                )
             return await self._service.evaluate(
                 request, deadline=deadline, run_id=run_id or "decision-engine"
             )

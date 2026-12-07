@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from tg_signer.decision.engine import DecisionEngine, DecisionRouter
+from tg_signer.decision.engine import (
+    CachedDecisionEntry,
+    DecisionCache,
+    DecisionEngine,
+    DecisionRouter,
+)
 from tg_signer.decision.jev_adapter import JEVSemanticEngine, SystemOneAdapter
 from tg_signer.decision.models import (
     ActionScopePolicy,
@@ -45,9 +50,11 @@ __all__ = [
     "ActionScopePolicy",
     "AICallMetrics",
     "BudgetTracker",
+    "CachedDecisionEntry",
     "CapabilityResolver",
     "CircuitBreaker",
     "DecisionBudget",
+    "DecisionCache",
     "DecisionEngine",
     "DecisionInput",
     "DecisionOutcome",
