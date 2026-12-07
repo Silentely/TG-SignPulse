@@ -590,6 +590,9 @@ _SECRET_FIELD_NAMES = frozenset(
     {
         "api_key",
         "apikey",
+        "api_hash",
+        "configured_api_hash",
+        "custom_api_hash",
         "webdav_password",
         "telegram_bot_token",
         "server_chan_send_key",

@@ -13,7 +13,6 @@ import threading
 import uuid
 import weakref
 from contextlib import contextmanager
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, MutableMapping, Optional
 
@@ -641,25 +640,22 @@ class SignTaskService(SignTaskCrudMixin):
 
     @property
     def _wildcard_removed(self) -> Dict[tuple[str, str], bool]:
-        """向后兼容属性：返回当前数据库中所有墓碑的映射字典。"""
+        """向后兼容属性：经 UnitOfWork + WildcardTombstoneRepository 返回墓碑映射。"""
+        from backend.infrastructure.persistence import UnitOfWork
+
         try:
-            with get_session_local()() as db:
-                for attempt in range(2):
-                    try:
-                        tombstones = db.query(
-                            WildcardTombstoneModel.account_name,
-                            WildcardTombstoneModel.task_name,
-                        ).all()
-                        self._wildcard_removed_cache = {
-                            (t.account_name, t.task_name): True for t in tombstones
-                        }
+            for attempt in range(2):
+                try:
+                    with UnitOfWork(get_session_local()) as uow:
+                        keys = uow.tombstones.list_all_keys()
+                        self._wildcard_removed_cache = dict.fromkeys(keys, True)
                         return self._wildcard_removed_cache
-                    except OperationalError:
-                        db.rollback()
-                        if attempt == 0:
+                except OperationalError:
+                    if attempt == 0:
+                        with get_session_local()() as db:
                             _ensure_wildcard_tombstone_table(db)
-                            continue
-                        raise
+                        continue
+                    raise
         except Exception as exc:
             _service_logger.warning("读取通配任务墓碑失败，回退到进程内镜像: %s", exc)
         return dict(self._wildcard_removed_cache)
@@ -668,26 +664,23 @@ class SignTaskService(SignTaskCrudMixin):
         """检查某账号的通配任务副本是否已被墓碑标记删除。"""
         if not account_name or not task_name:
             return False
+        from backend.infrastructure.persistence import UnitOfWork
+
         try:
-            with get_session_local()() as db:
-                for attempt in range(2):
-                    try:
-                        record = (
-                            db.query(WildcardTombstoneModel.id)
-                            .filter_by(account_name=account_name, task_name=task_name)
-                            .first()
-                        )
-                        removed = record is not None
+            for attempt in range(2):
+                try:
+                    with UnitOfWork(get_session_local()) as uow:
+                        removed = uow.tombstones.is_removed(account_name, task_name)
                         self._wildcard_removed_cache[(account_name, task_name)] = (
                             removed
                         )
                         return removed
-                    except OperationalError:
-                        db.rollback()
-                        if attempt == 0:
+                except OperationalError:
+                    if attempt == 0:
+                        with get_session_local()() as db:
                             _ensure_wildcard_tombstone_table(db)
-                            continue
-                        raise
+                        continue
+                    raise
         except Exception as exc:
             _service_logger.warning(
                 "查询通配任务墓碑失败 (%s, %s)，回退到进程内镜像: %s",
@@ -705,44 +698,29 @@ class SignTaskService(SignTaskCrudMixin):
         parent_task_id: str = "",
         parent_revision: int = 1,
     ) -> None:
-        """记录某账号的通配任务副本已被显式删除，持久化墓碑到数据库以抑制后续通配重扩展。"""
+        """记录某账号的通配任务副本已被显式删除，经 UnitOfWork 持久化墓碑。"""
         if not account_name or not task_name:
             return
+        from backend.infrastructure.persistence import UnitOfWork
+
         try:
-            with get_session_local()() as db:
-                for attempt in range(2):
-                    try:
-                        record = (
-                            db.query(WildcardTombstoneModel)
-                            .filter_by(account_name=account_name, task_name=task_name)
-                            .first()
+            for attempt in range(2):
+                try:
+                    with UnitOfWork(get_session_local(), immediate_write=True) as uow:
+                        uow.tombstones.record_removed(
+                            account_name,
+                            task_name,
+                            parent_task_id=parent_task_id,
+                            parent_revision=parent_revision,
                         )
-                        if record is not None:
-                            record.removed_at = datetime.now(timezone.utc)
-                            if parent_task_id:
-                                record.parent_task_id = parent_task_id
-                            if parent_revision:
-                                record.parent_revision = parent_revision
-                        else:
-                            record = WildcardTombstoneModel(
-                                account_name=account_name,
-                                task_name=task_name,
-                                parent_task_id=parent_task_id or "",
-                                parent_revision=parent_revision or 1,
-                                removed_at=datetime.now(timezone.utc),
-                            )
-                            db.add(record)
-                        db.commit()
+                        uow.commit()
                         break
-                    except OperationalError:
-                        db.rollback()
-                        if attempt == 0:
+                except OperationalError:
+                    if attempt == 0:
+                        with get_session_local()() as db:
                             _ensure_wildcard_tombstone_table(db)
-                            continue
-                        raise
-                    except Exception:
-                        db.rollback()
-                        raise
+                        continue
+                    raise
         except Exception as exc:
             _service_logger.error(
                 "写入通配任务墓碑失败 (%s, %s): %s",
@@ -757,7 +735,7 @@ class SignTaskService(SignTaskCrudMixin):
             self._wildcard_removed_cache[(account_name, task_name)] = True
 
     def clear_wildcard_removed(self, account_name: str, task_name: str) -> None:
-        """通配任务被重新创建/更新时清除删除记录（墓碑），允许再次铺开。"""
+        """通配任务被重新创建/更新时经 UnitOfWork 清除删除记录（墓碑）。"""
         if not task_name:
             return
         # 无论写库是否成功，先同步进程内镜像
@@ -769,27 +747,21 @@ class SignTaskService(SignTaskCrudMixin):
                 for k, v in self._wildcard_removed_cache.items()
                 if k[1] != task_name
             }
+        from backend.infrastructure.persistence import UnitOfWork
+
         try:
-            with get_session_local()() as db:
-                for attempt in range(2):
-                    try:
-                        query = db.query(WildcardTombstoneModel).filter_by(
-                            task_name=task_name
-                        )
-                        if account_name and account_name != "*":
-                            query = query.filter_by(account_name=account_name)
-                        query.delete()
-                        db.commit()
+            for attempt in range(2):
+                try:
+                    with UnitOfWork(get_session_local(), immediate_write=True) as uow:
+                        uow.tombstones.clear_removed(account_name, task_name)
+                        uow.commit()
                         break
-                    except OperationalError:
-                        db.rollback()
-                        if attempt == 0:
+                except OperationalError:
+                    if attempt == 0:
+                        with get_session_local()() as db:
                             _ensure_wildcard_tombstone_table(db)
-                            continue
-                        raise
-                    except Exception:
-                        db.rollback()
-                        raise
+                        continue
+                    raise
         except Exception as exc:
             _service_logger.error(
                 "清除通配任务墓碑失败 (%s, %s): %s",
@@ -1836,6 +1808,13 @@ class SignTaskService(SignTaskCrudMixin):
         if task is None:
             return
         self._background_run_tasks[task_key] = task
+        from tg_signer.runtime import ExecutionContext, get_runtime_context
+
+        account_name, task_name = task_key
+        get_runtime_context().run_manager.register(
+            ExecutionContext(account_name=account_name, task_name=task_name),
+            task,
+        )
 
     def begin_shutdown(self) -> None:
         """阻止新的签到任务进入，供应用停机阶段先静默任务生产者。"""
@@ -1850,6 +1829,12 @@ class SignTaskService(SignTaskCrudMixin):
         """
         if task is not None and self._background_run_tasks.get(task_key) is task:
             self._background_run_tasks.pop(task_key, None)
+        if task is not None:
+            from tg_signer.runtime import get_runtime_context
+
+            get_runtime_context().run_manager.unregister_by_key(
+                task_key, expected_task=task
+            )
 
     async def drain_background_runs(self, timeout: float = 15.0) -> None:
         """平滑停机：等待进行中的签到任务完成，或在超时后协作式取消。"""

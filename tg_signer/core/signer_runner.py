@@ -7,6 +7,7 @@ CLI 配置见 signer_config.py，动作执行见 signer_actions.py。
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import os
@@ -1154,8 +1155,17 @@ class SignerRunnerMixin:
         try:
             while True:
                 try:
+                    entered_ctx = False
                     started_here = False
-                    if not getattr(self.app, "is_connected", False):
+                    use_async_ctx = inspect.iscoroutinefunction(
+                        getattr(self.app, "__aenter__", None)
+                    ) and inspect.iscoroutinefunction(
+                        getattr(self.app, "__aexit__", None)
+                    )
+                    if use_async_ctx:
+                        await self.app.__aenter__()
+                        entered_ctx = True
+                    elif not getattr(self.app, "is_connected", False):
                         await self.app.start()
                         started_here = True
                     try:
@@ -1200,7 +1210,13 @@ class SignerRunnerMixin:
                                     await asyncio.sleep(delay)
                             await sign_once()
                     finally:
-                        if started_here:
+                        if entered_ctx:
+                            try:
+                                await self.app.__aexit__(None, None, None)
+                            except Exception:
+                                # Already terminated or stopped - ignore
+                                pass
+                        elif started_here:
                             try:
                                 if getattr(self.app, "is_connected", False):
                                     await self.app.stop()
@@ -1210,6 +1226,8 @@ class SignerRunnerMixin:
 
                 except (OSError, errors.Unauthorized) as e:
                     logger.exception(e)
+                    if only_once:
+                        raise
                     await asyncio.sleep(30)
                     continue
 

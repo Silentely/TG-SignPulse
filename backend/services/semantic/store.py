@@ -30,28 +30,36 @@ class SemanticStore:
         self.max_baselines = 1000
         self.max_monitor_keys = 10000
 
+    def _load_payload_locked(self) -> dict[str, Any]:
+        raw = read_json_safe(
+            self.records_path,
+            default={
+                "observations": [],
+                "labels": {},
+                "suggestions": [],
+                "baselines": {},
+                "monitor_keys": {},
+            },
+        )
+        # 平滑兼容旧版本/新版本缺失字段
+        if not isinstance(raw, dict):
+            raw = {}
+        return {
+            "observations": raw.get("observations", []) or [],
+            "labels": raw.get("labels", {}) or {},
+            "suggestions": raw.get("suggestions", []) or [],
+            "baselines": raw.get("baselines", {}) or {},
+            "monitor_keys": raw.get("monitor_keys", {}) or {},
+        }
+
+    def _read_only(self, reader: Callable[[dict[str, Any]], Any]) -> Any:
+        with path_write_lock(self.records_path):
+            payload = self._load_payload_locked()
+            return reader(payload)
+
     def _mutate(self, mutator: Callable[[dict[str, Any]], Any]) -> Any:
         with path_write_lock(self.records_path):
-            raw = read_json_safe(
-                self.records_path,
-                default={
-                    "observations": [],
-                    "labels": {},
-                    "suggestions": [],
-                    "baselines": {},
-                    "monitor_keys": {},
-                },
-            )
-            # 平滑兼容旧版本/新版本缺失字段
-            if not isinstance(raw, dict):
-                raw = {}
-            payload = {
-                "observations": raw.get("observations", []) or [],
-                "labels": raw.get("labels", {}) or {},
-                "suggestions": raw.get("suggestions", []) or [],
-                "baselines": raw.get("baselines", {}) or {},
-                "monitor_keys": raw.get("monitor_keys", {}) or {},
-            }
+            payload = self._load_payload_locked()
             result = mutator(payload)
             write_json_atomic(self.records_path, payload)
             return result
@@ -114,7 +122,7 @@ class SemanticStore:
             paginated = matched[offset : offset + limit]
             return {"total": total, "items": paginated}
 
-        return self._mutate(_do_list)
+        return self._read_only(_do_list)
 
     def label(self, observation_id: str, *, scope: str, label: str) -> dict[str, Any]:
         def _do_label(data: dict[str, Any]) -> dict[str, Any]:
@@ -203,7 +211,7 @@ class SemanticStore:
                 "is_full": count >= self.max_monitor_keys,
             }
 
-        return self._mutate(_get_stats)
+        return self._read_only(_get_stats)
 
     def save_baseline(self, baseline: dict[str, Any]) -> None:
         def _do_save(data: dict[str, Any]) -> None:
@@ -237,7 +245,7 @@ class SemanticStore:
                     return dict(b)
             return None
 
-        return self._mutate(_do_get)
+        return self._read_only(_do_get)
 
     def save_suggestion(self, suggestion: dict[str, Any]) -> str:
         def _do_save(data: dict[str, Any]) -> str:
@@ -264,7 +272,7 @@ class SemanticStore:
                     return dict(s)
             return None
 
-        return self._mutate(_do_get)
+        return self._read_only(_do_get)
 
     def list_suggestions(
         self, *, scope: str = "", status: str = ""
@@ -280,7 +288,7 @@ class SemanticStore:
                 matched.append(dict(s))
             return matched
 
-        return self._mutate(_do_list)
+        return self._read_only(_do_list)
 
     def dismiss(self, suggestion_id: str, *, scope: str = "") -> dict[str, Any]:
         def _do_dismiss(data: dict[str, Any]) -> dict[str, Any]:

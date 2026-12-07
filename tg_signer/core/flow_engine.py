@@ -8,7 +8,7 @@ import logging
 import re
 import time
 from collections import OrderedDict
-from typing import Any, Awaitable, Callable, Dict, Optional, Pattern
+from typing import Any, Awaitable, Callable, Dict, Optional, Pattern, Tuple
 
 from tg_signer.core.flow_context import ScopedFlowContext
 from tg_signer.core.flow_event_bus import TelegramEventBus
@@ -535,72 +535,31 @@ class PulseFlowEngine:
                             f"on_step_finish 钩子执行异常 ({node.id}): {hook_err}"
                         )
 
-                # 处理显式控制流信号
-                if outcome.signal == FlowSignal.HALT_SUCCESS:
-                    current_id = TERMINAL_COMPLETE_ID
-                    break
-                elif outcome.signal == FlowSignal.HALT_FAIL:
-                    current_id = TERMINAL_FAIL_ID
-                    last_failure_error = (
-                        outcome.output_text
-                        or (str(outcome.error) if outcome.error else None)
-                        or f"Node {node.id} halted with failure"
-                    )
-                    break
-                elif outcome.signal == FlowSignal.BRANCH and outcome.target_node_id:
+                # 统一推进规则（与检查点持久化共用）
+                next_id, transition_error, should_halt = self.resolve_next_transition(
+                    graph, node, outcome
+                )
+                if outcome.signal == FlowSignal.BRANCH and outcome.target_node_id:
                     if outcome.details.get("retry_flow_restart"):
                         # A bounded reply retry intentionally re-enters the graph.
                         # Reset per-run loop guards; the wait node's persisted retry
                         # counter remains the retry limit.
                         node_visit_counts.clear()
-                    current_id = self._normalize_target(outcome.target_node_id)
-                    continue
+                elif (
+                    outcome.matched_terminal
+                    and outcome.status
+                    in {NodeStatus.SUCCESS, NodeStatus.TERMINAL_EARLY}
+                    and node.terminal_policy == TerminalPolicy.STOP_FLOW
+                ):
+                    logger.info(
+                        f"节点 {node.id} 匹配到终态且配置了 STOP_FLOW，流程成功提前结束"
+                    )
 
-                # 处理终态拦截策略（安全闸门：必须成功执行动作才允许触发终态成功）
-                if outcome.matched_terminal and outcome.status in {
-                    NodeStatus.SUCCESS,
-                    NodeStatus.TERMINAL_EARLY,
-                }:
-                    if node.terminal_policy == TerminalPolicy.STOP_FLOW:
-                        logger.info(
-                            f"节点 {node.id} 匹配到终态且配置了 STOP_FLOW，流程成功提前结束"
-                        )
-                        current_id = TERMINAL_COMPLETE_ID
-                        break
-                    elif node.terminal_policy == TerminalPolicy.BRANCH_TO:
-                        current_id = self._normalize_target(
-                            node.terminal_branch_target
-                            or node.next_node_id
-                            or TERMINAL_COMPLETE_ID
-                        )
-                        continue
-
-                # 拓扑推进（SKIPPED 正常推进，严禁失败流入成功终态）
-                if outcome.status in {
-                    NodeStatus.SUCCESS,
-                    NodeStatus.TERMINAL_EARLY,
-                    NodeStatus.SKIPPED,
-                }:
-                    current_id = self._normalize_target(
-                        node.next_node_id or TERMINAL_COMPLETE_ID
-                    )
-                else:
-                    last_failure_error = (
-                        outcome.output_text
-                        or (str(outcome.error) if outcome.error else None)
-                        or f"Node {node.id} failed"
-                    )
-                    # 优先节点 on_failure_node_id，次选全局 error_handler_node_id（避免自身循环错误）
-                    fallback_target = node.on_failure_node_id
-                    if (
-                        not fallback_target
-                        and graph.error_handler_node_id
-                        and node.id != graph.error_handler_node_id
-                    ):
-                        fallback_target = graph.error_handler_node_id
-                    current_id = self._normalize_target(
-                        fallback_target or TERMINAL_FAIL_ID
-                    )
+                if transition_error is not None:
+                    last_failure_error = transition_error
+                current_id = next_id
+                if should_halt:
+                    break
         except asyncio.CancelledError:
             logger.warning(
                 f"PulseFlowEngine 执行被外部异步取消: current_node={current_id}, path={' -> '.join(executed_path)}"
@@ -1717,6 +1676,75 @@ class PulseFlowEngine:
                 )
         finally:
             bus.unsubscribe(chat_id=chat_id, message_thread_id=thread_id, queue=queue)
+
+    @classmethod
+    def resolve_next_transition(
+        cls,
+        graph: ExecutionGraph,
+        node: BaseFlowNode,
+        outcome: StepOutcome,
+    ) -> Tuple[str, Optional[str], bool]:
+        """Compute ``(next_node_id, failure_error, should_halt)`` for a finished step.
+
+        Shared by ``PulseFlowEngine.run`` and durable checkpoint persistence so that
+        recorded ``next_node_id`` strictly matches runtime routing (including
+        ``HALT_SUCCESS``, ``HALT_FAIL``, ``BRANCH``, ``matched_terminal`` policies,
+        and never letting failed nodes fall through to ``next_node_id`` or
+        ``TERMINAL_COMPLETE_ID``).
+        """
+        if outcome.signal == FlowSignal.HALT_SUCCESS:
+            return TERMINAL_COMPLETE_ID, None, True
+        if outcome.signal == FlowSignal.HALT_FAIL:
+            err = (
+                outcome.output_text
+                or (str(outcome.error) if outcome.error else None)
+                or f"Node {node.id} halted with failure"
+            )
+            return TERMINAL_FAIL_ID, err, True
+        if outcome.signal == FlowSignal.BRANCH and outcome.target_node_id:
+            return cls._normalize_target(outcome.target_node_id), None, False
+
+        if outcome.matched_terminal and outcome.status in {
+            NodeStatus.SUCCESS,
+            NodeStatus.TERMINAL_EARLY,
+        }:
+            if node.terminal_policy == TerminalPolicy.STOP_FLOW:
+                return TERMINAL_COMPLETE_ID, None, True
+            if node.terminal_policy == TerminalPolicy.BRANCH_TO:
+                return (
+                    cls._normalize_target(
+                        node.terminal_branch_target
+                        or node.next_node_id
+                        or TERMINAL_COMPLETE_ID
+                    ),
+                    None,
+                    False,
+                )
+
+        if outcome.status in {
+            NodeStatus.SUCCESS,
+            NodeStatus.TERMINAL_EARLY,
+            NodeStatus.SKIPPED,
+        }:
+            return (
+                cls._normalize_target(node.next_node_id or TERMINAL_COMPLETE_ID),
+                None,
+                False,
+            )
+
+        err = (
+            outcome.output_text
+            or (str(outcome.error) if outcome.error else None)
+            or f"Node {node.id} failed"
+        )
+        fallback_target = node.on_failure_node_id
+        if (
+            not fallback_target
+            and graph.error_handler_node_id
+            and node.id != graph.error_handler_node_id
+        ):
+            fallback_target = graph.error_handler_node_id
+        return cls._normalize_target(fallback_target or TERMINAL_FAIL_ID), err, False
 
     @staticmethod
     def _normalize_target(target_id: Optional[str]) -> str:

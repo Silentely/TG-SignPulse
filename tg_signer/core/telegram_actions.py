@@ -60,9 +60,17 @@ async def click_inline_button_unified(
         return False
 
     try:
+        from tg_signer.core.operation_receipts import (
+            ReplaySideEffectBlockedError,
+            mark_operation_attempted,
+        )
+
+        mark_operation_attempted()
         res = await click(target)
         _log(log_func, "点击完成", level="INFO")
         return False if res is False else True
+    except ReplaySideEffectBlockedError:
+        raise
     except (AttributeError, TypeError):
         return False
     except (errors.RPCError, Exception) as exc:

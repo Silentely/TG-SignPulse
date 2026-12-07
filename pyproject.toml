@@ -57,6 +57,9 @@ dev = [
 speedup = [
     "tgcrypto"
 ]
+postgres = [
+    "psycopg2-binary>=2.9.9",
+]
 # GUI 相关可选依赖：opentele 在导入期硬依赖 PyQt5 与 telethon，
 # 仅用于本地 Telegram Desktop (tdata) 会话转换，无头服务端不需要。
 # 安装：pip install "tg-signer[gui]" / uv sync --extra gui

@@ -241,7 +241,19 @@ class TelegramChatOpsWorker:
                 )
                 return
 
-            bg_task = asyncio.create_task(svc.run_task_with_logs(acc_name, target_task))
+            from tg_signer.runtime import get_runtime_context
+
+            supervisor = get_runtime_context().supervisor
+            if not supervisor.is_closing:
+                bg_task = supervisor.spawn(
+                    svc.run_task_with_logs(acc_name, target_task),
+                    group="chatops_runs",
+                    task_logger=logger,
+                )
+            else:
+                bg_task = asyncio.create_task(
+                    svc.run_task_with_logs(acc_name, target_task)
+                )
             self._background_tasks.add(bg_task)
             bg_task.add_done_callback(self._on_background_task_done)
 
@@ -451,7 +463,19 @@ class TelegramChatOpsWorker:
         if self._running:
             return
         self._running = True
-        self._task = asyncio.create_task(self._poll_loop())
+        from tg_signer.runtime import get_runtime_context
+
+        supervisor = get_runtime_context().supervisor
+        if not supervisor.is_closing:
+            self._task = supervisor.spawn(
+                self._poll_loop(),
+                name="chatops-poll-loop",
+                group="chatops",
+                replace_existing=True,
+                task_logger=logger,
+            )
+        else:
+            self._task = asyncio.create_task(self._poll_loop())
         logger.info("Telegram ChatOps 服务已启动")
 
     async def stop(self, timeout: float = 15.0) -> None:

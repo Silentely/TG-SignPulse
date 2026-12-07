@@ -21,6 +21,36 @@ _engine: Optional[Engine] = None
 _SessionLocal: Optional[sessionmaker] = None
 
 
+def validate_database_url(url: str) -> None:
+    """校验数据库 URL 与当前同步 SQLAlchemy 引擎的驱动匹配性。"""
+    lowered = (url or "").strip().lower()
+    if not (lowered.startswith("postgresql") or lowered.startswith("postgres")):
+        return
+
+    if "+asyncpg" in lowered:
+        raise RuntimeError(
+            "APP_DATABASE_URL 使用了异步驱动 '+asyncpg'，但当前数据库引擎为同步 SQLAlchemy。"
+            "请改用同步驱动 postgresql+psycopg2:// 或 postgresql+psycopg://，"
+            "或清空 APP_DATABASE_URL 回退 SQLite。"
+        )
+
+    import importlib
+
+    try:
+        if "+psycopg2" in lowered or lowered.startswith(
+            ("postgresql://", "postgres://")
+        ):
+            importlib.import_module("psycopg2")
+        elif "+psycopg" in lowered:
+            importlib.import_module("psycopg")
+    except ImportError as exc:
+        raise RuntimeError(
+            "APP_DATABASE_URL 指向 PostgreSQL，但当前环境未安装对应同步驱动。"
+            "请安装 psycopg2-binary（或 psycopg[binary]），"
+            "或清空 APP_DATABASE_URL 回退 SQLite。"
+        ) from exc
+
+
 def init_engine() -> None:
     global _engine, _SessionLocal
     if _engine is not None and _SessionLocal is not None:
@@ -29,29 +59,20 @@ def init_engine() -> None:
     settings = get_settings()
     url = settings.database_url
     connect_args = {}
+    engine_kwargs: dict[str, object] = {
+        "echo": False,
+        "pool_pre_ping": True,
+    }
     if settings.is_sqlite:
         connect_args = {"check_same_thread": False, "timeout": 30}
-    elif url.startswith("postgresql") or url.startswith("postgres"):
-        # 常见遗漏：只改了 APP_DATABASE_URL 却未安装驱动
-        try:
-            import importlib
-
-            if "+psycopg2" in url or url.startswith("postgresql://"):
-                importlib.import_module("psycopg2")
-            elif "+asyncpg" in url:
-                importlib.import_module("asyncpg")
-        except ImportError as exc:
-            raise RuntimeError(
-                "APP_DATABASE_URL 指向 PostgreSQL，但当前环境未安装对应驱动。"
-                "请安装 psycopg2-binary（同步）或调整 URL/驱动，"
-                "或清空 APP_DATABASE_URL 回退 SQLite。"
-            ) from exc
+    else:
+        validate_database_url(url)
+        engine_kwargs["pool_recycle"] = 1800
 
     engine = create_engine(
         url,
-        echo=False,
         connect_args=connect_args,
-        pool_pre_ping=True,
+        **engine_kwargs,
     )
 
     if settings.is_sqlite:

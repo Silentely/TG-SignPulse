@@ -508,17 +508,48 @@ async def on_startup() -> None:
     # 账号多或锁竞争时不阻塞事件循环，避免 /healthz、/readyz 探针被拖垮
     await asyncio.to_thread(_pre_export_session_strings)
 
-    # 启动内存监控后台任务（阈值可通过 MEMORY_THRESHOLD_MB 覆盖）
-    app.state.memory_monitor_task = create_logged_task(
-        _memory_monitor_loop(),
-        logger=logging.getLogger("backend.memory_monitor"),
-        description="backend memory monitor loop",
+    # 初始化统一运行时上下文并重置监督器状态（兼容单进程多次 lifespan 启停）
+    from tg_signer.runtime import get_runtime_context
+
+    runtime_ctx = get_runtime_context()
+    runtime_ctx.supervisor.reset()
+    runtime_ctx.lifecycle.mark_starting()
+    app.state.runtime = runtime_ctx
+
+    async def _close_semantic_runtime_if_active() -> None:
+        from backend.services.semantic.runtime import get_active_semantic_runtime
+
+        active_semantic = get_active_semantic_runtime()
+        if active_semantic is not None:
+            await active_semantic.close()
+
+    async def _close_monitor_http_if_active() -> None:
+        from tg_signer.core.monitor import close_monitor_http_client
+
+        await close_monitor_http_client()
+
+    runtime_ctx.resources.register(
+        "monitor_http_client", _close_monitor_http_if_active, timeout=5.0
+    )
+    runtime_ctx.resources.register(
+        "semantic_runtime", _close_semantic_runtime_if_active, timeout=5.0
     )
 
-    app.state.startup_task = create_logged_task(
+    # 启动内存监控后台任务（阈值可通过 MEMORY_THRESHOLD_MB 覆盖）
+    app.state.memory_monitor_task = runtime_ctx.supervisor.spawn(
+        _memory_monitor_loop(),
+        name="backend-memory-monitor",
+        group="core",
+        replace_existing=True,
+        task_logger=logging.getLogger("backend.memory_monitor"),
+    )
+
+    app.state.startup_task = runtime_ctx.supervisor.spawn(
         _post_startup(),
-        logger=logging.getLogger("backend.startup"),
-        description="backend delayed startup sync",
+        name="backend-delayed-startup",
+        group="core",
+        replace_existing=True,
+        task_logger=logging.getLogger("backend.startup"),
     )
 
 
@@ -606,6 +637,22 @@ async def _post_startup() -> None:
     app.state.startup_components = components
     app.state.startup_errors = errors
     app.state.startup_completed = True
+
+    from tg_signer.runtime import get_runtime_context
+
+    runtime_ctx = get_runtime_context()
+    for comp_name, comp_status in components.items():
+        runtime_ctx.lifecycle.set_component_health(
+            comp_name, comp_status, detail=errors.get(comp_name, "")
+        )
+    if app.state.automation_status == "ok":
+        runtime_ctx.lifecycle.mark_running()
+    elif app.state.automation_status == "degraded":
+        runtime_ctx.lifecycle.mark_degraded()
+    elif app.state.automation_status == "standby":
+        runtime_ctx.lifecycle.mark_standby()
+    else:
+        runtime_ctx.lifecycle.mark_failed()
     # 启动完成汇总：一次日志携带版本/监听地址/数据目录，便于部署排障
     startup_logger.info(
         "面板启动完成 version=%s host=%s port=%s data_dir=%s automation_status=%s",
@@ -755,6 +802,17 @@ async def on_shutdown() -> None:
                 log.info("Cleaned up %d plugin worker process(es) on shutdown", cleaned)
         except Exception:
             log.exception("Plugin worker processes cleanup failed")
+
+        # 统一收尾剩余受监督后台任务（延迟清理/后台 Job 等）并释放已注册资源
+        # （包括 SemanticRuntime 与 monitor_http_client）
+        try:
+            from tg_signer.runtime import get_runtime_context
+
+            runtime_ctx = get_runtime_context()
+            await runtime_ctx.lifecycle.shutdown(task_timeout=5.0)
+            runtime_ctx.supervisor.reset()
+        except Exception:
+            log.exception("Runtime lifecycle shutdown failed")
     finally:
         # 必须在所有后台生产者停止且在途任务排空后再释放调度锁，防止新旧主节点所有权重叠
         try:

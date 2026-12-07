@@ -226,6 +226,23 @@ class SignTaskHistoryStore:
         except Exception as exc:
             logger.debug("追加历史索引失败: %s", exc)
 
+        # 渐进镜像写入 TaskHistoryRepository（JSON 仍为主存储，不阻断主写路径）
+        from backend.infrastructure.persistence import get_persistence_bridge
+
+        history_run_id = (
+            str(entry.get("run_id") or run_entry.get("run_id") or "").strip()
+            or f"{account}:{task}:{created_at}"
+        )
+        get_persistence_bridge().record_task_history(
+            history_run_id,
+            account,
+            task,
+            status="success" if success else "failed",
+            message=message,
+            flow_logs=run_entry.get("flow_logs"),
+            executed_at=created_at,
+        )
+
         return run_entry
 
     def query_history(
@@ -494,6 +511,9 @@ class SignTaskHistoryStore:
                 except Exception as exc:
                     logger.warning("删除历史文件失败: %s (%s)", hf, exc)
             clear_index(self.history_dir)
+            from backend.infrastructure.persistence import get_persistence_bridge
+
+            get_persistence_bridge().clear_task_history()
             return {"removed_files": removed_files, "removed_entries": removed_entries}
 
         # 模式 2: 按账号与任务清理
@@ -524,6 +544,11 @@ class SignTaskHistoryStore:
                         write_json_atomic(hf, others)
             remove_index_entries_matching(
                 self.history_dir, account_name=account, task_name=task
+            )
+            from backend.infrastructure.persistence import get_persistence_bridge
+
+            get_persistence_bridge().clear_task_history(
+                account_name=account, task_name=task
             )
             return {"removed_files": removed_files, "removed_entries": removed_entries}
 
@@ -569,6 +594,9 @@ class SignTaskHistoryStore:
                         else:
                             write_json_atomic(hf, others)
             remove_index_entries_matching(self.history_dir, account_name=account)
+            from backend.infrastructure.persistence import get_persistence_bridge
+
+            get_persistence_bridge().clear_task_history(account_name=account)
             return {"removed_files": removed_files, "removed_entries": removed_entries}
 
         # 模式 4: 仅按任务清理
@@ -591,6 +619,9 @@ class SignTaskHistoryStore:
                     hf.unlink(missing_ok=True)
                     removed_files += 1
         remove_index_entries_matching(self.history_dir, task_name=task or "")
+        from backend.infrastructure.persistence import get_persistence_bridge
+
+        get_persistence_bridge().clear_task_history(task_name=task)
         return {"removed_files": removed_files, "removed_entries": removed_entries}
 
     def count_entries(self, account: str, task: str) -> int:

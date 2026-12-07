@@ -1,0 +1,543 @@
+"""Persistent ExecutionQueue & lightweight asyncio ExecutionWorker (Phase 5a)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+import uuid
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Any, Awaitable, Callable, Dict, Optional
+
+from backend.infrastructure.persistence import (
+    UnitOfWork,
+    run_with_sqlite_retry,
+)
+from tg_signer.core.flow_durable import (
+    BusinessResult,
+    ExecutionSnapshot,
+    ExecutionStatus,
+)
+from tg_signer.runtime.errors import ErrorClassifier
+from tg_signer.runtime.supervisor import TaskSupervisor
+
+logger = logging.getLogger("backend.infrastructure.queue")
+
+
+class TriggerSource(str, Enum):
+    """Unified trigger sources admitted into the persistent ExecutionQueue."""
+
+    SCHEDULED = "scheduled"
+    RANDOM_WINDOW = "random_window"
+    MANUAL = "manual"
+    KEYWORD = "keyword"
+    API = "api"
+    CHATOPS = "chatops"
+    PLUGIN = "plugin"
+    COMPENSATION = "compensation"
+
+
+DEFAULT_TRIGGER_PRIORITIES: Dict[TriggerSource, int] = {
+    TriggerSource.MANUAL: 20,
+    TriggerSource.API: 20,
+    TriggerSource.CHATOPS: 20,
+    TriggerSource.KEYWORD: 15,
+    TriggerSource.PLUGIN: 10,
+    TriggerSource.SCHEDULED: 5,
+    TriggerSource.RANDOM_WINDOW: 5,
+    TriggerSource.COMPENSATION: 1,
+}
+
+
+@dataclass(frozen=True)
+class TriggerRequest:
+    account_name: str
+    task_name: str
+    trigger_source: TriggerSource
+    idempotency_key: str
+    priority: Optional[int] = None
+    delay_seconds: float = 0.0
+    ttl_seconds: Optional[float] = None
+    max_attempts: int = 3
+    payload: Dict[str, Any] = field(default_factory=dict)
+    snapshot: Optional[ExecutionSnapshot] = None
+
+
+@dataclass(frozen=True)
+class AdmittedJob:
+    job_id: str
+    run_id: Optional[str]
+    created: bool
+    status: str
+    priority: int
+    available_at: float
+
+
+@dataclass(frozen=True)
+class ClaimedJob:
+    job_id: str
+    run_id: Optional[str]
+    account_name: str
+    task_name: str
+    trigger_source: TriggerSource
+    fencing_token: int
+    attempt: int
+    max_attempts: int
+    payload: Dict[str, Any]
+
+
+class ExecutionQueue:
+    """SQLite/PostgreSQL-backed persistent execution queue with Run Admission."""
+
+    def __init__(
+        self,
+        session_factory: Any,
+        *,
+        max_queue_depth: int = 1000,
+        lease_ttl_seconds: float = 30.0,
+        max_active_per_account: int = 1,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._session_factory = session_factory
+        self._max_queue_depth = max(1, int(max_queue_depth))
+        self._lease_ttl = max(1.0, float(lease_ttl_seconds))
+        self._max_active_per_account = max(1, int(max_active_per_account))
+        self._clock = clock
+        self._last_claimed_account: Optional[str] = None
+
+    def _run_write(self, fn: Callable[[UnitOfWork], Any]) -> Any:
+        def _op() -> Any:
+            with UnitOfWork(self._session_factory, immediate_write=True) as uow:
+                res = fn(uow)
+                uow.commit()
+                return res
+
+        return run_with_sqlite_retry(_op)
+
+    def admit(self, request: TriggerRequest) -> AdmittedJob:
+        """Admit a trigger into the persistent queue (optionally creating FlowRunModel)."""
+        now_ts = self._clock()
+        priority = (
+            int(request.priority)
+            if request.priority is not None
+            else DEFAULT_TRIGGER_PRIORITIES.get(request.trigger_source, 0)
+        )
+        available_at = now_ts + max(0.0, float(request.delay_seconds))
+        expires_at = (
+            available_at + max(0.0, float(request.ttl_seconds))
+            if request.ttl_seconds is not None
+            else None
+        )
+        job_id = f"job_{uuid.uuid4().hex[:16]}"
+        run_id = request.snapshot.run_id if request.snapshot is not None else None
+
+        def _tx(uow: UnitOfWork) -> AdmittedJob:
+            row, created = uow.queue.enqueue(
+                job_id=job_id,
+                run_id=run_id,
+                account_name=request.account_name,
+                task_name=request.task_name,
+                trigger_source=request.trigger_source.value,
+                idempotency_key=request.idempotency_key,
+                priority=priority,
+                available_at=available_at,
+                expires_at=expires_at,
+                max_attempts=request.max_attempts,
+                payload=request.payload,
+                max_queue_depth=self._max_queue_depth,
+            )
+            if created and request.snapshot is not None:
+                if uow.executions.get_by_run_id(request.snapshot.run_id) is None:
+                    uow.executions.create_run(
+                        request.snapshot,
+                        initial_status=ExecutionStatus.QUEUED,
+                    )
+            return AdmittedJob(
+                job_id=row.job_id,
+                run_id=row.run_id,
+                created=created,
+                status=row.status,
+                priority=row.priority,
+                available_at=row.available_at,
+            )
+
+        return self._run_write(_tx)
+
+    def claim_next(self, worker_id: str) -> Optional[ClaimedJob]:
+        now_ts = self._clock()
+
+        def _tx(uow: UnitOfWork) -> Optional[ClaimedJob]:
+            row = uow.queue.claim_next(
+                worker_id=worker_id,
+                now_ts=now_ts,
+                lease_ttl_seconds=self._lease_ttl,
+                max_active_per_account=self._max_active_per_account,
+                prefer_after_account=self._last_claimed_account,
+            )
+            if row is None:
+                return None
+            payload = json.loads(row.payload_json) if row.payload_json else {}
+            return ClaimedJob(
+                job_id=row.job_id,
+                run_id=row.run_id,
+                account_name=row.account_name,
+                task_name=row.task_name,
+                trigger_source=TriggerSource(row.trigger_source),
+                fencing_token=row.fencing_token,
+                attempt=row.attempt,
+                max_attempts=row.max_attempts,
+                payload=payload,
+            )
+
+        claimed = self._run_write(_tx)
+        if claimed is not None:
+            self._last_claimed_account = claimed.account_name
+        return claimed
+
+    def mark_running(self, *, job_id: str, worker_id: str, fencing_token: int) -> bool:
+        now_ts = self._clock()
+
+        def _tx(uow: UnitOfWork) -> bool:
+            ok = uow.queue.mark_running(
+                job_id=job_id,
+                worker_id=worker_id,
+                fencing_token=fencing_token,
+                now_ts=now_ts,
+                lease_ttl_seconds=self._lease_ttl,
+            )
+            if ok:
+                row = uow.queue.get_by_job_id(job_id)
+                if row and row.run_id:
+                    run_row = uow.executions.get_by_run_id(row.run_id)
+                    if run_row is not None and run_row.execution_status in {
+                        ExecutionStatus.PENDING.value,
+                        ExecutionStatus.QUEUED.value,
+                        ExecutionStatus.RECOVERING.value,
+                        ExecutionStatus.RETRYING.value,
+                    }:
+                        uow.executions.cas_transition(
+                            row.run_id,
+                            expected_version=run_row.state_version,
+                            target_status=ExecutionStatus.RUNNING,
+                        )
+            return ok
+
+        return bool(self._run_write(_tx))
+
+    def heartbeat(self, *, job_id: str, worker_id: str, fencing_token: int) -> bool:
+        now_ts = self._clock()
+        return bool(
+            self._run_write(
+                lambda uow: uow.queue.heartbeat(
+                    job_id=job_id,
+                    worker_id=worker_id,
+                    fencing_token=fencing_token,
+                    now_ts=now_ts,
+                    lease_ttl_seconds=self._lease_ttl,
+                )
+            )
+        )
+
+    def complete(
+        self,
+        *,
+        job_id: str,
+        worker_id: str,
+        fencing_token: int,
+        business_status: BusinessResult = BusinessResult.CONFIRMED,
+    ) -> bool:
+        def _tx(uow: UnitOfWork) -> bool:
+            ok = uow.queue.complete_job(
+                job_id=job_id,
+                worker_id=worker_id,
+                fencing_token=fencing_token,
+            )
+            if ok:
+                row = uow.queue.get_by_job_id(job_id)
+                if row and row.run_id:
+                    run_row = uow.executions.get_by_run_id(row.run_id)
+                    if (
+                        run_row is not None
+                        and run_row.execution_status == ExecutionStatus.RUNNING.value
+                    ):
+                        uow.executions.cas_transition(
+                            row.run_id,
+                            expected_version=run_row.state_version,
+                            target_status=ExecutionStatus.SUCCEEDED,
+                            business_status=business_status,
+                        )
+            return ok
+
+        return bool(self._run_write(_tx))
+
+    def fail(
+        self,
+        *,
+        job_id: str,
+        worker_id: str,
+        fencing_token: int,
+        error_message: str,
+        retryable: bool = False,
+        retry_delay_seconds: float = 0.0,
+    ) -> bool:
+        now_ts = self._clock()
+
+        def _tx(uow: UnitOfWork) -> bool:
+            ok = uow.queue.fail_job(
+                job_id=job_id,
+                worker_id=worker_id,
+                fencing_token=fencing_token,
+                error_message=error_message,
+                retryable=retryable,
+                retry_delay_seconds=retry_delay_seconds,
+                now_ts=now_ts,
+            )
+            if ok:
+                row = uow.queue.get_by_job_id(job_id)
+                if row and row.run_id:
+                    run_row = uow.executions.get_by_run_id(row.run_id)
+                    if (
+                        run_row is not None
+                        and run_row.execution_status == ExecutionStatus.RUNNING.value
+                    ):
+                        target = (
+                            ExecutionStatus.RETRYING
+                            if row.status == "queued"
+                            else ExecutionStatus.FAILED
+                        )
+                        uow.executions.cas_transition(
+                            row.run_id,
+                            expected_version=run_row.state_version,
+                            target_status=target,
+                            error_message=error_message,
+                        )
+            return ok
+
+        return bool(self._run_write(_tx))
+
+    def cancel(self, job_id: str, *, reason: str = "user_cancelled") -> bool:
+        def _tx(uow: UnitOfWork) -> bool:
+            ok = uow.queue.cancel_job(job_id, reason=reason)
+            if ok:
+                row = uow.queue.get_by_job_id(job_id)
+                if row and row.run_id:
+                    run_row = uow.executions.get_by_run_id(row.run_id)
+                    if run_row is not None and run_row.execution_status in {
+                        ExecutionStatus.PENDING.value,
+                        ExecutionStatus.QUEUED.value,
+                        ExecutionStatus.RUNNING.value,
+                        ExecutionStatus.WAITING.value,
+                        ExecutionStatus.RETRYING.value,
+                    }:
+                        uow.executions.cas_transition(
+                            row.run_id,
+                            expected_version=run_row.state_version,
+                            target_status=ExecutionStatus.CANCELLED,
+                            error_message=reason,
+                        )
+            return ok
+
+        return bool(self._run_write(_tx))
+
+    def reclaim_expired_leases(self) -> tuple[int, int]:
+        now_ts = self._clock()
+        return self._run_write(lambda uow: uow.queue.reclaim_expired_leases(now_ts))
+
+    def expire_overdue(self) -> int:
+        now_ts = self._clock()
+        return int(self._run_write(lambda uow: uow.queue.expire_overdue(now_ts)))
+
+    def health_snapshot(self) -> Dict[str, Any]:
+        now_ts = self._clock()
+        with UnitOfWork(self._session_factory) as uow:
+            metrics = uow.queue.metrics_snapshot(now_ts=now_ts)
+        metrics["max_queue_depth"] = self._max_queue_depth
+        metrics["lease_ttl_seconds"] = self._lease_ttl
+        return metrics
+
+
+class ExecutionWorker:
+    """Lightweight asyncio worker consuming ExecutionQueue with heartbeat & fencing protection."""
+
+    def __init__(
+        self,
+        queue: ExecutionQueue,
+        handler: Callable[[ClaimedJob], Awaitable[Any]],
+        *,
+        worker_id: Optional[str] = None,
+        max_concurrency: int = 4,
+        poll_interval_seconds: float = 0.05,
+        heartbeat_interval_seconds: float = 5.0,
+        reclaim_interval_seconds: float = 10.0,
+    ) -> None:
+        self.worker_id = worker_id or f"worker_{uuid.uuid4().hex[:8]}"
+        self._queue = queue
+        self._handler = handler
+        self._max_concurrency = max(1, int(max_concurrency))
+        self._poll_interval = max(0.01, float(poll_interval_seconds))
+        self._heartbeat_interval = max(0.02, float(heartbeat_interval_seconds))
+        self._reclaim_interval = max(0.05, float(reclaim_interval_seconds))
+        self._supervisor = TaskSupervisor(name=f"queue_worker:{self.worker_id}")
+        self._classifier = ErrorClassifier()
+        self._stop_event = asyncio.Event()
+        self._loop_task: Optional[asyncio.Task[Any]] = None
+        self._last_heartbeat_at: float = 0.0
+        self._processed_count: int = 0
+        self._fenced_out_count: int = 0
+
+    def start(self) -> None:
+        if self._loop_task is not None and not self._loop_task.done():
+            return
+        self._stop_event.clear()
+        self._loop_task = asyncio.create_task(
+            self._run_loop(), name=f"worker_loop:{self.worker_id}"
+        )
+
+    async def stop(self, *, timeout: float = 5.0) -> Dict[str, int]:
+        """Gracefully stop polling and drain/cancel active job tasks with zero leaks."""
+        self._stop_event.set()
+        if self._loop_task is not None:
+            try:
+                await asyncio.wait_for(self._loop_task, timeout=timeout)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                self._loop_task.cancel()
+                try:
+                    await self._loop_task
+                except asyncio.CancelledError:
+                    pass
+            self._loop_task = None
+        return await self._supervisor.shutdown(timeout=timeout)
+
+    def worker_health(self) -> Dict[str, Any]:
+        return {
+            "worker_id": self.worker_id,
+            "running": self._loop_task is not None and not self._loop_task.done(),
+            "active_jobs": self._supervisor.active_count(),
+            "max_concurrency": self._max_concurrency,
+            "processed_count": self._processed_count,
+            "fenced_out_count": self._fenced_out_count,
+            "last_heartbeat_at": self._last_heartbeat_at,
+        }
+
+    async def run_once(self) -> bool:
+        """Attempt to claim and execute a single job synchronously (helpful for tests)."""
+        job = self._queue.claim_next(self.worker_id)
+        if job is None:
+            return False
+        await self._execute_claimed(job)
+        return True
+
+    async def _run_loop(self) -> None:
+        last_reclaim = 0.0
+        while not self._stop_event.is_set():
+            now = time.monotonic()
+            if now - last_reclaim >= self._reclaim_interval:
+                self._queue.reclaim_expired_leases()
+                last_reclaim = now
+
+            if self._supervisor.active_count() < self._max_concurrency:
+                job = self._queue.claim_next(self.worker_id)
+                if job is not None:
+                    self._supervisor.spawn(
+                        self._execute_claimed(job),
+                        name=f"job:{job.job_id}",
+                        group=job.account_name,
+                    )
+                    continue
+
+            try:
+                await asyncio.wait_for(
+                    self._stop_event.wait(), timeout=self._poll_interval
+                )
+            except asyncio.TimeoutError:
+                pass
+
+    async def _execute_claimed(self, job: ClaimedJob) -> None:
+        if not self._queue.mark_running(
+            job_id=job.job_id,
+            worker_id=self.worker_id,
+            fencing_token=job.fencing_token,
+        ):
+            self._fenced_out_count += 1
+            return
+
+        exec_task = asyncio.create_task(self._handler(job))
+        hb_stop = asyncio.Event()
+        fenced_out = False
+
+        async def _heartbeat_loop() -> None:
+            nonlocal fenced_out
+            while not hb_stop.is_set():
+                try:
+                    await asyncio.wait_for(
+                        hb_stop.wait(), timeout=self._heartbeat_interval
+                    )
+                    return
+                except asyncio.TimeoutError:
+                    alive = self._queue.heartbeat(
+                        job_id=job.job_id,
+                        worker_id=self.worker_id,
+                        fencing_token=job.fencing_token,
+                    )
+                    self._last_heartbeat_at = time.time()
+                    if not alive:
+                        fenced_out = True
+                        self._fenced_out_count += 1
+                        exec_task.cancel()
+                        return
+
+        hb_task = asyncio.create_task(_heartbeat_loop())
+        try:
+            await exec_task
+            completed = self._queue.complete(
+                job_id=job.job_id,
+                worker_id=self.worker_id,
+                fencing_token=job.fencing_token,
+            )
+            if completed:
+                self._processed_count += 1
+            else:
+                self._fenced_out_count += 1
+                logger.warning(
+                    "Worker %s fenced out on complete for job %s (fencing_token=%s)",
+                    self.worker_id,
+                    job.job_id,
+                    job.fencing_token,
+                )
+        except asyncio.CancelledError:
+            if not exec_task.done():
+                exec_task.cancel()
+                try:
+                    await exec_task
+                except asyncio.CancelledError:
+                    pass
+            if not fenced_out:
+                self._queue.fail(
+                    job_id=job.job_id,
+                    worker_id=self.worker_id,
+                    fencing_token=job.fencing_token,
+                    error_message="Worker cancelled during shutdown",
+                    retryable=True,
+                    retry_delay_seconds=0.0,
+                )
+                raise
+        except Exception as exc:
+            cls_info = self._classifier.classify(exc)
+            retry_delay = cls_info.retry_after_seconds or 1.0
+            self._queue.fail(
+                job_id=job.job_id,
+                worker_id=self.worker_id,
+                fencing_token=job.fencing_token,
+                error_message=f"{type(exc).__name__}: {exc}",
+                retryable=cls_info.retryable,
+                retry_delay_seconds=retry_delay if cls_info.retryable else 0.0,
+            )
+        finally:
+            hb_stop.set()
+            hb_task.cancel()
+            try:
+                await hb_task
+            except asyncio.CancelledError:
+                pass

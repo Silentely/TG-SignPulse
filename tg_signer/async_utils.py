@@ -62,10 +62,23 @@ def schedule_deferred_cleanup(
             if registry.get(task_key) is cleanup_task:
                 registry.pop(task_key, None)
 
-    cleanup_task = create_logged_task(
+    from tg_signer.runtime import get_runtime_context
+
+    supervisor = get_runtime_context().supervisor
+    if supervisor.is_closing:
+        return
+
+    def _remove_from_registry(completed: asyncio.Task[Any]) -> None:
+        if registry.get(task_key) is completed:
+            registry.pop(task_key, None)
+
+    cleanup_task = supervisor.spawn(
         cleanup(),
-        logger=logger,
-        description=description,
+        name=f"deferred-cleanup:{description}:{task_key}",
+        group="deferred_cleanup",
+        replace_existing=True,
+        on_done=_remove_from_registry,
+        task_logger=logger,
     )
     registry[task_key] = cleanup_task
 

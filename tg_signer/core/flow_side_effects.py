@@ -1,0 +1,359 @@
+"""External side-effect safety closed loop for Durable PulseFlow.
+
+Implements the five-stage lifecycle:
+    Operation Planned -> Intent Persisted -> External Operation ->
+    Receipt Persisted -> Node Committed
+
+Explicitly does NOT claim global Exactly-Once semantics: when a crash or
+transport failure occurs after an external action is attempted and before a
+receipt is persisted, the operation is classified as UNCERTAIN so recovery
+stops/pauses for review instead of blindly resending or falling back to a
+legacy engine.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Protocol
+
+from tg_signer.core.flow_context import ScopedFlowContext
+from tg_signer.core.flow_durable import ExecutionStatus
+from tg_signer.core.flow_models import BaseFlowNode, StepOutcome
+from tg_signer.core.operation_receipts import (
+    OperationAttemptState,
+    OperationReceipt,
+    UnknownOperationResult,
+    current_operation,
+    operation_attempted_hook,
+)
+from tg_signer.runtime.errors import ErrorClassification, ErrorClassifier
+
+
+class UncertainSideEffectPolicy(str, Enum):
+    """Policy governing what recovery/runtime does upon UNCERTAIN side effects."""
+
+    TERMINATE_UNCERTAIN = "terminate_uncertain"
+    PAUSE_FOR_REVIEW = "pause_for_review"
+    MANUAL_INTERVENTION = "manual_intervention"
+
+    @property
+    def target_execution_status(self) -> ExecutionStatus:
+        if self == UncertainSideEffectPolicy.PAUSE_FOR_REVIEW:
+            return ExecutionStatus.PAUSED
+        return ExecutionStatus.UNCERTAIN
+
+
+class UncertainSideEffectError(UnknownOperationResult):
+    """Raised when an external side effect is in an unconfirmed/uncertain state."""
+
+    non_retryable = True
+    failure_code = "uncertain_side_effect"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        operation_ids: Optional[List[str]] = None,
+        policy: UncertainSideEffectPolicy = UncertainSideEffectPolicy.TERMINATE_UNCERTAIN,
+    ) -> None:
+        super().__init__(message)
+        self.operation_ids: List[str] = list(operation_ids or [])
+        self.policy = policy
+
+
+@dataclass
+class OperationIntentRecord:
+    operation_id: str
+    run_id: str
+    node_id: str
+    attempt: int
+    kind: str
+    state: OperationAttemptState
+    remote_id: Optional[str] = None
+    evidence: Dict[str, Any] = field(default_factory=dict)
+
+
+class OperationIntentSink(Protocol):
+    """Persistence contract for operation intents and receipts."""
+
+    def record_planned(
+        self,
+        *,
+        operation_id: str,
+        run_id: str,
+        node_id: str,
+        attempt: int,
+        kind: str,
+        evidence: Optional[Dict[str, Any]] = None,
+    ) -> None: ...
+
+    def mark_attempted(
+        self,
+        operation_id: str,
+        *,
+        evidence: Optional[Dict[str, Any]] = None,
+    ) -> None: ...
+
+    def mark_confirmed(
+        self,
+        operation_id: str,
+        *,
+        remote_id: Optional[str] = None,
+        evidence: Optional[Dict[str, Any]] = None,
+    ) -> None: ...
+
+    def mark_unknown(
+        self,
+        operation_id: str,
+        *,
+        evidence: Optional[Dict[str, Any]] = None,
+    ) -> None: ...
+
+    def list_for_run(self, run_id: str) -> List[OperationIntentRecord]: ...
+
+    def list_uncertain_for_run(self, run_id: str) -> List[OperationIntentRecord]: ...
+
+
+class InMemoryOperationIntentSink:
+    """In-memory OperationIntentSink for unit tests and zero-side-effect replay."""
+
+    def __init__(self) -> None:
+        self._records: Dict[str, OperationIntentRecord] = {}
+
+    def record_planned(
+        self,
+        *,
+        operation_id: str,
+        run_id: str,
+        node_id: str,
+        attempt: int,
+        kind: str,
+        evidence: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        existing = self._records.get(operation_id)
+        if existing is not None:
+            if evidence:
+                existing.evidence.update(evidence)
+            return
+        self._records[operation_id] = OperationIntentRecord(
+            operation_id=operation_id,
+            run_id=run_id,
+            node_id=node_id,
+            attempt=attempt,
+            kind=kind,
+            state=OperationAttemptState.NOT_STARTED,
+            evidence=dict(evidence or {}),
+        )
+
+    def mark_attempted(
+        self,
+        operation_id: str,
+        *,
+        evidence: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        rec = self._records.get(operation_id)
+        if rec is None:
+            return
+        rec.state = OperationAttemptState.ATTEMPTED
+        if evidence:
+            rec.evidence.update(evidence)
+
+    def mark_confirmed(
+        self,
+        operation_id: str,
+        *,
+        remote_id: Optional[str] = None,
+        evidence: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        rec = self._records.get(operation_id)
+        if rec is None:
+            return
+        rec.state = OperationAttemptState.CONFIRMED
+        if remote_id is not None:
+            rec.remote_id = remote_id
+        if evidence:
+            rec.evidence.update(evidence)
+
+    def mark_unknown(
+        self,
+        operation_id: str,
+        *,
+        evidence: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        rec = self._records.get(operation_id)
+        if rec is None:
+            return
+        rec.state = OperationAttemptState.UNKNOWN
+        if evidence:
+            rec.evidence.update(evidence)
+
+    def list_for_run(self, run_id: str) -> List[OperationIntentRecord]:
+        return [r for r in self._records.values() if r.run_id == run_id]
+
+    def list_uncertain_for_run(self, run_id: str) -> List[OperationIntentRecord]:
+        return [
+            r
+            for r in self._records.values()
+            if r.run_id == run_id
+            and r.state
+            in {OperationAttemptState.ATTEMPTED, OperationAttemptState.UNKNOWN}
+        ]
+
+
+@dataclass(frozen=True)
+class SideEffectSafetyReport:
+    safe_to_resume: bool
+    uncertain_operation_ids: tuple[str, ...] = ()
+    recommended_status: Optional[ExecutionStatus] = None
+    reason: str = ""
+
+
+def inspect_run_side_effect_safety(
+    run_id: str,
+    intent_sink: OperationIntentSink,
+    *,
+    policy: UncertainSideEffectPolicy = UncertainSideEffectPolicy.TERMINATE_UNCERTAIN,
+) -> SideEffectSafetyReport:
+    """Inspect persisted operation intents before resuming a run.
+
+    Any operation stuck in ``attempted`` or ``unknown`` means an external side
+    effect may already have occurred without a persisted receipt, so automatic
+    resend or fallback to a legacy engine is strictly forbidden.
+    """
+    uncertain = intent_sink.list_uncertain_for_run(run_id)
+    if not uncertain:
+        return SideEffectSafetyReport(
+            safe_to_resume=True, reason="no_uncertain_intents"
+        )
+    op_ids = tuple(r.operation_id for r in uncertain)
+    return SideEffectSafetyReport(
+        safe_to_resume=False,
+        uncertain_operation_ids=op_ids,
+        recommended_status=policy.target_execution_status,
+        reason=(
+            f"Run '{run_id}' has {len(op_ids)} uncertain side-effect operation(s): "
+            f"{', '.join(op_ids)}; automatic resend and legacy fallback blocked"
+        ),
+    )
+
+
+def classify_flow_failure(exc: BaseException) -> ErrorClassification:
+    """Classify runtime/PulseFlow exceptions into the 7 canonical categories."""
+    return ErrorClassifier().classify(exc)
+
+
+def wrap_executor_with_side_effect_guard(
+    executor: Callable[[BaseFlowNode, ScopedFlowContext], Awaitable[StepOutcome]],
+    *,
+    run_id: str,
+    intent_sink: OperationIntentSink,
+    policy: UncertainSideEffectPolicy = UncertainSideEffectPolicy.TERMINATE_UNCERTAIN,
+    kind: str = "telegram",
+) -> Callable[[BaseFlowNode, ScopedFlowContext], Awaitable[StepOutcome]]:
+    """Wrap a PulseFlow node executor with durable Intent -> Action -> Receipt tracking."""
+
+    async def _guarded_executor(
+        node: BaseFlowNode, ctx: ScopedFlowContext
+    ) -> StepOutcome:
+        # Never re-execute if the run already carries an uncertain intent.
+        safety = inspect_run_side_effect_safety(run_id, intent_sink, policy=policy)
+        if not safety.safe_to_resume:
+            raise UncertainSideEffectError(
+                safety.reason,
+                operation_ids=list(safety.uncertain_operation_ids),
+                policy=policy,
+            )
+
+        attempt = 1 + sum(r.node_id == node.id for r in ctx.operation_receipts)
+        op_id = f"{run_id}:{node.id}:{attempt}"
+
+        # Stage 1 & 2: Operation Planned -> Intent persisted (not_started)
+        intent_sink.record_planned(
+            operation_id=op_id,
+            run_id=run_id,
+            node_id=node.id,
+            attempt=attempt,
+            kind=kind,
+            evidence={"node_type": type(node).__name__},
+        )
+        receipt = ctx.begin_operation(op_id, node.id, attempt, kind)
+
+        def _on_attempted(active_receipt: OperationReceipt) -> None:
+            intent_sink.mark_attempted(
+                active_receipt.operation_id,
+                evidence={"node_id": active_receipt.node_id},
+            )
+
+        op_token = current_operation.set(receipt)
+        hook_token = operation_attempted_hook.set(_on_attempted)
+        try:
+            # Stage 3: Execute external operation
+            outcome = await executor(node, ctx)
+
+            # Stage 4: Persist receipt if external operation was attempted
+            if receipt.state == OperationAttemptState.ATTEMPTED:
+                remote_id = (
+                    str(outcome.details.get("message_id"))
+                    if isinstance(getattr(outcome, "details", None), dict)
+                    and outcome.details.get("message_id") is not None
+                    else receipt.remote_id
+                )
+                try:
+                    intent_sink.mark_confirmed(
+                        op_id,
+                        remote_id=remote_id,
+                        evidence={
+                            "status": getattr(
+                                outcome.status, "value", str(outcome.status)
+                            )
+                        },
+                    )
+                except Exception as persist_err:
+                    receipt.state = OperationAttemptState.UNKNOWN
+                    raise UncertainSideEffectError(
+                        f"External operation '{op_id}' succeeded but receipt persistence failed: {persist_err}",
+                        operation_ids=[op_id],
+                        policy=policy,
+                    ) from persist_err
+                ctx.mark_operation_confirmed(
+                    op_id, {"node_id": node.id, "remote_id": remote_id}
+                )
+            return outcome
+        except asyncio.CancelledError:
+            if receipt.state != OperationAttemptState.NOT_STARTED:
+                receipt.state = OperationAttemptState.UNKNOWN
+                try:
+                    intent_sink.mark_unknown(
+                        op_id, evidence={"reason": "cancelled_after_attempt"}
+                    )
+                except Exception:
+                    pass
+            raise
+        except UncertainSideEffectError:
+            raise
+        except Exception as exc:
+            if receipt.state != OperationAttemptState.NOT_STARTED:
+                receipt.state = OperationAttemptState.UNKNOWN
+                try:
+                    intent_sink.mark_unknown(
+                        op_id,
+                        evidence={
+                            "reason": "exception_after_attempt",
+                            "error": f"{type(exc).__name__}: {exc}",
+                        },
+                    )
+                except Exception:
+                    pass
+                raise UncertainSideEffectError(
+                    f"External operation '{op_id}' result is uncertain after attempt: {exc}",
+                    operation_ids=[op_id],
+                    policy=policy,
+                ) from exc
+            raise
+        finally:
+            operation_attempted_hook.reset(hook_token)
+            current_operation.reset(op_token)
+
+    return _guarded_executor

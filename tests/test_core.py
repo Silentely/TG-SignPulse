@@ -890,7 +890,9 @@ class TestPatchedInvoke:
             assert captured_kwargs.get("timeout") == 15.0
 
     @pytest.mark.asyncio
-    async def test_invoke_drops_and_falls_back_on_timeout(self, monkeypatch):
+    async def test_invoke_propagates_timeout_instead_of_forging_empty_updates(
+        self, monkeypatch
+    ):
         from tg_signer.compat import raw
         from tg_signer.core.client import _patched_invoke
 
@@ -906,6 +908,5 @@ class TestPatchedInvoke:
         with patch(
             "tg_signer.core.client._original_invoke", side_effect=fake_original_invoke
         ):
-            res = await _patched_invoke(mock_self, query)
-            assert isinstance(res, raw.types.updates.ChannelDifferenceEmpty)
-            assert res.pts == 123
+            with pytest.raises(asyncio.TimeoutError, match="request timed out"):
+                await _patched_invoke(mock_self, query)

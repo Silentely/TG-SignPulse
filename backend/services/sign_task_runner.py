@@ -1115,14 +1115,33 @@ async def _runner_trigger_chained_task(
             )
 
     chain_key = svc._task_key(account_name, f"chain-{current_task}-{next_task_name}")
+    chained_coro: Optional[asyncio.Task[Any]] = None
 
     async def _run_chained_wrapper():
         try:
             await _run_chained()
         finally:
-            svc._unregister_background_run(chain_key)
+            svc._unregister_background_run(chain_key, chained_coro)
 
-    chained_coro = asyncio.create_task(_run_chained_wrapper())
+    from tg_signer.runtime import get_runtime_context
+
+    supervisor = get_runtime_context().supervisor
+    if supervisor.is_closing or getattr(svc, "_draining", False) is True:
+        _service_logger.info(
+            "Task chain skipped during shutdown: '%s' -> '%s' (account=%s)",
+            current_task,
+            next_task_name,
+            account_name,
+        )
+        return
+
+    chained_coro = supervisor.spawn(
+        _run_chained_wrapper(),
+        name=f"sign-chain:{account_name}:{current_task}->{next_task_name}",
+        group="sign_chains",
+        replace_existing=True,
+        task_logger=_service_logger,
+    )
     svc._register_background_run(chain_key, chained_coro)
 
 
@@ -1333,7 +1352,9 @@ async def _runner_finalize(state: TaskExecutionContext | Dict[str, Any]) -> None
             _set_ctx(state, "lock_acquired", False)
 
         svc._active_tasks[task_key] = False
-        if (
+        if hasattr(svc, "_unregister_background_run"):
+            svc._unregister_background_run(task_key, asyncio.current_task())
+        elif (
             hasattr(svc, "_background_run_tasks")
             and task_key in svc._background_run_tasks
         ):

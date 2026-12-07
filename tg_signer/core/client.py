@@ -1,13 +1,10 @@
 """Client 生命周期与工厂（从 core 拆分）。"""
 
 import asyncio
-import importlib
-import inspect
 import logging
 import os
 import pathlib
 import random
-import sqlite3
 import weakref
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -36,192 +33,46 @@ from tg_signer.compat import (  # noqa: E402
     InlineKeyboardMarkup,
     Message,
     ReplyKeyboardMarkup,
-    Session,
     _raise_pyrogram_import_error,
     is_valid_session_string,
-    patch_kurigram_compat,
     raw,
     session_check_failure,
 )
+from tg_signer.core import kurigram_compat as _kurigram_compat  # noqa: E402
 from tg_signer.security import (  # noqa: E402
     decrypt_secret,
     encrypt_secret,
     is_encrypted_secret,
 )
-from tg_signer.utils import read_positive_float_env, read_positive_int_env  # noqa: E402
 
-patch_kurigram_compat()
-
-# Monkeypatch sqlite3.connect to increase default timeout
-_original_sqlite3_connect = sqlite3.connect
-
-
-def _patched_sqlite3_connect(*args, **kwargs):
-    # Force timeout to be at least 10 seconds, even if Pyrogram sets it to 1
-    if "timeout" in kwargs:
-        if kwargs["timeout"] < 30:
-            kwargs["timeout"] = 30
-    else:
-        kwargs["timeout"] = 30
-    return _original_sqlite3_connect(*args, **kwargs)
-
-
-sqlite3.connect = _patched_sqlite3_connect
-
-# 会话存储的 open() 补丁：kurigram 的文件会话仍会在每次 open 时执行
-# PRAGMA journal_mode=DELETE + VACUUM（VACUUM 需要独占锁，会阻塞同账号其他客户端），
-# 且连接超时仅 1 秒。这里统一改为 WAL + busy_timeout 并跳过 VACUUM。
-#
-# 存储类在 kurigram 2.2.10 起由 pyrogram.storage.file_storage.FileStorage 迁移为
-# pyrogram.storage.sqlite_storage.SQLiteStorage，且 create()/update() 由同步改为协程；
-# 因此按实际可用模块解析类，并保持原同步/异步契约调用生命周期方法。
-# 项目钉死 kurigram==2.2.26（file_storage 模块已不存在），仅保留 SQLiteStorage 候选；
-# 2.2.26 虽新增了构造参数 use_wal，但 Client 不会传入、且上游 open() 仍会执行 VACUUM，
-# 因此本补丁（WAL + busy_timeout + 跳过 VACUUM）依然必要，不能以原生 use_wal 取代。
-# 若候选类不可用，必须显式告警而不是静默降级，避免补丁失效无人察觉。
-_STORAGE_CLASS_CANDIDATES = (("pyrogram.storage.sqlite_storage", "SQLiteStorage"),)
-
-
-def _patch_storage_open(storage_cls) -> None:
-    original_open = storage_cls.open
-
-    async def _patched_open(self):
-        # 内存存储无文件、无跨进程锁竞争，保持上游实现
-        if getattr(self, "in_memory", False):
-            return await original_open(self)
-
-        path = self.database
-        file_exists = hasattr(path, "is_file") and path.is_file()
-
-        self.conn = _original_sqlite3_connect(
-            str(path), timeout=30, check_same_thread=False
-        )
-
-        # 任何写入前先启用 WAL 与 busy_timeout
-        try:
-            self.conn.execute("PRAGMA journal_mode=WAL")
-            self.conn.execute("PRAGMA busy_timeout=30000")
-        except Exception as exc:
-            logger.warning("会话存储启用 WAL 失败: %s", exc)
-
-        # create()/update() 在 kurigram 2.2.10+ 为协程，旧版本为同步方法
-        result = self.create() if not file_exists else self.update()
-        if inspect.isawaitable(result):
-            await result
-
-        # 跳过 VACUUM：需要独占锁，会阻塞同账号其他客户端的会话库访问；
-        # WAL 模式足以应对碎片问题
-
-    storage_cls.open = _patched_open
+_original_sqlite3_connect = _kurigram_compat._ORIGINAL_SQLITE3_CONNECT
+_patched_sqlite3_connect = _kurigram_compat.connect_session_sqlite
+_STORAGE_CLASS_CANDIDATES = _kurigram_compat._STORAGE_CLASS_CANDIDATES
+_patch_storage_open = _kurigram_compat._patch_storage_open
 
 
 def _install_storage_open_patch() -> bool:
-    patched = False
-    for module_path, class_name in _STORAGE_CLASS_CANDIDATES:
-        try:
-            module = importlib.import_module(module_path)
-        except ImportError:
-            continue
-        storage_cls = getattr(module, class_name, None)
-        if storage_cls is None or not hasattr(storage_cls, "open"):
-            continue
-        _patch_storage_open(storage_cls)
-        patched = True
-    if not patched:
-        logging.getLogger("tg-signer").warning(
-            "未能定位会话存储类，WAL/busy_timeout 与跳过 VACUUM 的优化未生效"
-            "（候选: %s）",
-            ", ".join(f"{m}.{c}" for m, c in _STORAGE_CLASS_CANDIDATES),
-        )
-    return patched
+    return _kurigram_compat.install_storage_open_patch(
+        candidates=_STORAGE_CLASS_CANDIDATES
+    )
 
 
-_install_storage_open_patch()
+_original_invoke = _kurigram_compat._ORIGINAL_INVOKE
+_get_channel_diff_semaphore = _kurigram_compat._GET_CHANNEL_DIFF_SEMAPHORE
 
-# Monkeypatch pyrogram.Client.invoke to add backpressure and retry logic for updates
-_original_invoke = BaseClient.invoke
-_get_channel_diff_semaphore = asyncio.Semaphore(50)
+_kurigram_compat.install_all_kurigram_patches()
 
 
 async def _patched_invoke(self, query, *args, **kwargs):
-    if isinstance(
-        query,
-        (
-            raw.functions.updates.GetChannelDifference,
-            raw.functions.updates.GetDifference,
-        ),
-    ):
-        # Disable Pyrogram's internal sleep and retry mechanisms to prevent blocking the semaphore indefinitely
-        kwargs.setdefault("sleep_threshold", 0)
-        # Pyrogram Session.invoke loops `for attempt in range(1, retries + 1)`.
-        # Passing retries=0 causes an empty range and raises TimeoutError immediately without attempting even once.
-        # Must be at least 1 so it actually executes the network request.
-        invoke_retries = read_positive_int_env(
-            "TG_UPDATES_INVOKE_RETRIES", 1, minimum=1
-        )
-        kwargs["retries"] = invoke_retries
-        updates_timeout = read_positive_float_env(
-            "TG_UPDATES_TIMEOUT", 10.0, minimum=2.0
-        )
-        kwargs.setdefault("timeout", updates_timeout)
+    """Compatibility wrapper forwarding to kurigram_compat.patched_invoke."""
+    return await _kurigram_compat.patched_invoke(
+        self, query, *args, invoke_fn=_original_invoke, **kwargs
+    )
 
-        async with _get_channel_diff_semaphore:
-            max_retries = read_positive_int_env("TG_UPDATES_MAX_RETRIES", 2, minimum=0)
-            base_delay = 1.0
-            for attempt in range(max_retries + 1):
-                try:
-                    return await _original_invoke(self, query, *args, **kwargs)
-                except Exception as e:
-                    err_str = str(e).lower()
-                    if (
-                        isinstance(e, asyncio.TimeoutError)
-                        or "timeout" in err_str
-                        or "connection" in err_str
-                        or "flood" in err_str
-                        or "network" in err_str
-                    ):
-                        if attempt < max_retries:
-                            delay = base_delay * (2**attempt) + random.uniform(0, 1)
-                            if "flood" in err_str and hasattr(e, "value"):
-                                delay = min(
-                                    e.value, 3.0
-                                )  # Wait for a shorter time, max 3 seconds
-                            await asyncio.sleep(delay)
-                            continue
-
-                        logger.warning(
-                            "Drop updates for %s due to error: %s",
-                            type(query).__name__,
-                            e,
-                        )
-
-                        if isinstance(
-                            query, raw.functions.updates.GetChannelDifference
-                        ):
-                            from pyrogram.raw.types.updates import (
-                                ChannelDifferenceEmpty,
-                            )
-
-                            return ChannelDifferenceEmpty(
-                                pts=query.pts, timeout=0, final=True
-                            )
-                        elif isinstance(query, raw.functions.updates.GetDifference):
-                            from pyrogram.raw.types.updates import DifferenceEmpty
-
-                            return DifferenceEmpty(date=query.date, seq=query.pts)
-                    raise
-    return await _original_invoke(self, query, *args, **kwargs)
-
-
-BaseClient.invoke = _patched_invoke
 
 logger = logging.getLogger("tg-signer")
 
 DICE_EMOJIS = ("🎲", "🎯", "🏀", "⚽", "🎳", "🎰")
-
-# 会话握手超时：与 kurigram 2.2.26 上游默认值一致，显式保留以防上游调小后
-# 慢速代理环境出现启动超时（原值为 2s，代理场景偏紧）
-Session.START_TIMEOUT = 5
 
 OPENAI_USE_PROMPT = "当前任务需要配置大模型，请确保运行前正确设置`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`等环境变量，或通过`tg-signer llm-config`持久化配置。"
 

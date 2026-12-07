@@ -307,7 +307,19 @@ class BackgroundJobStore:
         *,
         name: Optional[str] = None,
     ) -> asyncio.Task:
-        """启动后台协程并挂到 job 上。"""
-        task = asyncio.create_task(coro_factory(), name=name or f"bg-job-{job_id}")
+        """启动后台协程并挂到 job 上，统一交由 Runtime TaskSupervisor 托管。"""
+        from tg_signer.runtime import get_runtime_context
+
+        task_name = name or f"bg-job-{job_id}"
+        supervisor = get_runtime_context().supervisor
+        if not supervisor.is_closing:
+            task = supervisor.spawn(
+                coro_factory(),
+                name=task_name,
+                group="background_jobs",
+                replace_existing=True,
+            )
+        else:
+            task = asyncio.create_task(coro_factory(), name=task_name)
         self.attach_task(job_id, task)
         return task

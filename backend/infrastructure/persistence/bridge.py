@@ -1,0 +1,362 @@
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, Optional
+
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import sessionmaker
+
+from backend.core.database import Base, get_session_local
+from backend.infrastructure.persistence.migration import extract_task_orm_fields
+from backend.infrastructure.persistence.uow import UnitOfWork, run_with_sqlite_retry
+
+logger = logging.getLogger("backend.persistence.bridge")
+
+
+def _parse_iso_datetime(raw: Any) -> datetime:
+    if isinstance(raw, datetime):
+        return raw if raw.tzinfo is not None else raw.replace(tzinfo=timezone.utc)
+    if isinstance(raw, str) and raw.strip():
+        text = raw.strip()
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            parsed = datetime.fromisoformat(text)
+            return (
+                parsed
+                if parsed.tzinfo is not None
+                else parsed.replace(tzinfo=timezone.utc)
+            )
+        except ValueError:
+            pass
+    return datetime.now(timezone.utc)
+
+
+class PersistenceBridge:
+    """渐进式持久化访问桥接层。
+
+    在 JSON 仍作为任务配置/历史主写格式的过渡期内，经由 UnitOfWork 与
+    Repository 将任务配置与历史记录受控同步到 SQLite/ORM，并提供零副作用的
+    影子读比对，供平滑迁移与一致性验证使用。
+    """
+
+    def __init__(
+        self,
+        *,
+        session_factory_provider: Optional[Callable[[], sessionmaker]] = None,
+    ) -> None:
+        self._session_factory_provider = session_factory_provider or get_session_local
+
+    def _get_session_factory(self) -> sessionmaker:
+        return self._session_factory_provider()
+
+    def _run_with_table_ensure(self, fn: Callable[[sessionmaker], Any]) -> Any:
+        factory = self._get_session_factory()
+
+        def _exec() -> Any:
+            try:
+                return fn(factory)
+            except OperationalError as exc:
+                if "no such table" not in str(exc).lower():
+                    raise
+                with factory() as db:
+                    Base.metadata.create_all(bind=db.get_bind())
+                return fn(factory)
+
+        return run_with_sqlite_retry(_exec)
+
+    def sync_task_config(
+        self,
+        account_name: str,
+        task_name: str,
+        config: Dict[str, Any],
+        *,
+        raw_json: Optional[str] = None,
+    ) -> bool:
+        """将任务配置同步镜像至 TaskRepository（失败仅记录日志，不阻断 JSON 主写）。"""
+        if not account_name or not task_name or not isinstance(config, dict):
+            return False
+        try:
+            fields = extract_task_orm_fields(config)
+            serialized = (
+                raw_json
+                if raw_json is not None
+                else json.dumps(config, ensure_ascii=False, sort_keys=True)
+            )
+
+            def _do(factory: sessionmaker) -> bool:
+                with UnitOfWork(factory, immediate_write=True) as uow:
+                    uow.tasks.upsert(
+                        account_name,
+                        task_name,
+                        config_json=serialized,
+                        is_wildcard=fields["is_wildcard"],
+                        cron_expr=fields["cron_expr"],
+                        random_window=fields["random_window"],
+                        enabled=fields["enabled"],
+                    )
+                    uow.commit()
+                return True
+
+            return bool(self._run_with_table_ensure(_do))
+        except Exception as exc:
+            logger.debug(
+                "镜像同步任务配置到 ORM 跳过 (%s/%s): %s",
+                account_name,
+                task_name,
+                exc,
+            )
+            return False
+
+    def delete_task_config(self, account_name: str, task_name: str) -> int:
+        """同步移除 TaskRepository 中的任务镜像记录。"""
+        if not account_name or not task_name:
+            return 0
+        try:
+
+            def _do(factory: sessionmaker) -> int:
+                with UnitOfWork(factory, immediate_write=True) as uow:
+                    deleted = uow.tasks.delete_by_key(account_name, task_name)
+                    uow.commit()
+                    return deleted
+
+            return int(self._run_with_table_ensure(_do))
+        except Exception as exc:
+            logger.debug(
+                "镜像删除任务 ORM 记录跳过 (%s/%s): %s",
+                account_name,
+                task_name,
+                exc,
+            )
+            return 0
+
+    def record_task_history(
+        self,
+        run_id: str,
+        account_name: str,
+        task_name: str,
+        *,
+        status: str,
+        message: Optional[str] = None,
+        flow_logs: Optional[Any] = None,
+        executed_at: Optional[Any] = None,
+    ) -> bool:
+        """将单次运行历史幂等镜像写入 TaskHistoryRepository。"""
+        if not run_id or not account_name or not task_name:
+            return False
+        try:
+            logs_json = (
+                json.dumps(flow_logs, ensure_ascii=False)
+                if flow_logs is not None
+                else None
+            )
+            ts = _parse_iso_datetime(executed_at)
+
+            def _do(factory: sessionmaker) -> bool:
+                with UnitOfWork(factory, immediate_write=True) as uow:
+                    uow.histories.record(
+                        run_id,
+                        account_name,
+                        task_name,
+                        status=status,
+                        message=message,
+                        flow_logs_json=logs_json,
+                        executed_at=ts,
+                    )
+                    uow.commit()
+                return True
+
+            return bool(self._run_with_table_ensure(_do))
+        except Exception as exc:
+            logger.debug(
+                "镜像写入任务历史到 ORM 跳过 (%s/%s run_id=%s): %s",
+                account_name,
+                task_name,
+                run_id,
+                exc,
+            )
+            return False
+
+    def clear_task_history(
+        self,
+        *,
+        account_name: Optional[str] = None,
+        task_name: Optional[str] = None,
+    ) -> int:
+        """同步清理 TaskHistoryRepository 中的历史记录。"""
+        try:
+
+            def _do(factory: sessionmaker) -> int:
+                with UnitOfWork(factory, immediate_write=True) as uow:
+                    deleted = uow.histories.delete_history(
+                        account_name=account_name, task_name=task_name
+                    )
+                    uow.commit()
+                    return deleted
+
+            return int(self._run_with_table_ensure(_do))
+        except Exception as exc:
+            logger.debug(
+                "镜像清理任务历史 ORM 记录跳过 (%s/%s): %s",
+                account_name,
+                task_name,
+                exc,
+            )
+            return 0
+
+    def rename_account(
+        self,
+        old_account_name: str,
+        new_account_name: str,
+        *,
+        updated_tasks: Optional[list[tuple[str, str, Dict[str, Any]]]] = None,
+    ) -> Dict[str, int]:
+        """账号改名时同步迁移 ORM 镜像（任务、历史、通配墓碑），消除旧账号键残留。"""
+        if (
+            not old_account_name
+            or not new_account_name
+            or old_account_name == new_account_name
+        ):
+            return {"tasks_migrated": 0, "tasks_updated": 0, "histories_updated": 0}
+        try:
+            from backend.models.sign_task import SignTaskHistoryModel, SignTaskModel
+            from backend.models.wildcard_tombstone import WildcardTombstoneModel
+
+            def _do(factory: sessionmaker) -> Dict[str, int]:
+                tasks_migrated = 0
+                tasks_updated = 0
+                with UnitOfWork(factory, immediate_write=True) as uow:
+                    old_rows = (
+                        uow.session.query(SignTaskModel)
+                        .filter_by(account_name=old_account_name)
+                        .all()
+                    )
+                    old_snapshots = [
+                        (
+                            r.task_name,
+                            r.config_json,
+                            bool(r.is_wildcard),
+                            r.cron_expr,
+                            r.random_window,
+                            bool(r.enabled),
+                        )
+                        for r in old_rows
+                    ]
+                    if old_snapshots:
+                        uow.session.query(SignTaskModel).filter_by(
+                            account_name=old_account_name
+                        ).delete()
+                        uow.session.flush()
+                        for (
+                            t_name,
+                            cfg_json,
+                            is_wc,
+                            cron_expr,
+                            rand_win,
+                            enabled,
+                        ) in old_snapshots:
+                            uow.tasks.upsert(
+                                new_account_name,
+                                t_name,
+                                config_json=cfg_json,
+                                is_wildcard=is_wc,
+                                cron_expr=cron_expr,
+                                random_window=rand_win,
+                                enabled=enabled,
+                            )
+                            tasks_migrated += 1
+
+                    # 同步已被重写的新账号任务及引用了新账号名的兄弟任务配置
+                    for acc_name, t_name, cfg_dict in updated_tasks or []:
+                        if not acc_name or not t_name or not isinstance(cfg_dict, dict):
+                            continue
+                        fields = extract_task_orm_fields(cfg_dict)
+                        uow.tasks.upsert(
+                            acc_name,
+                            t_name,
+                            config_json=json.dumps(
+                                cfg_dict, ensure_ascii=False, sort_keys=True
+                            ),
+                            is_wildcard=fields["is_wildcard"],
+                            cron_expr=fields["cron_expr"],
+                            random_window=fields["random_window"],
+                            enabled=fields["enabled"],
+                        )
+                        tasks_updated += 1
+
+                    histories_updated = int(
+                        uow.session.query(SignTaskHistoryModel)
+                        .filter_by(account_name=old_account_name)
+                        .update({"account_name": new_account_name})
+                    )
+
+                    old_tombstones = (
+                        uow.session.query(WildcardTombstoneModel)
+                        .filter_by(account_name=old_account_name)
+                        .all()
+                    )
+                    for tomb in old_tombstones:
+                        t_name = tomb.task_name
+                        p_id = tomb.parent_task_id or ""
+                        p_rev = tomb.parent_revision or 1
+                        uow.session.delete(tomb)
+                        uow.session.flush()
+                        uow.tombstones.record_removed(
+                            new_account_name,
+                            t_name,
+                            parent_task_id=p_id,
+                            parent_revision=p_rev,
+                        )
+
+                    uow.commit()
+                    return {
+                        "tasks_migrated": tasks_migrated,
+                        "tasks_updated": tasks_updated,
+                        "histories_updated": histories_updated,
+                    }
+
+            return dict(self._run_with_table_ensure(_do))
+        except Exception as exc:
+            logger.warning(
+                "账号改名同步 ORM 镜像失败 (%s -> %s): %s",
+                old_account_name,
+                new_account_name,
+                exc,
+            )
+            return {"tasks_migrated": 0, "tasks_updated": 0, "histories_updated": 0}
+
+    def shadow_compare_task(
+        self,
+        account_name: str,
+        task_name: str,
+        json_config: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """零副作用影子比对 JSON 配置与 TaskRepository 记录的关键索引字段。"""
+        expected = extract_task_orm_fields(json_config)
+        factory = self._get_session_factory()
+        with UnitOfWork(factory) as uow:
+            row = uow.tasks.get_by_key(account_name, task_name)
+            if row is None:
+                return {"matched": False, "reason": "missing_in_orm"}
+            diffs: Dict[str, Any] = {}
+            for key in ("is_wildcard", "cron_expr", "random_window", "enabled"):
+                actual_val = getattr(row, key)
+                if actual_val != expected[key]:
+                    diffs[key] = {"json": expected[key], "orm": actual_val}
+            return {
+                "matched": len(diffs) == 0,
+                "revision": row.revision,
+                "diffs": diffs,
+            }
+
+
+_DEFAULT_BRIDGE: Optional[PersistenceBridge] = None
+
+
+def get_persistence_bridge() -> PersistenceBridge:
+    global _DEFAULT_BRIDGE
+    if _DEFAULT_BRIDGE is None:
+        _DEFAULT_BRIDGE = PersistenceBridge()
+    return _DEFAULT_BRIDGE

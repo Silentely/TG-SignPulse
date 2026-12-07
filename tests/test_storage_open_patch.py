@@ -44,9 +44,10 @@ def test_storage_open_patch_is_installed_on_current_runtime():
     assert classes, "未定位到任何会话存储类，补丁必然未生效"
 
     for cls in classes:
-        assert cls.open.__module__ == client_module.__name__, (
-            f"{cls.__name__}.open 未被补丁覆盖，WAL/busy_timeout 优化实际未生效"
-        )
+        assert cls.open.__module__ in {
+            client_module.__name__,
+            "tg_signer.core.kurigram_compat",
+        }, f"{cls.__name__}.open 未被补丁覆盖，WAL/busy_timeout 优化实际未生效"
 
 
 @pytest.mark.asyncio

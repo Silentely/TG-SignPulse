@@ -1,4 +1,11 @@
 from backend.models.account import Account
+from backend.models.execution import (
+    ExecutionQueueItemModel,
+    FlowCheckpointModel,
+    FlowOperationIntentModel,
+    FlowRunModel,
+    SchedulePlanModel,
+)
 from backend.models.login_log import LoginLog
 from backend.models.sign_task import (
     SignTaskHistoryModel,
@@ -11,7 +18,12 @@ from backend.models.wildcard_tombstone import WildcardTombstoneModel
 
 __all__ = [
     "Account",
+    "ExecutionQueueItemModel",
+    "FlowCheckpointModel",
+    "FlowOperationIntentModel",
+    "FlowRunModel",
     "LoginLog",
+    "SchedulePlanModel",
     "SignTaskHistoryModel",
     "SignTaskModel",
     "StorageMigrationItemModel",

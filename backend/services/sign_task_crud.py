@@ -357,6 +357,10 @@ class SignTaskCrudMixin:
         except Exception as exc:
             _logger.warning("任务 %s 状态翻转后调度更新失败: %s", task_name, exc)
 
+        from backend.infrastructure.persistence import get_persistence_bridge
+
+        get_persistence_bridge().sync_task_config(account_name, task_name, updated)
+
         if hasattr(self, "get_task") and callable(self.get_task):
             task_info = self.get_task(task_name, account_name=account_name)
             if task_info:
@@ -395,6 +399,10 @@ class SignTaskCrudMixin:
             expected_revision=expected_revision,
         )
         self.invalidate_tasks_cache(account_name=account_name)
+
+        from backend.infrastructure.persistence import get_persistence_bridge
+
+        get_persistence_bridge().sync_task_config(account_name, task_name, updated)
 
         if hasattr(self, "get_task") and callable(self.get_task):
             task_info = self.get_task(task_name, account_name=account_name)
@@ -514,6 +522,11 @@ class SignTaskCrudMixin:
                 write_json_atomic(task_dir / "config.json", config)
                 # 重新创建即视为用户显式恢复该账号副本，清除此前的删除记录
                 self.clear_wildcard_removed(current_account, task_name)
+            from backend.infrastructure.persistence import get_persistence_bridge
+
+            get_persistence_bridge().sync_task_config(
+                current_account, task_name, config
+            )
 
         self._refresh_tasks_cache_after_write()
 
@@ -598,6 +611,9 @@ class SignTaskCrudMixin:
             range_end=str(src.get("range_end") or ""),
             notify_on_failure=bool(src.get("notify_on_failure", True)),
             notify_on_success=bool(src.get("notify_on_success", True)),
+            notify_channel_ids=list(src.get("notify_channel_ids"))
+            if isinstance(src.get("notify_channel_ids"), list)
+            else None,
             retry_count=src.get("retry_count"),
             tags=list(src.get("tags") or []),
             adaptive_schedule_enabled=bool(src.get("adaptive_schedule_enabled", False)),
@@ -614,6 +630,10 @@ class SignTaskCrudMixin:
                 else 2.0
             ),
             execution_engine=src.get("execution_engine"),
+            template_id=str(src.get("template_id") or ""),
+            metric_rules=list(src.get("metric_rules"))
+            if isinstance(src.get("metric_rules"), list)
+            else None,
         )
 
     def update_task(
@@ -855,6 +875,9 @@ class SignTaskCrudMixin:
                 shutil.rmtree(removed_dir)
             remove_sign_task_job(removed_account, task_name)
             self._cancel_and_clean_runtime_state(removed_account, task_name)
+            from backend.infrastructure.persistence import get_persistence_bridge
+
+            get_persistence_bridge().delete_task_config(removed_account, task_name)
 
         for current_account in target_accounts:
             desired_dir = self.signs_dir / current_account / task_name
@@ -905,6 +928,11 @@ class SignTaskCrudMixin:
                 write_json_atomic(desired_dir / "config.json", config)
                 # 更新覆盖了删除语义：该账号副本被显式重写，允许后续通配扩展
                 self.clear_wildcard_removed(current_account, task_name)
+            from backend.infrastructure.persistence import get_persistence_bridge
+
+            get_persistence_bridge().sync_task_config(
+                current_account, task_name, config
+            )
 
             previous_dir = existing_dirs.get(current_account)
             if (
@@ -979,36 +1007,49 @@ class SignTaskCrudMixin:
             apply_account_rename_to_config,
         )
 
+        updated_mirror_tasks: list[tuple[str, str, Dict[str, Any]]] = []
         for config_path in self.signs_dir.glob("*/*/config.json"):
-            try:
-                config = json.loads(config_path.read_text(encoding="utf-8"))
-            except (
-                OSError,
-                json.JSONDecodeError,
-                UnicodeDecodeError,
-                TypeError,
-                ValueError,
-            ) as exc:
-                # 任务配置损坏：该任务在新账号下会静默消失，必须留下可观测线索
-                _logger.warning(
-                    "账号重命名时读取任务配置失败，跳过（该任务不会迁移账号引用）: %s (%s)",
-                    config_path,
-                    exc,
-                )
-                continue
-            if not isinstance(config, dict):
-                _logger.warning(
-                    "账号重命名时任务配置非对象，跳过迁移: %s",
-                    config_path,
-                )
-                continue
+            with path_write_lock(config_path):
+                try:
+                    config = json.loads(config_path.read_text(encoding="utf-8"))
+                except (
+                    OSError,
+                    json.JSONDecodeError,
+                    UnicodeDecodeError,
+                    TypeError,
+                    ValueError,
+                ) as exc:
+                    # 任务配置损坏：该任务在新账号下会静默消失，必须留下可观测线索
+                    _logger.warning(
+                        "账号重命名时读取任务配置失败，跳过（该任务不会迁移账号引用）: %s (%s)",
+                        config_path,
+                        exc,
+                    )
+                    continue
+                if not isinstance(config, dict):
+                    _logger.warning(
+                        "账号重命名时任务配置非对象，跳过迁移: %s",
+                        config_path,
+                    )
+                    continue
 
-            if not apply_account_rename_to_config(
-                config, old_account_name, new_account_name
-            ):
-                continue
+                if not apply_account_rename_to_config(
+                    config, old_account_name, new_account_name
+                ):
+                    continue
 
-            write_json_atomic(config_path, config)
+                write_json_atomic(config_path, config)
+                updated_mirror_tasks.append(
+                    (config_path.parent.parent.name, config_path.parent.name, config)
+                )
+
+        from backend.infrastructure.persistence import get_persistence_bridge
+
+        get_persistence_bridge().rename_account(
+            old_account_name,
+            new_account_name,
+            updated_tasks=updated_mirror_tasks,
+        )
 
         # Delegate history file renaming and account rewriting to history_store primitives
         safe_history_key = SignTaskHistoryStore.safe_history_key
@@ -1203,6 +1244,9 @@ class SignTaskCrudMixin:
                     parent_task_id=parent_task_id,
                     parent_revision=parent_rev,
                 )
+                from backend.infrastructure.persistence import get_persistence_bridge
+
+                get_persistence_bridge().delete_task_config(current_account, task_name)
 
         # 剥离存活兄弟配置里的通配标记：没有 "*" 就不会再触发整体重扩展
         self._strip_wildcard_marker(task_name, keep_accounts=target_accounts)

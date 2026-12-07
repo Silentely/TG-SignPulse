@@ -70,6 +70,22 @@ _SEEN_PERSIST_INTERVAL = 30.0
 # 规则/触发器级持久状态文件名(冷却 / 静默 / 补触发)
 _RULE_STATE_FILENAME = "rule_state.json"
 
+# 进程内运行态字典硬上限，防止长期运行或高频动态会话下无界增长
+_MAX_TASK_STATE_KEYS = 200
+_MAX_SKIP_LOG_KEYS = 1000
+_MAX_SEEN_KEYS = 2000
+
+
+def _evict_oldest_keys(mapping: dict[Any, Any], max_size: int) -> list[Any]:
+    """按插入顺序驱逐超出 max_size 的最旧键并返回被移除的键列表。"""
+    if max_size <= 0 or len(mapping) <= max_size:
+        return []
+    overflow = len(mapping) - max_size
+    removed = list(mapping.keys())[:overflow]
+    for key in removed:
+        mapping.pop(key, None)
+    return removed
+
 
 class KeywordMonitorService:
     def __init__(self) -> None:
@@ -153,6 +169,7 @@ class KeywordMonitorService:
         if now - last_logged_at < interval_seconds:
             return False
         self._skip_log_times[cache_key] = now
+        _evict_oldest_keys(self._skip_log_times, _MAX_SKIP_LOG_KEYS)
         return True
 
     def _append_task_log(
@@ -171,12 +188,15 @@ class KeywordMonitorService:
         logs.append(f"{timestamp} - {line}")
         if len(logs) > 1000:
             del logs[:-1000]
+        for evicted in _evict_oldest_keys(self._task_logs, _MAX_TASK_STATE_KEYS):
+            self._task_status.pop(evicted, None)
 
         status = self._task_status.setdefault(key, {})
         status["updated_at"] = utc_now_iso_z_seconds()
         status["message"] = line
         if active is not None:
             status["active"] = active
+        _evict_oldest_keys(self._task_status, _MAX_TASK_STATE_KEYS)
 
     def _append_rule_log(
         self,
@@ -593,8 +613,13 @@ class KeywordMonitorService:
         current_max = self._seen.get(key, 0)
         if message_id > current_max:
             self._seen[key] = message_id
+            for evicted in _evict_oldest_keys(self._seen, _MAX_SEEN_KEYS):
+                self._seen_baseline.pop(evicted, None)
+                self._seen_window.pop(evicted, None)
             self._seen_dirty = True
             self._maybe_persist_seen_state()
+        else:
+            _evict_oldest_keys(self._seen_window, _MAX_SEEN_KEYS)
 
         return False
 
@@ -1243,6 +1268,7 @@ class KeywordMonitorService:
         self._rules = []
         self._active_key = ""
         self._bot_cmd_last_sent.clear()
+        self._skip_log_times.clear()
         # 停机前落盘已处理水位，供下次启动去重
         self._maybe_persist_seen_state(force=True)
 
