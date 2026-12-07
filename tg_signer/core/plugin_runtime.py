@@ -314,7 +314,9 @@ class SubprocessPluginAdapter(PluginRuntime):
 
         lifecycle_mgr = get_default_plugin_lifecycle_manager()
         try:
-            lifecycle_mgr.validate_legacy_execution(plugin_name)
+            lifecycle_mgr.validate_legacy_execution(
+                plugin_name, actual_execution_mode="subprocess"
+            )
             host_cls = getattr(_ph, "PluginProcessHost", PluginProcessHost)
             host = host_cls(
                 plugin_name=plugin_name,

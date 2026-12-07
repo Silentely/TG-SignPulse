@@ -12,6 +12,7 @@ from typing import Any, Literal
 
 from tg_signer.core.plugins import (
     PluginMeta,
+    PluginRegistry,
     normalize_permissions_list,
     validate_plugin_compatibility,
 )
@@ -172,11 +173,12 @@ class PluginManifest:
         """从现有 PluginMeta 构造标准 Manifest，保持现有插件 100% 向后兼容。"""
         resolved_trust = trust_level
         if resolved_trust is None:
-            resolved_trust = (
-                PluginTrustLevel.BUILTIN_TRUSTED
-                if meta.builtin
-                else PluginTrustLevel.UNTRUSTED_COMMUNITY
-            )
+            if meta.builtin:
+                resolved_trust = PluginTrustLevel.BUILTIN_TRUSTED
+            elif PluginRegistry.is_community_plugin_source(meta.source_path):
+                resolved_trust = PluginTrustLevel.UNTRUSTED_COMMUNITY
+            else:
+                resolved_trust = PluginTrustLevel.LOCAL_TRUSTED
         norm_perms = tuple(normalize_permissions_list(meta.permissions or ()))
         api_ver = str(
             meta.plugin_api or ("2.0" if meta.context_version >= 2 else "1.0")

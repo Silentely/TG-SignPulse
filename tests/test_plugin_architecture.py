@@ -512,3 +512,53 @@ async def test_default_subprocess_runner_bridges_plugin_process_host_and_legacy_
     finally:
         PluginRegistry.unregister("legacy_wired_probe")
         reset_default_plugin_lifecycle_manager(None)
+
+
+@pytest.mark.asyncio
+async def test_non_builtin_local_in_process_plugin_allowed_while_market_community_in_process_blocked(
+    tmp_path: Path,
+):
+    from tg_signer.core.plugins import MARKET_PLUGIN_MARKER
+
+    # ① 非内置、in_process 的本地插件应按来源判定为 LOCAL_TRUSTED 并允许执行
+    local_file = tmp_path / "local_custom_plugin.py"
+    local_file.write_text("# local plugin\n", encoding="utf-8")
+    local_meta = PluginMeta(
+        name="local_in_process_action",
+        handler=lambda ctx: "local_ok",
+        builtin=False,
+        source_path=str(local_file),
+        isolation_mode="in_process",
+    )
+    local_manifest = PluginManifest.from_plugin_meta(local_meta)
+    assert local_manifest.trust_level == PluginTrustLevel.LOCAL_TRUSTED
+
+    reg = ExtensionRegistry()
+    reg.register(local_manifest, local_meta.handler)
+    mgr = PluginLifecycleManager(reg, store=_make_store(tmp_path))
+    local_res = await mgr.invoke("local_in_process_action", account_id="acc1")
+    assert local_res.success is True
+    assert local_res.value == "local_ok"
+
+    # ② 明确标记为市场/社区来源（含 .market_plugin.json）的 in_process 插件必须被拒绝
+    market_dir = tmp_path / "market_plugin_pkg"
+    market_dir.mkdir()
+    (market_dir / MARKET_PLUGIN_MARKER).write_text(
+        '{"source": "market"}', encoding="utf-8"
+    )
+    market_entry = market_dir / "main.py"
+    market_entry.write_text("# market plugin\n", encoding="utf-8")
+    market_meta = PluginMeta(
+        name="market_in_process_blocked",
+        handler=lambda ctx: "should_not_run",
+        builtin=False,
+        source_path=str(market_entry),
+        isolation_mode="in_process",
+    )
+    market_manifest = PluginManifest.from_plugin_meta(market_meta)
+    assert market_manifest.trust_level == PluginTrustLevel.UNTRUSTED_COMMUNITY
+
+    reg.register(market_manifest, market_meta.handler)
+    blocked_res = await mgr.invoke("market_in_process_blocked", account_id="acc1")
+    assert blocked_res.success is False
+    assert blocked_res.error_code == "UNTRUSTED_IN_PROCESS_FORBIDDEN"

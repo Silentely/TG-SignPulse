@@ -28,6 +28,7 @@ from tg_signer.plugins.manifest import (
     PluginHealthStatus,
     PluginKind,
     PluginManifest,
+    PluginTrustLevel,
 )
 from tg_signer.plugins.security import (
     RESERVED_LIFECYCLE_CONFIG_NAMESPACE,
@@ -248,12 +249,23 @@ class PluginLifecycleManager:
             else:
                 entry.health.mark_disabled()
 
-    def validate_legacy_execution(self, name: str) -> str | None:
-        """供既有 SubprocessPluginAdapter 在执行前同步 Manifest 并校验隔离策略。"""
+    def validate_legacy_execution(
+        self, name: str, *, actual_execution_mode: str | None = None
+    ) -> str | None:
+        """供既有运行时在执行前同步 Manifest 并校验不可信来源隔离策略。
+
+        - 若调用方已明确按 subprocess 执行（如 SubprocessPluginAdapter），不因元数据推断误拦；
+        - 仅对明确判定为 UNTRUSTED_COMMUNITY 且试图以 in_process 运行的插件强制拒绝；
+        - BUILTIN_TRUSTED / LOCAL_TRUSTED 保持既有执行语义默认放行。
+        """
         entry = self.registry.sync_plugin_from_legacy(name) or self.registry.get(name)
         if entry is None:
             return None
-        return IsolationPolicyEnforcer.validate_execution_mode(entry.manifest)
+        if actual_execution_mode == "subprocess":
+            return "subprocess"
+        if entry.manifest.trust_level == PluginTrustLevel.UNTRUSTED_COMMUNITY:
+            return IsolationPolicyEnforcer.validate_execution_mode(entry.manifest)
+        return entry.manifest.isolation_mode
 
     def record_legacy_execution_outcome(
         self, name: str, *, success: bool, error: str | None = None
