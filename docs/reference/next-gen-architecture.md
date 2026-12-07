@@ -335,13 +335,19 @@ flowchart LR
 
 - **原有问题**：既有插件体系集中在动作插件（`PluginRegistry` + `PluginProcessHost`），缺少面向 Trigger / Condition / DecisionProvider / Notification / Integration / Bot 的统一扩展协议、标准化 Manifest/健康检查与配置持久化抽象，且需明确区分主进程上下文约束与真正安全沙箱的边界。
 - **最终方案**：
-  - 在 `tg_signer/plugins/`（零 `backend` / FastAPI 依赖）落地 `PluginManifest`（兼容 `PluginMeta` 与现有 v1/v2 插件）、7 类扩展协议（`ActionPlugin`/`TriggerPlugin`/`ConditionPlugin`/`DecisionProviderPlugin`/`NotificationPlugin`/`IntegrationPlugin`/`BotPlugin` + `PluginLifecycleHooks`）、`ExtensionRegistry`（支持 `sync_from_legacy_registry()` 桥接既有 `PluginRegistry`）与 `PluginLifecycleManager`（独立启停与配置持久化至 `PluginStore` SQLite WAL、超时/取消传播、异常隔离不崩核心运行时、`finally` 资源清理与健康状态追踪）。
-  - **受控上下文与隔离策略强制器**（`tg_signer/plugins/security.py`）：`ScopedPluginContext` 按 `(plugin_name, account_id, granted_permissions)` 最小化隔离，显式阻断跨账号访问与敏感凭据读取；`IsolationPolicyEnforcer` 强制 `untrusted_community` 插件仅允许 `subprocess` 隔离执行，禁止 `in_process` 放行。
+  - 在 `tg_signer/plugins/`（零 `backend` / FastAPI 依赖）落地 `PluginManifest`（兼容 `PluginMeta` 与现有 v1/v2 插件）、7 类扩展协议（`ActionPlugin`/`TriggerPlugin`/`ConditionPlugin`/`DecisionProviderPlugin`/`NotificationPlugin`/`IntegrationPlugin`/`BotPlugin` + `PluginLifecycleHooks`）、`ExtensionRegistry`（与既有 `PluginRegistry` 双向同步）与 `PluginLifecycleManager`（默认 `subprocess_runner` 直接桥接既有 `tg_signer/core/plugin_host.py:PluginProcessHost`，独立启停与配置持久化至 `PluginStore` SQLite WAL、超时/取消传播、异常隔离不崩核心运行时、`finally` 资源清理与健康状态追踪）。
+  - **真实接入既有路径**：`tg_signer/core/plugins.py`（`PluginRegistry.set_disabled`/`unregister`）、`tg_signer/core/plugin_runtime.py`（`SubprocessPluginAdapter.execute` 校验隔离策略并同步健康状态）与 `backend/services/plugins.py`（`toggle_plugin` 同步持久化）均已接入默认 `PluginLifecycleManager`；`tg_signer/semantic/service.py`（`SemanticService.evaluate`）、`backend/services/semantic/runtime.py`（`SemanticRuntime.decision_engine`）与 `backend/services/semantic/suggestions.py`（`apply_checked_patch`）均已接入 `DecisionEngine` / `DecisionRouter` / `RuleHealingValidator`。
+  - **受控上下文与命名空间隔离**（`tg_signer/plugins/security.py`）：`ScopedPluginContext` 按 `(plugin_name, account_id, granted_permissions)` 最小化隔离，阻断跨账号访问与敏感凭据读取；`ScopedPluginStoreFacade` 按插件名严格限定存储 namespace（`plugin_ext:<plugin_name>`），禁止跨插件读写与篡改宿主持久化状态（生命周期状态仅提供只读视图）；`IsolationPolicyEnforcer` 强制 `untrusted_community` 插件仅允许 `subprocess` 隔离执行，禁止 `in_process` 放行。
   - **不强行插件化内部核心业务**：保留账号、调度、PulseFlow 核心等内部模块的既有实现。
-- **安全边界如实声明与待主人拍板项**：
-  - Python 主进程内的接口限制（`ScopedPluginContext`）**不等于安全沙箱**，仅用于受信任的内置/本地插件；
-  - 不可信社区插件当前已强制走独立子进程（`subprocess`）+ 环境变量脱敏（`build_sanitized_worker_env`）+ 进程树强杀（`kill_process_tree`）+ 静态 AST 阻断门禁（`enforce_plugin_security`），但**尚未提供 OS 级强沙箱（seccomp / 只读根文件系统 / 无网络命名空间 / 独立容器）**。
-  - **待主人拍板**：单容器默认自托管部署下，不可信社区插件维持「独立子进程 + 环境变量脱敏 + AST 阻断门禁 + 显式开关」即可，还是需要进一步引入 OS 级隔离（如 Linux namespace / 容器侧车，会增加部署权限或复杂度）？
+- **不可信社区插件隔离深度——候选方案对比（待主人拍板）**：
+
+| 方案 | 隔离机制 | 优点 | 局限 / 安全边界 | 部署复杂度与权限要求 |
+|---|---|---|---|---|
+| **方案 A（本次落地，默认）**：独立子进程 + 环境变量脱敏 + AST 阻断门禁 | `PluginProcessHost` 独立子进程 + `build_sanitized_worker_env` + `kill_process_tree` + `enforce_plugin_security` + 市场开关 | 零额外基础设施、兼容默认非 root 单容器自托管、开箱可用 | **不是完整安全沙箱**：子进程与宿主共享同一容器文件系统与网络栈，无法防恶意原生扩展/文件系统越权 | 低（无特权要求，默认单容器即用） |
+| **方案 B**：OS 级进程沙箱强化（Linux namespace / seccomp-bpf / 只读挂载） | 在 `PluginProcessHost` 启动子进程时施加 seccomp 过滤、独立 user/net/mount namespace 或 `prlimit` | 显著收敛系统调用面与网络/文件系统逃逸风险，仍在单容器内运行 | 跨平台（macOS/Windows 开发机）不可用；部分 Docker 默认 seccomp/userns 配置下嵌套 namespace 可能受限 | 中（需配置容器 capabilities 或 seccomp profile） |
+| **方案 C**：独立无网络只读侧车容器（Sidecar Worker） | 社区插件运行在独立只读文件系统、`--network=none`、无敏感卷挂载的专用 Worker 容器，通过受控 RPC 通信 | 最强隔离边界，最接近生产级不可信代码沙箱 | 破坏“单容器零额外服务”的默认轻量部署体验，运维与镜像维护成本明显上升 | 高（需 Compose 多容器编排或外部运行时） |
+
+- **当前结论与边界声明**：本次按 **方案 A** 完成实际落地与默认桥接，并在代码常量 `SECURITY_BOUNDARY_STATEMENT` 及本文档中如实写明**「主进程内上下文限制 ≠ 安全沙箱；当前进程级隔离提供内存/环境/异常隔离，不是完整 OS 级安全沙箱」**；是否进一步演进至方案 B 或方案 C 留待主人拍板。
 
 ---
 
