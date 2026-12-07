@@ -21,6 +21,7 @@ from tg_signer.core.flow_durable import (
     ExecutionStatus,
 )
 from tg_signer.runtime.errors import ErrorClassifier
+from tg_signer.runtime.events import DomainEventType, ModularEventBus, create_event
 from tg_signer.runtime.supervisor import TaskSupervisor
 
 logger = logging.getLogger("backend.infrastructure.queue")
@@ -99,6 +100,8 @@ class ExecutionQueue:
         lease_ttl_seconds: float = 30.0,
         max_active_per_account: int = 1,
         clock: Callable[[], float] = time.time,
+        event_bus: Optional[ModularEventBus] = None,
+        emit_outbox_events: bool = False,
     ) -> None:
         self._session_factory = session_factory
         self._max_queue_depth = max(1, int(max_queue_depth))
@@ -106,6 +109,8 @@ class ExecutionQueue:
         self._max_active_per_account = max(1, int(max_active_per_account))
         self._clock = clock
         self._last_claimed_account: Optional[str] = None
+        self._event_bus = event_bus
+        self._emit_outbox_events = bool(emit_outbox_events)
 
     def _run_write(self, fn: Callable[[UnitOfWork], Any]) -> Any:
         def _op() -> Any:
@@ -268,6 +273,22 @@ class ExecutionQueue:
                             target_status=ExecutionStatus.SUCCEEDED,
                             business_status=business_status,
                         )
+                if self._emit_outbox_events and row is not None:
+                    uow.outbox.enqueue(
+                        create_event(
+                            DomainEventType.RUN_COMPLETED,
+                            {
+                                "job_id": row.job_id,
+                                "business_status": business_status.value,
+                                "trigger_source": row.trigger_source,
+                            },
+                            run_id=row.run_id,
+                            task_id=row.task_name,
+                            account_id=row.account_name,
+                            source="execution_queue",
+                            idempotency_key=f"run_completed:{row.job_id}",
+                        )
+                    )
             return ok
 
         return bool(self._run_write(_tx))
@@ -313,6 +334,26 @@ class ExecutionQueue:
                             target_status=target,
                             error_message=error_message,
                         )
+                if (
+                    self._emit_outbox_events
+                    and row is not None
+                    and row.status != "queued"
+                ):
+                    uow.outbox.enqueue(
+                        create_event(
+                            DomainEventType.RUN_FAILED,
+                            {
+                                "job_id": row.job_id,
+                                "error_message": error_message,
+                                "trigger_source": row.trigger_source,
+                            },
+                            run_id=row.run_id,
+                            task_id=row.task_name,
+                            account_id=row.account_name,
+                            source="execution_queue",
+                            idempotency_key=f"run_failed:{row.job_id}",
+                        )
+                    )
             return ok
 
         return bool(self._run_write(_tx))

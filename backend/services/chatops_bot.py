@@ -263,6 +263,17 @@ class TelegramChatOpsWorker:
                 f"• 账号: <code>{_html_escape(acc_name)}</code>\n"
                 "结果将在完成后推送通知。"
             )
+            try:
+                from backend.infrastructure.events.bridges import publish_chatops_event
+
+                publish_chatops_event(
+                    command="/run",
+                    chat_id=chat_id,
+                    task_name=target_task,
+                    account_name=acc_name,
+                )
+            except Exception as exc:
+                logger.debug("发布 ChatOps 事件失败: %s", exc)
             await send_telegram_bot_message(
                 bot_token=bot_token, chat_id=chat_id, text=reply, parse_mode="HTML"
             )

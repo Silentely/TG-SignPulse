@@ -13,6 +13,7 @@ from backend.infrastructure.persistence.execution_repositories import (
     ExecutionRepository,
     OperationIntentRepository,
 )
+from backend.infrastructure.persistence.outbox_repository import EventOutboxRepository
 from backend.infrastructure.persistence.queue_repositories import (
     ExecutionQueueRepository,
     SchedulePlanRepository,
@@ -71,6 +72,7 @@ class UnitOfWork:
         self._operation_intents: Optional[OperationIntentRepository] = None
         self._queue: Optional[ExecutionQueueRepository] = None
         self._schedule_plans: Optional[SchedulePlanRepository] = None
+        self._outbox: Optional[EventOutboxRepository] = None
 
     @property
     def session(self) -> Session:
@@ -132,6 +134,12 @@ class UnitOfWork:
             self._schedule_plans = SchedulePlanRepository(self.session)
         return self._schedule_plans
 
+    @property
+    def outbox(self) -> EventOutboxRepository:
+        if self._outbox is None:
+            self._outbox = EventOutboxRepository(self.session)
+        return self._outbox
+
     def __enter__(self) -> "UnitOfWork":
         self._session = self._session_factory()
         if self._immediate_write:
@@ -164,3 +172,4 @@ class UnitOfWork:
             self._operation_intents = None
             self._queue = None
             self._schedule_plans = None
+            self._outbox = None

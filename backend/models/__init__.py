@@ -1,5 +1,6 @@
 from backend.models.account import Account
 from backend.models.execution import (
+    EventOutboxModel,
     ExecutionQueueItemModel,
     FlowCheckpointModel,
     FlowOperationIntentModel,
@@ -18,6 +19,7 @@ from backend.models.wildcard_tombstone import WildcardTombstoneModel
 
 __all__ = [
     "Account",
+    "EventOutboxModel",
     "ExecutionQueueItemModel",
     "FlowCheckpointModel",
     "FlowOperationIntentModel",

@@ -80,6 +80,18 @@ def publish_sign_history(entry: Dict[str, Any]) -> None:
         "time": str(entry.get("time") or entry.get("created_at") or ""),
     }
 
+    try:
+        from backend.infrastructure.events.bridges import publish_sse_event
+
+        publish_sse_event(
+            payload,
+            account_id=payload["account_name"] or None,
+            task_id=payload["task_name"] or None,
+            run_id=str(entry.get("run_id") or "") or None,
+        )
+    except Exception as exc:
+        logger.debug("发布 SSE 事件至统一事件总线失败: %s", exc)
+
     with _lock:
         queues = list(_subscribers)
     if not queues:

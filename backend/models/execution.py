@@ -149,3 +149,35 @@ class SchedulePlanModel(Base):
     __table_args__ = (
         Index("ix_schedule_plan_acct_date", "account_name", "task_name", "local_date"),
     )
+
+
+class EventOutboxModel(Base):
+    """Transactional Outbox for reliable domain/integration event delivery (Phase 6)."""
+
+    __tablename__ = "event_outbox"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    event_id = Column(String(64), unique=True, nullable=False, index=True)
+    idempotency_key = Column(String(192), unique=True, nullable=False, index=True)
+    event_type = Column(String(96), nullable=False, index=True)
+    layer = Column(String(32), nullable=False, index=True)
+    schema_version = Column(String(16), nullable=False, default="1.0")
+    correlation_id = Column(String(128), nullable=False, default="", index=True)
+    run_id = Column(String(64), nullable=True, index=True)
+    task_id = Column(String(128), nullable=True, index=True)
+    account_id = Column(String(128), nullable=True, index=True)
+    source = Column(String(64), nullable=False, default="")
+    payload_json = Column(Text, nullable=False)
+    status = Column(String(32), nullable=False, default="pending", index=True)
+    attempt = Column(Integer, nullable=False, default=0)
+    max_attempts = Column(Integer, nullable=False, default=5)
+    next_attempt_at = Column(Float, nullable=False, index=True)
+    last_error = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False)
+    updated_at = Column(DateTime(timezone=True), nullable=False)
+    delivered_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_event_outbox_due", "status", "next_attempt_at"),
+        Index("ix_event_outbox_type_status", "event_type", "status"),
+    )

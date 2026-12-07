@@ -18,6 +18,11 @@ from backend.infrastructure.persistence.migration import (
     ValidationReport,
     extract_task_orm_fields,
 )
+from backend.infrastructure.persistence.outbox_repository import (
+    EventOutboxRepository,
+    OutboxReliabilityError,
+    OutboxStatus,
+)
 from backend.infrastructure.persistence.queue_repositories import (
     ExecutionQueueRepository,
     QueueCapacityExceededError,
@@ -40,12 +45,15 @@ __all__ = [
     "CheckpointRepository",
     "DbOperationIntentSink",
     "DurableWaitScheduler",
+    "EventOutboxRepository",
     "ExecutionQueueRepository",
     "ExecutionRepository",
     "InventoryItem",
     "InventoryReport",
     "MigrationLedgerRepository",
     "OperationIntentRepository",
+    "OutboxReliabilityError",
+    "OutboxStatus",
     "PersistenceBridge",
     "QueueCapacityExceededError",
     "QueueJobStatus",

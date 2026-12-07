@@ -16,6 +16,13 @@ from tg_signer.core.gateway.rate_limit import (
     RateLimitManager,
 )
 from tg_signer.core.gateway.session_manager import SessionManager
+from tg_signer.core.gateway.update_dispatcher import (
+    DispatcherMetrics,
+    UpdateDispatcher,
+    UpdateEvent,
+    UpdateSubscription,
+    update_event_from_message,
+)
 
 __all__ = [
     "AccountActor",
@@ -24,6 +31,7 @@ __all__ = [
     "ActorHealth",
     "ActorReentrancyError",
     "ConnectionState",
+    "DispatcherMetrics",
     "ExecutionLease",
     "FloodWaitActiveError",
     "KurigramAdapter",
@@ -31,4 +39,8 @@ __all__ = [
     "RateLimitManager",
     "SessionManager",
     "TelegramGateway",
+    "UpdateDispatcher",
+    "UpdateEvent",
+    "UpdateSubscription",
+    "update_event_from_message",
 ]

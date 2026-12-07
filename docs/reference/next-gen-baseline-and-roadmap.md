@@ -141,9 +141,9 @@
 - **长事务实测**：单线程持写锁 `100 ms` 时，并发竞争写者排队延迟放大至 `188.61 ms`——明确坚持短事务边界，绝不在 DB 事务内夹带网络或慢磁盘操作。
 - **同步 I/O 与事件循环**：热 SQLite 短查询延迟 `< 1 ms`，批量扫描与大文件 `fsync` 须走 `asyncio.to_thread` / `run_in_thread` 卸载至线程池；复跑 `measure_baseline.py` 全部指标无退化（SQLite WAL 16 线程 640 写 `0` 锁错、SSE P95 `0.0172 ms`、500 轮长跑 RSS `+0.08 MB` / task 增量 `0`）。
 - **Batch 3（Durable PulseFlow）**：`已实现且已验证`（**Batch 3a + 3b 均已完成**：持久化 13 态状态机 + CAS 乐观锁、不可变脱敏快照、外部副作用 `Intent→Op→Receipt→Committed` 闭环与 `UNCERTAIN` 阻断、`click_inline_button_unified` 补标与 7 类失败分类、持久等待锁释放与到期 CAS 领取、硬守卫零副作用回放引擎、6 类故障注入测试与 ADR-009/010）。
-- **Batch 4（Unified Telegram Gateway）**：`部分实现`（**Batch 4a 已实现且已验证**：Kurigram 补丁收敛与 `_patched_invoke` 缺陷修复、`TelegramGateway` / `SessionManager` / `AccountActor` / `RateLimitManager` / `PeerResolver` / `KurigramAdapter` 与 ADR-011；**Batch 4b 待后续**：`UpdateDispatcher` 统一消息入口与 PulseFlow/监听消费收敛）。
-- **Batch 5（Persistent Queue & Scheduler）**：`已实现（定向测试与覆盖率 85%–94% 已验证，全量后端回归由主人兜底）`（**Batch 5a + 5b 均已完成**：`ExecutionQueueItemModel` / `SchedulePlanModel`、Fencing 租约仓储与 SQL 下推防饥饿、`ExecutionQueue` + 轻量 `ExecutionWorker`、8 类触发统一准入与语义幂等键、`PersistentSchedulePlanner`、Leader 协调接口与 ADR-012）。
-- **Batch 6（Event-Driven Modules）**：`部分实现`（`TelegramEventBus`、`notification_outbox`、SSE 已存在，三层统一 Envelope 与 Outbox 整合待实现）。
+- **Batch 4（Unified Telegram Gateway）**：`已实现且已验证`（**Batch 4a + 4b 均已完成**：Kurigram 补丁收敛与 `_patched_invoke` 缺陷修复、`TelegramGateway` / `SessionManager` / `AccountActor` / `RateLimitManager` / `PeerResolver` / `KurigramAdapter` 与 ADR-011；Batch 6 同步补齐 `UpdateDispatcher` 统一消息入口与 PulseFlow/关键词监听单处理器扇出收敛）。
+- **Batch 5（Persistent Queue & Scheduler）**：`已实现且已验证`（**Batch 5a + 5b 均已完成**：`ExecutionQueueItemModel` / `SchedulePlanModel`、Fencing 租约仓储与 SQL 下推防饥饿、`ExecutionQueue` + 轻量 `ExecutionWorker`、8 类触发统一准入与语义幂等键、`PersistentSchedulePlanner`、Leader 协调接口与 ADR-012）。
+- **Batch 6（Event-Driven Modules）**：`已实现（定向测试、故障注入与覆盖率 88%–92% 已验证，全量后端回归由主人兜底）`（三层事件模型与统一 `EventEnvelope`、`ModularEventBus`、统一 `UpdateDispatcher`、Transactional Outbox (`EventOutboxModel`/`EventOutboxRepository`/`OutboxRelay`)、SSE/NotificationOutbox/KeywordMonitor/ChatOps/ExecutionQueue 桥接与 ADR-013）。
 - **Batch 7（JEV & Plugin Architecture）**：`部分实现`（JEV 三态熔断、AI Failover、`PluginProcessHost` 已存在，统一 `DecisionEngine` 与标准化 Manifest 契约待实现）。
 - **Batch 8（Application Module Refactoring）**：`未实现`。
 - **Batch 9（Performance & Observability）**：`未实现`。
@@ -174,4 +174,5 @@
 - **Batch 3b 交付范围**：完成外部副作用 `Intent→Op→Receipt→Committed` 持久化闭环与 `UNCERTAIN` 阻断（含 `click_inline_button_unified` 补标与 7 类失败分类）、持久等待锁释放与到期 CAS 领取调度、硬守卫零副作用回放引擎、6 类故障注入测试与 ADR-010。
 - **Batch 4a 交付范围**：收敛 Kurigram SDK 兼容补丁至 `tg_signer/core/kurigram_compat.py`（移除 `client.py` 全局 `sqlite3.connect` 污染、修复 `_patched_invoke` 截断 FloodWait 为 3s 与静默伪造空更新两处真缺陷）；在 `tg_signer/core/gateway/` 落地 `TelegramGateway`、`SessionManager`、`AccountActor`（写串行/读限并发/防重入自锁/租约/空闲回收）、`RateLimitManager`、`PeerResolver`、`KurigramAdapter` 与 ADR-011。
 - **Batch 5 交付范围**：落地持久化执行队列与计划表（`ExecutionQueueItemModel` / `SchedulePlanModel`）、Fencing 租约仓储与轻量 asyncio `ExecutionWorker`、8 类触发统一准入与语义幂等键、`PersistentSchedulePlanner`（随机窗口重启保真/跨午夜/DST/时区与配置变更/离线补偿/终态/禁用恢复/通配）、`LocalFileSchedulerCoordinator` 与 `PostgresAdvisoryCoordinatorBoundary` 及 ADR-012。
-- **下一步实施入口**：**Batch 6 — Unified Event Bus & Reactive Monitoring**（待主人验收 Batch 5 并兜底全量测试后启动）；`backend/main.py` 历史全局 `sqlite3.connect` 补丁清理、正式存储 Cutover 与旧 JSON 清理待主人拍板。
+- **Batch 6 交付范围**：落地三层事件模型与统一 `EventEnvelope`、`ModularEventBus`（有界队列/背压可感知缺口/消费者隔离/去重/可观测）、统一 `UpdateDispatcher`（单客户端处理器向 PulseFlow 与关键词监听扇出，同步收口 Batch 4b）、Transactional Outbox（`EventOutboxModel`/`EventOutboxRepository` 挂入 `UnitOfWork.outbox`/`OutboxRelay` 重试与死信、硬拦截 `telegram_update` 防库膨胀）、SSE/NotificationOutbox/KeywordMonitor/ChatOps/ExecutionQueue 集成桥接及 ADR-013。
+- **下一步实施入口**：**Batch 7 — Modular JEV & AI Decision Engine / Standardized Plugin Architecture**（待主人验收 Batch 6 并兜底全量测试后启动）；`backend/main.py` 历史全局 `sqlite3.connect` 补丁清理、正式存储 Cutover 与旧 JSON 清理待主人拍板。

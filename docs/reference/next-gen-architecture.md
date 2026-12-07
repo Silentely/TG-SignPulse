@@ -311,6 +311,17 @@ flowchart LR
   - **Leader/Worker 协调边界**：在 `backend/scheduler/coordinator.py` 将现有 `instance_lock.py` 封装为 `LocalFileSchedulerCoordinator`（保持默认单实例文件锁保护），并预留 `PostgresAdvisoryCoordinatorBoundary` 扩展接口（不实现分布式）。
 - **边界与约束**：不触及 Telegram Gateway（Batch 4）与事件总线（Batch 6）；对外 API / CLI / 插件契约不变。
 
+### ADR-013（Batch 6 落地）：三层事件架构、统一 UpdateDispatcher 与 Transactional Outbox 可靠性分层
+
+- **原有问题**：`TelegramEventBus`、关键词监听客户端处理器、`sign_history_events` (SSE)、`notification_outbox` 与 `chatops_bot` 各自维护独立的进程内通道或直接调用 `client.add_handler`，缺乏统一事件信封、关联追踪、慢消费者可感知丢弃缺口与同事务可靠投递边界。
+- **最终方案**：
+  - **三层事件与统一 `EventEnvelope`**（`tg_signer/runtime/events/`，零框架依赖）：明确区分 `telegram_update`（5 类更新）、`domain`（12 类业务事件）、`integration`（5 类集成事件），统一携带 `event_id`、`schema_version`、`correlation_id`、`run_id`/`task_id`/`account_id`、`occurred_at`、`type`、`payload`（敏感字段自动脱敏）。
+  - **低开销内存总线 `ModularEventBus`**：按订阅者隔离有界队列、支持 `DROP_OLDEST`/`DROP_NEWEST` 背压与可感知 `DeliveryGap`、按 `idempotency_key`/`event_id` 有界 TTL 去重、独立回调消费者任务隔离（慢/阻塞/异常消费者不拖垮发布端或其他订阅者）、订阅取消后零投递与完整可观测指标。
+  - **统一 `UpdateDispatcher`**（`tg_signer/core/gateway/update_dispatcher.py`，同步闭环 Batch 4b）：按 `(account, chat, thread)` 隔离、去重、顺序分发并支持水位线历史回补；通过 `attach_client()` 在单客户端仅注册一对 `MessageHandler`/`EditedMessageHandler`，同时向 PulseFlow（`bridge_to_flow_bus`）与关键词监听（`KeywordMonitorDispatcherAdapter`）扇出，消除无序重复注册。
+  - **可靠性分层与 Transactional Outbox**（`backend/models/execution.py` `EventOutboxModel` + `EventOutboxRepository` 接入 `UnitOfWork.outbox` + `OutboxRelay`）：任务终态（`RunCompleted`/`RunFailed`）与关键通知/Webhook 与业务状态在同一 UoW 事务内原子落盘，由 `OutboxRelay` 后台按幂等键去重、指数退避重试与死信（`dead_letter` + `requeue_dead_letter`）可靠投递；**强制禁止 `telegram_update` 写入 `event_outbox`**（`OutboxReliabilityError`），普通运行日志与实时消息仅走低开销内存通道，杜绝数据库膨胀。
+  - **渐进接入既有子系统**（`backend/infrastructure/events/bridges.py`）：`sign_history_events` 保持原 API 并同步发布 `SSEEventPublished`、`NotificationOutboxBridge` 衔接既有 `NotificationOutbox` 回执语义、`KeywordMonitorService` 发射 `RuleMatched` 并支持挂载 `UpdateDispatcher`、`chatops_bot` 发射 `ChatOpsEventPublished`、`ExecutionQueue` 支持终态同事务写 Outbox。
+- **兼容性与边界**：对外 REST API / SSE / CLI / 插件契约与既有测试替身 100% 保持兼容；不触及 JEV/AI（Batch 7）与模块大拆分（Batch 8）。
+
 ---
 
 ## 7. 数据权威来源（Source of Truth）治理总表（Batch 2b 确立）

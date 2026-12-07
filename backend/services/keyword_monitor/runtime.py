@@ -105,6 +105,18 @@ class KeywordMonitorService:
         self._seen_dirty = False
         self._last_seen_persist = 0.0
         self._rule_state_store: Optional[Any] = None
+        self._dispatcher_adapter: Optional[Any] = None
+
+    def set_update_dispatcher(self, dispatcher: Optional[Any]) -> None:
+        """Bind a unified UpdateDispatcher so client handlers are shared with PulseFlow."""
+        if dispatcher is None:
+            self._dispatcher_adapter = None
+            return
+        from backend.infrastructure.events.bridges import (
+            KeywordMonitorDispatcherAdapter,
+        )
+
+        self._dispatcher_adapter = KeywordMonitorDispatcherAdapter(dispatcher)
 
     async def _ensure_client_ready(self, client: Any) -> None:
         if getattr(client, "is_connected", False):
@@ -920,6 +932,19 @@ class KeywordMonitorService:
             "server_chan_send_key"
         ) or rule.action.get("server_chan_sendkey")
         try:
+            from backend.infrastructure.events.bridges import publish_rule_matched_event
+
+            publish_rule_matched_event(
+                account_name=account_name,
+                task_name=rule.task_name,
+                keyword=matched,
+                chat_id=getattr(message.chat, "id", None),
+                message_id=getattr(message, "id", None),
+            )
+        except Exception as exc:
+            logger.debug("发布关键词命中事件失败: %s", exc)
+
+        try:
             await send_keyword_push(
                 push_settings,
                 {
@@ -1182,34 +1207,49 @@ class KeywordMonitorService:
                         no_updates=False,
                     )
 
-                    async def handler(
-                        client, message: Message, name: str = account_name
-                    ) -> None:
-                        await self._on_message(name, client, message)
+                    if self._dispatcher_adapter is not None:
+                        self._dispatcher_adapter.attach_account(
+                            account_name, client, chat_ids, self._on_message
+                        )
+                        handler_ref = None
+                        edited_handler_ref = None
+                    else:
 
-                    handler_ref = client.add_handler(
-                        MessageHandler(
-                            handler,
-                            filters.chat(chat_ids) & (filters.text | filters.caption),
+                        async def handler(
+                            client, message: Message, name: str = account_name
+                        ) -> None:
+                            await self._on_message(name, client, message)
+
+                        handler_ref = client.add_handler(
+                            MessageHandler(
+                                handler,
+                                filters.chat(chat_ids)
+                                & (filters.text | filters.caption),
+                            )
                         )
-                    )
-                    edited_handler_ref = client.add_handler(
-                        EditedMessageHandler(
-                            handler,
-                            filters.chat(chat_ids) & (filters.text | filters.caption),
+                        edited_handler_ref = client.add_handler(
+                            EditedMessageHandler(
+                                handler,
+                                filters.chat(chat_ids)
+                                & (filters.text | filters.caption),
+                            )
                         )
-                    )
                     try:
                         await client.__aenter__()
                     except Exception:
-                        try:
-                            client.remove_handler(*handler_ref)
-                        except Exception:
-                            pass
-                        try:
-                            client.remove_handler(*edited_handler_ref)
-                        except Exception:
-                            pass
+                        if self._dispatcher_adapter is not None:
+                            self._dispatcher_adapter.detach_account(
+                                account_name, client
+                            )
+                        else:
+                            try:
+                                client.remove_handler(*handler_ref)
+                            except Exception:
+                                pass
+                            try:
+                                client.remove_handler(*edited_handler_ref)
+                            except Exception:
+                                pass
                         try:
                             await close_client_by_name(
                                 account_name, workdir=session_dir
@@ -1230,7 +1270,15 @@ class KeywordMonitorService:
                         continue
 
                     self._handler_refs.append(
-                        (account_name, client, [handler_ref, edited_handler_ref])
+                        (
+                            account_name,
+                            client,
+                            [
+                                ref
+                                for ref in (handler_ref, edited_handler_ref)
+                                if ref is not None
+                            ],
+                        )
                     )
                     started_accounts.add(account_name)
                     logger.info(
@@ -1254,6 +1302,8 @@ class KeywordMonitorService:
             )
         for account_name, client, refs in self._handler_refs:
             async with account_lock_context(account_name):
+                if self._dispatcher_adapter is not None:
+                    self._dispatcher_adapter.detach_account(account_name, client)
                 ref_list = refs if isinstance(refs, list) else [refs]
                 for href in ref_list:
                     try:
