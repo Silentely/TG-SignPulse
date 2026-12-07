@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import tempfile
 import time
@@ -101,6 +102,36 @@ async def get_avatar_bytes(
         with contextlib.suppress(OSError):
             no_avatar_marker.unlink(missing_ok=True)
     return avatar_bytes
+
+
+async def get_cached_account_avatar(
+    account_name: str, download_fn: DownloadFn
+) -> bytes | None:
+    """Resolve the account avatar while retaining stale data on transient errors."""
+    from backend.core.config import get_settings
+
+    cache_dir = get_settings().resolve_workdir() / "avatars"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cached_path = cache_dir / f"{account_name}.jpg"
+    marker_path = cache_dir / f"{account_name}.no_avatar"
+    if marker_hits_no_avatar(marker_path):
+        return None
+
+    cached = read_cached_avatar(cached_path)
+    if cached is not None:
+        return cached
+
+    try:
+        avatar = await get_avatar_bytes(cached_path, marker_path, download_fn)
+        if avatar:
+            return avatar
+        mark_no_avatar(marker_path)
+    except Exception:
+        logging.getLogger(__name__).warning(
+            "获取账号头像失败 account=%s", account_name, exc_info=True
+        )
+        return read_avatar_file(cached_path)
+    return None
 
 
 def cleanup_avatar_cache(cache_dir: Path, ttl: int = AVATAR_CACHE_TTL_SECONDS) -> int:

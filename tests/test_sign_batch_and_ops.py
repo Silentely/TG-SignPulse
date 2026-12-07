@@ -387,7 +387,7 @@ class TestOpsApi:
 
     def test_dir_size_cached_reuses_within_ttl(self, tmp_path):
         """全量目录大小统计走 TTL 缓存：TTL 内不重扫，过期后重新统计。"""
-        from backend.api.routes import ops as ops_mod
+        from backend.services import backup_operations as ops_mod
 
         ops_mod._dir_size_cache.clear()
         (tmp_path / "a.bin").write_bytes(b"x" * 10)

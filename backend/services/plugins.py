@@ -10,7 +10,6 @@ import logging
 import os
 import re
 import shutil
-import sys
 import tempfile
 import time
 import traceback
@@ -24,6 +23,7 @@ from fastapi import HTTPException, status
 from pydantic import BaseModel, Field
 
 from backend.utils.atomic_io import write_text_atomic
+from tg_signer.core.plugin_host import PluginProcessHost
 from tg_signer.core.plugins import (
     MARKET_PLUGIN_MARKER,
     PluginContext,
@@ -33,8 +33,6 @@ from tg_signer.core.plugins import (
     is_builtin_plugin_path,
 )
 from tg_signer.utils import validate_public_http_url
-
-logger = logging.getLogger("backend.services.plugins")
 
 logger = logging.getLogger("backend.plugins_api")
 
@@ -95,12 +93,13 @@ def _get_gate_off_enabled_plugins() -> set[str]:
         return set()
 
 
-def _sync_persisted_plugin_state() -> None:
+def _sync_persisted_plugin_state() -> set[str]:
     """把持久化的停用列表与手动启用覆盖同步到运行时注册表。"""
     disabled_set = _get_disabled_plugins()
     for name in PluginRegistry.list_plugins():
         PluginRegistry.set_disabled(name, disabled=name in disabled_set)
     PluginRegistry.set_gate_off_enabled_plugins(_get_gate_off_enabled_plugins())
+    return disabled_set
 
 
 def _apply_plugin_enabled_state(
@@ -498,6 +497,13 @@ def _reload_plugins_preserving_state() -> None:
     _sync_persisted_plugin_state()
 
 
+def initialize_plugins_registry() -> tuple[int, int]:
+    """启动时扫描插件目录，并同步持久化启停状态。"""
+    loaded_count = PluginRegistry.reload_all_plugins()
+    disabled = _sync_persisted_plugin_state()
+    return loaded_count, len(disabled)
+
+
 def reload_plugins_registry() -> None:
     """重建插件注册表并保留持久化停用状态，供设置变更等外部入口调用。"""
     _reload_plugins_preserving_state()
@@ -761,8 +767,7 @@ async def _do_install_market_plugin(
             detail="社区插件加载已关闭，请先在「扩展插件」页开启「允许加载社区插件」",
         )
 
-    _fetch_fn = _get_fetch_market_catalog()
-    catalog_data, source_type, _, _ = await _fetch_fn(refresh=False)
+    catalog_data, source_type, _, _ = await _fetch_market_catalog(refresh=False)
     matched_item = next(
         (p for p in catalog_data.get("plugins", []) if p.get("id") == plugin_id), None
     )
@@ -1193,32 +1198,6 @@ class PluginManifestItem(BaseModel):
     doc: Optional[str] = None
 
 
-def _get_fetch_market_catalog():
-    mod = sys.modules.get("backend.api.routes.plugins")
-    if mod and hasattr(mod, "_fetch_market_catalog"):
-        return mod._fetch_market_catalog
-    return _fetch_market_catalog
-
-
-def _get_plugin_registry():
-    mod = sys.modules.get("backend.api.routes.plugins")
-    if mod and hasattr(mod, "PluginRegistry"):
-        return mod.PluginRegistry
-    from tg_signer.core.plugins import PluginRegistry
-
-    return PluginRegistry
-
-
-def _get_plugin_process_host_class():
-    """动态获取 PluginProcessHost，支持测试对 backend.api.routes.plugins.PluginProcessHost 的 patch。"""
-    mod = sys.modules.get("backend.api.routes.plugins")
-    if mod and hasattr(mod, "PluginProcessHost"):
-        return mod.PluginProcessHost
-    from tg_signer.core.plugin_host import PluginProcessHost
-
-    return PluginProcessHost
-
-
 class PluginService:
     """插件全功能领域服务，承接全部 37 个 API 领域操作。"""
 
@@ -1303,8 +1282,7 @@ class PluginService:
     # 4
     async def list_market_catalog(self, refresh: bool = False) -> MarketCatalogResponse:
         """获取插件市场所有可用的插件清单，并附带当前环境的本地安装/可更新状态。"""
-        _fetch_fn = _get_fetch_market_catalog()
-        catalog_data, source_type, active_url, is_cached = await _fetch_fn(
+        catalog_data, source_type, active_url, is_cached = await _fetch_market_catalog(
             refresh=refresh
         )
         from backend.services.plugin_catalog import StaticPluginCatalog
@@ -1466,8 +1444,7 @@ class PluginService:
         """获取指定市场插件的 Markdown 说明文档。"""
         if not PLUGIN_ID_REGEX.match(plugin_id):
             raise HTTPException(status_code=400, detail="无效的插件标识符")
-        _fetch_fn = _get_fetch_market_catalog()
-        catalog_data, _, _, _ = await _fetch_fn(refresh=False)
+        catalog_data, _, _, _ = await _fetch_market_catalog(refresh=False)
         matched_item = next(
             (p for p in catalog_data.get("plugins", []) if p.get("id") == plugin_id),
             None,
@@ -1811,9 +1788,7 @@ class PluginService:
         tb_str = None
         error_line = None
 
-        # 优先使用本模块的 PluginProcessHost（支持单测对 routes.plugins.PluginProcessHost 的 patch）
-        _host_cls = _get_plugin_process_host_class()
-        host = _host_cls(
+        host = PluginProcessHost(
             plugin_name=name,
             ctx=ctx,
             timeout=test_timeout,
@@ -2960,8 +2935,7 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
         description: Optional[str] = None,
     ) -> PluginInfo:
         """基于现有插件克隆生成一个新的自定义插件。"""
-        _reg = _get_plugin_registry()
-        meta = _reg.get(source_name)
+        meta = PluginRegistry.get(source_name)
         if not meta:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,

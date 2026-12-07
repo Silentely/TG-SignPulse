@@ -91,7 +91,7 @@ async def test_storage_client_keys_and_get_all(tmp_path: Path):
 
 
 def test_api_plugin_storage_endpoints(tmp_path: Path):
-    from backend.api.routes.plugins import _plugin_test_namespace
+    from backend.services.plugins import _plugin_test_namespace
 
     db_file = tmp_path / "api_storage.db"
     with patch("tg_signer.core.plugins.os.getenv", return_value=str(db_file)):
@@ -189,7 +189,7 @@ async def handler(ctx: PluginContext):
 
 
 def test_inspect_plugin_dependencies_with_package_mapping():
-    from backend.api.routes.plugins import _inspect_plugin_dependencies
+    from backend.services.plugins import _inspect_plugin_dependencies
 
     code = """
 import yaml
@@ -278,7 +278,7 @@ def test_storage_backend_list_namespaces_special_characters(tmp_path: Path):
 
 
 def test_inspect_plugin_dependencies_ignores_local_files(tmp_path: Path):
-    from backend.api.routes.plugins import _inspect_plugin_dependencies
+    from backend.services.plugins import _inspect_plugin_dependencies
 
     plugin_dir = tmp_path / "complex_plugin"
     plugin_dir.mkdir()

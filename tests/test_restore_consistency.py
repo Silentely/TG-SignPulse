@@ -35,7 +35,7 @@ def _all_files_on_disk(root: Path) -> dict[str, list[str]]:
 async def test_mount_restore_failure_midway_moving_old_data_rolls_back_full_tree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from backend.api.routes import ops
+    from backend.services import backup_restore as ops
 
     data = tmp_path / "data"
     data.mkdir()
@@ -110,7 +110,7 @@ async def test_mount_restore_failure_midway_moving_old_data_rolls_back_full_tree
 async def test_mount_restore_failure_midway_moving_new_data_rolls_back_full_tree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from backend.api.routes import ops
+    from backend.services import backup_restore as ops
 
     data = tmp_path / "data"
     data.mkdir()
@@ -175,7 +175,7 @@ async def test_mount_restore_failure_midway_moving_new_data_rolls_back_full_tree
 async def test_mount_restore_rollback_failure_keeps_maintenance_and_recoverable_data(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from backend.api.routes import ops
+    from backend.services import backup_restore as ops
 
     data = tmp_path / "data"
     data.mkdir()
@@ -239,7 +239,7 @@ async def test_mount_restore_rollback_failure_keeps_maintenance_and_recoverable_
 async def test_parent_rename_restore_path_preserved(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from backend.api.routes import ops
+    from backend.services import backup_restore as ops
 
     data = tmp_path / "data"
     data.mkdir()

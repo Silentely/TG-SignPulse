@@ -46,6 +46,23 @@ def test_preview_flow_success_valid_graph(client):
     assert len(data["errors"]) == 0
 
 
+def test_preview_flow_remains_valid_when_diagram_rendering_fails(client, monkeypatch):
+    def fail_render(graph):
+        raise RuntimeError("diagram unavailable")
+
+    monkeypatch.setattr(
+        "backend.services.sign_task_flow_preview.render_mermaid_diagram", fail_render
+    )
+    response = client.post(
+        "/api/sign-tasks/preview-flow",
+        json={"chat_id": 12345, "actions": [{"action": 1, "text": "/start"}]},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["valid"] is True
+    assert response.json()["node_count"] == 1
+    assert response.json()["mermaid"] == ""
+
+
 def test_preview_flow_failure_dangling_edge(client):
     payload = {
         "chat_id": 12345,

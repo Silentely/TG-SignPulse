@@ -21,13 +21,14 @@ def _seed_synthetic_data_dir(base: Path) -> None:
 def test_backup_export_ticket_auth_encrypt_single_use_and_cleanup(
     client, db_session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from backend.api.routes import ops as ops_mod
     from backend.core.auth import create_access_token
+    from backend.core.config import get_settings
     from backend.models.user import User
+    from backend.services import backup_operations as backup_ops
     from backend.services.backup_archive import extract_backup_archive
     from backend.services.config import get_config_service
 
-    data_dir = Path(ops_mod.get_settings().resolve_base_dir())
+    data_dir = Path(get_settings().resolve_base_dir())
     _seed_synthetic_data_dir(data_dir)
     monkeypatch.setattr(
         get_config_service(),
@@ -60,8 +61,8 @@ def test_backup_export_ticket_auth_encrypt_single_use_and_cleanup(
     assert "strong-test-password" not in body["download_url"]
 
     # Record tmp_dir so we can verify cleanup after download
-    with ops_mod._backup_downloads_lock:
-        entry = ops_mod._backup_downloads[ticket]
+    with backup_ops._backup_downloads_lock:
+        entry = backup_ops._backup_downloads[ticket]
         tmp_dir = entry.tmp_dir
     assert tmp_dir.exists()
 
@@ -92,12 +93,12 @@ def test_backup_export_direct_stream_and_webdav_json_preserved(
     client, db_session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import backend.services.webdav_client as wd_mod
-    from backend.api.routes import ops as ops_mod
     from backend.core.auth import create_access_token
+    from backend.core.config import get_settings
     from backend.models.user import User
     from backend.services.config import get_config_service
 
-    data_dir = Path(ops_mod.get_settings().resolve_base_dir())
+    data_dir = Path(get_settings().resolve_base_dir())
     _seed_synthetic_data_dir(data_dir)
 
     user = db_session.query(User).first()
@@ -152,13 +153,13 @@ def test_backup_export_direct_stream_and_webdav_json_preserved(
 
 
 def test_expired_backup_download_ticket_is_pruned_and_cleaned_up() -> None:
-    from backend.api.routes import ops as ops_mod
+    from backend.services import backup_operations as backup_ops
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="tg-signpulse-expire-test-"))
     archive = tmp_dir / "expired.spbak"
     archive.write_bytes(b"synthetic")
     try:
-        token = ops_mod._register_backup_download(
+        token = backup_ops._register_backup_download(
             tmp_dir=tmp_dir,
             archive_path=archive,
             filename="expired.spbak",
@@ -167,9 +168,32 @@ def test_expired_backup_download_ticket_is_pruned_and_cleaned_up() -> None:
             ttl_seconds=0.05,
         )
         assert tmp_dir.exists()
-        ops_mod._prune_expired_backup_downloads(now=time.monotonic() + 1.0)
+        backup_ops._prune_expired_backup_downloads(now=time.monotonic() + 1.0)
         assert not tmp_dir.exists()
-        with ops_mod._backup_downloads_lock:
-            assert token not in ops_mod._backup_downloads
+        with backup_ops._backup_downloads_lock:
+            assert token not in backup_ops._backup_downloads
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_missing_backup_download_file_consumes_ticket_and_cleans_up(
+    client, tmp_path: Path
+) -> None:
+    from backend.services import backup_operations as backup_ops
+
+    download_dir = tmp_path / "download"
+    download_dir.mkdir()
+    token = backup_ops._register_backup_download(
+        tmp_dir=download_dir,
+        archive_path=download_dir / "missing.spbak",
+        filename="missing.spbak",
+        media_type="application/octet-stream",
+        external_paths="",
+    )
+    response = client.get(f"/api/ops/backup/download/{token}")
+    assert response.status_code == 404
+    assert response.json()["detail"] == "备份文件已不存在，请重新导出"
+    assert not download_dir.exists()
+    response = client.get(f"/api/ops/backup/download/{token}")
+    assert response.status_code == 404
+    assert response.json()["detail"] == "备份下载票据无效或已过期，请重新导出"

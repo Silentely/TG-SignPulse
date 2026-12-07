@@ -99,14 +99,14 @@ def test_restart_keyword_monitors_failure_logged(caplog):
 def test_route_delegates_to_shared_helper():
     """任务/导入/批量路由的后台同步均委托公共 helper，避免实现漂移。"""
     from backend.api.routes import batch as batch_mod
-    from backend.api.routes import config as config_mod
     from backend.api.routes import sign_tasks_v2
+    from backend.services import config_workflows
 
     # 代码层面确认委托：函数体引用公共模块符号
     assert "sync_helpers" in sign_tasks_v2._safe_background_sync.__doc__ or (
         "sync_helpers" in _source_of(sign_tasks_v2._safe_background_sync)
     )
-    assert "sync_helpers" in _source_of(config_mod._post_import_sync)
+    assert "sync_helpers" in _source_of(config_workflows.sync_after_sign_import)
     assert "sync_helpers" in _source_of(batch_mod._restart_keyword_monitors)
 
 

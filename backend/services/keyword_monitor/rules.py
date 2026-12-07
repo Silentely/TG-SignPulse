@@ -14,6 +14,18 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Union
 
 from backend.core.config import get_settings
+from backend.utils.keyword_patterns import (
+    action_has_unsafe_keyword_regex as _action_has_unsafe_keyword_regex,  # noqa: F401
+)
+from backend.utils.keyword_patterns import (
+    keyword_split_commas as _keyword_split_commas,
+)
+from backend.utils.keyword_patterns import (
+    parse_keywords as _parse_keywords,
+)
+from backend.utils.keyword_patterns import (
+    validate_action_regex_safety as validate_action_regex_safety,
+)
 from tg_signer.compat import (
     InlineKeyboardMarkup,
     Message,
@@ -150,20 +162,6 @@ class KeywordMonitorRule:
     action: Dict[str, Any]
 
 
-def _parse_keywords(value: Any, *, split_commas: bool = True) -> List[str]:
-    if isinstance(value, list):
-        raw_items = value
-    elif split_commas:
-        raw_items = re.split(r"[\n,]+", str(value or ""))
-    else:
-        raw_items = str(value or "").splitlines()
-    return [str(item).strip() for item in raw_items if str(item).strip()]
-
-
-def _keyword_split_commas(action: Dict[str, Any]) -> bool:
-    return (action.get("match_mode") or "contains").strip() != "regex"
-
-
 def _regex_keyword_value(match: re.Match[str]) -> str:
     for group in match.groups():
         if group is not None:
@@ -275,46 +273,6 @@ def _match_all_keyword_values(action: Dict[str, Any], text: str) -> List[str]:
             seen.add(keyword)
             results.append(keyword)
     return results
-
-
-def _action_has_unsafe_keyword_regex(action: Optional[Dict[str, Any]]) -> bool:
-    """动作内任一正则关键词具有灾难性回溯风险时为 True（非 regex 模式恒为 False）。"""
-    if not action:
-        return False
-    if (action.get("match_mode") or "contains").strip() != "regex":
-        return False
-    # 正则模式的关键词按行/逗号切分由 _keyword_split_commas 决定为不切分，
-    # 这里显式 split_commas=False，与 _match_all_keyword_values 的实际切分一致
-    return any(
-        is_unsafe_keyword_regex(keyword)
-        for keyword in _parse_keywords(
-            action.get("keywords"), split_commas=_keyword_split_commas(action)
-        )
-    )
-
-
-def validate_action_regex_safety(action: Optional[Dict[str, Any]]) -> None:
-    """配置写入前校验动作内正则关键词，命中灾难性回溯模式时抛 ValueError。
-
-    供签到任务 CRUD / 导入 / 模型校验共用，保证同一判据在写入侧与运行侧一致。
-    """
-    if not action:
-        return
-    if (action.get("match_mode") or "contains").strip() != "regex":
-        return
-    unsafe = [
-        keyword
-        for keyword in _parse_keywords(
-            action.get("keywords"), split_commas=_keyword_split_commas(action)
-        )
-        if is_unsafe_keyword_regex(keyword)
-    ]
-    if unsafe:
-        raise ValueError(
-            "关键词正则存在灾难性回溯风险（可能导致服务无响应），请避免 "
-            "「组内含可变长度且整体被重复」的写法，如 ^(\\w+\\s?)*$："
-            + "; ".join(unsafe[:3])
-        )
 
 
 def _is_immediate_continue_action(action: Optional[Dict[str, Any]]) -> bool:

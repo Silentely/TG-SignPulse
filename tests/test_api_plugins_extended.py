@@ -195,9 +195,7 @@ def test_api_plugin_subprocess_test_records_metrics_once():
         )
         return True
 
-    with patch(
-        "backend.api.routes.plugins.PluginProcessHost.execute", new=fake_execute
-    ):
+    with patch("backend.services.plugins.PluginProcessHost.execute", new=fake_execute):
         resp = client.post("/api/plugins/webhook_pusher/test", json={"text": ""})
 
     assert resp.status_code == 200
@@ -836,7 +834,7 @@ def test_api_test_plugin_timeout():
     def slow_plugin(ctx):
         return True
 
-    with patch("backend.api.routes.plugins.PluginProcessHost") as mock_host:
+    with patch("backend.services.plugins.PluginProcessHost") as mock_host:
         instance = mock_host.return_value
         instance.execute = AsyncMock(
             side_effect=TimeoutError("插件执行超时（沙箱限制 0.05 秒）")
@@ -1017,7 +1015,7 @@ def test_test_plugin_param_validation_and_traceback():
         return True
 
     # 2. Test missing required param
-    with patch("backend.api.routes.plugins.PluginProcessHost") as mock_host:
+    with patch("backend.services.plugins.PluginProcessHost") as mock_host:
 
         async def fake_execute():
             return await handler(mock_host.call_args.kwargs["ctx"])
@@ -1035,7 +1033,7 @@ def test_test_plugin_param_validation_and_traceback():
         assert any("必填参数" in w for w in data.get("param_warnings", []))
 
     # 3. Test exception traceback & error_line
-    with patch("backend.api.routes.plugins.PluginProcessHost") as mock_host:
+    with patch("backend.services.plugins.PluginProcessHost") as mock_host:
 
         async def fake_fail_execute():
             return await handler(mock_host.call_args.kwargs["ctx"])
@@ -1143,7 +1141,7 @@ async def sec_gate_plug_handler(ctx: PluginContext) -> bool:
 def test_subprocess_alias_and_traceback_sanitization():
     import os
 
-    from backend.api.routes.plugins import _sanitize_traceback
+    from backend.services.plugins import _sanitize_traceback
     from tg_signer.core.plugins import PluginContext, compute_plugin_security_report
 
     # 1. Alias and subprocess gating

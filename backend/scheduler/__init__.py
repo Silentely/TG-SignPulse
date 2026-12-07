@@ -20,6 +20,20 @@ STARTUP_CATCH_UP_DELAY_SECONDS = 10.0
 _CATCH_UP_STARTED = False
 
 
+async def drain_pending_jobs(*, timeout: float) -> None:
+    """等待已提交到 APScheduler 执行器的作业完成。"""
+    if scheduler is None:
+        return
+    # APScheduler 3 未提供读取在途作业的公共接口。
+    pending = set()
+    for executor in scheduler._executors.values():
+        pending.update(getattr(executor, "_pending_futures", set()))
+    if pending:
+        await asyncio.wait_for(
+            asyncio.gather(*pending, return_exceptions=True), timeout=timeout
+        )
+
+
 def _parse_clock_time(value: str):
     for fmt in ("%H:%M:%S", "%H:%M"):
         try:

@@ -45,9 +45,7 @@ async def test_market_catalog_does_not_count_repository_community_source_as_inst
     async def handler(ctx):
         return True
 
-    monkeypatch.setattr(
-        plugins_service, "_get_fetch_market_catalog", lambda: fake_fetch
-    )
+    monkeypatch.setattr(plugins_service, "_fetch_market_catalog", fake_fetch)
     monkeypatch.setattr(
         PluginRegistry,
         "list_plugins",
@@ -706,7 +704,7 @@ def test_install_market_plugin_zip_slip_blocked(
     import io
     import zipfile
 
-    from backend.api.routes import plugins as plugins_route
+    from backend.services import plugins as plugins_service
 
     # Create a malicious zip in memory with ../evil.py
     bio = io.BytesIO()
@@ -732,7 +730,7 @@ def test_install_market_plugin_zip_slip_blocked(
     async def fake_fetch(refresh=False):
         return fake_catalog, "local", "local://marketplace.json", False
 
-    monkeypatch.setattr(plugins_route, "_fetch_market_catalog", fake_fetch)
+    monkeypatch.setattr(plugins_service, "_fetch_market_catalog", fake_fetch)
 
     # Mock zip reading to return our malicious archive
     def fake_read_bytes(*args, **kwargs):
@@ -758,7 +756,7 @@ def test_install_market_plugin_subprocess_forbidden(
     import io
     import zipfile
 
-    from backend.api.routes import plugins as plugins_route
+    from backend.services import plugins as plugins_service
 
     bio = io.BytesIO()
     with zipfile.ZipFile(bio, "w") as zf:
@@ -790,7 +788,7 @@ def test_install_market_plugin_subprocess_forbidden(
     async def fake_fetch(refresh=False):
         return fake_catalog, "local", "local://marketplace.json", False
 
-    monkeypatch.setattr(plugins_route, "_fetch_market_catalog", fake_fetch)
+    monkeypatch.setattr(plugins_service, "_fetch_market_catalog", fake_fetch)
     monkeypatch.setattr("pathlib.Path.read_bytes", lambda self: subp_bytes)
     monkeypatch.setattr("pathlib.Path.is_file", lambda self: True)
 
@@ -801,7 +799,7 @@ def test_install_market_plugin_subprocess_forbidden(
 
 def test_market_source_presets_point_to_main():
     """Verify that official marketplace presets point to main branch, not dev."""
-    from backend.api.routes.plugins import MARKET_SOURCE_PRESETS
+    from backend.services.plugins import MARKET_SOURCE_PRESETS
 
     assert "main" in MARKET_SOURCE_PRESETS["github"]
     assert "dev" not in MARKET_SOURCE_PRESETS["github"]
@@ -827,7 +825,7 @@ def _patch_catalog(
     monkeypatch, plugin_id: str, archive_bytes: bytes, sha: str | None = None
 ):
     """把市场目录替换为仅含指定条目，并让安装读到给定归档字节。"""
-    from backend.api.routes import plugins as plugins_route
+    from backend.services import plugins as plugins_service
 
     if sha is None:
         sha = hashlib.sha256(archive_bytes).hexdigest()
@@ -850,7 +848,7 @@ def _patch_catalog(
     async def fake_fetch(refresh=False):
         return fake_catalog, "local", "local://marketplace.json", False
 
-    monkeypatch.setattr(plugins_route, "_fetch_market_catalog", fake_fetch)
+    monkeypatch.setattr(plugins_service, "_fetch_market_catalog", fake_fetch)
     monkeypatch.setattr("pathlib.Path.read_bytes", lambda self: archive_bytes)
     monkeypatch.setattr("pathlib.Path.is_file", lambda self: True)
 
@@ -956,7 +954,7 @@ def test_clone_plugin_runs_security_gate(api_client, monkeypatch):
     token = _login(api_client)
     headers = _auth(token)
 
-    from backend.api.routes import plugins as plugins_route
+    from backend.services import plugins as plugins_service
     from tg_signer.core.plugins import PluginMeta
 
     malicious_source = (
@@ -978,9 +976,9 @@ def test_clone_plugin_runs_security_gate(api_client, monkeypatch):
         builtin=False,
     )
 
-    monkeypatch.setattr(plugins_route.PluginRegistry, "get", lambda name: meta)
+    monkeypatch.setattr(plugins_service.PluginRegistry, "get", lambda name: meta)
     monkeypatch.setattr(
-        plugins_route.PluginRegistry, "list_plugins", lambda: {"evil_src": meta}
+        plugins_service.PluginRegistry, "list_plugins", lambda: {"evil_src": meta}
     )
     monkeypatch.setattr(
         "pathlib.Path.read_text", lambda self, *a, **kw: malicious_source

@@ -262,7 +262,10 @@ def _safe_request_context(request: Request) -> dict[str, str]:
 
 @app.middleware("http")
 async def restore_maintenance_gate(request: Request, call_next):
-    from backend.api.routes.ops import restore_in_progress, track_restore_request
+    from backend.services.backup_restore import (
+        restore_in_progress,
+        track_restore_request,
+    )
 
     if request.url.path in ("/health", "/healthz", "/readyz"):
         return await call_next(request)
@@ -460,19 +463,14 @@ async def on_startup() -> None:
             "全局设置回灌环境变量失败（可忽略）", exc_info=True
         )
     try:
-        from backend.api.routes.plugins import _get_disabled_plugins
-        from backend.services.plugins import _sync_persisted_plugin_state
-        from tg_signer.core.plugins import PluginRegistry
+        from backend.services.plugins import initialize_plugins_registry
 
-        # 先按面板设置回灌环境变量，再清空导入阶段按旧 env 加载的注册表，
-        # 避免设置文件与进程环境不一致时残留社区插件。
-        count = PluginRegistry.reload_all_plugins()
-        _sync_persisted_plugin_state()
-        disabled_set = _get_disabled_plugins()
+        # 按面板设置加载插件，刷新导入阶段按旧环境变量加载的注册表。
+        count, disabled_count = initialize_plugins_registry()
         logging.getLogger("backend.startup").info(
             "已扫描加载 %d 个自定义扩展插件 (已持久化禁用 %d 个)",
             count,
-            len(disabled_set),
+            disabled_count,
         )
     except Exception as exc:
         logging.getLogger("backend.startup").warning("扫描插件目录异常: %s", exc)

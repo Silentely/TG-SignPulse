@@ -173,23 +173,32 @@ def test_hash_works_without_python311_file_digest(tmp_path, monkeypatch):
     assert file_hash(path) == hashlib.sha256(payload).hexdigest()
 
 
-@pytest.mark.parametrize("variable", ["WEB_CONCURRENCY", "UVICORN_WORKERS"])
-def test_restore_rejects_multiple_workers(variable, monkeypatch):
-    from fastapi import HTTPException
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [
+        ("WEB_CONCURRENCY", "2"),
+        ("UVICORN_WORKERS", "2"),
+        ("WEB_CONCURRENCY", "invalid"),
+    ],
+)
+def test_restore_rejects_multiple_workers(variable, value, monkeypatch, client):
+    from tests.test_backup_crypto import _auth_headers
 
-    from backend.api.routes.ops import _ensure_single_process_restore
-
-    monkeypatch.setenv(variable, "2")
-    with pytest.raises(HTTPException) as error:
-        _ensure_single_process_restore()
-    assert error.value.status_code == 409
+    monkeypatch.setenv(variable, value)
+    response = client.post(
+        "/api/ops/backup/import",
+        headers=_auth_headers(),
+        files={"file": ("backup.tar.gz", b"x", "application/gzip")},
+    )
+    assert response.status_code == 409
+    assert "single server process" in response.json()["detail"]
 
 
 @pytest.mark.asyncio
 async def test_restore_health_failure_rolls_back_and_reopens_old_data(
     tmp_path, monkeypatch
 ):
-    from backend.api.routes import ops
+    from backend.services import backup_restore as ops
 
     data = tmp_path / "data"
     data.mkdir()
@@ -223,7 +232,7 @@ async def test_restore_health_failure_rolls_back_and_reopens_old_data(
 async def test_restore_retains_maintenance_when_rollback_health_also_fails(
     tmp_path, monkeypatch
 ):
-    from backend.api.routes import ops
+    from backend.services import backup_restore as ops
 
     data = tmp_path / "data"
     data.mkdir()
@@ -277,7 +286,7 @@ def test_restore_validates_session_encryption_key(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_activate_staged_restore_mount_point_simulation(tmp_path, monkeypatch):
-    from backend.api.routes import ops
+    from backend.services import backup_restore as ops
 
     data = tmp_path / "data"
     data.mkdir()
@@ -301,3 +310,26 @@ async def test_activate_staged_restore_mount_point_simulation(tmp_path, monkeypa
     await ops._activate_staged_restore(data, stage)
     assert (data / "marker").read_text() == "new"
     assert not ops.restore_in_progress()
+
+
+@pytest.mark.parametrize(
+    ("filename", "payload", "message"),
+    [
+        ("backup.zip", b"x", "仅支持导入"),
+        ("backup.tar.gz", b"", "上传的文件为空"),
+    ],
+)
+def test_restore_rejects_invalid_upload_before_maintenance(
+    filename, payload, message, client
+):
+    from backend.services.backup_restore import restore_in_progress
+    from tests.test_backup_crypto import _auth_headers
+
+    response = client.post(
+        "/api/ops/backup/import",
+        headers=_auth_headers(),
+        files={"file": (filename, payload, "application/octet-stream")},
+    )
+    assert response.status_code == 400
+    assert message in response.json()["detail"]
+    assert not restore_in_progress()

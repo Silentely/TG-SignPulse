@@ -349,6 +349,22 @@ flowchart LR
 
 - **当前结论与边界声明**：本次按 **方案 A** 完成实际落地与默认桥接，并在代码常量 `SECURITY_BOUNDARY_STATEMENT` 及本文档中如实写明**「主进程内上下文限制 ≠ 安全沙箱；当前进程级隔离提供内存/环境/异常隔离，不是完整 OS 级安全沙箱」**；是否进一步演进至方案 B 或方案 C 留待主人拍板。
 
+### ADR-016（Batch 8）应用用例与 HTTP 边界
+
+启动流程原先读取路由模块中的恢复维护状态和插件私有设置。配置持久化层借用签到 CRUD 的私有校验，并直接访问签到任务单例。评估过按路由文件长度拆分和引入通用用例接口两种方案。现有服务已经有可复用的调用入口，本批按具体业务用例拆分，保留路由签名、鉴权、序列化与错误映射。
+
+| HTTP 入口 | 应用层边界 | 下游依赖 |
+|---|---|---|
+| 账号 | `account_profile`、`account_session_import`、`account_status`、`avatar_cache` | Telegram 服务、账号存储和运行协调。同步状态接口与后台 Job 共用探测策略。 |
+| 运维 | `backup_operations`、`backup_restore`、`ops_diagnostics` | 归档、WebDAV、运行时和调度器。恢复维护门禁与恢复操作共用服务层状态。 |
+| 签到任务 | `sign_task_group`、`sign_task_flow_preview`、`sign_task_chat_avatar`、签到服务门面 | 任务组选择、PulseFlow 图编译、Telegram 头像缓存和运行日志。 |
+| 配置 | `config_workflows` | 配置读写、运行时同步和通知。持久化 Mixin 与签到 CRUD 共用 `sign_task_config_inspect` 校验。 |
+| 插件 | `PluginService`、`initialize_plugins_registry()` | 插件注册表与独立子进程测试宿主。路由和启动流程直接调用公开服务入口。 |
+
+启停操作以请求账号副本的状态为准。现有同组副本按路径排序加锁，校验组身份后，仅修改 `enabled`，再同步 ORM 镜像、调度和缓存。旧无组 ID 的通配配置以实际通配标记识别。同名通配残留规则继续用于删除等既有路径。文件写入异常时尝试回滚已经写入的副本。每份 JSON 仍采用原子替换，进程被强制终止和文件系统持续故障仍可能造成组内部分写入。
+
+克隆继续使用现有创建路径。HTTP 回归核对 `notify_channel_ids`、`metric_rules`、`template_id` 在响应及重读时一致。开放接口使用 `13ee9970` 的 OpenAPI 路径、方法、请求和响应模型作为对照。部署继续使用原有数据和会话目录，本批无需数据迁移。若需回滚应用代码，可按领域回退提交，配置仍可由旧版本读取。
+
 ---
 
 ## 7. 数据权威来源（Source of Truth）治理总表（Batch 2b 确立）

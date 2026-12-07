@@ -115,7 +115,7 @@
 | **Batch 5** | Persistent Queue & Scheduler | 解耦 APScheduler 触发与执行：落地 SQLite 持久化执行队列、有界 AsyncIO Worker（租约 + 心跳 + fencing）、`Trigger Idempotency Key`；持久化随机窗口计划时间；统一跨午夜窗口去重口径与时区变更处理；封装 Leader 锁抽象 | RISK-10 | 复用 `AsyncIOScheduler`、`instance_lock.py`、启动补跑与当日去重语义 | 跨午夜/DST/重启不重随机/失效 Worker fencing 注入测试全部通过 |
 | **Batch 6** | Event-Driven Modules | 统一三层事件（Telegram Update / Domain / Integration）与 Event Envelope（Event ID / Schema Version / Correlation ID）、有界队列与背压；关键终态/通知走 Transactional Outbox，日志与实时消息保留低开销内存通道 | RISK-09(部分) | 复用 `TelegramEventBus`、`notification_outbox`、`sign_history_events`、`task_log_broadcaster` | 慢消费者隔离测试、Outbox 崩溃补偿测试通过；不向 DB 写入全量日志 |
 | **Batch 7** | JEV & Plugin Architecture | 整合 `DecisionEngine`（L0 规则 / L1 JEV / L2 LLM / L3 安全停止）、能力声明、预算控制、Prompt Injection 边界与规则自愈验证流程；标准化插件 Manifest / Capability / Permission / Health / Timeout 契约，明确不可信插件独立进程隔离边界 | RISK-11(部分) | 复用 `tg_signer/semantic/`、`AIProviderManager`、`PluginRegistry`、`PluginProcessHost` | 现有 16 个内置/社区插件零破坏兼容；插件崩溃隔离与超时清理测试通过 |
-| **Batch 8** | Application Module Refactoring | 按领域拆分胖服务与胖路由（`plugins.py`、`ops.py`、`accounts.py`、`sign_tasks_v2.py`、`sign_tasks.py`）；消除 `main.py` 反向导入路由层与跨模块私有属性穿透；补齐 `toggle-enabled` 兄弟扇出与 `clone_task` 字段透传 | RISK-11, RISK-12 | 保留现有路由路径与响应契约 | OpenAPI 契约测试与全量 API 回归 100% 通过 |
+| **Batch 8** | Application Module Refactoring | 拆分账号、运维、签到任务、配置和插件路由的应用用例。启动层依赖恢复与插件服务。启停同步共享副本，验证克隆字段透传。 | RISK-11, RISK-12 | 保留现有路由路径与响应契约 | OpenAPI 契约测试与全量 API 回归 100% 通过 |
 | **Batch 9** | Performance & Observability | 消除事件循环剩余同步阻塞（SSE 兜底扫描、`save_session_string`、调度扫盘）；建立 `RuntimeDiagnostics` 结构化关联字段（`trace_id`/`run_id`/`task_id`/`account_id` 等）、工作流级评估样本与 17 类故障注入套件；复测全套性能指标对比 Batch 0 | RISK-09 | 复用 `ops.py` 诊断接口与内存巡检器 | 输出前后对比实测数据；1 vCPU / 768MB 约束下长跑无泄漏 |
 | **Batch 10** | Frontend & Deployment Integration | 前端接入运行时状态（队列、节点路径、Checkpoint、`UNCERTAIN` 人工处理、账号连接/冷却、迁移状态、Runtime Diagnostics）；优化 `.spbak` 流式加密突破 100MB 限制；验证 Docker 单容器、非 root、SIGTERM 与旧版 `/data` 升级 | RISK-13 | 复用现有 Vue 3 设计系统、Pinia 与页面组件 | 前端 `lint`/`typecheck`/`vitest`/`build` + Playwright 桌面/移动/亮暗色验证 + Docker Smoke Test |
 | **Batch 11** | Full Regression & Final Review | 执行五轮最终架构复审（架构、功能、数据安全、运行时性能、部署兼容性），清理过渡无效代码，补全最终文档并填充交付报告 A..G 实测终态 | 全部收口 | 全量测试套件与基准脚本 | 全量质量门禁 100% 通过，输出终版交付报告 |
@@ -145,7 +145,7 @@
 - **Batch 5（Persistent Queue & Scheduler）**：`已实现且已验证`（**Batch 5a + 5b 均已完成**：`ExecutionQueueItemModel` / `SchedulePlanModel`、Fencing 租约仓储与 SQL 下推防饥饿、`ExecutionQueue` + 轻量 `ExecutionWorker`、8 类触发统一准入与语义幂等键、`PersistentSchedulePlanner`、Leader 协调接口与 ADR-012）。
 - **Batch 6（Event-Driven Modules）**：`已实现（定向测试、故障注入与覆盖率 88%–92% 已验证，全量后端回归由主人兜底）`（三层事件模型与统一 `EventEnvelope`、`ModularEventBus`、统一 `UpdateDispatcher`、Transactional Outbox (`EventOutboxModel`/`EventOutboxRepository`/`OutboxRelay`)、SSE/NotificationOutbox/KeywordMonitor/ChatOps/ExecutionQueue 桥接与 ADR-013）。
 - **Batch 7（JEV & Plugin Architecture）**：`部分实现`（JEV 三态熔断、AI Failover、`PluginProcessHost` 已存在，统一 `DecisionEngine` 与标准化 Manifest 契约待实现）。
-- **Batch 8（Application Module Refactoring）**：`未实现`。
+- **Batch 8（Application Module Refactoring）**：应用边界调整和共享副本启停已落地。克隆复用基线已有的白名单透传并补充 HTTP 回归。模块关系、兼容性和回滚边界见 [ADR-016](./next-gen-architecture.md#adr-016-batch-8-应用用例与-http-边界)。
 - **Batch 9（Performance & Observability）**：`未实现`。
 - **Batch 10（Frontend & Deployment Integration）**：`未实现`。
 - **Batch 11（Full Regression & Final Review）**：`未实现`。

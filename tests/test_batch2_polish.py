@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from backend.api.routes.ops import _human_size
+from backend.services.backup_operations import _human_size
 from backend.services.push_notifications import is_in_quiet_hours
 from backend.services.sign_task_history_format import build_history_list_item
 from backend.services.telegram.accounts import _session_file_info

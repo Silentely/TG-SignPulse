@@ -13,18 +13,19 @@ import threading
 from typing import Any, Dict, List, Optional
 
 from backend.core.config import get_settings
+from backend.services.account_status import (
+    DEFAULT_TIMEOUT,
+    INTER_DELAY_SECONDS,
+    clamp_status_check_timeout,
+    probe_account_status,
+)
 from backend.services.background_job import BackgroundJobStore
 from backend.utils.names import validate_storage_name
-from tg_signer.utils import clamp
 
 logger = logging.getLogger("backend.account_status_jobs")
 
 KIND = "account_status_check"
 MAX_ACCOUNTS = 200
-DEFAULT_TIMEOUT = 8.0
-MIN_TIMEOUT = 1.0
-MAX_TIMEOUT = 20.0
-INTER_DELAY_SECONDS = 0.15
 
 _store: Optional[BackgroundJobStore] = None
 # 防止并发 start 竞态创建两个请求同时通过“无 running”检查
@@ -72,14 +73,6 @@ def _normalize_names(account_names: Optional[List[str]]) -> List[str]:
     return names
 
 
-def _clamp_timeout(value: Any) -> float:
-    try:
-        timeout = float(value if value is not None else DEFAULT_TIMEOUT)
-    except (TypeError, ValueError):
-        timeout = DEFAULT_TIMEOUT
-    return clamp(timeout, MIN_TIMEOUT, MAX_TIMEOUT)
-
-
 async def _run_status_check(
     job_id: str, names: List[str], timeout_seconds: float
 ) -> None:
@@ -101,20 +94,7 @@ async def _run_status_check(
         if store.is_cancel_requested(job_id):
             store.append_log(job_id, "info", "检测已取消")
             break
-        try:
-            item = await service.check_account_status(
-                name, timeout_seconds=timeout_seconds
-            )
-        except Exception as exc:
-            item = {
-                "account_name": name,
-                "ok": False,
-                "status": "error",
-                "message": str(exc) or "status check failed",
-                "code": "STATUS_CHECK_FAILED",
-                "checked_at": None,
-                "needs_relogin": False,
-            }
+        item = await probe_account_status(service, name, timeout_seconds)
         if not isinstance(item, dict):
             item = {
                 "account_name": name,
@@ -171,7 +151,7 @@ def start_account_status_check_job(
 ) -> Dict[str, Any]:
     """创建并启动批量状态检测 Job，立即返回 job 视图。"""
     names = _normalize_names(account_names)
-    timeout = _clamp_timeout(timeout_seconds)
+    timeout = clamp_status_check_timeout(timeout_seconds)
     store = get_account_status_job_store()
 
     with _start_lock:

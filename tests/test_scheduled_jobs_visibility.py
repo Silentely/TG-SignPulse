@@ -104,3 +104,65 @@ def test_list_scheduled_jobs_primary_with_jobs_returns_authoritative_list(
     assert res.scheduler_role == "primary"
     assert res.authoritative is True
     assert res.visibility_state == "authoritative"
+
+
+def test_scheduled_jobs_projects_task_ranges_and_all_job_kinds(monkeypatch):
+    from types import SimpleNamespace
+
+    import backend.scheduler as sched_mod
+    from backend.api.routes.ops import list_scheduled_jobs
+    from backend.scheduler import instance_lock
+    from backend.services import sign_tasks
+
+    naive = datetime(2026, 12, 2, 8, 0)
+    aware = datetime(2026, 12, 2, 7, 0, tzinfo=timezone.utc)
+
+    def job(job_id, next_run_time, *, args=()):
+        return SimpleNamespace(
+            id=job_id, next_run_time=next_run_time, args=args, trigger=None
+        )
+
+    monkeypatch.setattr(
+        sched_mod,
+        "scheduler",
+        SimpleNamespace(
+            timezone="UTC",
+            get_jobs=lambda: [
+                job("custom", None),
+                job("system-maintenance", None),
+                job("db-legacy", aware),
+                job("sign-acc-daily", naive),
+            ],
+        ),
+    )
+    monkeypatch.setattr(instance_lock, "has_scheduler_lock", lambda: True)
+    monkeypatch.setattr(
+        sign_tasks,
+        "get_sign_task_service",
+        lambda: SimpleNamespace(
+            list_tasks=lambda: [
+                {"account_name": ""},
+                {
+                    "account_name": "acc",
+                    "name": "daily",
+                    "execution_mode": "range",
+                    "range_start": "07:00",
+                    "range_end": "08:00",
+                },
+            ],
+        ),
+    )
+
+    response = list_scheduled_jobs(current_user=MagicMock())
+    assert [entry.kind for entry in response.jobs] == [
+        "legacy_db",
+        "sign",
+        "other",
+        "system",
+    ]
+    sign = response.jobs[1]
+    assert sign.account_name == "acc"
+    assert sign.task_name == "daily"
+    assert sign.execution_mode == "range"
+    assert sign.next_run_time == "2026-12-02T08:00:00+00:00"
+    assert (sign.range_start, sign.range_end) == ("07:00", "08:00")

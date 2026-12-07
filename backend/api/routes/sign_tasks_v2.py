@@ -6,8 +6,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import shutil
-import time
 from datetime import date, datetime
 from typing import Any, Dict, List, Literal, Optional
 
@@ -32,7 +30,10 @@ from backend.services.sign_task_calendar import (
     RunStatus,
     build_sign_task_calendar,
 )
+from backend.services.sign_task_chat_avatar import get_cached_chat_avatar
 from backend.services.sign_task_chats import validate_chat_id
+from backend.services.sign_task_flow_preview import compile_flow_preview
+from backend.services.sign_task_group import lookup_task_target
 from backend.services.sign_tasks import get_sign_task_service
 from backend.services.stream_tickets import (
     PURPOSE_TASK_RUN_WS,
@@ -355,30 +356,19 @@ def preview_flow(
     chat: ChatConfig,
     current_user=Depends(get_current_user),
 ):
-    from tg_signer.config import SignChatV3
-    from tg_signer.core.flow_mermaid_adapter import render_mermaid_diagram
-    from tg_signer.core.flow_models import ExecutionGraph
-
     chat_data = _model_dump(chat)
     try:
-        from tg_signer.core.flow_routing import resolve_execution_engine
-
-        chat_obj = SignChatV3(**chat_data)
-        warn_list: list[str] = []
-        graph = ExecutionGraph.compile(chat_obj, warnings=warn_list)
-        resolve_execution_engine(chat_obj)
-        try:
-            mermaid_code = render_mermaid_diagram(graph)
-        except Exception:
-            mermaid_code = ""
-        issues = [FlowValidationIssue(level="warning", message=w) for w in warn_list]
+        preview = compile_flow_preview(chat_data)
         return PreviewFlowResponse(
             valid=True,
-            node_count=len(graph.nodes),
-            entry_node_id=graph.entry_node_id,
-            mermaid=mermaid_code,
+            node_count=preview.node_count,
+            entry_node_id=preview.entry_node_id,
+            mermaid=preview.mermaid,
             errors=[],
-            warnings=issues,
+            warnings=[
+                FlowValidationIssue(level="warning", message=warning)
+                for warning in preview.warnings
+            ],
         )
     except Exception as exc:
         err_msg = str(exc)
@@ -509,12 +499,9 @@ def update_sign_task(
     current_user=Depends(get_current_user),
 ):
     try:
-        # Normalize: treat empty string and wildcard as None for lookup
-        effective_account = _resolve_effective_account(account_name)
-        existing = get_sign_task_service().get_task(
-            task_name,
-            account_name=effective_account,
-            aggregate=effective_account is None,
+        service = get_sign_task_service()
+        existing, resolved_account = lookup_task_target(
+            service.get_task, task_name, account_name
         )
         if not existing:
             raise HTTPException(status_code=404, detail="TASK_NOT_FOUND")
@@ -533,16 +520,6 @@ def update_sign_task(
             if (mode or existing.get("execution_mode") or "fixed") == "fixed":
                 _parse_schedule_trigger(payload.sign_at)
 
-        # Resolve a real account_name for update_task (skip wildcard)
-        from backend.services.sign_task_group import first_real_account
-
-        resolved_account = effective_account or ""
-        if not resolved_account:
-            resolved_account = first_real_account(
-                existing.get("account_names") or [],
-                fallback=str(existing.get("account_name") or ""),
-            )
-
         chats_dict = (
             [
                 _model_dump(chat, exclude_unset=payload.field_mask is not None)
@@ -551,7 +528,7 @@ def update_sign_task(
             if payload.chats is not None
             else None
         )
-        task = get_sign_task_service().update_task(
+        task = service.update_task(
             task_name=task_name,
             account_name=resolved_account or None,
             account_names=payload.account_names,
@@ -638,25 +615,14 @@ def toggle_sign_task_enabled(
 ):
     """切换任务的启用/暂停状态"""
     try:
-        effective_account = _resolve_effective_account(account_name)
-        existing = get_sign_task_service().get_task(
-            task_name,
-            account_name=effective_account,
-            aggregate=effective_account is None,
+        service = get_sign_task_service()
+        existing, resolved_account = lookup_task_target(
+            service.get_task, task_name, account_name
         )
         if not existing:
             raise HTTPException(status_code=404, detail="TASK_NOT_FOUND")
 
-        from backend.services.sign_task_group import first_real_account
-
-        resolved_account = effective_account or ""
-        if not resolved_account:
-            resolved_account = first_real_account(
-                existing.get("account_names") or [],
-                fallback=str(existing.get("account_name") or ""),
-            )
-
-        task = get_sign_task_service().toggle_task_enabled(
+        task = service.toggle_task_enabled(
             account_name=resolved_account,
             task_name=task_name,
         )
@@ -733,26 +699,14 @@ async def start_sign_task_run(
 
 def _resolve_task_account(task_name: str, account_name: Optional[str]) -> str:
     """解析执行账号；无法确定时抛 HTTPException。"""
-    resolved_account = account_name
-    if not resolved_account or resolved_account == "*":
-        task = get_sign_task_service().get_task(task_name, aggregate=True)
-        if not task:
-            raise HTTPException(status_code=404, detail="TASK_NOT_FOUND")
-        from backend.services.sign_task_group import first_real_account
-
-        resolved_account = first_real_account(
-            task.get("account_names") or [],
-            fallback=str(task.get("account_name") or ""),
-        )
-        if not resolved_account:
-            raise HTTPException(status_code=400, detail="TASK_ACCOUNT_UNRESOLVED")
-    else:
-        task = get_sign_task_service().get_task(
-            task_name, account_name=resolved_account
-        )
-        if not task:
-            raise HTTPException(status_code=404, detail="TASK_NOT_FOUND")
-    return str(resolved_account)
+    task, resolved_account = lookup_task_target(
+        get_sign_task_service().get_task, task_name, account_name
+    )
+    if not task:
+        raise HTTPException(status_code=404, detail="TASK_NOT_FOUND")
+    if not resolved_account:
+        raise HTTPException(status_code=400, detail="TASK_ACCOUNT_UNRESOLVED")
+    return resolved_account
 
 
 @router.get("/{task_name}/run/status", response_model=RunTaskStatusResult)
@@ -978,82 +932,10 @@ async def get_chat_avatar(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(e),
         )
-    from backend.core.config import get_settings
-    from backend.services import avatar_cache
-
-    settings = get_settings()
-    avatar_cache_dir = settings.resolve_workdir() / "avatars" / "chats"
-    avatar_cache_dir.mkdir(parents=True, exist_ok=True)
-
-    # Use chat_id-based cache (avatar is global per chat, not per account)
-    cache_file = avatar_cache_dir / f"chat_{chat_id}.jpg"
-    no_avatar_marker = avatar_cache_dir / f"chat_{chat_id}.no_avatar"
-
-    # Legacy account-specific cache files (for backward compatibility)
-    legacy_cache_file = avatar_cache_dir / f"{account_name}_{chat_id}.jpg"
-
-    # If no-avatar marker is recent (7 days), return 404
-    if avatar_cache.marker_hits_no_avatar(no_avatar_marker):
+    avatar = await get_cached_chat_avatar(account_name, chat_id)
+    if avatar is None:
         raise HTTPException(status_code=404, detail="No avatar available")
-
-    # If chat-level cache exists and is fresh, use it
-    cached = avatar_cache.read_cached_avatar(cache_file)
-    if cached is not None:
-        return Response(content=cached, media_type="image/jpeg")
-
-    # If legacy account-specific cache exists, migrate it to chat-level
-    if legacy_cache_file.exists():
-        age = time.time() - legacy_cache_file.stat().st_mtime
-        if age < avatar_cache.AVATAR_CACHE_TTL_SECONDS:
-            try:
-                shutil.copy2(legacy_cache_file, cache_file)
-            except Exception:
-                # 拷贝失败（源被并发删除/无权限）时继续走下载分支，避免 500
-                cache_file.unlink(missing_ok=True)
-            else:
-                migrated = avatar_cache.read_avatar_file(cache_file)
-                if migrated is not None:
-                    return Response(content=migrated, media_type="image/jpeg")
-
-    # Try to download avatar - first with the requested account, then fall back
-    from backend.services.telegram import get_telegram_service
-    from backend.utils.tg_session import list_account_names
-
-    telegram_service = get_telegram_service()
-    accounts_to_try = [account_name]
-    # Add other accounts as fallback
-    try:
-        all_accounts = list_account_names()
-        for acc in all_accounts:
-            if acc and acc != account_name and acc not in accounts_to_try:
-                accounts_to_try.append(acc)
-    except Exception:
-        pass
-
-    # 至少一个账号明确返回空（而非全部瞬时异常）才判定"无头像"
-    saw_no_avatar = False
-    for try_account in accounts_to_try:
-        try:
-            avatar_bytes = await avatar_cache.get_avatar_bytes(
-                cache_file,
-                no_avatar_marker,
-                lambda a=try_account: telegram_service.download_chat_avatar(a, chat_id),
-            )
-            if avatar_bytes:
-                return Response(content=avatar_bytes, media_type="image/jpeg")
-            saw_no_avatar = True
-        except Exception:
-            # 瞬时错误：换账号重试，不据此判定无头像
-            continue
-
-    # 全部账号都异常时不写标记，避免瞬时故障污染 7 天缓存
-    if saw_no_avatar:
-        try:
-            avatar_cache.mark_no_avatar(no_avatar_marker)
-        except Exception:
-            pass
-
-    raise HTTPException(status_code=404, detail="No avatar available")
+    return Response(content=avatar, media_type="image/jpeg")
 
 
 @router.websocket("/ws/{task_name}")
@@ -1081,9 +963,7 @@ async def sign_task_logs_ws(
     # Resolve empty/wildcard account_name to None for broader matching
     effective_account = _resolve_effective_account(account_name)
     if not effective_account:
-        keys = get_sign_task_service()._find_task_keys(task_name)
-        if keys:
-            effective_account = keys[0][0]
+        effective_account = get_sign_task_service().find_active_log_account(task_name)
 
     from backend.services.task_log_broadcaster import (
         StreamKey,

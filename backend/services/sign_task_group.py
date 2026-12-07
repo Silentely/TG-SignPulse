@@ -20,6 +20,23 @@ def first_real_account(names: Sequence[str], fallback: str = "") -> str:
     return fallback if fallback and fallback != "*" else ""
 
 
+def lookup_task_target(
+    get_task: Callable[..., dict[str, Any] | None],
+    task_name: str,
+    account_name: str | None,
+) -> tuple[dict[str, Any] | None, str]:
+    """Find the requested task and its concrete account for writes or execution."""
+    explicit_account = account_name if account_name and account_name != "*" else None
+    if explicit_account is not None:
+        return get_task(task_name, account_name=explicit_account), explicit_account
+    task = get_task(task_name, aggregate=True)
+    if not task:
+        return task, ""
+    return task, first_real_account(
+        task.get("account_names") or [], fallback=str(task.get("account_name") or "")
+    )
+
+
 def select_latest_last_run(
     current: Optional[Dict[str, Any]],
     candidate: Optional[Dict[str, Any]],
@@ -124,6 +141,7 @@ def filter_related_task_infos(
     account_name: Optional[str] = None,
     *,
     normalize_account_names: NormalizeFn,
+    include_wildcard_remnants: bool = True,
 ) -> List[Dict[str, Any]]:
     """
     从已加载的 raw 任务列表中筛选与 task_name 关联的条目。
@@ -171,14 +189,22 @@ def filter_related_task_infos(
         # 通配任务：副本带 "*" 标记，账号集比较会因 account_name 不同而失配，
         # 必须整体视为一个任务集；只要任一同名副本（含 current）仍带 "*"，
         # 它就能在下一次扩展时把已删副本重新铺开，使删除被撤销。
-        if any(_has_wildcard(task) for task in same_name):
+        if include_wildcard_remnants and any(_has_wildcard(task) for task in same_name):
             return same_name or [current]
+        if not include_wildcard_remnants:
+            # 启停操作只修改能证明归属的副本。删除时才需要收拢通配残留。
+            same_name = [
+                task
+                for task in same_name
+                if not str(task.get("task_group_id") or "").strip()
+            ]
+            if "*" in current_accounts:
+                return [task for task in same_name if _has_wildcard(task)]
         if len(current_accounts) > 1:
             return [
                 task
-                for task in raw_tasks
-                if task.get("name") == task_name
-                and normalize_account_names(
+                for task in same_name
+                if normalize_account_names(
                     task.get("account_names"),  # type: ignore[arg-type]
                     task.get("account_name")
                     if isinstance(task.get("account_name"), str)

@@ -194,6 +194,11 @@ class SignTaskService(SignTaskCrudMixin):
         if store is not None and getattr(store, "history_dir", None) is not None:
             self.run_history_dir = store.history_dir
 
+    def reset_account_run_coordination(self, account_name: str) -> None:
+        """Discard the deleted account's cooldown and run lock."""
+        self._account_last_run_end.pop(account_name, None)
+        self._account_locks.pop(account_name, None)
+
     @property
     def _account_cooldown_seconds(self) -> int:
         from backend.services.runtime_settings import get_account_cooldown
@@ -584,6 +589,11 @@ class SignTaskService(SignTaskCrudMixin):
 
         已被显式删除的 (account, task) 组合不再重建，否则删除会被通配扩展撤销。
         """
+        from backend.services.task_config_io import (
+            locked_task_paths,
+            task_group_write_lock,
+        )
+
         if not self.signs_dir.exists():
             return
         all_accounts = list_account_names()
@@ -591,7 +601,7 @@ class SignTaskService(SignTaskCrudMixin):
             return
 
         # Scan all existing task configs looking for wildcard
-        seen_wildcard_tasks: List[tuple] = []  # (task_name, config, source_dir)
+        wildcard_sources: list[tuple[str, Path]] = []
         for account_dir in self.signs_dir.iterdir():
             if not account_dir.is_dir():
                 continue
@@ -607,34 +617,40 @@ class SignTaskService(SignTaskCrudMixin):
                     continue
                 stored_names = config.get("account_names", [])
                 if isinstance(stored_names, list) and "*" in stored_names:
-                    seen_wildcard_tasks.append((task_dir.name, config, task_dir))
+                    wildcard_sources.append((task_dir.name, config_file))
 
-        # For each wildcard task, ensure all accounts have a directory
-        removed_tombstones = self._wildcard_removed
-        for task_name, base_config, _ in seen_wildcard_tasks:
-            for acc in all_accounts:
-                if (acc, task_name) in removed_tombstones:
-                    continue
-                # Create task for this account
-                target_dir = self.signs_dir / acc / task_name
-                target_dir.mkdir(parents=True, exist_ok=True)
-                new_config = dict(base_config)
-                new_config["account_name"] = acc
-                config_path = target_dir / "config.json"
-                # 与 create/update/delete 共用同一把路径锁，避免并发铺开时互相覆盖
-                with path_write_lock(config_path):
+        for task_name, source_path in wildcard_sources:
+            with task_group_write_lock(self.signs_dir, task_name):
+                for acc in all_accounts:
+                    config_path = self.signs_dir / acc / task_name / "config.json"
                     if config_path.exists():
                         continue
-                    try:
-                        write_json_atomic(config_path, new_config)
-                    except Exception as exc:
-                        # 该账号的通配任务实际未生成，影响签到调度，必须留痕
-                        _service_logger.warning(
-                            "为账号 %s 写入通配任务配置失败: %s (%s)",
-                            acc,
-                            target_dir,
-                            exc,
+                    with locked_task_paths((source_path, config_path)):
+                        if config_path.exists() or self.is_wildcard_removed(
+                            acc, task_name
+                        ):
+                            continue
+                        # The discovery scan only located the source. An edit may
+                        # have disabled it, removed the wildcard or deleted it.
+                        source = read_json_safe(source_path)
+                        names = (
+                            source.get("account_names")
+                            if isinstance(source, dict)
+                            else None
                         )
+                        if not isinstance(names, list) or "*" not in names:
+                            break
+                        try:
+                            write_json_atomic(
+                                config_path, {**source, "account_name": acc}
+                            )
+                        except Exception as exc:
+                            _service_logger.warning(
+                                "为账号 %s 写入通配任务配置失败: %s (%s)",
+                                acc,
+                                config_path.parent,
+                                exc,
+                            )
 
         self._refresh_tasks_cache_after_write()
 
@@ -794,13 +810,17 @@ class SignTaskService(SignTaskCrudMixin):
         )
 
     def _find_related_task_infos(
-        self, task_name: str, account_name: Optional[str] = None
+        self,
+        task_name: str,
+        account_name: Optional[str] = None,
+        *,
+        include_wildcard_remnants: bool = True,
+        force_refresh: bool = False,
     ) -> List[Dict[str, Any]]:
         from backend.services.sign_task_group import filter_related_task_infos
 
-        # 吃 30s 列表缓存：写路径已有 _refresh_tasks_cache_after_write 保证缓存新鲜，
-        # 强制刷新会导致批量循环/轮询路径反复整树扫描 signs/ 目录
-        raw_tasks = self.list_tasks(force_refresh=False, aggregate=False)
+        # 启停需要从磁盘重新发现成员，查询与批量循环继续复用列表缓存。
+        raw_tasks = self.list_tasks(force_refresh=force_refresh, aggregate=False)
         return filter_related_task_infos(
             raw_tasks,
             task_name,
@@ -808,6 +828,7 @@ class SignTaskService(SignTaskCrudMixin):
             normalize_account_names=lambda names, primary=None: (
                 self._normalize_account_names(names, primary)
             ),
+            include_wildcard_remnants=include_wildcard_remnants,
         )
 
     def _iter_task_dirs(
@@ -1506,6 +1527,11 @@ class SignTaskService(SignTaskCrudMixin):
         # 快照后过滤：线程池读取与事件循环写入并发时避免迭代期间字典尺寸变化
         return [key for key in list(self._active_logs.keys()) if key[1] == task_name]
 
+    def find_active_log_account(self, task_name: str) -> str | None:
+        """Return the account for a log subscription without an explicit account."""
+        keys = self._find_task_keys(task_name)
+        return keys[0][0] if keys else None
+
     # 运行中实时日志行数上限：与 TaskLogHandler 共用，防止长时间任务
     # 把 _active_logs 撑到无界（内存与 get_active_logs 全量拷贝都受控）
     MAX_ACTIVE_LOG_LINES = 2000
@@ -1819,6 +1845,10 @@ class SignTaskService(SignTaskCrudMixin):
     def begin_shutdown(self) -> None:
         """阻止新的签到任务进入，供应用停机阶段先静默任务生产者。"""
         self._draining = True
+
+    def resume_admission(self) -> None:
+        """允许恢复后的运行时重新接收签到任务。"""
+        self._draining = False
 
     def _unregister_background_run(
         self, task_key: tuple[str, str], task: Optional[asyncio.Task]

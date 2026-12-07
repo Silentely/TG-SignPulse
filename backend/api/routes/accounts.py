@@ -6,21 +6,13 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import logging
 from typing import Literal, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 
-from backend.api.routes.accounts_helpers import (
-    build_status_check_error_item,
-    clamp_status_check_timeout,
-    find_account_by_name,
-    normalize_unique_account_names,
-    qr_uri_to_data_url,
-    resolve_account_rename_target,
-)
+from backend.api.routes.accounts_helpers import qr_uri_to_data_url
 from backend.api.routes.accounts_schemas import (
     AccountDeviceItem,
     AccountDevicesResponse,
@@ -65,8 +57,26 @@ from backend.services.account_lifecycle import (
     AccountChangePlan,
     apply_account_change_plan,
     build_account_change_plan,
+    delete_legacy_account,
 )
+from backend.services.account_profile import (
+    AccountProfileBusy,
+    AccountProfileNotFound,
+    resolve_profile_account_name,
+    update_account_profile,
+)
+from backend.services.account_session_import import (
+    SessionPayloadTooLarge,
+    import_account_session,
+    validate_session_import,
+)
+from backend.services.account_status import stream_account_statuses
 from backend.services.telegram import get_telegram_service
+from backend.services.telegram.credentials import (
+    ApiCredentialsInvalid,
+    ApiCredentialsMixedPair,
+    ApiCredentialsPairRequired,
+)
 from backend.utils.account_locks import AccountLockTimeout
 from backend.utils.names import validate_storage_name
 
@@ -352,26 +362,6 @@ async def cancel_qr_login(
         )
 
 
-def _is_zip_payload(payload: bytes | str) -> bool:
-    """Check whether session payload is a ZIP archive (e.g. Telegram Desktop TData)."""
-    if isinstance(payload, bytes):
-        return (
-            payload.startswith(b"PK")
-            or payload.startswith(b"PK")
-            or payload.startswith(b"PK")
-        )
-    if isinstance(payload, str):
-        cleaned = payload.strip()
-        try:
-            raw = base64.b64decode(cleaned)
-            return (
-                raw.startswith(b"PK") or raw.startswith(b"PK") or raw.startswith(b"PK")
-            )
-        except Exception:
-            return False
-    return False
-
-
 @router.post("/import-session", response_model=ImportSessionResponse)
 async def import_session(
     request: Request,
@@ -440,62 +430,31 @@ async def import_session(
                 detail=f"Invalid JSON request: {exc}",
             ) from exc
 
-    if not account_name:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="account_name is required",
-        )
-
-    if not payload:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No session payload provided (file or session_content is required)",
-        )
-
-    MAX_SESSION_UPLOAD_SIZE = 50 * 1024 * 1024
-    if (isinstance(payload, bytes) and len(payload) > MAX_SESSION_UPLOAD_SIZE) or (
-        isinstance(payload, str) and len(payload) > MAX_SESSION_UPLOAD_SIZE * 4 // 3
-    ):
+    try:
+        account_name = validate_session_import(account_name, payload)
+    except SessionPayloadTooLarge as e:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="Session payload exceeds 50MB limit",
-        )
-
-    try:
-        account_name = validate_storage_name(account_name, field_name="account_name")
+            detail=str(e),
+        ) from e
     except ValueError as e:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
-        )
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
+        ) from e
 
     svc = get_telegram_service()
     try:
-        if _is_zip_payload(payload):
-            zip_bytes = (
-                payload
-                if isinstance(payload, bytes)
-                else base64.b64decode(payload.strip())
-            )
-            res = await svc.import_tdata_session(
-                account_name=account_name,
-                zip_payload=zip_bytes,
-                password=tdata_password,
-                force=force,
-                proxy=proxy,
-                api_id=api_id,
-                api_hash=api_hash,
-            )
-        else:
-            res = await svc.import_session(
-                account_name=account_name,
-                payload=payload,
-                session_type=session_type,
-                force=force,
-                proxy=proxy,
-                api_id=api_id,
-                api_hash=api_hash,
-            )
+        res = await import_account_session(
+            svc,
+            account_name,
+            payload,
+            session_type=session_type,
+            force=force,
+            proxy=proxy,
+            tdata_password=tdata_password,
+            api_id=api_id,
+            api_hash=api_hash,
+        )
         return ImportSessionResponse(
             success=True,
             account_name=account_name,
@@ -591,25 +550,14 @@ async def check_accounts_status(
     """
     service = get_telegram_service()
     try:
-        fallback = [item.get("name", "") for item in service.list_accounts()]
-        names = normalize_unique_account_names(
-            request.account_names,
-            fallback_names=fallback,
-        )
-        timeout_seconds = clamp_status_check_timeout(request.timeout_seconds)
-        results: list[AccountStatusItem] = []
-        for idx, name in enumerate(names):
-            try:
-                item = await service.check_account_status(
-                    name, timeout_seconds=timeout_seconds
+        return AccountStatusCheckResponse(
+            results=[
+                AccountStatusItem(**item)
+                async for item in stream_account_statuses(
+                    service, request.account_names, request.timeout_seconds
                 )
-            except Exception as exc:
-                item = build_status_check_error_item(name, exc)
-            results.append(AccountStatusItem(**item))
-            if idx < len(names) - 1:
-                await asyncio.sleep(0.15)
-
-        return AccountStatusCheckResponse(results=results)
+            ]
+        )
     except Exception as e:
         logger.error("账号状态检测失败: %s", e, exc_info=True)
         raise HTTPException(
@@ -790,24 +738,14 @@ async def delete_account(
     """
     try:
         account_name = validate_storage_name(account_name, field_name="account_name")
-        success = await get_telegram_service().delete_account(account_name)
-
-        if success:
-            # 清理签到服务内存中的账号痕迹：冷却时间戳与账号锁，
-            # 避免同名重建账号继承旧冷却、锁实例残留
-            from backend.services.sign_tasks import get_sign_task_service
-
-            sign_svc = get_sign_task_service()
-            sign_svc._account_last_run_end.pop(account_name, None)
-            sign_svc._account_locks.pop(account_name, None)
-            return DeleteAccountResponse(
-                success=True, message=f"账号 {account_name} 已删除"
-            )
-        else:
+        if not await delete_legacy_account(get_telegram_service(), account_name):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="ACCOUNT_NOT_FOUND",
             )
+        return DeleteAccountResponse(
+            success=True, message=f"账号 {account_name} 已删除"
+        )
 
     except HTTPException:
         raise
@@ -1024,49 +962,20 @@ async def get_account_avatar(
     """获取账号 Telegram 头像（带本地缓存）"""
     from fastapi.responses import Response
 
-    from backend.core.config import get_settings
-    from backend.services import avatar_cache
+    from backend.services.avatar_cache import get_cached_account_avatar
 
     try:
         account_name = validate_storage_name(account_name, field_name="account_name")
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
-    settings = get_settings()
-    avatar_cache_dir = settings.resolve_workdir() / "avatars"
-    avatar_cache_dir.mkdir(parents=True, exist_ok=True)
-    cache_file = avatar_cache_dir / f"{account_name}.jpg"
-    no_avatar_marker = avatar_cache_dir / f"{account_name}.no_avatar"
-
-    # 如果已标记为无头像（7天内），直接返回 404
-    if avatar_cache.marker_hits_no_avatar(no_avatar_marker):
+    avatar = await get_cached_account_avatar(
+        account_name,
+        lambda: get_telegram_service().download_account_avatar(account_name),
+    )
+    if avatar is None:
         raise HTTPException(status_code=404, detail="No avatar available")
-
-    # 如果缓存存在且不超过 7 天，直接返回
-    cached = avatar_cache.read_cached_avatar(cache_file)
-    if cached is not None:
-        return Response(content=cached, media_type="image/jpeg")
-
-    # 尝试下载头像
-    try:
-        avatar_bytes = await avatar_cache.get_avatar_bytes(
-            cache_file,
-            no_avatar_marker,
-            lambda: get_telegram_service().download_account_avatar(account_name),
-        )
-        if avatar_bytes:
-            return Response(content=avatar_bytes, media_type="image/jpeg")
-        else:
-            # 明确判定无头像才写标记
-            avatar_cache.mark_no_avatar(no_avatar_marker)
-    except Exception:
-        # 瞬时下载失败：回退缓存即可，不写"无头像"标记，下次请求重试
-        logger.warning("获取账号头像失败 account=%s", account_name, exc_info=True)
-        stale = avatar_cache.read_avatar_file(cache_file)
-        if stale is not None:
-            return Response(content=stale, media_type="image/jpeg")
-
-    raise HTTPException(status_code=404, detail="No avatar available")
+    return Response(content=avatar, media_type="image/jpeg")
 
 
 @router.patch("/{account_name}", response_model=AccountUpdateResponse)
@@ -1084,162 +993,45 @@ async def update_account(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
     service = get_telegram_service()
-    accounts = service.list_accounts(force_refresh=True)
-    current_account = find_account_by_name(accounts, account_name)
-    if not current_account:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Account {account_name} not found",
-        )
-
     try:
-        from backend.utils.tg_session import set_account_profile
+        actual_name = resolve_profile_account_name(service, account_name)
+    except AccountProfileNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
 
-        actual_account_name = str(current_account.get("name") or account_name).strip()
-
-        fields_set = getattr(request, "model_fields_set", None) or getattr(
-            request, "__fields_set__", set()
-        )
-        credentials_touched = bool({"api_id", "api_hash"} & set(fields_set))
-        if credentials_touched:
-            from backend.services.account_lifecycle import _assert_idle
-            from backend.services.sign_tasks import get_sign_task_service
-            from tg_signer.core import is_account_client_active
-
-            if is_account_client_active(
-                actual_account_name, getattr(service, "session_dir", None)
-            ):
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail="ACCOUNT_BUSY",
-                )
-            try:
-                _assert_idle(get_sign_task_service(), actual_account_name)
-            except ValueError as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail="ACCOUNT_BUSY",
-                ) from exc
-
-        device_profile_to_save = None
-        device_family_to_save = None
-        if request.device_family is not None or request.device_profile is not None:
-            from backend.services.telegram.device_profiles import (
-                get_random_profile,
-                validate_device_profile,
-            )
-            from tg_signer.core import is_account_client_active
-
-            if is_account_client_active(
-                actual_account_name, getattr(service, "session_dir", None)
-            ):
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail="ACCOUNT_BUSY",
-                )
-
-            if request.device_profile is not None:
-                profile_dict = dict(request.device_profile)
-                if request.device_family is not None:
-                    profile_dict["device_family"] = request.device_family
-                device_profile_to_save = validate_device_profile(profile_dict)
-                device_family_to_save = (
-                    device_profile_to_save.get("device_family") or request.device_family
-                )
-            elif request.device_family is not None:
-                device_family_to_save = request.device_family
-                device_profile_to_save = get_random_profile(request.device_family)
-
-        if credentials_touched:
-            from backend.services.telegram.credentials import (
-                ApiCredentialsInvalid,
-                ApiCredentialsMixedPair,
-                ApiCredentialsPairRequired,
-                apply_account_credential_update,
-            )
-            from tg_signer.core import close_client_by_name
-
-            try:
-                apply_account_credential_update(
-                    actual_account_name,
-                    api_id=request.api_id,
-                    api_hash=request.api_hash,
-                    fields_set=set(fields_set),
-                )
-            except ApiCredentialsPairRequired as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="API_CREDENTIALS_PAIR_REQUIRED",
-                ) from exc
-            except ApiCredentialsMixedPair as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="API_CREDENTIALS_MIXED_PAIR",
-                ) from exc
-            except ApiCredentialsInvalid as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="API_ID_INVALID",
-                ) from exc
-            # 凭据变更后立即逐出该账号 file 与 ::memory 两种缓存连接，
-            # 避免旧连接继续使用旧凭据。
-            try:
-                await close_client_by_name(
-                    actual_account_name, workdir=service.session_dir
-                )
-            except Exception as exc:
-                logger.warning(
-                    "账号凭据更新后关闭旧客户端失败 %s: %s", actual_account_name, exc
-                )
-
-        target_account_name, renamed = resolve_account_rename_target(
-            actual_account_name,
-            request.new_account_name,
-        )
-        if renamed:
-            target_account_name = await service.rename_account(
-                actual_account_name,
-                target_account_name,
-            )
-
-        set_account_profile(
-            target_account_name,
+    fields_set = getattr(request, "model_fields_set", None) or getattr(
+        request, "__fields_set__", set()
+    )
+    try:
+        updated = await update_account_profile(
+            service,
+            actual_name,
+            new_account_name=request.new_account_name,
             remark=request.remark,
             proxy=request.proxy,
             tags=request.tags,
-            device_family=device_family_to_save,
-            device_profile=device_profile_to_save,
+            device_family=request.device_family,
+            device_profile=request.device_profile,
+            api_id=request.api_id,
+            api_hash=request.api_hash,
+            fields_set=fields_set,
         )
-
-        if renamed:
-            from backend.scheduler import sync_jobs
-
-            try:
-                await sync_jobs()
-            except Exception as exc:
-                # 调度同步失败不应阻断改名主流程；与 config.py/batch.py 的兜底策略一致
-                logger.warning("账号改名后同步调度任务失败: %s", exc)
-
-        try:
-            from backend.services.keyword_monitor import get_keyword_monitor_service
-
-            await get_keyword_monitor_service().restart_from_tasks()
-        except Exception as exc:
-            # 监控重启失败仅告警，避免静默保持旧账号监控
-            logger.warning("账号更新后重启关键词监控失败: %s", exc)
-
-        updated = find_account_by_name(
-            service.list_accounts(force_refresh=True),
-            target_account_name,
-        )
-        if not updated:
-            raise ValueError("账号信息更新后未找到对应账号")
-
         return AccountUpdateResponse(
-            success=True,
-            message="Account updated",
-            account=AccountInfo(**updated),
+            success=True, message="Account updated", account=AccountInfo(**updated)
         )
+    except AccountProfileBusy as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    except (ApiCredentialsPairRequired, ApiCredentialsMixedPair) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=exc.code
+        ) from exc
+    except ApiCredentialsInvalid as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="API_ID_INVALID"
+        ) from exc
     except HTTPException:
         raise
     except ValueError as e:

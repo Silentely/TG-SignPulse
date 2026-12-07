@@ -701,6 +701,13 @@ async def _safe_close_client(client, timeout: float = 5.0) -> None:
             pass
 
 
+async def close_cached_clients() -> None:
+    """关闭已缓存会话及其存储句柄，供维护操作在替换数据前调用。"""
+    for key, client in list(_CLIENT_INSTANCES.items()):
+        await _safe_close_client(client)
+        invalidate_cached_client(key)
+
+
 def get_client(
     name: str = "my_account",
     proxy: dict = None,

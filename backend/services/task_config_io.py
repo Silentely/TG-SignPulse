@@ -7,6 +7,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from backend.utils.names import validate_storage_name
 from tg_signer.atomic_io import path_write_lock, read_json_safe, write_json_atomic
 from tg_signer.semantic.models import config_revision
 
@@ -17,6 +18,13 @@ class TaskConfigConflict(ValueError):
     """任务配置版本冲突（被并发修改或 revision 不匹配）"""
 
     pass
+
+
+def task_group_write_lock(signs_dir: Path, task_name: str):
+    """Serialize membership discovery, wildcard materialization and deletion."""
+    name = validate_storage_name(task_name, field_name="task_name")
+    # This is an in-memory lock key. Config paths are locked after this key.
+    return path_write_lock(signs_dir / ".task-group-locks" / name / ".group")
 
 
 @contextmanager

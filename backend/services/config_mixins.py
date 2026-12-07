@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from backend.core.config import get_settings
+from backend.services.sign_task_config_inspect import validate_chats_regex_safety
 from backend.utils.cache import TTLCache
 from backend.utils.names import validate_storage_name
 from backend.utils.storage import (
@@ -545,12 +546,23 @@ class SignTaskConfigMixin:
         Returns:
             是否成功导入
         """
+        return (
+            self.import_named_sign_task(json_str, task_name, account_name) is not None
+        )
+
+    def import_named_sign_task(
+        self,
+        json_str: str,
+        task_name: Optional[str] = None,
+        account_name: Optional[str] = None,
+    ) -> Optional[str]:
+        """导入签到任务，返回规范化后的落盘名称或 None。"""
         try:
             data = json.loads(json_str)
 
             # 验证数据格式
             if "config" not in data:
-                return False
+                return None
 
             # 确定任务名称
             final_task_name = validate_storage_name(
@@ -568,17 +580,15 @@ class SignTaskConfigMixin:
             # 导入同样要过正则安全判据，避免把灾难性回溯正则从导出文件带回
             chats = config.get("chats")
             if isinstance(chats, list):
-                from backend.services.sign_task_crud import _validate_chats_regex_safety
+                validate_chats_regex_safety(chats)
 
-                _validate_chats_regex_safety(chats)
-
-            # 保存配置
-            return self.save_sign_config(final_task_name, config)
+            saved = self.save_sign_config(final_task_name, config)
+            return final_task_name if saved else None
 
         # ValueError（非法任务名 / 账号名 / 高风险正则）不在此处吞掉，
         # 向上抛给路由层转成带具体原因的 400
         except (json.JSONDecodeError, KeyError):
-            return False
+            return None
 
     # 导出脱敏占位；导入时若见到则跳过密钥写入，避免覆盖真实密钥
     AI_KEY_MASK = _EXPORT_MASK
@@ -1052,13 +1062,6 @@ class ConfigExportMixin:
                             result["errors"].append("Failed to import Telegram config")
                 except Exception as e:
                     result["errors"].append(f"Failed to import Telegram config: {e}")
-
-            try:
-                from backend.services.sign_tasks import get_sign_task_service
-
-                get_sign_task_service().invalidate_tasks_cache()
-            except Exception as e:
-                _logger.warning("Failed to clear cache: %s", e)
 
         except (json.JSONDecodeError, KeyError) as e:
             result["errors"].append(f"Invalid JSON format: {str(e)}")

@@ -37,21 +37,6 @@ def _register_sandbox_worker_fixtures():
     def crash_handler(ctx: PluginContext):
         raise RuntimeError("模拟插件执行崩溃")
 
-    PluginRegistry._plugins.pop("test_async_echo_sandbox", None)
-
-    @PluginRegistry.register(
-        name="test_async_echo_sandbox",
-        mode="reactive",
-        description="沙箱异步回显测试插件",
-        context_version=2,
-        permissions=["message_write"],
-    )
-    async def async_echo_handler(ctx: PluginContext):
-        if ctx.message and ctx.message.text:
-            await ctx.reply(f"echo:{ctx.message.text}")
-            return True
-        return False
-
 
 _register_sandbox_worker_fixtures()
 
@@ -168,7 +153,7 @@ def test_test_plugin_endpoint(api_client):
         return False
 
     # 命中测试
-    with patch("backend.api.routes.plugins.PluginProcessHost") as mock_host:
+    with patch("backend.services.plugins.PluginProcessHost") as mock_host:
 
         async def fake_execute():
             return await calc_handler(mock_host.call_args.kwargs["ctx"])
@@ -191,7 +176,7 @@ def test_test_plugin_endpoint(api_client):
         assert data["duration_ms"] >= 0
 
     # 未命中测试
-    with patch("backend.api.routes.plugins.PluginProcessHost") as mock_host:
+    with patch("backend.services.plugins.PluginProcessHost") as mock_host:
 
         async def fake_execute_no_match():
             return await calc_handler(mock_host.call_args.kwargs["ctx"])
@@ -310,7 +295,7 @@ def test_test_plugin_reaction(api_client):
         await ctx.react("🎉")
         return True
 
-    with patch("backend.api.routes.plugins.PluginProcessHost") as mock_host:
+    with patch("backend.services.plugins.PluginProcessHost") as mock_host:
 
         async def fake_execute():
             return await reaction_handler(mock_host.call_args.kwargs["ctx"])
@@ -473,20 +458,38 @@ def test_builtin_plugins_real_directory_load_and_api(api_client, monkeypatch, tm
     assert reloaded_plugins["test_real_custom_single"]["builtin"] is False
 
 
-def test_test_plugin_endpoint_async_uses_subprocess(api_client):
+def test_test_plugin_endpoint_async_uses_subprocess(api_client, tmp_path):
     """测试异步协程插件默认在子进程沙箱 (isolation=subprocess) 中执行，阻断进程内提权"""
-    _register_sandbox_worker_fixtures()
+    # The worker should import only the plugin, without pulling pytest and the app
+    # into the sandbox through this test module.
+    plugin_dir = tmp_path / "echo_plugins"
+    plugin_dir.mkdir()
+    (plugin_dir / "test_async_echo_sandbox.py").write_text(
+        "from tg_signer.core.plugins import PluginRegistry\n"
+        "@PluginRegistry.register('test_async_echo_sandbox', mode='reactive', "
+        "context_version=2, plugin_api='2.0', min_app_version='1.0.0', "
+        "permissions=['message_write'])\n"
+        "async def echo(ctx):\n"
+        "    if ctx.message and ctx.message.text:\n"
+        "        await ctx.reply(f'echo:{ctx.message.text}')\n"
+        "        return True\n"
+        "    return False\n",
+        encoding="utf-8",
+    )
+    assert PluginRegistry.load_plugins_from_dir(plugin_dir) == 1
     token = _login(api_client)
     headers = _auth(token)
 
+    # This contract exercises IPC and reply delivery. The separate timeout test
+    # verifies a short deadline and worker termination.
     resp = api_client.post(
         "/api/plugins/test_async_echo_sandbox/test",
         headers=headers,
-        json={"text": "hello"},
+        json={"text": "hello", "timeout": 30},
     )
     assert resp.status_code == 200
     data = resp.json()
-    assert data["success"] is True
+    assert data["success"] is True, (data["error"], data["logs"])
     assert data["handled"] is True
     assert data["reply_text"] == "echo:hello"
     assert data["isolation"] == "subprocess"

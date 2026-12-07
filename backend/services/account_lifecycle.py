@@ -16,11 +16,14 @@ import shutil
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from backend.core.config import get_settings
 from backend.utils import tg_session
 from backend.utils.names import validate_storage_name
+
+if TYPE_CHECKING:
+    from backend.services.telegram import TelegramService
 
 _change_lock = asyncio.Lock()
 _SESSION_SUFFIXES = (
@@ -65,7 +68,18 @@ def _services():
     )
 
 
-def _assert_idle(tasks, name):
+async def delete_legacy_account(telegram: TelegramService, account_name: str) -> bool:
+    """Delete session material and clear run cooldown after success."""
+    from backend.services.sign_tasks import get_sign_task_service
+
+    if not await telegram.delete_account(account_name):
+        return False
+    get_sign_task_service().reset_account_run_coordination(account_name)
+    return True
+
+
+def assert_account_idle(tasks, name):
+    """Reject changes while an account owns an active or unresolved run."""
     for mapping_name in ("_active_tasks", "_background_run_tasks"):
         for key, value in getattr(tasks, mapping_name, {}).items():
             if isinstance(key, tuple) and key[0] == name:
@@ -149,7 +163,7 @@ async def build_account_change_plan(
         new_name = None
     telegram, tasks, monitor, scheduler = _services()
     telegram = telegram_service or telegram
-    _assert_idle(tasks, name)
+    assert_account_idle(tasks, name)
     configs, history, files = _inventory(telegram, tasks, name)
     if not files and name not in tg_session.list_account_names():
         raise ValueError("ACCOUNT_NOT_FOUND")
@@ -324,7 +338,7 @@ async def apply_account_change_plan(
                         scheduler.remove_job(job_id)
             await monitor.stop()
             await close_client_by_name(plan.old_name, workdir=telegram.session_dir)
-            _assert_idle(tasks, plan.old_name)
+            assert_account_idle(tasks, plan.old_name)
             # Closing a WAL-backed Telegram session can remove -wal/-shm
             # sidecars. Re-inventory after closing the client before moving or
             # deleting session files, otherwise a stale plan entry aborts the

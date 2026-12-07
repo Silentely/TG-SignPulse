@@ -13,7 +13,9 @@ import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from backend.services.keyword_monitor.rules import validate_action_regex_safety
+from backend.services.sign_task_config_inspect import (
+    validate_chats_regex_safety as _validate_chats_regex_safety,
+)
 from backend.services.sign_task_history_store import SignTaskHistoryStore
 from backend.utils.atomic_io import (
     path_write_lock,
@@ -29,152 +31,6 @@ def rebuild_index_from_history_files(run_history_dir: Path) -> int:
 
 
 _logger = logging.getLogger("backend.sign_task_crud")
-
-
-def _validate_chats_regex_safety(chats: Optional[List[Dict[str, Any]]]) -> None:
-    """写入前校验 chats 内全部动作与图节点正则，阻断灾难性回溯正则落盘。
-
-    判据与运行时一致（validate_action_regex_safety），保证「能写入即可加载」。
-    """
-    if not chats:
-        return
-    from backend.services.keyword_monitor.rules import is_unsafe_keyword_regex
-
-    def _check_pattern(pattern: Optional[str], context: str) -> None:
-        if pattern and isinstance(pattern, str):
-            import re
-
-            try:
-                re.compile(pattern)
-            except Exception as e:
-                raise ValueError(f"{context} 正则表达式语法错误 '{pattern}': {e}")
-            if is_unsafe_keyword_regex(pattern):
-                raise ValueError(
-                    f"{context} 正则存在灾难性回溯风险（可能导致服务无响应），请避免 "
-                    f"「组内含可变长度且整体被重复」的写法: {pattern}"
-                )
-
-    def _check_patterns(patterns: Any, context: str) -> None:
-        if isinstance(patterns, (list, tuple)):
-            for idx, pat in enumerate(patterns):
-                _check_pattern(pat, f"{context}[{idx}]")
-        elif isinstance(patterns, str):
-            _check_pattern(patterns, context)
-
-    def _check_graph_regex(graph_dict: Dict[str, Any], visited: set) -> None:
-        if not isinstance(graph_dict, dict):
-            return
-        gid = id(graph_dict)
-        if gid in visited:
-            return
-        visited.add(gid)
-        nodes = graph_dict.get("nodes") or {}
-        node_list = (
-            nodes.values()
-            if isinstance(nodes, dict)
-            else (nodes if isinstance(nodes, (list, tuple)) else [])
-        )
-        for node in node_list:
-            if not isinstance(node, dict):
-                continue
-            nid = node.get("id", "unknown")
-            _check_pattern(node.get("regex"), f"节点 '{nid}' regex")
-            _check_patterns(
-                node.get("filter_patterns"), f"节点 '{nid}' filter_patterns"
-            )
-            _check_patterns(
-                node.get("success_patterns"), f"节点 '{nid}' success_patterns"
-            )
-            _check_patterns(
-                node.get("failure_patterns"), f"节点 '{nid}' failure_patterns"
-            )
-            params = node.get("params")
-            if isinstance(params, dict):
-                _check_pattern(
-                    params.get("regex"),
-                    f"节点 '{nid}' params.regex",
-                )
-                _check_patterns(
-                    params.get("filter_patterns"),
-                    f"节点 '{nid}' params.filter_patterns",
-                )
-                _check_patterns(
-                    params.get("success_patterns"),
-                    f"节点 '{nid}' params.success_patterns",
-                )
-                _check_patterns(
-                    params.get("failure_patterns"),
-                    f"节点 '{nid}' params.failure_patterns",
-                )
-                validate_action_regex_safety(params)
-            sub = node.get("subflow_graph")
-            if isinstance(sub, dict):
-                _check_graph_regex(sub, visited)
-            branches = node.get("branches")
-            if isinstance(branches, (list, tuple)):
-                for b in branches:
-                    if isinstance(b, dict):
-                        _check_graph_regex(b, visited)
-
-    for chat in chats:
-        if not isinstance(chat, dict):
-            continue
-        for action in chat.get("actions") or []:
-            if isinstance(action, dict):
-                validate_action_regex_safety(action)
-                _check_patterns(
-                    action.get("reply_success_patterns"), "动作 reply_success_patterns"
-                )
-                _check_patterns(
-                    action.get("reply_failure_patterns"), "动作 reply_failure_patterns"
-                )
-
-        for step in chat.get("steps") or []:
-            if isinstance(step, dict):
-                sid = step.get("step_id", "unknown")
-                _check_pattern(step.get("regex"), f"步骤 '{sid}' regex")
-                _check_patterns(
-                    step.get("filter_patterns"), f"步骤 '{sid}' filter_patterns"
-                )
-                _check_patterns(
-                    step.get("success_patterns"), f"步骤 '{sid}' success_patterns"
-                )
-                _check_patterns(
-                    step.get("failure_patterns"), f"步骤 '{sid}' failure_patterns"
-                )
-                params = step.get("params")
-                if isinstance(params, dict):
-                    _check_pattern(
-                        params.get("regex"),
-                        f"步骤 '{sid}' params.regex",
-                    )
-                    _check_patterns(
-                        params.get("filter_patterns"),
-                        f"步骤 '{sid}' params.filter_patterns",
-                    )
-                    _check_patterns(
-                        params.get("success_patterns"),
-                        f"步骤 '{sid}' params.success_patterns",
-                    )
-                    _check_patterns(
-                        params.get("failure_patterns"),
-                        f"步骤 '{sid}' params.failure_patterns",
-                    )
-                config = step.get("config")
-                if isinstance(config, dict):
-                    validate_action_regex_safety(config)
-                sub = step.get("subflow_graph")
-                if isinstance(sub, dict):
-                    _check_graph_regex(sub, set())
-                branches = step.get("branches")
-                if isinstance(branches, (list, tuple)):
-                    for b in branches:
-                        if isinstance(b, dict):
-                            _check_graph_regex(b, set())
-
-        flow_graph = chat.get("flow_graph")
-        if isinstance(flow_graph, dict):
-            _check_graph_regex(flow_graph, set())
 
 
 def _validate_chats_workflow(
@@ -311,62 +167,115 @@ class SignTaskCrudMixin:
     def toggle_task_enabled(
         self, *, account_name: str, task_name: str
     ) -> dict[str, Any]:
-        """原子翻转任务启用状态并使调度与缓存生效"""
-        config_path = self.resolve_task_config_path(
-            account_name=account_name, task_name=task_name
-        )
-        from backend.services.task_config_io import update_task_config
+        """以请求副本为准，翻转同组现存配置的启停状态。"""
+        from backend.services.task_config_io import task_group_write_lock
 
-        def _transform(current: dict[str, Any]) -> dict[str, Any]:
-            cur_enabled = current.get("enabled", True)
-            current["enabled"] = not cur_enabled
-            return current
+        account_name = validate_storage_name(account_name, field_name="account_name")
+        task_name = validate_storage_name(task_name, field_name="task_name")
+        with task_group_write_lock(self.signs_dir, task_name):
+            return self._toggle_task_group_enabled(account_name, task_name)
 
-        def _validate(cfg: dict[str, Any]) -> None:
-            _validate_chats_workflow(
-                cfg.get("chats", []), task_engine=cfg.get("execution_engine")
-            )
-            _validate_chats_regex_safety(cfg.get("chats"))
-
-        updated = update_task_config(config_path, _transform, validate=_validate)
-        self.invalidate_tasks_cache(account_name=account_name)
-
-        try:
-            from backend.services.sign_task_config_build import resolve_schedule_plan
-
-            schedule_plan = resolve_schedule_plan(
-                str(updated.get("execution_mode") or "fixed"),
-                sign_at=str(updated.get("sign_at") or ""),
-                range_start=str(updated.get("range_start") or ""),
-            )
-            from backend.scheduler import (
-                add_or_update_sign_task_job,
-                remove_sign_task_job,
-            )
-
-            if schedule_plan["should_schedule"]:
-                add_or_update_sign_task_job(
-                    account_name,
-                    task_name,
-                    schedule_plan["trigger_cron"],
-                    enabled=updated.get("enabled", True),
-                    jitter=updated.get("jitter_seconds", 0),
-                )
-            else:
-                remove_sign_task_job(account_name, task_name)
-        except Exception as exc:
-            _logger.warning("任务 %s 状态翻转后调度更新失败: %s", task_name, exc)
-
+    def _toggle_task_group_enabled(
+        self, account_name: str, task_name: str
+    ) -> dict[str, Any]:
         from backend.infrastructure.persistence import get_persistence_bridge
+        from backend.scheduler import add_or_update_sign_task_job, remove_sign_task_job
+        from backend.services.sign_task_config_build import resolve_schedule_plan
+        from backend.services.task_config_io import (
+            TaskConfigConflict,
+            locked_task_paths,
+        )
 
-        get_persistence_bridge().sync_task_config(account_name, task_name, updated)
+        def group_identity(
+            config: dict[str, Any], account: str
+        ) -> tuple[str, list[str]]:
+            return (
+                str(config.get("task_group_id") or "").strip(),
+                self._normalize_account_names(config.get("account_names"), account),
+            )
 
-        if hasattr(self, "get_task") and callable(self.get_task):
-            task_info = self.get_task(task_name, account_name=account_name)
-            if task_info:
-                return task_info
+        related = self._find_related_task_infos(
+            task_name, account_name, include_wildcard_remnants=False, force_refresh=True
+        )
+        identities = {
+            item["account_name"]: group_identity(item, item["account_name"])
+            for item in related
+        }
+        # Only visit existing copies. Re-expanding the account selector here could
+        # recreate deleted wildcard copies or touch unrelated tasks with the same name.
+        paths = {
+            account: self.resolve_task_config_path(
+                account_name=account, task_name=task_name
+            )
+            for account in dict.fromkeys([account_name, *identities])
+        }
+        with locked_task_paths(paths.values()):
+            originals = {}
+            for account, path in paths.items():
+                config = read_json_safe(path)
+                if not isinstance(config, dict):
+                    raise ValueError(f"TASK_CONFIG_CORRUPTED: {path}")
+                if (
+                    account in identities
+                    and group_identity(config, account) != identities[account]
+                ):
+                    raise TaskConfigConflict("TASK_CONFIG_CHANGED")
+                _validate_chats_workflow(
+                    config.get("chats", []), task_engine=config.get("execution_engine")
+                )
+                _validate_chats_regex_safety(config.get("chats"))
+                originals[account] = config
 
-        return {**updated, "name": task_name, "account_name": account_name}
+            enabled = not originals[account_name].get("enabled", True)
+            written = []
+            try:
+                for account, path in paths.items():
+                    write_json_atomic(path, {**originals[account], "enabled": enabled})
+                    written.append(account)
+            except OSError:
+                for account in reversed(written):
+                    try:
+                        write_json_atomic(paths[account], originals[account])
+                    except OSError:
+                        _logger.exception(
+                            "任务 %s/%s 启停配置回滚失败", account, task_name
+                        )
+                self.invalidate_tasks_cache(account_name=account_name)
+                raise
+
+            self.invalidate_tasks_cache(account_name=account_name)
+            bridge = get_persistence_bridge()
+            for account, config in originals.items():
+                bridge.sync_task_config(
+                    account, task_name, {**config, "enabled": enabled}
+                )
+                try:
+                    plan = resolve_schedule_plan(
+                        str(config.get("execution_mode") or "fixed"),
+                        sign_at=str(config.get("sign_at") or ""),
+                        range_start=str(config.get("range_start") or ""),
+                    )
+                    if plan["should_schedule"]:
+                        add_or_update_sign_task_job(
+                            account,
+                            task_name,
+                            plan["trigger_cron"],
+                            enabled=enabled,
+                            jitter=config.get("jitter_seconds", 0),
+                        )
+                    else:
+                        remove_sign_task_job(account, task_name)
+                except Exception as exc:
+                    _logger.warning(
+                        "任务 %s/%s 状态翻转后调度更新失败: %s", account, task_name, exc
+                    )
+
+            return self.get_task(task_name, account_name=account_name) or {
+                **originals[account_name],
+                "enabled": enabled,
+                "name": task_name,
+                "account_name": account_name,
+            }
 
     def apply_semantic_patch(
         self,
@@ -1196,7 +1105,13 @@ class SignTaskCrudMixin:
            _expand_wildcard_tasks 在下一次列表刷新时把已删账号重新铺开；
         2. 登记 (account, task) 删除记录，抑制本轮之后的通配重扩展。
         """
+        from backend.services.task_config_io import task_group_write_lock
+
         task_name = validate_storage_name(task_name, field_name="task_name")
+        with task_group_write_lock(self.signs_dir, task_name):
+            return self._delete_task_group(task_name, account_name)
+
+    def _delete_task_group(self, task_name: str, account_name: Optional[str]) -> bool:
         related_tasks = self._find_related_task_infos(task_name, account_name)
         if not related_tasks:
             return False

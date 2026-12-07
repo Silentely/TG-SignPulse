@@ -976,21 +976,25 @@ class TelegramAccountsMixin:
                 "needs_relogin": False,
             }
 
+    def invalidate_accounts_cache(self) -> None:
+        """Reload stored account data on the next read."""
+        self._accounts_cache = None
+
     async def delete_account(self, account_name: str) -> bool:
         """Delete session material while respecting active account work."""
         account_name = self._normalize_account_name(account_name)
-        from backend.services.account_lifecycle import _assert_idle
+        from backend.services.account_lifecycle import assert_account_idle
         from backend.services.sign_tasks import get_sign_task_service
 
         tasks = get_sign_task_service()
         try:
-            _assert_idle(tasks, account_name)
+            assert_account_idle(tasks, account_name)
         except ValueError as exc:
             raise ValueError(
                 "ACCOUNT_BUSY: legacy session deletion requires an idle account"
             ) from exc
         async with acquire_account_lock_with_timeout(account_name, timeout=5.0):
-            _assert_idle(tasks, account_name)
+            assert_account_idle(tasks, account_name)
             return await self._delete_account_unlocked(account_name)
 
     async def _delete_account_unlocked(self, account_name: str) -> bool:
