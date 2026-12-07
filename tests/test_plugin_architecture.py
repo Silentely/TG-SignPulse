@@ -195,7 +195,7 @@ async def test_untrusted_community_plugin_forces_subprocess_isolation(tmp_path: 
     assert res.success is False
     assert res.error_code == "UNTRUSTED_IN_PROCESS_FORBIDDEN"
 
-    # 正确配置 subprocess 且提供 subprocess_runner 时可受控执行
+    # 正确配置 subprocess 时默认桥接既有 PluginProcessHost（不再报 SUBPROCESS_RUNNER_REQUIRED）
     good_manifest = PluginManifest(
         name="community_good",
         kind=PluginKind.ACTION,
@@ -203,11 +203,6 @@ async def test_untrusted_community_plugin_forces_subprocess_isolation(tmp_path: 
         isolation_mode="subprocess",
     )
     reg.register(good_manifest, lambda ctx: None)
-
-    # 未配置 subprocess_runner 时拒绝回退到主进程执行
-    res_no_runner = await mgr.invoke("community_good")
-    assert res_no_runner.success is False
-    assert res_no_runner.error_code == "SUBPROCESS_RUNNER_REQUIRED"
 
     async def _mock_subprocess_runner(
         manifest: PluginManifest, ctx: ScopedPluginContext, params: dict[str, Any]
@@ -399,3 +394,121 @@ async def test_cancellation_propagates_and_legacy_registry_sync(tmp_path: Path):
     )
     with pytest.raises(ValueError):
         reg.register(bad_compat, lambda ctx: None)
+
+
+@pytest.mark.asyncio
+async def test_scoped_plugin_store_prevents_cross_namespace_and_lifecycle_tampering(
+    tmp_path: Path,
+):
+    store = _make_store(tmp_path)
+    reg = ExtensionRegistry()
+    mgr = PluginLifecycleManager(reg, store=store)
+
+    async def _writer_plugin(ctx: ScopedPluginContext) -> dict[str, Any]:
+        assert ctx.storage is not None
+        ctx.storage.set("counter", 7)
+        lifecycle_ro = ctx.storage.get_lifecycle_state()
+        return {"val": ctx.storage.get("counter"), "lifecycle": lifecycle_ro}
+
+    async def _other_plugin(ctx: ScopedPluginContext) -> dict[str, Any]:
+        assert ctx.storage is not None
+        # 不能读到 writer_plugin 的数据
+        other_val = ctx.storage.get("counter")
+        # 禁止访问保留生命周期键名或带冒号的跨命名空间键
+        blocked = False
+        try:
+            ctx.storage.set("_plugin_lifecycle_state", {"enabled": False})
+        except PluginSecurityBoundaryError:
+            blocked = True
+        return {"other_val": other_val, "blocked": blocked}
+
+    for pname, fn in [("plugin_a", _writer_plugin), ("plugin_b", _other_plugin)]:
+        reg.register(
+            PluginManifest(
+                name=pname,
+                kind=PluginKind.ACTION,
+                permissions=("storage",),
+                trust_level=PluginTrustLevel.BUILTIN_TRUSTED,
+                isolation_mode="in_process",
+            ),
+            fn,
+        )
+
+    await mgr.enable("plugin_a")
+    res_a = await mgr.invoke("plugin_a")
+    assert res_a.success is True
+    assert res_a.value == {"val": 7, "lifecycle": {"enabled": True}}
+
+    res_b = await mgr.invoke("plugin_b")
+    assert res_b.success is True
+    assert res_b.value == {"other_val": None, "blocked": True}
+    # 宿主持久化状态未被篡改
+    assert mgr.load_persisted_enabled("plugin_a") is True
+
+
+@pytest.mark.asyncio
+async def test_default_subprocess_runner_bridges_plugin_process_host_and_legacy_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from tg_signer.core import plugin_host as ph_mod
+    from tg_signer.core.plugin_runtime import SubprocessPluginAdapter
+    from tg_signer.plugins import (
+        get_default_plugin_lifecycle_manager,
+        reset_default_plugin_lifecycle_manager,
+    )
+
+    host_calls: list[str] = []
+
+    class _FakeHost:
+        def __init__(
+            self, plugin_name: str, ctx: Any, timeout: float, trigger_type: str
+        ):
+            self.plugin_name = plugin_name
+            host_calls.append(f"{plugin_name}:{trigger_type}")
+
+        async def execute(self) -> str:
+            return f"host_ok:{self.plugin_name}"
+
+    monkeypatch.setattr(ph_mod, "PluginProcessHost", _FakeHost)
+
+    # 1. 不传 subprocess_runner 时，默认桥接既有 PluginProcessHost，社区插件开箱可用
+    reg = ExtensionRegistry()
+    reg.register(
+        PluginManifest(
+            name="comm_default_host",
+            kind=PluginKind.ACTION,
+            trust_level=PluginTrustLevel.UNTRUSTED_COMMUNITY,
+            isolation_mode="subprocess",
+        ),
+        lambda ctx: None,
+    )
+    mgr = PluginLifecycleManager(reg, store=_make_store(tmp_path))
+    res = await mgr.invoke("comm_default_host", account_id="acc1")
+    assert res.success is True
+    assert res.value == "host_ok:comm_default_host"
+    assert host_calls == ["comm_default_host:plugin_manager"]
+
+    # 2. 既有 PluginRegistry.set_disabled 与 SubprocessPluginAdapter.execute 真实经过默认管理器
+    iso_mgr = PluginLifecycleManager(ExtensionRegistry(), store=_make_store(tmp_path))
+    reset_default_plugin_lifecycle_manager(iso_mgr)
+    PluginRegistry.register("legacy_wired_probe", description="wired")(lambda ctx: "ok")
+    try:
+        PluginRegistry.set_disabled("legacy_wired_probe", disabled=True)
+        entry = get_default_plugin_lifecycle_manager().registry.get(
+            "legacy_wired_probe"
+        )
+        assert entry is not None and entry.enabled is False
+
+        PluginRegistry.set_disabled("legacy_wired_probe", disabled=False)
+        assert entry.enabled is True
+
+        adapter = SubprocessPluginAdapter()
+        run_res = await adapter.execute("legacy_wired_probe", {}, context=None)
+        assert run_res.success is True
+        assert run_res.return_value == "host_ok:legacy_wired_probe"
+        # 健康指标已被 SubprocessPluginAdapter 自动同步记录到统一管理器
+        assert entry.health.total_invocations == 1
+        assert entry.health.state == "healthy"
+    finally:
+        PluginRegistry.unregister("legacy_wired_probe")
+        reset_default_plugin_lifecycle_manager(None)

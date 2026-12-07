@@ -1,4 +1,4 @@
-"""插件安全边界、受控上下文与受信任/不可信隔离策略强制器。
+"""插件安全边界、受控上下文、命名空间隔离存储与受信任/不可信隔离策略强制器。
 
 安全边界如实声明（重要）：
 - Python 主进程内的接口封装（ScopedPluginContext）仅用于「受信任内置/本地插件」的最小权限约束，
@@ -22,6 +22,10 @@ SECURITY_BOUNDARY_STATEMENT: str = (
     "untrusted_community plugins MUST execute in isolated subprocess workers "
     "with sanitized environment variables and least-privilege account scoping."
 )
+
+# 宿主持久化保留命名空间前缀（插件严禁写入或越权读取）
+RESERVED_LIFECYCLE_STATE_NAMESPACE = "_plugin_lifecycle_state"
+RESERVED_LIFECYCLE_CONFIG_NAMESPACE = "_plugin_lifecycle_config"
 
 
 class PluginSecurityBoundaryError(PluginPermissionDeniedError):
@@ -49,6 +53,63 @@ class IsolationPolicyEnforcer:
         return manifest.isolation_mode
 
 
+class ScopedPluginStoreFacade:
+    """按插件名严格限定 namespace 的只读/受控 KV 存储门面。
+
+    - 插件只能读写自身专属 namespace（`plugin_ext:<plugin_name>`）下的键；
+    - 严禁传入外部 namespace，彻底阻断跨插件读写与篡改 `_plugin_lifecycle_state` / `_plugin_lifecycle_config`；
+    - 对自身生命周期状态仅提供只读视图 `get_lifecycle_state()`。
+    """
+
+    def __init__(self, raw_store: Any, *, plugin_name: str) -> None:
+        cleaned = str(plugin_name or "").strip()
+        if not cleaned or cleaned.startswith("_"):
+            raise PluginSecurityBoundaryError(
+                "INVALID_PLUGIN_NAMESPACE",
+                f"非法插件存储命名空间: '{plugin_name}'",
+            )
+        self._raw_store = raw_store
+        self._plugin_name = cleaned
+        self._namespace = f"plugin_ext:{cleaned}"
+
+    @property
+    def namespace(self) -> str:
+        return self._namespace
+
+    def _validate_key(self, key: str) -> str:
+        if not isinstance(key, str) or not key.strip():
+            raise PluginSecurityBoundaryError("INVALID_STORAGE_KEY", "存储键不可为空")
+        cleaned = key.strip()
+        if cleaned.startswith(("_plugin_lifecycle", "../")) or ":" in cleaned:
+            raise PluginSecurityBoundaryError(
+                "FORBIDDEN_STORAGE_KEY",
+                f"插件 '{self._plugin_name}' 禁止访问受限键 '{cleaned}'",
+            )
+        return cleaned
+
+    def get(self, key: str, default: Any = None) -> Any:
+        safe_key = self._validate_key(key)
+        return self._raw_store.get(self._namespace, safe_key, default)
+
+    def set(self, key: str, value: Any) -> None:
+        safe_key = self._validate_key(key)
+        self._raw_store.set(self._namespace, safe_key, value)
+
+    def delete(self, key: str) -> None:
+        safe_key = self._validate_key(key)
+        self._raw_store.delete(self._namespace, safe_key)
+
+    def list_keys(self, prefix: str = "") -> list[str]:
+        if hasattr(self._raw_store, "list_keys"):
+            return list(self._raw_store.list_keys(self._namespace, prefix))
+        return []
+
+    def get_lifecycle_state(self) -> dict[str, Any]:
+        """只读获取本插件生命周期状态副本，不允许插件修改。"""
+        raw = self._raw_store.get(RESERVED_LIFECYCLE_STATE_NAMESPACE, self._plugin_name)
+        return dict(raw) if isinstance(raw, dict) else {"enabled": True}
+
+
 @dataclass
 class ScopedPluginContext:
     """受控插件执行上下文：按账号与权限最小化隔离，严禁访问无关账号凭据。"""
@@ -58,7 +119,7 @@ class ScopedPluginContext:
     granted_permissions: FrozenSet[str]
     config: dict[str, Any] = field(default_factory=dict)
     _account_bindings: dict[str, Any] = field(default_factory=dict, repr=False)
-    _storage: Any = field(default=None, repr=False)
+    _storage: ScopedPluginStoreFacade | None = field(default=None, repr=False)
     _logs: list[str] = field(default_factory=list)
 
     @classmethod
@@ -71,12 +132,19 @@ class ScopedPluginContext:
         config: dict[str, Any] | None = None,
         storage: Any = None,
     ) -> ScopedPluginContext:
+        wrapped_storage: ScopedPluginStoreFacade | None = None
+        if storage is not None:
+            wrapped_storage = (
+                storage
+                if isinstance(storage, ScopedPluginStoreFacade)
+                else ScopedPluginStoreFacade(storage, plugin_name=plugin_name)
+            )
         return cls(
             plugin_name=plugin_name,
             account_id=account_id,
             granted_permissions=frozenset(normalize_permissions(permissions)),
             config=dict(config or {}),
-            _storage=storage,
+            _storage=wrapped_storage,
         )
 
     def require_permission(self, permission: str) -> None:
@@ -115,6 +183,6 @@ class ScopedPluginContext:
         return list(self._logs)
 
     @property
-    def storage(self) -> Any:
+    def storage(self) -> ScopedPluginStoreFacade | None:
         self.require_permission("storage")
         return self._storage

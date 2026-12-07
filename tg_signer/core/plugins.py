@@ -1123,6 +1123,14 @@ class PluginRegistry:
         meta = cls._plugins.get(name)
         if meta:
             meta.enabled = cls.is_enabled(name)
+        try:
+            from tg_signer.plugins.manager import get_default_plugin_lifecycle_manager
+
+            get_default_plugin_lifecycle_manager().sync_legacy_enabled_state(
+                name, enabled=cls.is_enabled(name)
+            )
+        except Exception:
+            pass
 
     @classmethod
     def set_gate_off_enabled_plugins(cls, names: Iterable[str]) -> None:
@@ -1237,6 +1245,12 @@ class PluginRegistry:
     def unregister(cls, name: str) -> None:
         """从注册表中注销指定插件。"""
         cls._plugins.pop(name, None)
+        try:
+            from tg_signer.plugins.manager import get_default_plugin_lifecycle_manager
+
+            get_default_plugin_lifecycle_manager().registry.unregister(name)
+        except Exception:
+            pass
 
     @classmethod
     def clear(cls) -> None:

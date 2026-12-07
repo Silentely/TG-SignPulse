@@ -17,6 +17,9 @@ from tg_signer.plugins.manager import (
     PluginInvocationResult,
     PluginLifecycleManager,
     RegisteredExtension,
+    build_default_subprocess_runner,
+    get_default_plugin_lifecycle_manager,
+    reset_default_plugin_lifecycle_manager,
 )
 from tg_signer.plugins.manifest import (
     PluginCompatibilityPolicy,
@@ -30,6 +33,7 @@ from tg_signer.plugins.security import (
     IsolationPolicyEnforcer,
     PluginSecurityBoundaryError,
     ScopedPluginContext,
+    ScopedPluginStoreFacade,
 )
 
 __all__ = [
@@ -53,5 +57,9 @@ __all__ = [
     "RegisteredExtension",
     "SECURITY_BOUNDARY_STATEMENT",
     "ScopedPluginContext",
+    "ScopedPluginStoreFacade",
     "TriggerPlugin",
+    "build_default_subprocess_runner",
+    "get_default_plugin_lifecycle_manager",
+    "reset_default_plugin_lifecycle_manager",
 ]

@@ -1,37 +1,46 @@
 """标准化插件扩展注册表（ExtensionRegistry）与受控生命周期管理器（PluginLifecycleManager）。
 
 特性：
-- 桥接既有 tg_signer.core.plugins.PluginRegistry（保留现有插件 100% 兼容）；
+- 双向桥接既有 tg_signer.core.plugins.PluginRegistry（保留现有插件 100% 兼容）；
+- 默认 subprocess_runner 桥接既有 tg_signer.core.plugin_host.PluginProcessHost，不可信社区插件默认开箱可用；
+- 插件存储经 ScopedPluginStoreFacade 严格按插件名限定 namespace，生命周期状态对插件只读；
 - 统一管理 7 类标准化扩展（Action / Trigger / Condition / DecisionProvider / Notification / Integration / Bot）；
-- 支持插件独立启停与配置/状态持久化（复用 PluginStore SQLite WAL）；
-- 受控调用：超时控制、取消传播、异常隔离（插件崩溃绝不影响核心运行时）与资源清理；
-- 强制校验受信任/不可信隔离边界。
+- 支持插件独立启停与配置/状态持久化（复用 PluginStore SQLite WAL）、超时/取消/异常隔离与资源清理。
 """
 
 from __future__ import annotations
 
 import asyncio
 import inspect
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
+from tg_signer.core import plugin_host as _plugin_host_mod
 from tg_signer.core.plugin_storage import PluginStore
-from tg_signer.core.plugins import PluginRegistry
+from tg_signer.core.plugins import (
+    PluginContext,
+    PluginExecutionIdentity,
+    PluginRegistry,
+)
 from tg_signer.plugins.manifest import (
     PluginHealthStatus,
     PluginKind,
     PluginManifest,
 )
 from tg_signer.plugins.security import (
+    RESERVED_LIFECYCLE_CONFIG_NAMESPACE,
+    RESERVED_LIFECYCLE_STATE_NAMESPACE,
     SECURITY_BOUNDARY_STATEMENT,
     IsolationPolicyEnforcer,
     PluginSecurityBoundaryError,
     ScopedPluginContext,
+    ScopedPluginStoreFacade,
 )
 
-STATE_NAMESPACE = "_plugin_lifecycle_state"
-CONFIG_NAMESPACE = "_plugin_lifecycle_config"
+STATE_NAMESPACE = RESERVED_LIFECYCLE_STATE_NAMESPACE
+CONFIG_NAMESPACE = RESERVED_LIFECYCLE_CONFIG_NAMESPACE
 
 
 @dataclass
@@ -63,8 +72,45 @@ SubprocessRunnerCallable = Callable[
 ]
 
 
+def build_default_subprocess_runner() -> SubprocessRunnerCallable:
+    """构建默认子进程运行器，直接桥接既有 tg_signer.core.plugin_host.PluginProcessHost。"""
+
+    async def _run_via_plugin_host(
+        manifest: PluginManifest,
+        ctx: ScopedPluginContext,
+        params: dict[str, Any],
+    ) -> Any:
+        host_cls = _plugin_host_mod.PluginProcessHost
+        raw_ctx = params.get("_plugin_context")
+        trigger_type = str(params.get("_trigger_type") or "plugin_manager")
+        if raw_ctx is None:
+            public_params = {
+                k: v for k, v in params.items() if not str(k).startswith("_")
+            }
+            raw_ctx = PluginContext(
+                app=None,
+                chat_id=0,
+                message=None,
+                params=public_params,
+                plugin_name=manifest.name,
+                identity=PluginExecutionIdentity(
+                    account_id=ctx.account_id or "",
+                    chat_id=0,
+                ),
+            )
+        host = host_cls(
+            plugin_name=manifest.name,
+            ctx=raw_ctx,
+            timeout=manifest.timeout_seconds,
+            trigger_type=trigger_type,
+        )
+        return await host.execute()
+
+    return _run_via_plugin_host
+
+
 class ExtensionRegistry:
-    """统一管理标准扩展插件，并可同步桥接既有 PluginRegistry 中的传统动作插件。"""
+    """统一管理标准扩展插件，并与既有 PluginRegistry 双向同步。"""
 
     def __init__(self) -> None:
         self._extensions: dict[str, RegisteredExtension] = {}
@@ -118,15 +164,33 @@ class ExtensionRegistry:
         items.sort(key=lambda e: e.manifest.name)
         return items
 
+    def sync_plugin_from_legacy(self, name: str) -> RegisteredExtension | None:
+        """按名称将既有 PluginRegistry 中的单个插件同步至本注册表。"""
+        meta = PluginRegistry.get(name)
+        if meta is None:
+            return None
+        existing = self._extensions.get(name)
+        manifest = PluginManifest.from_plugin_meta(meta)
+        enabled = PluginRegistry.is_enabled(name)
+        if existing is not None:
+            existing.manifest = manifest
+            existing.handler = meta.handler
+            existing.enabled = enabled
+            if enabled:
+                existing.health.mark_enabled()
+            else:
+                existing.health.mark_disabled()
+            return existing
+        return self.register(manifest, meta.handler, enabled=enabled)
+
     def sync_from_legacy_registry(self) -> int:
-        """从现有 tg_signer.core.plugins.PluginRegistry 同步导入已注册的兼容插件。"""
+        """从现有 tg_signer.core.plugins.PluginRegistry 全量同步导入已注册的兼容插件。"""
         imported = 0
-        for meta in PluginRegistry.list_plugins().values():
-            if meta.name in self._extensions:
+        for name in list(PluginRegistry.list_plugins().keys()):
+            if name in self._extensions:
                 continue
-            manifest = PluginManifest.from_plugin_meta(meta)
-            self.register(manifest, meta.handler, enabled=bool(meta.enabled))
-            imported += 1
+            if self.sync_plugin_from_legacy(name) is not None:
+                imported += 1
         return imported
 
 
@@ -142,7 +206,11 @@ class PluginLifecycleManager:
     ) -> None:
         self.registry = registry or ExtensionRegistry()
         self.store = store or PluginStore()
-        self._subprocess_runner = subprocess_runner
+        self._subprocess_runner: SubprocessRunnerCallable = (
+            subprocess_runner
+            if subprocess_runner is not None
+            else build_default_subprocess_runner()
+        )
 
     def persist_state(self, name: str, enabled: bool) -> None:
         self.store.set(STATE_NAMESPACE, name, {"enabled": bool(enabled)})
@@ -170,6 +238,35 @@ class PluginLifecycleManager:
         entry = self.registry.get(name)
         return dict(entry.config) if entry is not None else {}
 
+    def sync_legacy_enabled_state(self, name: str, *, enabled: bool) -> None:
+        """供既有 PluginRegistry.set_disabled 同步启停状态到新管理器。"""
+        entry = self.registry.get(name) or self.registry.sync_plugin_from_legacy(name)
+        if entry is not None:
+            entry.enabled = bool(enabled)
+            if enabled:
+                entry.health.mark_enabled()
+            else:
+                entry.health.mark_disabled()
+
+    def validate_legacy_execution(self, name: str) -> str | None:
+        """供既有 SubprocessPluginAdapter 在执行前同步 Manifest 并校验隔离策略。"""
+        entry = self.registry.sync_plugin_from_legacy(name) or self.registry.get(name)
+        if entry is None:
+            return None
+        return IsolationPolicyEnforcer.validate_execution_mode(entry.manifest)
+
+    def record_legacy_execution_outcome(
+        self, name: str, *, success: bool, error: str | None = None
+    ) -> None:
+        """同步记录既有运行时执行结果到统一插件健康状态。"""
+        entry = self.registry.get(name) or self.registry.sync_plugin_from_legacy(name)
+        if entry is None:
+            return
+        if success:
+            entry.health.record_success()
+        else:
+            entry.health.record_failure(error or "plugin execution failed")
+
     async def _run_hook(
         self, handler: Any, hook_name: str, ctx: ScopedPluginContext | None = None
     ) -> None:
@@ -182,12 +279,14 @@ class PluginLifecycleManager:
             await res
 
     async def enable(self, name: str) -> bool:
-        entry = self.registry.get(name)
+        entry = self.registry.get(name) or self.registry.sync_plugin_from_legacy(name)
         if entry is None:
             return False
         entry.enabled = True
         entry.health.mark_enabled()
         self.persist_state(name, True)
+        if PluginRegistry.get(name) is not None:
+            PluginRegistry.set_disabled(name, disabled=False)
         ctx = ScopedPluginContext.create(
             plugin_name=name,
             account_id=None,
@@ -201,12 +300,14 @@ class PluginLifecycleManager:
         return True
 
     async def disable(self, name: str) -> bool:
-        entry = self.registry.get(name)
+        entry = self.registry.get(name) or self.registry.sync_plugin_from_legacy(name)
         if entry is None:
             return False
         entry.enabled = False
         entry.health.mark_disabled()
         self.persist_state(name, False)
+        if PluginRegistry.get(name) is not None:
+            PluginRegistry.set_disabled(name, disabled=True)
         ctx = ScopedPluginContext.create(
             plugin_name=name,
             account_id=None,
@@ -312,8 +413,8 @@ class PluginLifecycleManager:
         timeout_seconds: float | None = None,
         cleanup_callback: Callable[[], Any] | None = None,
     ) -> PluginInvocationResult:
-        """受控调用插件：隔离策略校验、超时、取消传播、异常隔离与资源清理。"""
-        entry = self.registry.get(name)
+        """受控调用插件：隔离策略校验、命名空间受控存储、超时、取消传播与资源清理。"""
+        entry = self.registry.get(name) or self.registry.sync_plugin_from_legacy(name)
         if entry is None:
             return PluginInvocationResult(
                 plugin_name=name,
@@ -333,12 +434,17 @@ class PluginLifecycleManager:
             )
 
         started = time.monotonic()
+        scoped_storage = (
+            ScopedPluginStoreFacade(self.store, plugin_name=name)
+            if "storage" in entry.manifest.permissions
+            else None
+        )
         ctx = ScopedPluginContext.create(
             plugin_name=name,
             account_id=account_id,
             permissions=entry.manifest.permissions,
             config=entry.config,
-            storage=self.store if "storage" in entry.manifest.permissions else None,
+            storage=scoped_storage,
         )
         call_params = dict(params or {})
         effective_timeout = (
@@ -350,11 +456,6 @@ class PluginLifecycleManager:
         try:
             mode = IsolationPolicyEnforcer.validate_execution_mode(entry.manifest)
             if mode == "subprocess":
-                if self._subprocess_runner is None:
-                    raise PluginSecurityBoundaryError(
-                        "SUBPROCESS_RUNNER_REQUIRED",
-                        f"插件 '{name}' 要求 subprocess 隔离执行，但未配置 subprocess_runner",
-                    )
                 value = await asyncio.wait_for(
                     self._subprocess_runner(entry.manifest, ctx, call_params),
                     timeout=effective_timeout,
@@ -424,3 +525,25 @@ class PluginLifecycleManager:
                         await cleanup_res
                 except Exception:
                     pass
+
+
+_DEFAULT_MANAGER_LOCK = threading.RLock()
+_DEFAULT_MANAGER: PluginLifecycleManager | None = None
+
+
+def get_default_plugin_lifecycle_manager() -> PluginLifecycleManager:
+    """获取进程级共享的默认 PluginLifecycleManager（与既有 PluginRegistry / PluginProcessHost 双向接入）。"""
+    global _DEFAULT_MANAGER
+    with _DEFAULT_MANAGER_LOCK:
+        if _DEFAULT_MANAGER is None:
+            _DEFAULT_MANAGER = PluginLifecycleManager()
+        return _DEFAULT_MANAGER
+
+
+def reset_default_plugin_lifecycle_manager(
+    manager: PluginLifecycleManager | None = None,
+) -> None:
+    """重置默认管理器（供测试注入隔离实例或恢复默认状态）。"""
+    global _DEFAULT_MANAGER
+    with _DEFAULT_MANAGER_LOCK:
+        _DEFAULT_MANAGER = manager
