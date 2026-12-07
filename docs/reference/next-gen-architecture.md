@@ -322,6 +322,27 @@ flowchart LR
   - **渐进接入既有子系统**（`backend/infrastructure/events/bridges.py`）：`sign_history_events` 保持原 API 并同步发布 `SSEEventPublished`、`NotificationOutboxBridge` 衔接既有 `NotificationOutbox` 回执语义、`KeywordMonitorService` 发射 `RuleMatched` 并支持挂载 `UpdateDispatcher`、`chatops_bot` 发射 `ChatOpsEventPublished`、`ExecutionQueue` 支持终态同事务写 Outbox。
 - **兼容性与边界**：对外 REST API / SSE / CLI / 插件契约与既有测试替身 100% 保持兼容；不触及 JEV/AI（Batch 7）与模块大拆分（Batch 8）。
 
+### ADR-014（Batch 7a 落地）：统一 DecisionEngine 门面、分级决策（L0–L3）、Prompt Injection 信任边界与自愈验证门禁
+
+- **原有问题**：JEV 语义决策（`tg_signer/semantic/`）、多节点 AI 故障转移（`tg_signer/core/ai_failover.py`）与规则自愈补丁（`backend/services/semantic/suggestions.py`）分散在不同模块，缺乏统一的 L0/L1/L2/L3 分级决策路由、文本/视觉能力声明、Token 与费用预算上限、全链路 `DecisionTrace`、统一的外部消息 Prompt Injection 边界以及禁止运行时直接篡改任务的自愈门禁。
+- **最终方案**：
+  - 在 `tg_signer/decision/`（零 `backend` / FastAPI 依赖）落地 `DecisionEngine` 门面，整合 `DecisionRouter`、`DeterministicRuleEngine`（L0）、`JEVSemanticEngine` + `SystemOneAdapter`（L1，**直接复用现有 `JevClient` / `SemanticService` / `CircuitBreaker` / `JevDecisionCache`，零重写、零降级**）、`ProviderRegistry` + `CapabilityResolver` + `BudgetTracker` + `LLMDecisionProvider`（L2，复用 `AIProviderManager` 保持与 AxonHub 等 OpenAI 兼容网关良好兼容，不重复造 API 网关）与 L3 安全停止/人工复核兜底。
+  - **Prompt Injection 与动作授权边界**（`tg_signer/decision/security.py`）：外部 Telegram 消息强制经 `<untrusted_telegram_message>` 边界隔离并扫描中英文越权指令；AI 结构化 JSON 输出强校验并拒绝空内容、越界置信度、越界选项、`tool_calls`/`shell_command` 等未授权字段，严禁 AI 获得任意工具、系统命令或凭据访问权。
+  - **规则自愈验证流程**（`tg_signer/decision/self_healing.py`）：强制 `DRAFT → VALIDATED（白名单路径）→ VERIFIED（影子回放验证）→ APPROVED（人工审批）→ APPLIED`，**硬性禁止修改正在执行的任务（`is_task_running=True`）或配置版本已漂移的任务**。
+- **兼容性与边界**：原有 `tg_signer/semantic/` 与 `backend/services/semantic/` 100% 保持原签名与语义；新增模块覆盖率 `88.10%`。
+
+### ADR-015（Batch 7b 落地）：标准化插件 Manifest、7 类扩展协议与受信任/不可信安全边界
+
+- **原有问题**：既有插件体系集中在动作插件（`PluginRegistry` + `PluginProcessHost`），缺少面向 Trigger / Condition / DecisionProvider / Notification / Integration / Bot 的统一扩展协议、标准化 Manifest/健康检查与配置持久化抽象，且需明确区分主进程上下文约束与真正安全沙箱的边界。
+- **最终方案**：
+  - 在 `tg_signer/plugins/`（零 `backend` / FastAPI 依赖）落地 `PluginManifest`（兼容 `PluginMeta` 与现有 v1/v2 插件）、7 类扩展协议（`ActionPlugin`/`TriggerPlugin`/`ConditionPlugin`/`DecisionProviderPlugin`/`NotificationPlugin`/`IntegrationPlugin`/`BotPlugin` + `PluginLifecycleHooks`）、`ExtensionRegistry`（支持 `sync_from_legacy_registry()` 桥接既有 `PluginRegistry`）与 `PluginLifecycleManager`（独立启停与配置持久化至 `PluginStore` SQLite WAL、超时/取消传播、异常隔离不崩核心运行时、`finally` 资源清理与健康状态追踪）。
+  - **受控上下文与隔离策略强制器**（`tg_signer/plugins/security.py`）：`ScopedPluginContext` 按 `(plugin_name, account_id, granted_permissions)` 最小化隔离，显式阻断跨账号访问与敏感凭据读取；`IsolationPolicyEnforcer` 强制 `untrusted_community` 插件仅允许 `subprocess` 隔离执行，禁止 `in_process` 放行。
+  - **不强行插件化内部核心业务**：保留账号、调度、PulseFlow 核心等内部模块的既有实现。
+- **安全边界如实声明与待主人拍板项**：
+  - Python 主进程内的接口限制（`ScopedPluginContext`）**不等于安全沙箱**，仅用于受信任的内置/本地插件；
+  - 不可信社区插件当前已强制走独立子进程（`subprocess`）+ 环境变量脱敏（`build_sanitized_worker_env`）+ 进程树强杀（`kill_process_tree`）+ 静态 AST 阻断门禁（`enforce_plugin_security`），但**尚未提供 OS 级强沙箱（seccomp / 只读根文件系统 / 无网络命名空间 / 独立容器）**。
+  - **待主人拍板**：单容器默认自托管部署下，不可信社区插件维持「独立子进程 + 环境变量脱敏 + AST 阻断门禁 + 显式开关」即可，还是需要进一步引入 OS 级隔离（如 Linux namespace / 容器侧车，会增加部署权限或复杂度）？
+
 ---
 
 ## 7. 数据权威来源（Source of Truth）治理总表（Batch 2b 确立）
