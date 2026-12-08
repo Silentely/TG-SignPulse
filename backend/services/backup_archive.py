@@ -11,11 +11,19 @@ import secrets
 import shutil
 import tarfile
 import tempfile
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable, Optional, Sequence, Tuple
+from typing import BinaryIO, Iterable, Optional, Sequence, Tuple
 
+from backend.services.backup_crypto import (
+    MAGIC,
+    MAX_EXTRACT_BYTES,
+    encrypted_backup_writer,
+    open_decrypted_backup,
+)
 from backend.services.backup_manifest import (
+    BACKUP_EXCLUDED_ROOTS,
     MANIFEST_NAME,
     MANIFEST_VERSION,
     build_backup_manifest,
@@ -51,6 +59,22 @@ def _normalize_member_mode(info: tarfile.TarInfo) -> tarfile.TarInfo:
     return info
 
 
+def _backup_members(source: Path, data_dir: Path) -> Iterator[Path]:
+    relative = source.relative_to(data_dir)
+    if relative.parts and relative.parts[0] in BACKUP_EXCLUDED_ROOTS:
+        return
+    yield source
+    for root, directories, files in os.walk(source):
+        directory = Path(root)
+        if directory == data_dir:
+            directories[:] = [
+                name for name in directories if name not in BACKUP_EXCLUDED_ROOTS
+            ]
+            files = [name for name in files if name not in BACKUP_EXCLUDED_ROOTS]
+        directories.sort()
+        yield from (directory / name for name in sorted(directories + files))
+
+
 def create_backup_tarball(
     data_dir: Path,
     dest: Path,
@@ -72,17 +96,25 @@ def create_backup_tarball(
         os.chmod(dest.parent, 0o700)
     temp_dest = dest.with_name(f"{dest.name}.tmp.{secrets.token_hex(4)}")
     added = 0
+    should_encrypt = encrypt is True or (
+        encrypt is None and (dest.name.endswith(".spbak") or password is not None)
+    )
     try:
         # O_EXCL + 0600：临时文件自创建起即仅属主可读，不受进程 umask 影响
         fd = os.open(temp_dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with (
-            tempfile.TemporaryDirectory(prefix="signpulse-snapshot-") as stage_name,
             os.fdopen(fd, "wb") as raw,
+            tempfile.TemporaryDirectory(prefix="signpulse-snapshot-") as stage_name,
         ):
             stage = Path(stage_name)
             files = []
             seen = set()
-            with tarfile.open(fileobj=raw, mode="w:gz") as tar:
+            writer = (
+                encrypted_backup_writer(raw, password=password)
+                if should_encrypt
+                else contextlib.nullcontext(raw)
+            )
+            with writer as output, tarfile.open(fileobj=output, mode="w|gz") as tar:
                 for rel in paths:
                     # 拒绝绝对路径与父目录穿越
                     rel_p = Path(rel) if rel else None
@@ -105,10 +137,7 @@ def create_backup_tarball(
                         continue
                     if not src.exists():
                         continue
-                    candidates = (
-                        [src, *sorted(src.rglob("*"))] if src.is_dir() else [src]
-                    )
-                    for candidate in candidates:
+                    for candidate in _backup_members(src, data_dir):
                         # Never follow nested symlinks or include volatile SQLite journals.
                         if (
                             candidate.is_symlink()
@@ -168,23 +197,6 @@ def create_backup_tarball(
                 temp_dest.unlink(missing_ok=True)
             raise ValueError("没有可备份的文件")
 
-        should_encrypt = encrypt is True or (
-            encrypt is None and (dest.name.endswith(".spbak") or password is not None)
-        )
-        if should_encrypt:
-            from backend.services.backup_crypto import (
-                MAX_ENCRYPT_INPUT_BYTES,
-                encrypt_backup,
-            )
-
-            if temp_dest.stat().st_size > MAX_ENCRYPT_INPUT_BYTES:
-                raise ValueError(
-                    f"加密备份原始归档超过内存安全上限 ({MAX_ENCRYPT_INPUT_BYTES} 字节)"
-                )
-            raw_bytes = temp_dest.read_bytes()
-            encrypted_bytes = encrypt_backup(raw_bytes, password=password)
-            temp_dest.write_bytes(encrypted_bytes)
-
         os.chmod(temp_dest, 0o600)
         temp_dest.replace(dest)
         return dest
@@ -209,32 +221,47 @@ def extract_backup_archive(
     - 权限收敛（目录 0700，文件 0600）
     返回成功解压的文件数量。
     """
-    from backend.services.backup_crypto import (
-        MAGIC,
-        MAX_EXTRACT_BYTES,
-        decrypt_backup,
-    )
-
-    limit = max_extract_bytes if max_extract_bytes is not None else MAX_EXTRACT_BYTES
     archive_path = Path(archive_path)
     if not archive_path.exists() or not archive_path.is_file():
         raise ValueError(f"备份文件不存在: {archive_path}")
+    with archive_path.open("rb") as source:
+        return extract_backup_stream(
+            source,
+            target_dir,
+            password=password,
+            encrypted=archive_path.name.endswith(".spbak"),
+            max_extract_bytes=max_extract_bytes,
+        )
 
+
+def extract_backup_stream(
+    source: BinaryIO,
+    target_dir: Path,
+    *,
+    password: Optional[str] = None,
+    encrypted: bool = False,
+    max_extract_bytes: Optional[int] = None,
+) -> int:
+    """从可定位的归档流解压，支持本地文件及 multipart 上传暂存文件。"""
+    limit = max_extract_bytes if max_extract_bytes is not None else MAX_EXTRACT_BYTES
     target_dir = Path(target_dir).resolve()
     target_dir.mkdir(parents=True, exist_ok=True)
     with contextlib.suppress(OSError):
         os.chmod(target_dir, 0o700)
 
-    raw = archive_path.read_bytes()
-    if raw.startswith(MAGIC) or archive_path.name.endswith(".spbak"):
-        tar_bytes = decrypt_backup(raw, password=password)
-    else:
-        tar_bytes = raw
+    source.seek(0)
+    encrypted = source.read(len(MAGIC)) == MAGIC or encrypted
+    source.seek(0)
+    reader = (
+        open_decrypted_backup(source, password=password)
+        if encrypted
+        else contextlib.nullcontext(source)
+    )
 
     extracted_count = 0
     total_bytes = 0
-    with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:*") as tar:
-        for member in tar.getmembers():
+    with reader as payload, tarfile.open(fileobj=payload, mode="r:*") as tar:
+        for member in tar:
             name = member.name
             if not name or name.startswith(("/", "\\")) or ":" in name or "\0" in name:
                 logger.warning("跳过非法归档成员: %s", name)

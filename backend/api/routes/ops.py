@@ -304,7 +304,7 @@ async def import_backup_archive(
         extracted_count = await restore_archive(
             data_dir=Path(get_settings().resolve_base_dir()),
             filename=file.filename,
-            read_chunk=file.read,
+            archive=file.file,
             password=password,
             release_request_storage=release_request_storage,
         )

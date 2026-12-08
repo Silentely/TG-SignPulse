@@ -11,6 +11,7 @@ const JevSettings = defineAsyncComponent(() => import('../components/settings/Je
 const BotNotifySettings = defineAsyncComponent(() => import('../components/settings/BotNotifySettings.vue').then((m) => m.default))
 const DataManagementSettings = defineAsyncComponent(() => import('../components/settings/DataManagementSettings.vue').then((m) => m.default))
 const DataDictSettings = defineAsyncComponent(() => import('../components/settings/DataDictSettings.vue').then((m) => m.default))
+const RuntimeDiagnosticsSettings = defineAsyncComponent(() => import('../components/settings/RuntimeDiagnosticsSettings.vue'))
 const AboutSettings = defineAsyncComponent(() => import('../components/settings/AboutSettings.vue').then((m) => m.default))
 
 const {
@@ -210,6 +211,8 @@ watch(
 
       <!-- 素材数据字典（底部通栏，双栏展示使用概览与我的字典） -->
       <DataDictSettings />
+
+      <RuntimeDiagnosticsSettings :runtime-status="runtimeStatus" />
 
       <!-- 关于与系统信息卡片（底部通栏） -->
       <AboutSettings

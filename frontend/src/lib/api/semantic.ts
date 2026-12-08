@@ -114,12 +114,17 @@ export const testSemanticConnection = (body?: { api_key?: string; base_url?: str
     body: JSON.stringify(body || {}),
   }, token)
 
-export const listSemanticObservations = (params: { account_name?: string; task_name?: string; limit?: number }, token: string = getAuthToken()) => {
+export const listSemanticObservations = (
+  params: { account_name?: string; task_name?: string; limit?: number; offset?: number },
+  token: string = getAuthToken(),
+  signal?: AbortSignal,
+) => {
   const query = new URLSearchParams()
   if (params.account_name) query.set('account_name', params.account_name)
   if (params.task_name) query.set('task_name', params.task_name)
   if (params.limit) query.set('limit', String(params.limit))
-  return request<{ total: number; items: SemanticObservation[] }>(`/semantic/observations?${query.toString()}`, {}, token)
+  if (params.offset) query.set('offset', String(params.offset))
+  return request<{ total: number; items: SemanticObservation[] }>(`/semantic/observations?${query.toString()}`, { signal }, token)
 }
 
 export const labelSemanticObservation = (

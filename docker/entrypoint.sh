@@ -16,13 +16,30 @@ fi
 DEFAULT_UID="${APP_UID:-10001}"
 DEFAULT_GID="${APP_GID:-10001}"
 
-# 非 root 启动（Dockerfile 已 USER app）：直接以当前身份运行。
+prepare_temp_dir() {
+  if [ -n "${TMPDIR:-}" ]; then
+    return
+  fi
+
+  # multipart 上传会溢出到临时文件。默认使用数据卷磁盘，避免占满 Compose 的 /tmp tmpfs。
+  TMPDIR=/data/.tg-signpulse-temp
+  if [ -L "$TMPDIR" ] ||
+    ! "$@" mkdir -p -m 0700 "$TMPDIR" ||
+    ! "$@" chmod 0700 "$TMPDIR"; then
+    echo "ERROR: 无法准备私有临时目录 $TMPDIR。" >&2
+    exit 1
+  fi
+  export TMPDIR
+}
+
+# 通过 Docker --user 或 Compose user 显式以非 root 启动时，沿用当前身份。
 if [ "$(id -u)" -ne 0 ]; then
   if [ ! -d /data ] || [ ! -w /data ]; then
     echo "ERROR: 当前用户无法写入 /data；请修正挂载卷属主（chown -R 10001:10001 ./data）。" >&2
     exit 1
   fi
-  exec uvicorn backend.main:app --host 0.0.0.0 --port "${PORT_VALUE}" ${ACCESS_LOG_OPT}
+  prepare_temp_dir
+  exec tini -- uvicorn backend.main:app --host 0.0.0.0 --port "${PORT_VALUE}" ${ACCESS_LOG_OPT}
 fi
 
 # 以 root 启动时只做「把 /data 归属收敛到目标身份」这一件事，然后立即降权。
@@ -44,12 +61,13 @@ if [ "${AUTO_FIX_PERMS}" != "0" ]; then
     exit 1
   fi
 
-  for p in /data /data/.signer /data/sessions /data/logs /data/plugins; do
-    if [ -e "${p}" ]; then
-      chmod -R u+rwX "${p}" 2>/dev/null || true
-    fi
-  done
+  # Compose 中 root 没有 CAP_FOWNER。chown 后由数据属主补齐权限。
+  if ! gosu "${DEFAULT_UID}:${DEFAULT_GID}" chmod -R u+rwX /data; then
+    echo "ERROR: 无法为 ${DEFAULT_UID}:${DEFAULT_GID} 补齐 /data 属主读写权限。" >&2
+    exit 1
+  fi
 fi
 
+prepare_temp_dir gosu "${DEFAULT_UID}:${DEFAULT_GID}"
 exec gosu "${DEFAULT_UID}:${DEFAULT_GID}" \
-  uvicorn backend.main:app --host 0.0.0.0 --port "${PORT_VALUE}" ${ACCESS_LOG_OPT}
+  tini -- uvicorn backend.main:app --host 0.0.0.0 --port "${PORT_VALUE}" ${ACCESS_LOG_OPT}

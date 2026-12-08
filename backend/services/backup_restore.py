@@ -8,12 +8,14 @@ import os
 import shutil
 import tempfile
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from pathlib import Path
+from typing import BinaryIO
 
 from filelock import FileLock, Timeout
 
 from backend.scheduler.instance_lock import has_scheduler_lock
+from backend.services.backup_manifest import DATA_TEMP_DIR, LOCAL_SECRET_KEY_FILE
 
 logger = logging.getLogger("backend.ops")
 
@@ -124,7 +126,7 @@ async def _start_restore_services() -> None:
 
 def _can_rename_parent(data_dir: Path) -> bool:
     try:
-        if os.path.ismount(str(data_dir)):
+        if os.path.ismount(str(data_dir)) or (data_dir / DATA_TEMP_DIR).is_dir():
             return False
         if not os.access(str(data_dir.parent), os.W_OK):
             return False
@@ -157,6 +159,21 @@ def _swap_dir_contents(
         shutil.move(str(item), str(target))
 
 
+def _keep_local_secret_key(data_dir: Path, staging_dir: Path) -> None:
+    """目录整体切换时将实例密钥留在新目录，旧目录仍保留回滚副本。"""
+    staged_key = staging_dir / LOCAL_SECRET_KEY_FILE
+    if staged_key.is_dir() and not staged_key.is_symlink():
+        shutil.rmtree(staged_key)
+    else:
+        staged_key.unlink(missing_ok=True)
+    local_key = data_dir / LOCAL_SECRET_KEY_FILE
+    if local_key.is_file():
+        with local_key.open("rb") as source:
+            fd = os.open(staged_key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as target:
+                shutil.copyfileobj(source, target)
+
+
 async def _activate_staged_restore(data_dir: Path, staging_dir: Path) -> None:
     global _restore_maintenance
     ensure_single_process_restore()
@@ -164,6 +181,8 @@ async def _activate_staged_restore(data_dir: Path, staging_dir: Path) -> None:
     parent_dir = data_dir.parent if use_parent else data_dir
     old = parent_dir / f".{data_dir.name}.restore-old-{uuid.uuid4().hex}"
     failed = parent_dir / f".{data_dir.name}.restore-failed-{uuid.uuid4().hex}"
+    local_paths = {LOCAL_SECRET_KEY_FILE, DATA_TEMP_DIR}
+    exclude = {old.name, failed.name, staging_dir.name, ".restore.lock", *local_paths}
     moved_old = False
     moved_new = False
     healthy = True
@@ -180,17 +199,17 @@ async def _activate_staged_restore(data_dir: Path, staging_dir: Path) -> None:
         healthy = False
         await _stop_restore_services()
         if use_parent:
+            _keep_local_secret_key(data_dir, staging_dir)
             data_dir.rename(old)
             moved_old = True
             moved_new = True
             staging_dir.rename(data_dir)
         else:
             old.mkdir(parents=True, exist_ok=True)
-            exclude = {old.name, failed.name, staging_dir.name, ".restore.lock"}
             moved_old = True
             _swap_dir_contents(data_dir, old, exclude_names=exclude)
             moved_new = True
-            _swap_dir_contents(staging_dir, data_dir)
+            _swap_dir_contents(staging_dir, data_dir, exclude_names=local_paths)
         await _start_restore_services()
         healthy = True
     except BaseException:
@@ -202,7 +221,6 @@ async def _activate_staged_restore(data_dir: Path, staging_dir: Path) -> None:
                     data_dir.rename(failed)
                 old.rename(data_dir)
             else:
-                exclude = {old.name, failed.name, staging_dir.name, ".restore.lock"}
                 if moved_new:
                     _swap_dir_contents(data_dir, failed, exclude_names=exclude)
                 if old.exists():
@@ -222,21 +240,39 @@ async def _activate_staged_restore(data_dir: Path, staging_dir: Path) -> None:
             _restore_maintenance = False
 
 
+def _stage_uploaded_archive(
+    archive: BinaryIO, filename: str, staging_dir: Path, password: str | None
+) -> int:
+    from backend.services.backup_archive import extract_backup_stream
+    from backend.services.backup_crypto import MAX_EXTRACT_BYTES
+    from backend.services.backup_manifest import validate_backup_manifest
+
+    size = archive.seek(0, os.SEEK_END)
+    if size == 0:
+        raise ValueError("上传的文件为空")
+    if size > MAX_EXTRACT_BYTES:
+        raise ValueError(f"备份文件大小超出限制 ({MAX_EXTRACT_BYTES} 字节)")
+
+    extracted_count = extract_backup_stream(
+        archive, staging_dir, password=password, encrypted=filename.endswith(".spbak")
+    )
+    if extracted_count == 0:
+        raise ValueError("备份归档未包含任何可恢复的文件，已取消导入以避免清空现有数据")
+    validate_backup_manifest(None, staging_dir)
+    return extracted_count
+
+
 async def restore_archive(
     *,
     data_dir: Path,
     filename: str | None,
-    read_chunk: Callable[[int], Awaitable[bytes]],
+    archive: BinaryIO,
     password: str | None,
     release_request_storage: Callable[[], None] | None = None,
 ) -> int:
     """暂存、校验并在维护窗口内切换归档，返回恢复文件数。"""
     ensure_single_process_restore()
-    from backend.services.backup_archive import extract_backup_archive
-    from backend.services.backup_crypto import (
-        MAX_EXTRACT_BYTES,
-        BackupDecryptionError,
-    )
+    from backend.services.backup_crypto import BackupDecryptionError
 
     if not data_dir.exists():
         data_dir.mkdir(parents=True, exist_ok=True)
@@ -247,8 +283,6 @@ async def restore_archive(
             "仅支持导入 .spbak 或 .tar.gz 格式的备份归档",
         )
 
-    tmp_dir = Path(tempfile.mkdtemp(prefix="tg-signpulse-restore-"))
-    tmp_file = tmp_dir / "upload_archive"
     staging_parent = data_dir.parent if _can_rename_parent(data_dir) else data_dir
     staging_dir = Path(
         tempfile.mkdtemp(
@@ -257,38 +291,20 @@ async def restore_archive(
     )
     switched = False
     try:
-        total_bytes = 0
-        with tmp_file.open("wb") as output:
-            while True:
-                chunk = await read_chunk(1024 * 1024)
-                if not chunk:
-                    break
-                total_bytes += len(chunk)
-                if total_bytes > MAX_EXTRACT_BYTES:
-                    raise ValueError(
-                        f"备份文件大小超出限制 ({MAX_EXTRACT_BYTES} 字节)",
-                    )
-                output.write(chunk)
-
-        if total_bytes == 0:
-            raise ValueError(
-                "上传的文件为空",
-            )
-
-        extracted_count = await asyncio.to_thread(
-            extract_backup_archive,
-            tmp_file,
+        stage_work = asyncio.get_running_loop().run_in_executor(
+            None,
+            _stage_uploaded_archive,
+            archive,
+            filename,
             staging_dir,
-            password=password,
+            password,
         )
-        if extracted_count == 0:
-            raise ValueError(
-                "备份归档未包含任何可恢复的文件，已取消导入以避免清空现有数据",
-            )
-
-        from backend.services.backup_manifest import validate_backup_manifest
-
-        await asyncio.to_thread(validate_backup_manifest, tmp_file, staging_dir)
+        try:
+            extracted_count = await asyncio.shield(stage_work)
+        except asyncio.CancelledError:
+            # 请求持有上传文件。解压线程退出后才能关闭文件和清理暂存目录。
+            await asyncio.gather(stage_work, return_exceptions=True)
+            raise
 
         if release_request_storage is not None:
             release_request_storage()
@@ -319,6 +335,5 @@ async def restore_archive(
         logger.exception("导入备份归档失败")
         raise RestoreFailed("备份归档导入失败，请查看服务端日志") from exc
     finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
         if not switched:
             shutil.rmtree(staging_dir, ignore_errors=True)

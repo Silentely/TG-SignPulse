@@ -33,6 +33,22 @@
 | `GET /api/keyword-hits/export` | 导出命中记录 CSV（UTF-8 BOM） |
 | `DELETE /api/keyword-hits` | 清空命中记录（可按账号/任务过滤） |
 
+### 运行时诊断
+
+在 **系统设置 → 运行时诊断** 查看当前进程的组件状态、队列积压、账号连接、FloodWait 冷却、延迟与资源指标。列表按需读取，可选择执行队列、持久化运行、JEV 决策观测或存储迁移。
+
+| 端点 | 说明 |
+| --- | --- |
+| `GET /api/ops/runtime-status` | 就绪、调度器角色和锁状态 |
+| `GET /api/ops/runtime-diagnostics` | 生命周期、进程指标、持久化队列汇总与 Telegram 连接统计 |
+| `GET /api/runtime/queue` | 队列状态、尝试次数、执行时间和租约。支持 `status`、`limit` 和 `offset` |
+| `GET /api/runtime/runs` | 执行状态与业务结果。可使用 `status=UNCERTAIN` 排查不确定运行 |
+| `GET /api/runtime/runs/{run_id}` | 节点检查点、恢复边界与未确认操作。使用 `offset` 与 `operation_offset` 分别分页 |
+| `GET /api/runtime/accounts` | 当前进程有连接或处于 FloodWait 冷却的账号 |
+| `GET /api/runtime/storage` | 任务配置权威来源、迁移模式和最近一次迁移账本 |
+
+当运行处于 `UNCERTAIN`，从运行详情读取账号、时间、节点和操作状态，然后在 Telegram 中核验动作是否已经发生。处理前避免再次执行可能已经生效的动作。现有任务日志依然用于查看实时运行和历史结果，诊断中的持久化运行列表只展示已入库记录。
+
 ### JEV 语义引擎与智能自愈 API
 
 | 端点 | 说明 |
@@ -57,7 +73,7 @@
    - `auto`（默认）：已配置 WebDAV 时自动上传至 WebDAV 远端；未配置或参数携带 `target=download` 时回退为浏览器下载流。
    - `webdav`：仅上传至 WebDAV，未配置时报错阻止。
 5. **自动备份**：WebDAV 上传成功后清理本地临时副本并按 `auto_backup_keep` 轮转远端旧包；上传失败保留本地副本并发送 Bot 告警通知。
-6. 下载为流式响应；恢复须停服后解压覆盖 `APP_DATA_DIR`（面板「灾难恢复指引」提供宿主机与 Docker 环境下的标准恢复命令）。
+6. 下载为流式响应。默认单进程 SQLite 可使用面板在线恢复。也可按备份指南停服后恢复数据目录。
 7. `GET /api/ops/backup/status` 含 `webdav_configured`、`backup_target`、`auto_backup_enabled`、最近本地自动备份列表。
 
 ### 多实例与数据库

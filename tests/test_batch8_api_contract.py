@@ -1,4 +1,4 @@
-"""Guard the Batch 8 public schemas and the additive Batch 9 ops endpoint."""
+"""Guard the public schemas that predate the additive runtime read API."""
 
 import ast
 import hashlib
@@ -9,6 +9,23 @@ import pytest
 
 RUNTIME_DIAGNOSTICS_PATH = "/api/ops/runtime-diagnostics"
 BASELINE_OPS_DIGEST = "0de70ff0f101efe52b3550bc7ccd2f333e16e1607e4816218e730905fa5f9d7b"
+ADDITIVE_RUNTIME_SCHEMAS = {
+    "ExecutionStatus",
+    "QueueJobStatus",
+    "RuntimeAccount",
+    "RuntimeAccounts",
+    "RuntimeCheckpoint",
+    "RuntimeMigration",
+    "RuntimeOperation",
+    "RuntimePage_RuntimeCheckpoint_",
+    "RuntimePage_RuntimeOperation_",
+    "RuntimePage_RuntimeQueueItem_",
+    "RuntimePage_RuntimeRun_",
+    "RuntimeQueueItem",
+    "RuntimeRun",
+    "RuntimeRunDetail",
+    "RuntimeStorage",
+}
 
 
 def _contract_digest(contract):
@@ -41,7 +58,16 @@ def test_batch8_openapi_contract(section, baseline_digest):
 
     schema = app.openapi()
     if section == "components":
-        contract = schema["components"]
+        schemas = schema["components"]["schemas"]
+        assert ADDITIVE_RUNTIME_SCHEMAS <= schemas.keys()
+        contract = {
+            **schema["components"],
+            "schemas": {
+                name: model
+                for name, model in schemas.items()
+                if name not in ADDITIVE_RUNTIME_SCHEMAS
+            },
+        }
     else:
         prefix = f"/api/{section}"
         contract = {
@@ -72,6 +98,27 @@ def test_runtime_diagnostics_is_the_only_change_to_ops_contract():
         "type": "object",
         "title": "Response Runtime Diagnostics Api Ops Runtime Diagnostics Get",
     }
+
+
+def test_runtime_read_contract_is_additive_and_authenticated():
+    from backend.main import app
+
+    paths = app.openapi()["paths"]
+    runtime_paths = {
+        path: operations
+        for path, operations in paths.items()
+        if path.startswith("/api/runtime/")
+    }
+    assert set(runtime_paths) == {
+        "/api/runtime/accounts",
+        "/api/runtime/queue",
+        "/api/runtime/runs",
+        "/api/runtime/runs/{run_id}",
+        "/api/runtime/storage",
+    }
+    for operations in runtime_paths.values():
+        assert set(operations) == {"get"}
+        assert operations["get"]["security"] == [{"OAuth2PasswordBearer": []}]
 
 
 def test_sign_task_route_delegates_flow_compilation_and_avatar_download():

@@ -1713,7 +1713,7 @@ export interface paths {
         };
         /**
          * List Scheduled Jobs
-         * @description 列出 APScheduler 中的待执行任务（下次运行时间）。
+         * @description 列出 APScheduler 中的待执行任务（下次运行时间），并附带当前实例调度角色与权威性。
          */
         get: operations["list_scheduled_jobs_api_ops_scheduled_jobs_get"];
         put?: never;
@@ -1736,6 +1736,26 @@ export interface paths {
          * @description 返回数据目录备份相关状态，便于面板提示运维。
          */
         get: operations["backup_status_api_ops_backup_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/backup/download/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Prepared Backup
+         * @description 通过一次性短时票据直接流式下载备份归档，避免浏览器整包缓冲进内存。
+         */
+        get: operations["download_prepared_backup_api_ops_backup_download__token__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1890,6 +1910,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/runtime-diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Runtime Diagnostics
+         * @description 读取进程内运行时诊断及持久化队列积压。
+         */
+        get: operations["runtime_diagnostics_api_ops_runtime_diagnostics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/version": {
         parameters: {
             query?: never;
@@ -1944,6 +1984,91 @@ export interface paths {
          * @description 获取最近 N 天的签到历史趋势与成功率指标。
          */
         get: operations["get_trends_api_ops_trends_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Queue */
+        get: operations["queue_api_runtime_queue_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Runs */
+        get: operations["runs_api_runtime_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Run Detail */
+        get: operations["run_detail_api_runtime_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Accounts */
+        get: operations["accounts_api_runtime_accounts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Storage */
+        get: operations["storage_api_runtime_storage_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2988,7 +3113,7 @@ export interface paths {
         };
         /**
          * Ready Check
-         * @description 就绪探针：未完成启动时 503；就绪时附带调度锁与旧 API 写策略（便于运维自查）。
+         * @description 就绪探针：启动中或主节点核心自动化失败时 503；降级或就绪时附带角色与子系统状态。
          */
         get: operations["ready_check_readyz_get"];
         put?: never;
@@ -3985,6 +4110,12 @@ export interface components {
             /** Message */
             message: string;
         };
+        /**
+         * ExecutionStatus
+         * @description Persistent execution lifecycle status (distinct from business outcome).
+         * @enum {string}
+         */
+        ExecutionStatus: "PENDING" | "QUEUED" | "RUNNING" | "WAITING" | "RETRYING" | "PAUSED" | "RECOVERING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "TIMED_OUT" | "INTERRUPTED" | "UNCERTAIN";
         /** FlowValidationIssue */
         FlowValidationIssue: {
             /** Level */
@@ -5303,6 +5434,12 @@ export interface components {
             /** Username */
             username?: string;
         };
+        /**
+         * QueueJobStatus
+         * @description An enumeration.
+         * @enum {string}
+         */
+        QueueJobStatus: "queued" | "leased" | "running" | "succeeded" | "failed" | "cancelled" | "expired";
         /** ReloadPluginsResponse */
         ReloadPluginsResponse: {
             /** Count */
@@ -5454,6 +5591,188 @@ export interface components {
             /** Workflow Path */
             workflow_path?: string[];
         };
+        /** RuntimeAccount */
+        RuntimeAccount: {
+            /** Account Name */
+            account_name: string;
+            /** Connected Clients */
+            connected_clients: number;
+            /** Cooldown Until */
+            cooldown_until: number | null;
+            /** Cooldown Seconds */
+            cooldown_seconds: number;
+        };
+        /** RuntimeAccounts */
+        RuntimeAccounts: {
+            /** Items */
+            items: components["schemas"]["RuntimeAccount"][];
+        };
+        /** RuntimeCheckpoint */
+        RuntimeCheckpoint: {
+            /** Step Index */
+            step_index: number;
+            /** Current Node Id */
+            current_node_id: string;
+            /** Next Node Id */
+            next_node_id: string | null;
+            /** Recoverable */
+            recoverable: boolean;
+            /** Non Recoverable Reason */
+            non_recoverable_reason: string;
+            /** Wait Kind */
+            wait_kind: string | null;
+            /** Resume Deadline */
+            resume_deadline: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** RuntimeMigration */
+        RuntimeMigration: {
+            /** Run Id */
+            run_id: string;
+            /** Status */
+            status: string;
+            /** Scanned Count */
+            scanned_count: number | null;
+            /** Migrated Count */
+            migrated_count: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** RuntimeOperation */
+        RuntimeOperation: {
+            /** Operation Id */
+            operation_id: string;
+            /** Node Id */
+            node_id: string;
+            /** Kind */
+            kind: string;
+            /** State */
+            state: string;
+            /** Attempt */
+            attempt: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** RuntimePage[RuntimeCheckpoint] */
+        RuntimePage_RuntimeCheckpoint_: {
+            /** Items */
+            items: components["schemas"]["RuntimeCheckpoint"][];
+            /** Has More */
+            has_more: boolean;
+        };
+        /** RuntimePage[RuntimeOperation] */
+        RuntimePage_RuntimeOperation_: {
+            /** Items */
+            items: components["schemas"]["RuntimeOperation"][];
+            /** Has More */
+            has_more: boolean;
+        };
+        /** RuntimePage[RuntimeQueueItem] */
+        RuntimePage_RuntimeQueueItem_: {
+            /** Items */
+            items: components["schemas"]["RuntimeQueueItem"][];
+            /** Has More */
+            has_more: boolean;
+        };
+        /** RuntimePage[RuntimeRun] */
+        RuntimePage_RuntimeRun_: {
+            /** Items */
+            items: components["schemas"]["RuntimeRun"][];
+            /** Has More */
+            has_more: boolean;
+        };
+        /** RuntimeQueueItem */
+        RuntimeQueueItem: {
+            /** Job Id */
+            job_id: string;
+            /** Run Id */
+            run_id: string | null;
+            /** Account Name */
+            account_name: string;
+            /** Task Name */
+            task_name: string;
+            /** Trigger Source */
+            trigger_source: string;
+            /** Priority */
+            priority: number;
+            /** Status */
+            status: string;
+            /** Attempt */
+            attempt: number;
+            /** Max Attempts */
+            max_attempts: number;
+            /** Available At */
+            available_at: number;
+            /** Lease Expires At */
+            lease_expires_at: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** RuntimeRun */
+        RuntimeRun: {
+            /** Run Id */
+            run_id: string;
+            /** Account Name */
+            account_name: string;
+            /** Task Name */
+            task_name: string;
+            /** Execution Status */
+            execution_status: string;
+            /** Business Status */
+            business_status: string;
+            /** Config Revision */
+            config_revision: string;
+            /** Workflow Version */
+            workflow_version: string;
+            /** Failure Code */
+            failure_code: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string | null;
+            /**
+             * Finished At
+             * Format: date-time
+             */
+            finished_at: string | null;
+        };
+        /** RuntimeRunDetail */
+        RuntimeRunDetail: {
+            run: components["schemas"]["RuntimeRun"];
+            checkpoints: components["schemas"]["RuntimePage_RuntimeCheckpoint_"];
+            /** Latest Checkpoint */
+            latest_checkpoint: components["schemas"]["RuntimeCheckpoint"] | null;
+            uncertain_operations: components["schemas"]["RuntimePage_RuntimeOperation_"];
+        };
         /** RuntimeStatusResponse */
         RuntimeStatusResponse: {
             /** Ready */
@@ -5513,6 +5832,21 @@ export interface components {
              * @default default
              */
             execution_engine_source: string;
+        };
+        /** RuntimeStorage */
+        RuntimeStorage: {
+            /**
+             * Migration Mode
+             * @enum {string}
+             */
+            migration_mode: "json" | "orm";
+            /**
+             * Task Storage
+             * @enum {string}
+             */
+            task_storage: "json";
+            /** Latest Migration */
+            latest_migration: components["schemas"]["RuntimeMigration"] | null;
         };
         /** SampleEntryResponse */
         SampleEntryResponse: {
@@ -5589,6 +5923,36 @@ export interface components {
              * @default
              */
             timezone: string;
+            /**
+             * Scheduler Role
+             * @description 当前响应实例的调度角色：primary / replica
+             * @default primary
+             */
+            scheduler_role: string;
+            /**
+             * Scheduler Lock Held
+             * @description 当前实例是否持有调度锁
+             * @default true
+             */
+            scheduler_lock_held: boolean;
+            /**
+             * Scheduler Initialized
+             * @description 本进程 APScheduler 是否已初始化
+             * @default true
+             */
+            scheduler_initialized: boolean;
+            /**
+             * Authoritative
+             * @description 当前列表是否为持有调度锁主节点的权威调度视图
+             * @default true
+             */
+            authoritative: boolean;
+            /**
+             * Visibility State
+             * @description authoritative / replica_unavailable / uninitialized
+             * @default authoritative
+             */
+            visibility_state: string;
         };
         /**
          * SignBatchAction
@@ -9736,6 +10100,37 @@ export interface operations {
             };
         };
     };
+    download_prepared_backup_api_ops_backup_download__token__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     export_backup_archive_api_ops_backup_export_post: {
         parameters: {
             query?: {
@@ -9743,6 +10138,8 @@ export interface operations {
                 target?: string;
                 /** @description 备份格式: spbak (默认加密) 或 tar.gz */
                 format?: string;
+                /** @description 本地下载交付方式: stream (默认) 或 ticket (一次性流式票据) */
+                delivery?: string;
             };
             header?: never;
             path?: never;
@@ -9918,6 +10315,26 @@ export interface operations {
             };
         };
     };
+    runtime_diagnostics_api_ops_runtime_diagnostics_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
     get_version_api_ops_version_get: {
         parameters: {
             query?: never;
@@ -9996,6 +10413,147 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    queue_api_runtime_queue_get: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["QueueJobStatus"];
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimePage_RuntimeQueueItem_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    runs_api_runtime_runs_get: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["ExecutionStatus"];
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimePage_RuntimeRun_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_detail_api_runtime_runs__run_id__get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+                operation_offset?: number;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeRunDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accounts_api_runtime_accounts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeAccounts"];
+                };
+            };
+        };
+    };
+    storage_api_runtime_storage_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeStorage"];
                 };
             };
         };

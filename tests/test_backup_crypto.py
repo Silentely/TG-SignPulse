@@ -1,4 +1,6 @@
 import io
+import random
+import sqlite3
 import tarfile
 from datetime import timedelta
 from pathlib import Path
@@ -226,6 +228,132 @@ def test_backup_archive_create_and_extract_with_password(tmp_path: Path):
     )
     assert count == 1
     assert (restore_dir / "db.sqlite").read_text() == "user encrypted database"
+
+
+@pytest.mark.asyncio
+async def test_large_spbak_roundtrip_without_whole_archive_reads(
+    tmp_path, monkeypatch, isolated_env
+):
+    import httpx
+    from fastapi import FastAPI
+
+    from backend.api.routes.ops import router
+    from backend.core.auth import get_current_user
+    from backend.models.user import User
+    from backend.services import backup_restore, webdav_client
+    from backend.services.backup_manifest import file_hash
+
+    data_dir = tmp_path / "source"
+    data_dir.mkdir()
+    with sqlite3.connect(data_dir / "db.sqlite") as conn:
+        conn.execute("CREATE TABLE marker(value TEXT)")
+    payload = data_dir / "payload.bin"
+    random_data = random.Random(87)
+    mib = 1024 * 1024
+    with payload.open("wb") as output:
+        for _ in range(101):
+            output.write(random_data.randbytes(mib))
+
+    def forbid_whole_file_read(_):
+        raise AssertionError("备份归档应按块读取")
+
+    monkeypatch.setattr(Path, "read_bytes", forbid_whole_file_read)
+    archive = create_backup_tarball(
+        data_dir,
+        tmp_path / "large.spbak",
+        paths=["db.sqlite", "payload.bin"],
+        password="test",
+    )
+    assert archive.stat().st_size > 100 * mib
+
+    class CountingTransport(httpx.BaseTransport):
+        def handle_request(self, request):
+            assert request.method == "PUT"
+            assert request.headers["content-type"] == "application/octet-stream"
+            assert int(request.headers["content-length"]) == archive.stat().st_size
+            sent = 0
+            for chunk in request.stream:
+                assert 0 < len(chunk) <= mib
+                sent += len(chunk)
+            assert sent == archive.stat().st_size
+            return httpx.Response(201)
+
+    monkeypatch.setattr(
+        webdav_client, "_outbound_transport", lambda **_: CountingTransport()
+    )
+    sent = webdav_client.upload_file_to_webdav(
+        base_url="http://127.0.0.1/dav",
+        username="test",
+        password="test",
+        remote_dir="",
+        local_path=archive,
+        allow_private=True,
+    )
+    assert sent["size_bytes"] == archive.stat().st_size
+
+    async def runtime_transition():
+        pass
+
+    monkeypatch.setattr(backup_restore, "_stop_restore_services", runtime_transition)
+    monkeypatch.setattr(backup_restore, "_start_restore_services", runtime_transition)
+    app = FastAPI()
+    app.include_router(router, prefix="/api/ops")
+    app.dependency_overrides[get_current_user] = lambda: User(username="admin")
+
+    async def multipart_body():
+        yield (
+            b'--test-boundary\r\nContent-Disposition: form-data; name="password"\r\n'
+            b'\r\ntest\r\n--test-boundary\r\nContent-Disposition: form-data; name="file"; '
+            b'filename="large.spbak"\r\nContent-Type: application/octet-stream\r\n\r\n'
+        )
+        with archive.open("rb") as source:
+            for chunk in iter(lambda: source.read(mib), b""):
+                yield chunk
+        yield b"\r\n--test-boundary--\r\n"
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        response = await client.post(
+            "/api/ops/backup/import",
+            headers={"Content-Type": "multipart/form-data; boundary=test-boundary"},
+            content=multipart_body(),
+        )
+    assert response.status_code == 200, response.text
+    assert response.json()["extracted_files"] == 2
+    restored = isolated_env / payload.name
+    assert file_hash(restored) == file_hash(payload)
+    for large_file in (restored, archive, payload):
+        large_file.unlink()
+
+
+def test_streaming_archive_is_compatible_with_one_shot_spbak(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "marker").write_bytes(b"payload")
+    archive = create_backup_tarball(
+        data, tmp_path / "new.spbak", paths=["marker"], password="test"
+    )
+    tar_bytes = decrypt_backup(archive.read_bytes(), password="test")
+    legacy = tmp_path / "legacy.spbak"
+    legacy.write_bytes(encrypt_backup(tar_bytes, password="test"))
+    restored = tmp_path / "restored"
+    assert extract_backup_archive(legacy, restored, password="test") == 1
+    assert (restored / "marker").read_bytes() == b"payload"
+
+
+def test_tampered_spbak_is_rejected_before_tar_parsing(tmp_path, monkeypatch):
+    archive = tmp_path / "damaged.spbak"
+    payload = bytearray(encrypt_backup(b"payload", password="test"))
+    payload[-1] ^= 1
+    archive.write_bytes(payload)
+
+    def unexpected_tar_open(*args, **kwargs):
+        pytest.fail("GCM 认证完成前不得解析明文 tar 数据")
+
+    monkeypatch.setattr(tarfile, "open", unexpected_tar_open)
+    with pytest.raises(BackupDecryptionError, match="备份解密认证失败"):
+        extract_backup_archive(archive, tmp_path / "restored", password="test")
 
 
 def test_extract_backup_archive_tar_bomb_protection(tmp_path: Path):

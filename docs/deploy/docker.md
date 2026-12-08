@@ -58,7 +58,7 @@ services:
       # APP_MONITOR_SHARD: "0/2"
     mem_limit: 768m
     cpus: 1.0
-    init: true
+    init: false
     read_only: true
     tmpfs:
       - /tmp
@@ -85,6 +85,8 @@ services:
 ```bash
 docker compose up -d
 ```
+
+镜像内置 Tini。入口先降权，再由同一 UID 的 Tini 转发 SIGTERM 给 Uvicorn 并回收子进程。若从旧 Compose 升级，请将自定义配置的 `init` 改为 `false`，使镜像内的 Tini 成为容器的 PID 1。直接使用 `docker run` 时省略 `--init`。
 
 ### 上线后快速自检
 
@@ -113,6 +115,14 @@ docker run -d \
   -e TZ=Asia/Shanghai \
   tg-signpulse:local
 ```
+
+使用本地镜像执行部署冒烟测试：
+
+```bash
+bash docker/smoke.sh tg-signpulse:local
+```
+
+测试使用隔离的命名卷和无外部网络的单容器，验证旧 SQLite 数据升级、权限修复、显式非 root 启动、健康及就绪检查以及 SIGTERM 后的应用关闭。
 
 ## 端口与健康检查
 
@@ -145,6 +155,8 @@ Docker 内置健康检查已配置，间隔 30s，超时 10s。
 ```
 
 > ⚠️ 容器入口在 `/data` 不存在、无法修复属主，或以非 root 身份启动但目录不可写时会报错退出。请先修正挂载卷权限。
+
+未设置 `TMPDIR` 时，上传等操作的临时文件写入 `/data/.tg-signpulse-temp`。该目录仅应用用户可读写，临时文件占用数据卷磁盘空间。显式设置 `TMPDIR` 时，请保证目标目录可由应用用户写入，并为大文件上传留足空间。
 
 > ⚠️ **防呆说明（单实例 / 单 Worker 约束）**：
 > 系统采用本地文件化配置与进程内互斥锁（`path_write_lock`）。生产部署时**请保持单副本（Single Replica）与单 Worker（默认 Uvicorn 启动项）运行**：

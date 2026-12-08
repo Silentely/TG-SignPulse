@@ -28,7 +28,8 @@ services:
       timeout: 5s
       retries: 3
       start_period: 40s
-    init: true
+    # 镜像降权后启动同 UID 的 tini，负责转发 SIGTERM 和回收子进程。
+    init: false
     read_only: true
     tmpfs:
       - /tmp

@@ -9,7 +9,7 @@ from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from backend.infrastructure.persistence.execution_repositories import (
     ExecutionRepository,
@@ -62,6 +62,25 @@ class ExecutionQueueRepository:
             self._session.query(ExecutionQueueItemModel)
             .filter_by(job_id=job_id)
             .first()
+        )
+
+    def list_recent_metadata(
+        self, *, status: Optional[QueueJobStatus], limit: int, offset: int
+    ) -> List[ExecutionQueueItemModel]:
+        query = self._session.query(ExecutionQueueItemModel).options(
+            defer(ExecutionQueueItemModel.payload_json, raiseload=True),
+            defer(ExecutionQueueItemModel.error_message, raiseload=True),
+            defer(ExecutionQueueItemModel.idempotency_key, raiseload=True),
+            defer(ExecutionQueueItemModel.lease_owner, raiseload=True),
+            defer(ExecutionQueueItemModel.fencing_token, raiseload=True),
+        )
+        if status is not None:
+            query = query.filter(ExecutionQueueItemModel.status == status.value)
+        return (
+            query.order_by(ExecutionQueueItemModel.id.desc())
+            .offset(offset)
+            .limit(limit)
+            .all()
         )
 
     def find_active_by_idempotency_key(

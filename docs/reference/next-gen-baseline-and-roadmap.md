@@ -147,7 +147,7 @@
 - **Batch 7（JEV & Plugin Architecture）**：`部分实现`（JEV 三态熔断、AI Failover、`PluginProcessHost` 已存在，统一 `DecisionEngine` 与标准化 Manifest 契约待实现）。
 - **Batch 8（Application Module Refactoring）**：应用边界调整和共享副本启停已落地。克隆复用基线已有的白名单透传并补充 HTTP 回归。模块关系、兼容性和回滚边界见 [ADR-016](./next-gen-architecture.md#adr-016-batch-8-应用用例与-http-边界)。
 - **Batch 9（Performance & Observability）**：`部分实现，已交付部分经验证`。新增需要认证的 `GET /api/ops/runtime-diagnostics`，接入运行生命周期、节点及调度时延、事件循环、SQLite 锁错误、队列积压、Telegram 连接和冷却、事件丢弃、决策时延、插件执行及进程资源。SSE 种子与兜底读取、调度扫盘与历史清理、设备保活账号读取和 Session String 原子写入卸载到线程。补充工作流回放、崩溃恢复、断线重连和迁移回滚测试。默认生产入口仍直接调度，持久化 Worker 与统一 Gateway 的组件验证范围见 E 节。[ADR-017](./next-gen-architecture.md#adr-017-batch-9-事件循环卸载与诊断)
-- **Batch 10（Frontend & Deployment Integration）**：`未实现`。
+- **Batch 10（Frontend & Deployment Integration）**：系统设置已接入运行时诊断与鉴权只读查询。上线范围、备份格式兼容与 Compose 升级见 [ADR-018](./next-gen-architecture.md#adr-018-batch-10-只读运行时面板与兼容流式归档) 和 [Batch 10 验证](#batch-10-验证)。
 - **Batch 11（Full Regression & Final Review）**：`未实现`。
 
 ### C. Compatibility Report
@@ -225,3 +225,20 @@ Batch 0 历史值保留在 §1.2。下表使用同一依赖镜像重测 Batch 9 
 - **Batch 5 交付范围**：落地持久化执行队列与计划表（`ExecutionQueueItemModel` / `SchedulePlanModel`）、Fencing 租约仓储与轻量 asyncio `ExecutionWorker`、8 类触发统一准入与语义幂等键、`PersistentSchedulePlanner`（随机窗口重启保真/跨午夜/DST/时区与配置变更/离线补偿/终态/禁用恢复/通配）、`LocalFileSchedulerCoordinator` 与 `PostgresAdvisoryCoordinatorBoundary` 及 ADR-012。
 - **Batch 6 交付范围**：落地三层事件模型与统一 `EventEnvelope`、`ModularEventBus`（有界队列/背压可感知缺口/消费者隔离/去重/可观测）、统一 `UpdateDispatcher`（单客户端处理器向 PulseFlow 与关键词监听扇出，同步收口 Batch 4b）、Transactional Outbox（`EventOutboxModel`/`EventOutboxRepository` 挂入 `UnitOfWork.outbox`/`OutboxRelay` 重试与死信、硬拦截 `telegram_update` 防库膨胀）、SSE/NotificationOutbox/KeywordMonitor/ChatOps/ExecutionQueue 集成桥接及 ADR-013。
 - **下一步实施入口**：**Batch 7 — Modular JEV & AI Decision Engine / Standardized Plugin Architecture**（待主人验收 Batch 6 并兜底全量测试后启动）；`backend/main.py` 历史全局 `sqlite3.connect` 补丁清理、正式存储 Cutover 与旧 JSON 清理待主人拍板。
+
+### Batch 10 验证
+
+运行时诊断按需读取服务端数据。浏览器可查看持久化队列、运行详情和未确认操作、恢复检查点、账号连接与 FloodWait、JEV 观测及迁移账本。调度器仍使用原有生产入口，Worker、持久化运行及账号连接的可见范围取决于当前部署和已经接入持久化的业务路径。
+
+备份基准以 `1330351d` 为对照，使用 32 MiB 不可压缩的合成文件和本机磁盘。每种方案的导出和恢复各运行 5 次，分别启动独立 Python 3.11 进程，通过进程峰值 RSS 观测内存。时延 P95 取最近秩，样本量为 5 时等于最大值。
+
+| 操作 | 峰值 RSS P50 / P95（KiB）改造前 | 峰值 RSS P50 / P95（KiB）改造后 | P50 降幅 | 耗时 P50 / P95（秒）改造前 → 改造后 |
+| --- | ---: | ---: | ---: | ---: |
+| 导出 | 135936 / 136124 | 39804 / 39984 | 70.7% | 4.519 / 7.607 → 1.611 / 1.684 |
+| 恢复提取 | 135704 / 135896 | 40324 / 40452 | 70.3% | 0.520 / 1.586 → 0.298 / 0.387 |
+
+耗时受共享主机并发任务影响，仅记录观测值。实验内存是 Python 进程的 RSS，未统计文件系统页缓存或容器总内存。在额外的 101 MiB 合成文件样本中，加密归档大小为 105939078 字节，导出和恢复提取峰值 RSS 分别为 39720 和 40316 KiB。旧版完整备份仍可恢复。同机在线恢复保留本地实例密钥。
+
+验证通过的部署路径是 amd64 单容器、SQLite WAL、默认 1 vCPU / 768 MiB Compose 资源限制。冒烟脚本验证旧版 root 属主数据卷升级、业务进程非 root、应用就绪和静态资源、可重入启动和 SIGTERM 完成应用清理。使用 `docker build -t tg-signpulse:smoke .` 构建镜像，再运行 `bash docker/smoke.sh tg-signpulse:smoke`。
+
+`frontend/e2e/runtime-diagnostics.spec.ts` 使用隔离后端检查桌面和移动视口下的亮色、暗色主题，以及存储读请求返回 503 后的重试。另以合成运行记录验证 `UNCERTAIN` 详情、未确认操作和恢复检查点。大归档测试通过 ASGI multipart 解析和 WebDAV 分块上传传输验证，未连接真实 Telegram 或外部 WebDAV。

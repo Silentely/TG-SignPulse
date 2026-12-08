@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import and_, func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from backend.models.execution import (
     FlowCheckpointModel,
@@ -61,8 +61,23 @@ class ExecutionRepository:
         self._session.flush()
         return row
 
-    def get_by_run_id(self, run_id: str) -> Optional[FlowRunModel]:
-        return self._session.query(FlowRunModel).filter_by(run_id=run_id).first()
+    def _query_runs(self, *, metadata_only: bool):
+        query = self._session.query(FlowRunModel)
+        if metadata_only:
+            query = query.options(
+                defer(FlowRunModel.snapshot_json, raiseload=True),
+                defer(FlowRunModel.error_message, raiseload=True),
+            )
+        return query
+
+    def get_by_run_id(
+        self, run_id: str, *, metadata_only: bool = False
+    ) -> Optional[FlowRunModel]:
+        return (
+            self._query_runs(metadata_only=metadata_only)
+            .filter_by(run_id=run_id)
+            .first()
+        )
 
     def get_snapshot(self, run_id: str) -> Optional[ExecutionSnapshot]:
         row = self.get_by_run_id(run_id)
@@ -131,8 +146,9 @@ class ExecutionRepository:
         execution_status: Optional[ExecutionStatus | str] = None,
         limit: int = 50,
         offset: int = 0,
+        metadata_only: bool = False,
     ) -> List[FlowRunModel]:
-        query = self._session.query(FlowRunModel)
+        query = self._query_runs(metadata_only=metadata_only)
         if account_name is not None:
             query = query.filter(FlowRunModel.account_name == account_name)
         if task_name is not None:
@@ -227,10 +243,35 @@ class CheckpointRepository:
         self._session.flush()
         return row
 
+    def _query_run_checkpoints(self, run_id: str, *, metadata_only: bool):
+        query = self._session.query(FlowCheckpointModel).filter_by(run_id=run_id)
+        if metadata_only:
+            query = query.options(
+                defer(FlowCheckpointModel.checkpoint_json, raiseload=True)
+            )
+        return query
+
+    def get_latest_metadata(self, run_id: str) -> Optional[FlowCheckpointModel]:
+        return (
+            self._query_run_checkpoints(run_id, metadata_only=True)
+            .order_by(FlowCheckpointModel.step_index.desc())
+            .first()
+        )
+
+    def list_metadata(
+        self, run_id: str, *, limit: int, offset: int
+    ) -> List[FlowCheckpointModel]:
+        return (
+            self._query_run_checkpoints(run_id, metadata_only=True)
+            .order_by(FlowCheckpointModel.step_index.asc())
+            .offset(offset)
+            .limit(limit)
+            .all()
+        )
+
     def get_latest(self, run_id: str) -> Optional[DurableCheckpoint]:
         row = (
-            self._session.query(FlowCheckpointModel)
-            .filter_by(run_id=run_id)
+            self._query_run_checkpoints(run_id, metadata_only=False)
             .order_by(FlowCheckpointModel.step_index.desc())
             .first()
         )
@@ -240,8 +281,7 @@ class CheckpointRepository:
 
     def list_for_run(self, run_id: str) -> List[DurableCheckpoint]:
         rows = (
-            self._session.query(FlowCheckpointModel)
-            .filter_by(run_id=run_id)
+            self._query_run_checkpoints(run_id, metadata_only=False)
             .order_by(FlowCheckpointModel.step_index.asc())
             .all()
         )
@@ -432,17 +472,29 @@ class OperationIntentRepository:
             .all()
         )
 
-    def list_uncertain_for_run(self, run_id: str) -> List[FlowOperationIntentModel]:
+    def list_uncertain_for_run(
+        self,
+        run_id: str,
+        *,
+        limit: Optional[int] = None,
+        offset: int = 0,
+        metadata_only: bool = False,
+    ) -> List[FlowOperationIntentModel]:
         uncertain_states = [
             OperationAttemptState.ATTEMPTED.value,
             OperationAttemptState.UNKNOWN.value,
         ]
-        return list(
+        query = (
             self._session.query(FlowOperationIntentModel)
             .filter(
                 FlowOperationIntentModel.run_id == run_id,
                 FlowOperationIntentModel.state.in_(uncertain_states),
             )
             .order_by(FlowOperationIntentModel.id.asc())
-            .all()
         )
+        if metadata_only:
+            query = query.options(
+                defer(FlowOperationIntentModel.evidence_json, raiseload=True),
+                defer(FlowOperationIntentModel.remote_id, raiseload=True),
+            )
+        return query.offset(offset).limit(limit).all()

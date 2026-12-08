@@ -7,6 +7,9 @@ on:
       - "tg_signer/**"
       - "tests/**"
       - "frontend/**"
+      - "Dockerfile"
+      - "docker-compose.yml"
+      - "docker/**"
       - "pyproject.toml"
       - "uv.lock"
       - ".github/workflows/docker.yml"
@@ -20,6 +23,7 @@ on:
       - "tools/**"
       - "frontend/**"
       - "Dockerfile"
+      - "docker-compose.yml"
       - ".nvmrc"
       - "docker/**"
       - "pyproject.toml"
@@ -132,12 +136,34 @@ jobs:
         working-directory: frontend
         run: pnpm test
 
+  docker-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build local smoke image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: tg-signpulse:smoke
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verify standalone container
+        run: bash docker/smoke.sh tg-signpulse:smoke
+
   # 镜像构建：
   # - main 分支推送：main + main-<sha>（稳定主干滚动镜像）
   # - v* 标签：vX.Y.Z + latest（正式发版，多架构）
   # - dev 分支：dev + dev-<sha>（预发滚动镜像）
   build-and-push:
-    needs: [test, frontend-test]
+    needs: [test, frontend-test, docker-smoke]
     if: >
       github.event_name == 'workflow_dispatch' ||
       startsWith(github.ref, 'refs/tags/v') ||
@@ -208,14 +234,14 @@ jobs:
             } >> "${GITHUB_OUTPUT}"
           fi
 
-          # 版本号：tag 用 ref 名；否则从 tg_signer/__init__.py 读取 __version__
+          # 版本号：tag 用 ref 名；否则从 tg_signer/version.py 读取 __version__
           # 注意：勿在 YAML run 块内嵌套含引号的 Python heredoc，会导致 workflow 解析失败
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             app_version="${GITHUB_REF_NAME}"
           else
-            app_version="$(sed -n 's/^__version__[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' tg_signer/__init__.py | head -1)"
+            app_version="$(sed -n 's/^__version__[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' tg_signer/version.py | head -1)"
             if [[ -z "${app_version}" ]]; then
-              app_version="$(sed -n "s/^__version__[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" tg_signer/__init__.py | head -1)"
+              app_version="$(sed -n "s/^__version__[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" tg_signer/version.py | head -1)"
             fi
             if [[ -z "${app_version}" ]]; then
               app_version="0.0.0"
@@ -250,7 +276,7 @@ jobs:
   # 无 schedule；不依赖构建是否成功/跳过。
   cleanup-old-runs:
     name: Cleanup old workflow runs
-    needs: [test, frontend-test, build-and-push]
+    needs: [test, frontend-test, docker-smoke, build-and-push]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

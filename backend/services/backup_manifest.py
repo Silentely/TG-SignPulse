@@ -12,6 +12,11 @@ from typing import Any, Literal
 
 MANIFEST_NAME = "backup-manifest.json"
 MANIFEST_VERSION = 1
+DATA_TEMP_DIR = ".tg-signpulse-temp"
+LOCAL_SECRET_KEY_FILE = ".app_secret_key"
+BACKUP_EXCLUDED_ROOTS = frozenset(
+    {DATA_TEMP_DIR, LOCAL_SECRET_KEY_FILE, ".admin_bootstrap_password"}
+)
 
 _CONFIGURED_PATH_VARS = (
     "APP_DB_PATH",
@@ -94,7 +99,10 @@ def build_backup_manifest(
     root = data_dir.resolve()
     for variable, path in _configured_paths(data_dir):
         if path.is_relative_to(root):
-            relative = path.relative_to(root).as_posix()
+            relative_path = path.relative_to(root)
+            if relative_path.parts and relative_path.parts[0] in BACKUP_EXCLUDED_ROOTS:
+                continue
+            relative = relative_path.as_posix()
             if relative in existing:
                 continue
             is_sqlite = variable in {
@@ -155,11 +163,14 @@ def file_hash(path: Path) -> str:
     return digest.hexdigest()
 
 
-def validate_backup_manifest(archive_path: Path, data_dir: Path) -> dict[str, Any]:
+def validate_backup_manifest(
+    archive_path: Path | None, data_dir: Path
+) -> dict[str, Any]:
     """Validate an extracted staging tree before any running data is changed.
 
     Legacy archives are accepted after SQLite/JSON validation. Versioned archives
     must describe every extracted regular file and match its SHA256 digest.
+    The archive path is retained for callers that have it. Validation uses the staging tree.
     """
     root = data_dir.resolve()
     manifest_path = root / MANIFEST_NAME

@@ -1,7 +1,7 @@
 """Docker 入口降权决策测试。
 
-无法在本地跑 docker，故用 stub 命令（id/stat/chown/chmod/gosu/uvicorn）
-驱动真实 entrypoint.sh，复证 (容器身份 × /data 属主 × chown 结果) 的组合：
+在 pytest 中用 stub 命令驱动 entrypoint.sh，验证权限处理的决策分支。
+真实容器与持久卷的升级验证见 docker/smoke.sh。
 
 - 非 root 启动：直接 exec uvicorn，不做任何属主修正
 - root 启动且 chown 成功：chown 后经 gosu 降权
@@ -40,6 +40,9 @@ exit 0
 """,
     "chmod": """#!/bin/sh
 echo "chmod $*" >> "${STUB_LOG}"
+if [ "${STUB_CHMOD_FAILS:-0}" = "1" ]; then
+  exit 1
+fi
 exit 0
 """,
     "mkdir": """#!/bin/sh
@@ -52,8 +55,15 @@ echo "gosu $*" >> "${STUB_LOG}"
 shift
 exec "$@"
 """,
+    "tini": """#!/bin/sh
+echo "tini $*" >> "${STUB_LOG}"
+[ "$1" = "--" ] || exit 1
+shift
+exec "$@"
+""",
     "uvicorn": """#!/bin/sh
 echo "uvicorn $*" >> "${STUB_LOG}"
+echo "tmpdir ${TMPDIR:-}" >> "${STUB_LOG}"
 exit 0
 """,
 }
@@ -120,9 +130,34 @@ class TestEntrypointPrivilegeDrop:
         result = _run_entrypoint(stub_bin, log, {"STUB_CURRENT_UID": "10001"}, data_dir)
         assert result.returncode == 0, result.stderr
         calls = _logged(log)
+        assert any(c.startswith("tini -- uvicorn ") for c in calls)
         assert any(c.startswith("uvicorn ") for c in calls)
         assert not any(c.startswith("gosu ") for c in calls)
         assert not any(c.startswith("chown ") for c in calls)
+        assert f"tmpdir {data_dir / '.tg-signpulse-temp'}" in calls
+
+    def test_custom_tmpdir_is_preserved(self, stub_bin, tmp_path):
+        data_dir = tmp_path / "data"
+        data_dir.mkdir()
+        custom_tmpdir = tmp_path / "custom"
+        log = data_dir / "calls.log"
+        result = _run_entrypoint(
+            stub_bin, log, {"TMPDIR": str(custom_tmpdir)}, data_dir
+        )
+        assert result.returncode == 0, result.stderr
+        calls = _logged(log)
+        assert f"tmpdir {custom_tmpdir}" in calls
+        assert not any(".tg-signpulse-temp" in call for call in calls)
+
+    def test_default_tmpdir_rejects_symlink(self, stub_bin, tmp_path):
+        data_dir = tmp_path / "data"
+        data_dir.mkdir()
+        (data_dir / ".tg-signpulse-temp").symlink_to(tmp_path, target_is_directory=True)
+        log = data_dir / "calls.log"
+        result = _run_entrypoint(stub_bin, log, {}, data_dir)
+        assert result.returncode != 0
+        assert "临时目录" in result.stderr
+        assert not any(c.startswith("uvicorn ") for c in _logged(log))
 
     def test_non_root_branch_checks_data_directory_before_exec(self):
         text = ENTRYPOINT.read_text(encoding="utf-8")
@@ -146,7 +181,10 @@ class TestEntrypointPrivilegeDrop:
         assert result.returncode == 0, result.stderr
         calls = _logged(log)
         assert any(c.startswith("chown -R 10001:10001") for c in calls)
-        assert any(c.startswith("gosu 10001:10001 uvicorn ") for c in calls)
+        assert f"gosu 10001:10001 chmod -R u+rwX {data_dir}" in calls
+        assert f"gosu 10001:10001 chmod 0700 {data_dir / '.tg-signpulse-temp'}" in calls
+        assert any(c.startswith("gosu 10001:10001 tini -- uvicorn ") for c in calls)
+        assert any(c.startswith("uvicorn ") for c in calls)
 
     def test_root_start_chown_failure_is_fail_closed(self, stub_bin, tmp_path):
         """chown 失败必须非零退出且不启动服务——绝不回退到 root 运行。"""
@@ -170,6 +208,20 @@ class TestEntrypointPrivilegeDrop:
         assert not any(c.startswith("uvicorn ") for c in calls)
         assert not any(c.startswith("gosu ") for c in calls)
 
+    def test_root_start_chmod_failure_is_fail_closed(self, stub_bin, tmp_path):
+        data_dir = tmp_path / "data"
+        data_dir.mkdir()
+        log = data_dir / "calls.log"
+        result = _run_entrypoint(
+            stub_bin,
+            log,
+            {"STUB_CURRENT_UID": "0", "STUB_CHMOD_FAILS": "1"},
+            data_dir,
+        )
+        assert result.returncode != 0
+        assert "补齐" in result.stderr and "读写权限" in result.stderr
+        assert not any(c.startswith("uvicorn ") for c in _logged(log))
+
     def test_auto_fix_disabled_skips_chown_but_still_drops(self, stub_bin, tmp_path):
         """APP_AUTO_FIX_DATA_PERMS=0：跳过属主修正，仍经 gosu 降权。"""
         data_dir = tmp_path / "data"
@@ -188,7 +240,7 @@ class TestEntrypointPrivilegeDrop:
         assert result.returncode == 0, result.stderr
         calls = _logged(log)
         assert not any(c.startswith("chown ") for c in calls)
-        assert any(c.startswith("gosu 10001:10001 uvicorn ") for c in calls)
+        assert any(c.startswith("gosu 10001:10001 tini -- uvicorn ") for c in calls)
 
     def test_root_start_with_non_root_volume_still_drops(self, stub_bin, tmp_path):
         """卷属主本就是非 root：chown 是幂等修正，最终仍降权到 app。"""
@@ -203,7 +255,7 @@ class TestEntrypointPrivilegeDrop:
         )
         assert result.returncode == 0, result.stderr
         calls = _logged(log)
-        assert any(c.startswith("gosu 10001:10001 uvicorn ") for c in calls)
+        assert any(c.startswith("gosu 10001:10001 tini -- uvicorn ") for c in calls)
 
     def test_entrypoint_never_falls_back_to_root_uvicorn(self, stub_bin, tmp_path):
         """回归护栏：入口里不得再出现「卷属主为 root 就保持 root」的分支。"""
@@ -215,6 +267,6 @@ class TestEntrypointPrivilegeDrop:
         joined = " ".join(
             line.rstrip("\\").strip() for line in root_branch.splitlines()
         )
-        bare_exec = re.findall(r"exec\s+uvicorn\b", joined)
+        bare_exec = re.findall(r"exec\s+(?:tini\s+--\s+)?uvicorn\b", joined)
         assert not bare_exec, f"root 分支存在未降权的裸 exec uvicorn: {bare_exec}"
         assert "gosu" in joined, "root 分支必须经 gosu 降权"

@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from backend.services.backup_manifest import (
+    DATA_TEMP_DIR,
     build_backup_manifest,
     external_backup_paths,
 )
@@ -59,13 +60,15 @@ def _human_size(num: int) -> str:
     return f"{num} B"
 
 
-def _dir_size(path: Path) -> int:
+def _dir_size(path: Path, *, exclude_work_dir: bool = False) -> int:
     total = 0
     if not path.exists():
         return 0
     if path.is_file():
         return path.stat().st_size
-    for root, _dirs, files in os.walk(path):
+    for root, directories, files in os.walk(path):
+        if exclude_work_dir and Path(root) == path and DATA_TEMP_DIR in directories:
+            directories.remove(DATA_TEMP_DIR)
         for name in files:
             try:
                 total += (Path(root) / name).stat().st_size
@@ -88,7 +91,7 @@ def _dir_size_cached(path: Path) -> int:
         cached = _dir_size_cache.get(key)
         if cached is not None and now - cached[0] < _DIR_SIZE_CACHE_TTL_SECONDS:
             return cached[1]
-    size = _dir_size(path)
+    size = _dir_size(path, exclude_work_dir=True)
     with _dir_size_lock:
         _dir_size_cache[key] = (now, size)
     return size
@@ -103,7 +106,7 @@ def get_backup_status(data_dir: Path) -> dict[str, Any]:
     total = 0
     for rel in recommended:
         p = data_dir / rel
-        size = _dir_size(p) if p.exists() else 0
+        size = _dir_size(p, exclude_work_dir=p == data_dir)
         total += size
         entries.append(
             {

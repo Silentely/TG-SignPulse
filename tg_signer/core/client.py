@@ -139,6 +139,21 @@ def count_connected_clients() -> int:
     )
 
 
+def count_connected_clients_by_account(
+    workdir: Union[str, pathlib.Path],
+) -> dict[str, int]:
+    """汇总指定会话目录中的已连接客户端，仅返回账号名和数量。"""
+    root = pathlib.Path(workdir).resolve()
+    counts: dict[str, int] = {}
+    for key, client in tuple(_CLIENT_INSTANCES.items()):
+        if not client.is_connected:
+            continue
+        base = pathlib.Path(key.rsplit("::cred=", 1)[0])
+        if base.parent == root:
+            counts[base.name] = counts.get(base.name, 0) + 1
+    return counts
+
+
 # reference counts and async locks for shared client lifecycle management
 # Keyed by account name. Use asyncio locks to serialize start/stop operations
 # so multiple coroutines in the same process can safely share one Client.

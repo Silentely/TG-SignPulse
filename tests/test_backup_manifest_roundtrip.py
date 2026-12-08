@@ -1,3 +1,5 @@
+import asyncio
+import io
 import json
 import sqlite3
 import tarfile
@@ -271,6 +273,95 @@ def test_backup_rejects_nested_symlink_escape(tmp_path):
         assert "plugins/escape.py" not in tar.getnames()
 
 
+def test_backup_excludes_private_volume_work_directory(tmp_path, monkeypatch):
+    from backend.services.backup_operations import get_backup_status
+
+    data = tmp_path / "data"
+    work = data / ".tg-signpulse-temp"
+    work.mkdir(parents=True)
+    (work / "upload").write_bytes(b"temporary upload")
+    (data / ".app_secret_key").write_text("instance key")
+    (data / ".admin_bootstrap_password").write_text("bootstrap password")
+    payload = data / "payload"
+    payload.write_bytes(b"persistent")
+    monkeypatch.setenv("APP_SIGNER_WORKDIR", str(data))
+    monkeypatch.setenv("APP_LOGS_DIR", str(work))
+
+    archive = create_backup_tarball(data, tmp_path / "backup.tar.gz")
+    with tarfile.open(archive) as tar:
+        names = set(tar.getnames())
+    assert names == {".", "payload", "backup-manifest.json"}
+    status = get_backup_status(data)
+    assert ".tg-signpulse-temp" not in status["recommended_paths"]
+    assert status["size_bytes"] == sum(
+        path.stat().st_size for path in data.iterdir() if path.is_file()
+    )
+
+
+@pytest.mark.asyncio
+async def test_restore_keeps_volume_work_directory(tmp_path, monkeypatch):
+    from backend.services import backup_restore as ops
+
+    data = tmp_path / "data"
+    work = data / ".tg-signpulse-temp"
+    work.mkdir(parents=True)
+    (work / "upload").write_bytes(b"open upload")
+    stage = data / "stage"
+    archive_work = stage / work.name
+    archive_work.mkdir(parents=True)
+    (archive_work / "upload").write_bytes(b"archive content")
+
+    async def runtime_transition():
+        pass
+
+    monkeypatch.setattr(ops, "_stop_restore_services", runtime_transition)
+    monkeypatch.setattr(ops, "_start_restore_services", runtime_transition)
+
+    assert not ops._can_rename_parent(data)
+    await ops._activate_staged_restore(data, stage)
+    assert (work / "upload").read_bytes() == b"open upload"
+
+
+@pytest.mark.asyncio
+async def test_cancelled_restore_acknowledges_worker_before_removing_stage(
+    tmp_path, monkeypatch
+):
+    from backend.services import backup_restore as ops
+
+    data = tmp_path / "data"
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    resume_worker = threading.Event()
+    staging_paths = []
+
+    def stage_archive(archive, filename, staging_dir, password):
+        staging_paths.append(staging_dir)
+        loop.call_soon_threadsafe(started.set)
+        assert resume_worker.wait(timeout=5)
+        assert not archive.closed
+        (staging_dir / "worker-output").touch()
+
+    monkeypatch.setattr(ops, "_stage_uploaded_archive", stage_archive)
+    with io.BytesIO(b"synthetic archive") as upload:
+        restore = asyncio.create_task(
+            ops.restore_archive(
+                data_dir=data, filename="archive.spbak", archive=upload, password=None
+            )
+        )
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            restore.cancel()
+            await asyncio.sleep(0)
+            assert not restore.done()
+            assert staging_paths[0].is_dir()
+        finally:
+            resume_worker.set()
+            with pytest.raises(asyncio.CancelledError):
+                await restore
+    assert not staging_paths[0].exists()
+    assert not ops.restore_in_progress()
+
+
 def test_restore_validates_session_encryption_key(tmp_path, monkeypatch):
     from backend.services.backup_manifest import validate_backup_manifest
     from tg_signer.security import encrypt_secret
@@ -310,6 +401,35 @@ async def test_activate_staged_restore_mount_point_simulation(tmp_path, monkeypa
     await ops._activate_staged_restore(data, stage)
     assert (data / "marker").read_text() == "new"
     assert not ops.restore_in_progress()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rename_parent", [True, False])
+async def test_restore_preserves_local_app_secret_after_restart(
+    tmp_path, monkeypatch, rename_parent
+):
+    from backend.core.config import get_default_secret_key
+    from backend.services import backup_restore as ops
+
+    data = tmp_path / "data"
+    stage = tmp_path / "stage" if rename_parent else data / "stage"
+    stage.mkdir(parents=True)
+    data.mkdir(exist_ok=True)
+    env = {"APP_DATA_DIR": str(data)}
+    original_secret = get_default_secret_key(env)
+    (stage / ".app_secret_key").write_text("archive-must-not-set-instance-key")
+
+    async def runtime_transition():
+        pass
+
+    monkeypatch.setattr(ops, "_can_rename_parent", lambda _: rename_parent)
+    monkeypatch.setattr(ops, "_stop_restore_services", runtime_transition)
+    monkeypatch.setattr(ops, "_start_restore_services", runtime_transition)
+
+    await ops._activate_staged_restore(data, stage)
+
+    assert get_default_secret_key(env) == original_secret
+    assert (data / ".app_secret_key").stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.parametrize(

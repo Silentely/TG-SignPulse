@@ -32,7 +32,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential tzdata gosu && \
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential tzdata gosu tini && \
   rm -rf /var/lib/apt/lists/*
 
 # 依赖单独成层：仅 pyproject.toml / uv.lock 变化才失效，
@@ -42,7 +42,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 # 且镜像版本与 pyproject 声明静默分叉。
 # 注意：pyotp 直接使用官方依赖（pip 安装），仓库不再提供根级 pyotp.py shim，勿在此 COPY。
 COPY pyproject.toml README.md uv.lock /app/
-COPY tg_signer/__init__.py /app/tg_signer/__init__.py
+COPY tg_signer/__init__.py tg_signer/version.py /app/tg_signer/
 
 # tgcrypto 为 C 扩展，仅在 amd64 安装；arm64 走 kurigram 纯 Python 回退
 # （ kurigram 启动时会打印 TgCrypto missing 提示，属预期行为）。
@@ -80,7 +80,7 @@ RUN mkdir -p /data && \
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
-# 运行期身份由 entrypoint.sh 统一通过 gosu 降权至 app (10001:10001)；
+# 运行期由 entrypoint.sh 降权至 app (10001:10001) 并启动同 UID 的 tini 和 Uvicorn。
 # 入口保持 root 以便在启动时自动自愈挂载卷中历史文件的属主与读写权限（兼容旧版本平滑升级）。
 
 EXPOSE 8080
