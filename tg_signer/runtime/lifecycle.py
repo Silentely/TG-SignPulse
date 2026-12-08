@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, Optional
 
+from tg_signer.runtime.diagnostics import RuntimeDiagnostics
 from tg_signer.runtime.errors import ErrorClassifier
 from tg_signer.runtime.execution import RunManager
 from tg_signer.runtime.resources import ResourceManager
@@ -113,6 +114,7 @@ class RuntimeContext:
         resources: Optional[ResourceManager] = None,
         run_manager: Optional[RunManager] = None,
     ) -> None:
+        self.telemetry = RuntimeDiagnostics()
         self.settings = settings or RuntimeSettingsProvider()
         self.error_classifier = error_classifier or ErrorClassifier()
         self.supervisor = supervisor or TaskSupervisor(name="runtime")

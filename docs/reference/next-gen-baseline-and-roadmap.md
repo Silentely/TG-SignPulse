@@ -146,27 +146,76 @@
 - **Batch 6（Event-Driven Modules）**：`已实现（定向测试、故障注入与覆盖率 88%–92% 已验证，全量后端回归由主人兜底）`（三层事件模型与统一 `EventEnvelope`、`ModularEventBus`、统一 `UpdateDispatcher`、Transactional Outbox (`EventOutboxModel`/`EventOutboxRepository`/`OutboxRelay`)、SSE/NotificationOutbox/KeywordMonitor/ChatOps/ExecutionQueue 桥接与 ADR-013）。
 - **Batch 7（JEV & Plugin Architecture）**：`部分实现`（JEV 三态熔断、AI Failover、`PluginProcessHost` 已存在，统一 `DecisionEngine` 与标准化 Manifest 契约待实现）。
 - **Batch 8（Application Module Refactoring）**：应用边界调整和共享副本启停已落地。克隆复用基线已有的白名单透传并补充 HTTP 回归。模块关系、兼容性和回滚边界见 [ADR-016](./next-gen-architecture.md#adr-016-batch-8-应用用例与-http-边界)。
-- **Batch 9（Performance & Observability）**：`未实现`。
+- **Batch 9（Performance & Observability）**：`部分实现，已交付部分经验证`。新增需要认证的 `GET /api/ops/runtime-diagnostics`，接入运行生命周期、节点及调度时延、事件循环、SQLite 锁错误、队列积压、Telegram 连接和冷却、事件丢弃、决策时延、插件执行及进程资源。SSE 种子与兜底读取、调度扫盘与历史清理、设备保活账号读取和 Session String 原子写入卸载到线程。补充工作流回放、崩溃恢复、断线重连和迁移回滚测试。默认生产入口仍直接调度，持久化 Worker 与统一 Gateway 的组件验证范围见 E 节。[ADR-017](./next-gen-architecture.md#adr-017-batch-9-事件循环卸载与诊断)
 - **Batch 10（Frontend & Deployment Integration）**：`未实现`。
 - **Batch 11（Full Regression & Final Review）**：`未实现`。
 
 ### C. Compatibility Report
 - **现有功能基线**：`已实现且已验证`（14 组路由、8 个前端视图、CLI、16 个插件已建立完整基线清单）。
 - **API / CLI / 旧配置 / Session / Docker 兼容性**：`待 Batch 2–10 逐批回归验证`（当前基线 `a390e697` 保持 100% 原样）。
+- **Batch 9 OpenAPI**：将 `0e9e29b4` 与 Batch 9 所有 OpenAPI 路径和组件按排序后的紧凑 JSON 比较。剔除唯一新增的 `GET /api/ops/runtime-diagnostics` 后，157 个原有路径及全部组件逐字节一致。原有 17 个 ops 路径的 SHA-256 保持 `0de70ff0f101efe52b3550bc7ccd2f333e16e1607e4816218e730905fa5f9d7b`。包含新端点的 ops 指纹为 `651c48e16d9b94037ff9ab1b96e3ee59497f8d6037a6a8c642c56c38b4a40e32`，契约测试同时锁定原指纹、新指纹、鉴权和 JSON 对象响应。
 
 ### D. Performance Report
-- **Before 基线数据**：`已实现且已验证`（见本文第 1 节实测数据）。
-- **After 对比数据与提升幅度**：`未实现`（待 Batch 9 / Batch 11 实测填充）。
+
+Batch 0 历史值保留在 §1.2。下表使用同一依赖镜像重测 Batch 9 直接基线 `0e9e29b4` 和实现提交 `3dd95eee`。Docker 禁用网络，限制 1 vCPU 和 768 MiB，读源代码只读挂载，SQLite 和模拟数据置于临时目录。Python 3.11.18、SQLite 3.46.1。时延单位为毫秒，每对数值依次为 P50 / P95。
+
+| 指标 | 样本 | Before（Batch 9 前） | After（Batch 9） |
+|---|---|---:|---:|
+| 冷启动导入 / TestClient lifespan | 各 1 次，`/healthz` 均 200 | 11,724.18 / 12,444.70 | 5,964.84 / 6,767.87 |
+| 空闲 RSS / CPU | 静置 10 秒 | 151.94 MiB / 0.00% | 151.75 MiB / 0.04% |
+| 50 任务冷扫 | 15 次 | 4.83 / 6.27 | 4.72 / 55.32 |
+| 50 任务热读 | 30 次 | 0.02 / 0.03 | 0.02 / 0.03 |
+| 200 任务冷扫 | 15 次 | 18.66 / 30.85 | 73.73 / 94.39 |
+| 200 任务热读 | 30 次 | 0.10 / 0.16 | 0.10 / 0.12 |
+| APScheduler 空载投递延迟 | 30 次 | 1.00 / 19.43 | 1.08 / 4.00 |
+| 真实调度同步期间的 1ms 定时器迟到 | 200 任务 × 15 次同步 | 93.596 / 179.439 | 5.140 / 62.569 |
+| 真实调度同步总耗时 | 同上 | 94.554 / 180.365 | 86.871 / 164.557 |
+| PulseFlow 编译 | 100 轮模拟执行 | 0.095 / 0.157 | 0.092 / 0.210 |
+| PulseFlow 执行 | 100 轮 | 0.056 / 0.077 | 0.055 / 0.103 |
+| Telegram 连接复用 | 一个账号嵌套进入 2 次 | 连接 1 次，退出引用 0，耗时 0.213 | 连接 1 次，退出引用 0，耗时 0.256 |
+| SQLite WAL 8 线程 | 320 次写 | 0.01 / 0.04，0 锁错误 | 0.01 / 0.01，0 锁错误 |
+| SQLite WAL 16 线程 | 640 次写 | 0.01 / 0.01，0 锁错误 | 0.01 / 0.01，0 锁错误 |
+| EventBus 无间歇突发 | 2,000 消息，两个队列各 100 容量 | 86,210.8 消息/秒，每个队列丢 1,900 | 20,001.0 消息/秒，每个队列丢 1,900 |
+| SSE 进程内发布至队列 | 200 次 | 0.0309 / 0.0549 | 0.0285 / 0.0460 |
+| PulseFlow 与事件总线循环 | 10,000 轮，前后 GC | 117.31 → 118.54 MiB，任务数 +0 | 117.64 → 118.87 MiB，任务数 +0 |
+
+运行命令为 `python tests/benchmarks/measure_baseline.py --repo-root <源代码目录> --data-dir <隔离位置> --idle-seconds 10 --soak-cycles 10000`。两个版本都使用本批的测量脚本。采样运行在共享主机，读盘及单次启动容易受调度影响。调度同步期间的定时器 P95 本轮下降约 65.1%，同步总耗时 P95 下降约 8.8%。200 任务冷扫 P95 和空闲内存未达到目标，冷扫仍读取任务文件，线程卸载主要改善事件循环可用性。EventBus 发布循环没有主动让出执行权，突发吞吐和队列丢弃只反映该负载。SSE 数据是内存通道时延，SSE 最大值由 300.31 升到 898.61 毫秒，未测客户端网络。空载调度和内核短时循环没有覆盖生产高峰与长期常驻进程。
+
+第二轮在同一主机另一个逻辑核重复相同参数。200 任务同步期间定时器 P50 / P95 从 `115.730 / 188.623` 降至 `6.612 / 90.457 ms`，P95 下降约 52.0%。同步总耗时 P95 为 `189.577 → 189.660 ms`，与第一轮合看，主要收益在于定时器响应。200 任务冷扫 P95 为 `89.74 → 100.54 ms`，空闲 RSS 为 `152.43 → 152.05 MiB`，仍未达到目标。EventBus 吞吐为 `22,338.2 → 20,646.8` 条/秒，两轮差额相差较大，暂无法将其归因于本批代码。两轮各 10,000 次循环的 asyncio 任务数增量均为 0。
 
 ### E. Reliability & Security Report
 - **现状审计与风险清单**：`已实现且已验证`（RISK-01 ~ RISK-13 均带源码证据，见 [next-gen-audit-and-risks.md](./next-gen-audit-and-risks.md)）。
-- **故障注入与安全修复验证**：`未实现`（待 Batch 1–9 逐批落地并验证）。
+
+| # | 故障 | 验证与边界 |
+|---|---|---|
+| 1 | 操作前崩溃 | `test_flow_fault_injection.py` 的 FI-1 和 SIGKILL 参数 `before_operation`。重开 SQLite 后从未发送节点继续，已完成节点保持一次。 |
+| 2 | 操作后、回执前崩溃 | 同文件 FI-2 和 SIGKILL 参数 `after_operation`。持久化 intent 与缺失回执触发 `UNCERTAIN`，禁止再次调用模拟 Telegram。 |
+| 3 | 节点提交后崩溃 | 同文件 FI-3 和 SIGKILL 参数 `after_checkpoint`。SQLite 重开后保留变量与路径，只执行后续节点。 |
+| 4 | 容器强制重启 | 隔离 Docker 容器以工作流故障探针为 PID 1，在模拟外部操作后、回执前执行 `docker kill --signal KILL`，退出码 137。重新启动同一容器并挂载相同 SQLite 状态，恢复触发 `UNCERTAIN`，模拟写操作日志保持两条且无重发。使用临时构建输入和模拟 Telegram，覆盖持久化恢复组件。 |
+| 5 | 数据库短暂不可用 | 同文件 FI-4。数据库会话工厂注入瞬态错误，有限重试后写入成功。 |
+| 6 | SQLite 写锁竞争 | 同文件 FI-5。实际 SQLite WAL 并发 CAS 仅一方成功。诊断测试另外验证锁错误计数且异常正常传播。 |
+| 7 | Worker 租约失效 | `test_execution_queue_worker.py` 注入心跳 fencing 失效，取消旧 Worker 并防止重复运行。 |
+| 8 | Telegram 断线 | `test_gateway_actor_and_session.py` 模拟 Telegram 已接受写入时连接重置，显式重连回收旧客户端，后续读走新连接且写入保持一次。使用 Gateway 测试实例。 |
+| 9 | FloodWait | 同文件注入账号 A 的长冷却，确认账号 B 可继续执行。 |
+| 10 | Session 失效 | 同文件模拟会话失效、重登录、凭据变化及空闲回收，验证 File 与 String 模式隔离。 |
+| 11 | AI 超时 | `test_ai_provider_failover.py` 模拟主供应商超时，验证备选供应商接续。 |
+| 12 | 插件崩溃 | `test_plugin_host.py` 让真实插件子进程抛异常和陷入死循环，验证主进程收到故障并回收进程组。 |
+| 13 | 消息重复及编辑 | `test_flow_event_revisions.py` 验证相同修订去重、编辑保留独立事件 ID、不同话题隔离。 |
+| 14 | 消费者阻塞 | `test_modular_event_bus.py` 验证阻塞及异常消费者隔离，`test_runtime_diagnostics.py` 验证历史 SSE 有界队列溢出可观测。 |
+| 15 | 用户取消 | `test_flow_fault_injection.py` FI-6 验证取消传播、等待退出及清理后任务数。 |
+| 16 | 备份恢复 | `test_backup_manifest_roundtrip.py` 注入恢复后的健康检查失败，验证旧数据回滚并重新开启服务。 |
+| 17 | 迁移中断 | `test_storage_migration_orchestrator.py` 在实际事务提交前中断。数据和账本共同回滚、同一批次可重入、原 JSON 字节一致。 |
+
+脱敏工作流评估使用 `test_replay_fixtures.py` 的两轮 12 次回放，路径与业务判断 12/12 符合预期。错误会话、话题、水位线、更新类型和自发消息共 10 次反例，误确认 0 次。每次仅计划一次发送。另有 `test_flow_replay.py` 验证决策回放、重试与恢复，`test_semantic_evaluation.py` 验证离线既定样本，`test_event_outbox.py` 验证事务出站事件重试和死信。Telegram、AI 供应商和真实用户数据全程隔离。
 
 ### F. Test Report
 - **Batch 0 基线测试**：`已实现且已验证`
   - 后端：`pytest --cov` **3,608 passed, 0 failed**，覆盖率 **75.59%**；`ruff check/format` **0 errors**。
   - 前端：`eslint` **0 errors**，`vue-tsc` **0 errors**，`vitest` **110 files / 827 tests passed**。
 - **未执行项及原因**：Docker Smoke Test、Playwright 浏览器 E2E、真实 PostgreSQL 集成测试在 Batch 0 未执行（本批次无源码改动且环境未启动 PG 服务，计划于 Batch 2 / Batch 10 执行）。
+- **Batch 9 定向回归**：205 项通过，核心 `tg_signer/runtime/diagnostics.py` 分支覆盖率 100%。单独运行 `tests/test_batch8_api_contract.py` 的 8 项全部通过。
+- **Batch 9 全量后端**：按 CI 的 `loadfile` 分发方式运行 `PYTHONPATH=. python -m pytest tests/ -o addopts= -n 4 --dist loadfile -q --tb=short --ignore=tools --timeout=60 --cov=tg_signer --cov=backend --cov-fail-under=40 --cov-report=term-missing`，3,831 项和 6 个子测试通过，总分支覆盖率 78.27%。另写出覆盖率 XML。
+- **Batch 9 Docker**：原始 `docker build` 在基线和本批均因依赖导出阶段缺少 `tg_signer/version.py` 失败。仅为隔离实验，把临时 Dockerfile 的早期 COPY 补齐该模块并使用 `uv export --frozen` 从现有锁文件导出，构建得到验证镜像。限制 1 vCPU / 768 MiB 后，`/healthz` 和 `/readyz` 均为 200，PID 1 的 UID 为 10001，SIGTERM 退出码 0，未 OOM。容器重启的故障注入见 E 节。
 
 ### G. Git & Remaining Risks
 - **当前分支与基线**：`task/80`（基于 `dev` `a390e697`）。

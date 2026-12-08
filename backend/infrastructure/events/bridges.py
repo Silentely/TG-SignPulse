@@ -16,6 +16,7 @@ from tg_signer.core.gateway.update_dispatcher import (
     UpdateEvent,
     UpdateSubscription,
 )
+from tg_signer.runtime.diagnostics import log_runtime_event
 from tg_signer.runtime.events import (
     DomainEventType,
     EventEnvelope,
@@ -148,7 +149,15 @@ def publish_sse_event(
         run_id=run_id,
         source="sign_history_sse",
     )
-    return target.publish_nowait(env)
+    published = target.publish_nowait(env)
+    if published:
+        log_runtime_event(
+            "sse_event_published",
+            "published",
+            event_id=env.event_id,
+            level=logging.DEBUG,
+        )
+    return published
 
 
 def publish_rule_matched_event(

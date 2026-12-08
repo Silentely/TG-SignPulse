@@ -7,11 +7,15 @@
 - 未持有调度锁时跳过
 """
 
+import asyncio
+import json
+import threading
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 import backend.scheduler as scheduler_mod
 from backend.scheduler import (
@@ -42,9 +46,14 @@ def _fixed_task(**overrides):
 
 
 def _svc(tasks, history=None):
+    from backend.services.sign_tasks import TaskConfigScan
+
     svc = MagicMock()
     svc.list_tasks.return_value = tasks
     svc.get_task.return_value = tasks[0] if tasks else None
+    svc.scan_one_task_config.return_value = (
+        TaskConfigScan(tasks[:1], 0, {}) if tasks else None
+    )
     svc.get_task_history.return_value = history or []
     svc.run_task_with_logs = AsyncMock(return_value={"success": True})
     return svc
@@ -167,3 +176,55 @@ async def test_startup_catch_up_skipped_without_scheduler_lock():
 
     assert ran == []
     svc.run_task_with_logs.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("after_reload", [False, True])
+async def test_startup_catch_up_skips_json_rescheduled_candidate_and_sync_uses_new_time(
+    isolated_env, monkeypatch, after_reload
+):
+    from backend.scheduler import instance_lock
+    from backend.services import sign_tasks
+
+    monkeypatch.setattr(scheduler_mod, "scheduler", None)
+    service = sign_tasks.SignTaskService()
+    monkeypatch.setattr(sign_tasks, "_sign_task_service", service)
+    service.create_task(task_name="task", account_name="acc", sign_at="12:00", chats=[])
+    scheduler = AsyncIOScheduler(timezone=TZ)
+    scheduler.start(paused=True)
+    monkeypatch.setattr(scheduler_mod, "scheduler", scheduler)
+    monkeypatch.setattr(instance_lock, "has_scheduler_lock", lambda: True)
+    run_job = AsyncMock()
+    monkeypatch.setattr(scheduler_mod, "_job_run_sign_task", run_job)
+    loop = asyncio.get_running_loop()
+    candidate_read = asyncio.Event()
+    release = threading.Event()
+    step = "_reload_catch_up_candidate" if after_reload else "_compute_catch_up_tasks"
+    original = getattr(scheduler_mod, step)
+
+    def pause_candidate_read(*args, **kwargs):
+        candidates = original(*args, **kwargs)
+        if candidates:
+            loop.call_soon_threadsafe(candidate_read.set)
+            assert release.wait(5)
+        return candidates
+
+    monkeypatch.setattr(scheduler_mod, step, pause_candidate_read)
+    pending = asyncio.create_task(
+        run_startup_catch_up(delay_seconds=0, now=NOW.replace(hour=14))
+    )
+    try:
+        await asyncio.wait_for(candidate_read.wait(), timeout=5)
+        config_path = service.signs_dir / "acc" / "task" / "config.json"
+        config = json.loads(config_path.read_text())
+        config["sign_at"] = "18:00"
+        config_path.write_text(json.dumps(config))
+        release.set()
+        assert await pending == []
+        run_job.assert_not_awaited()
+        await scheduler_mod.sync_jobs()
+        assert str(scheduler.get_job("sign-acc-task").trigger.fields[5]) == "18"
+    finally:
+        release.set()
+        await asyncio.gather(pending, return_exceptions=True)
+        scheduler.shutdown(wait=False)

@@ -1,4 +1,4 @@
-"""Guard the public schemas captured from the Batch 8 baseline (13ee9970)."""
+"""Guard the Batch 8 public schemas and the additive Batch 9 ops endpoint."""
 
 import ast
 import hashlib
@@ -6,6 +6,14 @@ import json
 from pathlib import Path
 
 import pytest
+
+RUNTIME_DIAGNOSTICS_PATH = "/api/ops/runtime-diagnostics"
+BASELINE_OPS_DIGEST = "0de70ff0f101efe52b3550bc7ccd2f333e16e1607e4816218e730905fa5f9d7b"
+
+
+def _contract_digest(contract):
+    canonical = json.dumps(contract, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 @pytest.mark.parametrize(
@@ -15,7 +23,7 @@ import pytest
             "accounts",
             "666c9e275e2853e7753eeb260b6e81bfa16a909f7422bd51f6e066074ae24cc6",
         ),
-        ("ops", "0de70ff0f101efe52b3550bc7ccd2f333e16e1607e4816218e730905fa5f9d7b"),
+        ("ops", "651c48e16d9b94037ff9ab1b96e3ee59497f8d6037a6a8c642c56c38b4a40e32"),
         (
             "sign-tasks",
             "bf54d3646fbdbaa7bd7cff5ca2eae5d511e95e69f55ee08e90dbc7a3b55f8626",
@@ -41,8 +49,29 @@ def test_batch8_openapi_contract(section, baseline_digest):
             for path, operations in schema["paths"].items()
             if path == prefix or path.startswith(prefix + "/")
         }
-    canonical = json.dumps(contract, sort_keys=True, separators=(",", ":"))
-    assert hashlib.sha256(canonical.encode()).hexdigest() == baseline_digest
+    assert _contract_digest(contract) == baseline_digest
+
+
+def test_runtime_diagnostics_is_the_only_change_to_ops_contract():
+    from backend.main import app
+
+    paths = app.openapi()["paths"]
+    existing_ops = {
+        path: operations
+        for path, operations in paths.items()
+        if path.startswith("/api/ops/") and path != RUNTIME_DIAGNOSTICS_PATH
+    }
+    assert _contract_digest(existing_ops) == BASELINE_OPS_DIGEST
+
+    new_ops = paths[RUNTIME_DIAGNOSTICS_PATH]
+    assert set(new_ops) == {"get"}
+    assert new_ops["get"]["security"] == [{"OAuth2PasswordBearer": []}]
+    assert new_ops["get"]["responses"]["200"]["content"]["application/json"][
+        "schema"
+    ] == {
+        "type": "object",
+        "title": "Response Runtime Diagnostics Api Ops Runtime Diagnostics Get",
+    }
 
 
 def test_sign_task_route_delegates_flow_compilation_and_avatar_download():

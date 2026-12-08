@@ -17,6 +17,8 @@ from urllib import parse
 
 from pydantic import BaseModel
 
+from tg_signer.atomic_io import write_text_atomic
+
 try:
     from pydantic import ConfigDict
 except ImportError:  # pragma: no cover - pydantic v1 compatibility
@@ -39,6 +41,8 @@ from tg_signer.compat import (  # noqa: E402
     session_check_failure,
 )
 from tg_signer.core import kurigram_compat as _kurigram_compat  # noqa: E402
+from tg_signer.runtime import get_runtime_context  # noqa: E402
+from tg_signer.runtime.diagnostics import RuntimeCounter  # noqa: E402
 from tg_signer.security import (  # noqa: E402
     decrypt_secret,
     encrypt_secret,
@@ -126,6 +130,14 @@ def readable_chat(chat: Chat):
 
 
 _CLIENT_INSTANCES: dict[str, "Client"] = {}
+
+
+def count_connected_clients() -> int:
+    """返回客户端缓存中的当前连接数，不暴露会话标识。"""
+    return sum(
+        bool(client.is_connected) for client in tuple(_CLIENT_INSTANCES.values())
+    )
+
 
 # reference counts and async locks for shared client lifecycle management
 # Keyed by account name. Use asyncio locks to serialize start/stop operations
@@ -422,6 +434,9 @@ class Client(BaseClient):
                                     raise ConnectionError(
                                         "Session invalid: unauthorized"
                                     )
+                                get_runtime_context().telemetry.increment(
+                                    RuntimeCounter.TELEGRAM_CONNECTS
+                                )
 
                             try:
                                 self.me = await self.get_me()
@@ -497,6 +512,10 @@ class Client(BaseClient):
                             except Exception:
                                 pass
                     raise exc
+            elif self.is_connected:
+                get_runtime_context().telemetry.increment(
+                    RuntimeCounter.TELEGRAM_REUSES
+                )
             return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
@@ -525,22 +544,16 @@ class Client(BaseClient):
         exported = await self.export_session_string()
         if not exported:
             return
-        target = self.session_string_file
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_suffix(f".tmp.{os.getpid()}.{random.randint(1000, 9999)}")
+        persist = asyncio.create_task(
+            asyncio.to_thread(
+                _persist_session_string, self.session_string_file, exported
+            )
+        )
         try:
-            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with open(fd, "w", encoding="utf-8") as fp:
-                fp.write(encrypt_secret(exported))
-                fp.flush()
-                os.fsync(fd)
-            os.replace(tmp, target)
-        except Exception:
-            if tmp.exists():
-                try:
-                    tmp.unlink()
-                except OSError:
-                    pass
+            await asyncio.shield(persist)
+        except asyncio.CancelledError:
+            # 等待在途 rename 完成，再让调用方清理或删除会话缓存。
+            await asyncio.gather(persist, return_exceptions=True)
             raise
 
     def load_session_string(self):
@@ -559,6 +572,10 @@ class Client(BaseClient):
     ):
         await super().log_out()
         self.session_string_file.unlink(missing_ok=True)
+
+
+def _persist_session_string(target: pathlib.Path, exported: str) -> None:
+    write_text_atomic(target, encrypt_secret(exported))
 
 
 def get_api_config():

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 from typing import Callable, Optional
 
 from sqlalchemy import create_engine, event, inspect, text
@@ -76,6 +77,29 @@ def init_engine() -> None:
     )
 
     if settings.is_sqlite:
+
+        @event.listens_for(engine, "handle_error")
+        def track_sqlite_lock(context):
+            # 扩展错误码的低 8 位为 SQLite 主错误码。
+            error = context.original_exception
+            error_code = getattr(error, "sqlite_errorcode", None)
+            if error_code is None:
+                # Python 3.10 的 sqlite3 异常没有原生错误码属性。
+                is_lock_error = isinstance(error, sqlite3.OperationalError) and str(
+                    error
+                ).startswith(("database is locked", "database table is locked"))
+            else:
+                is_lock_error = error_code & 0xFF in (
+                    sqlite3.SQLITE_BUSY,
+                    sqlite3.SQLITE_LOCKED,
+                )
+            if is_lock_error:
+                from tg_signer.runtime import get_runtime_context
+                from tg_signer.runtime.diagnostics import RuntimeCounter
+
+                get_runtime_context().telemetry.increment(
+                    RuntimeCounter.SQLITE_LOCK_ERRORS
+                )
 
         @event.listens_for(engine, "connect")
         def set_sqlite_pragma(dbapi_connection, connection_record):

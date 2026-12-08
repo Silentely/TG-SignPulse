@@ -47,6 +47,11 @@ def test_legacy_events_logs_gone(client, db_session):
 
 
 def test_readyz_includes_ops_fields(client, db_session):
+    async def wait_for_startup():
+        await client.app.state.startup_task
+
+    # 就绪探针在调度同步完成前可以正确返回 503。
+    client.portal.call(wait_for_startup)
     resp = client.get("/readyz")
     assert resp.status_code == 200
     body = resp.json()

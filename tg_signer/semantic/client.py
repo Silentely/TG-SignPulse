@@ -180,6 +180,10 @@ class JevClient:
         return min(0.6, max(0.2, base + jitter))
 
     def _log_structured(self, decision: Decision, *, scope: str = "") -> None:
+        from tg_signer.runtime import get_runtime_context
+        from tg_signer.runtime.diagnostics import Latency
+
+        get_runtime_context().telemetry.observe(Latency.JEV, decision.elapsed_ms)
         level = logging.INFO
         if decision.status in ("unavailable", "invalid") or (
             decision.http_status is not None and decision.http_status >= 500

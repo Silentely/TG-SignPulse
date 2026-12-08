@@ -13,6 +13,7 @@ import threading
 import uuid
 import weakref
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, MutableMapping, Optional
 
@@ -29,6 +30,7 @@ from backend.services.sign_task_config_inspect import (
 )
 from backend.services.sign_task_crud import SignTaskCrudMixin
 from backend.services.sign_task_failure import (
+    FailureCategory,
     message_indicates_strong_failure,
 )
 from backend.services.sign_task_history_store import SignTaskHistoryStore
@@ -76,6 +78,34 @@ from tg_signer.utils import read_positive_int_env
 settings = get_settings()
 
 _service_logger = logging.getLogger("backend.sign_tasks")
+
+TASK_CONFIG_SCAN_ATTEMPTS = 3
+FileStamp = tuple[int, int, int, int, int]
+
+
+def _file_stamp(path: Path) -> FileStamp | None:
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+@dataclass(frozen=True)
+class TaskConfigScan:
+    tasks: list[dict[str, Any]]
+    epoch: int
+    stamps: dict[Path, FileStamp | None]
+
+    def matches_disk(self) -> bool:
+        try:
+            return all(
+                _file_stamp(path) == stamp for path, stamp in self.stamps.items()
+            )
+        except OSError as exc:
+            _service_logger.debug("校验任务配置版本失败: %s", exc)
+            return False
+
 
 # 延迟清理间隔（秒）：任务结束一段时间后回收内存中的运行痕迹
 # 运行中实时日志：执行结束后 60 秒无新日志即回收
@@ -128,6 +158,7 @@ class SignTaskService(SignTaskCrudMixin):
         self._background_run_tasks: Dict[tuple[str, str], asyncio.Task] = {}
         self._draining = False
         self._tasks_cache = None  # 兼容旧引用：list 或 None
+        self._task_config_epoch = 0
         # 通配任务删除记录：已持久化至数据库 wildcard_tombstones 表 (WildcardTombstoneModel)，
         # 彻底替换原有的易失内存字典，确保服务重启后不复活。
         # _wildcard_removed_cache 作为进程内镜像：当数据库短暂不可用时，回退到该镜像而非
@@ -304,6 +335,11 @@ class SignTaskService(SignTaskCrudMixin):
         ``account_name`` 仅为兼容旧调用签名保留：任务列表缓存按整体（键 ``all``）
         存放，无法按账号局部失效，因此无论是否传入都整体失效，保证读到最新配置。
         """
+        with self._cache_refresh_lock:
+            self._invalidate_tasks_cache_locked()
+
+    def _invalidate_tasks_cache_locked(self) -> None:
+        self._task_config_epoch = getattr(self, "_task_config_epoch", 0) + 1
         self._tasks_cache = None
         try:
             self._tasks_list_ttl.clear()
@@ -312,24 +348,23 @@ class SignTaskService(SignTaskCrudMixin):
 
     def _sync_tasks_list_ttl(self) -> None:
         """将当前 _tasks_cache 写回 TTL 槽，避免只清 list 却残留 TTL 旧值。"""
-        if self._tasks_cache is None:
+        with self._cache_refresh_lock:
             try:
-                self._tasks_list_ttl.clear()
+                if self._tasks_cache is None:
+                    self._tasks_list_ttl.clear()
+                else:
+                    self._tasks_list_ttl.set("all", self._tasks_cache)
             except Exception as exc:
-                _service_logger.debug("同步清空任务列表 TTL 失败: %s", exc)
-            return
-        try:
-            self._tasks_list_ttl.set("all", self._tasks_cache)
-        except Exception as exc:
-            _service_logger.debug("同步任务列表 TTL 失败: %s", exc)
+                _service_logger.debug("同步任务列表 TTL 失败: %s", exc)
 
     def _refresh_tasks_cache_after_write(self) -> None:
         """CRUD 写盘后强制重扫一次并填充缓存（替代仅置 None）。"""
-        # getattr 兜底：__new__ 构造的实例（如单测）未走 __init__
-        if getattr(self, "_cache_refresh_deferred", 0):
-            # defer 期间仅标记脏位，由 defer_cache_refresh 退出时统一补刷
-            self._cache_refresh_dirty = True
-            return
+        with self._cache_refresh_lock:
+            self._invalidate_tasks_cache_locked()
+            if getattr(self, "_cache_refresh_deferred", 0):
+                # defer 期间仅标记脏位，由 defer_cache_refresh 退出时统一补刷
+                self._cache_refresh_dirty = True
+                return
         self.list_tasks(force_refresh=True, aggregate=False)
 
     @contextmanager
@@ -906,8 +941,9 @@ class SignTaskService(SignTaskCrudMixin):
                         "回写任务元数据 last_run 失败: %s (%s)", config_file, exc
                     )
 
-        if self._tasks_cache is not None:
-            for task in self._tasks_cache:
+        cached_tasks = self._tasks_cache
+        if cached_tasks is not None:
+            for task in cached_tasks:
                 if not isinstance(task, dict):
                     continue
                 if (
@@ -1259,6 +1295,70 @@ class SignTaskService(SignTaskCrudMixin):
             reverse=True,
         )[:limit]
 
+    def scan_task_configs(self) -> TaskConfigScan | None:
+        """读取任务定义及源文件版本，交由调用方在使用前校验并发布。"""
+        with self._cache_refresh_lock:
+            epoch = self._task_config_epoch
+        tasks = []
+        stamps: dict[Path, FileStamp | None] = {}
+
+        def remember(path: Path) -> bool:
+            stamp = _file_stamp(path)
+            stamps[path] = stamp
+            return stamp is not None
+
+        try:
+            remember(self.signs_dir)
+            for account_path in self.signs_dir.iterdir():
+                if not account_path.is_dir():
+                    continue
+                if remember(account_path / "config.json"):
+                    task_dirs = (account_path,)
+                else:
+                    remember(account_path)
+                    task_dirs = (
+                        task_dir
+                        for task_dir in account_path.iterdir()
+                        if task_dir.is_dir() and remember(task_dir / "config.json")
+                    )
+                for task_dir in task_dirs:
+                    task_info = self._load_task_config(task_dir)
+                    if task_info:
+                        tasks.append(task_info)
+        except OSError as exc:
+            _service_logger.debug("扫描任务目录失败: %s", exc)
+            return None
+        tasks.sort(key=lambda item: (item["account_name"], item["name"]))
+        return TaskConfigScan(tasks, epoch, stamps)
+
+    def accept_task_config_scan(self, scan: TaskConfigScan) -> bool:
+        """校验发布时的代数及磁盘版本，防止老扫描回填缓存。"""
+        with self._cache_refresh_lock:
+            if scan.epoch != self._task_config_epoch:
+                return False
+            if not scan.matches_disk():
+                self._invalidate_tasks_cache_locked()
+                return False
+            self._tasks_cache = scan.tasks
+            self._tasks_list_ttl.set("all", scan.tasks)
+            return True
+
+    def scan_one_task_config(
+        self, task_name: str, account_name: str
+    ) -> TaskConfigScan | None:
+        """读取补跑候选，仅保留配置版本供执行入口复验。"""
+        task_dir = self._resolve_task_dir(task_name, account_name)
+        if task_dir is None:
+            return None
+        path = task_dir / "config.json"
+        stamps = {path: _file_stamp(path)}
+        nested_path = self.signs_dir / account_name / task_name / "config.json"
+        if nested_path != path:
+            # 旧目录的配置只在没有新布局的账号副本时生效。
+            stamps[nested_path] = None
+        task = self._load_task_config(task_dir)
+        return TaskConfigScan([task], self._task_config_epoch, stamps) if task else None
+
     def list_tasks(
         self,
         account_name: Optional[str] = None,
@@ -1267,52 +1367,18 @@ class SignTaskService(SignTaskCrudMixin):
         tag: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Return sign tasks, optionally grouped by shared task set."""
-        tasks: List[Dict[str, Any]]
+        tasks = []
         if not force_refresh:
-            ttl_hit = self._tasks_list_ttl.get("all")
-            if ttl_hit is not None:
-                self._tasks_cache = ttl_hit
-                tasks = ttl_hit
-            elif self._tasks_cache is not None:
-                tasks = self._tasks_cache
-            else:
-                tasks = []
-                force_refresh = True
-        else:
-            tasks = []
+            with self._cache_refresh_lock:
+                cached = self._tasks_list_ttl.get("all")
+                tasks = cached if cached is not None else self._tasks_cache or []
 
-        if force_refresh or not tasks:
-            tasks = []
-            base_dir = self.signs_dir
-
-            _service_logger.debug("扫描任务目录: %s", base_dir)
-            try:
-                for account_path in base_dir.iterdir():
-                    if not account_path.is_dir():
-                        continue
-
-                    if (account_path / "config.json").exists():
-                        task_info = self._load_task_config(account_path)
-                        if task_info:
-                            tasks.append(task_info)
-                        continue
-
-                    for task_dir in account_path.iterdir():
-                        if not task_dir.is_dir():
-                            continue
-
-                        task_info = self._load_task_config(task_dir)
-                        if task_info:
-                            tasks.append(task_info)
-
-                self._tasks_cache = sorted(
-                    tasks, key=lambda item: (item["account_name"], item["name"])
-                )
-                self._tasks_list_ttl.set("all", self._tasks_cache)
-                tasks = self._tasks_cache
-            except Exception as e:
-                _service_logger.debug("扫描任务出错: %s", e)
-                return []
+        if not tasks:
+            for _ in range(TASK_CONFIG_SCAN_ATTEMPTS):
+                scan = self.scan_task_configs()
+                if scan is not None and self.accept_task_config_scan(scan):
+                    tasks = scan.tasks
+                    break
 
         if account_name:
             tasks = [
@@ -2112,6 +2178,13 @@ class SignTaskService(SignTaskCrudMixin):
         由执行器跳过当天已成功的账号。
         """
         from backend.services.sign_task_runner import execute_sign_task
+        from tg_signer.runtime import get_runtime_context
+        from tg_signer.runtime.diagnostics import (
+            RunOutcome,
+            RunTrace,
+            log_runtime_event,
+            run_trace,
+        )
 
         # 登记当前协程为可取消句柄：调度器/ChatOps 直接调用本方法（不经 start_task_run），
         # 不登记则 cancel_task_run 找不到句柄。HTTP 路径下 current_task 即 start_task_run
@@ -2123,6 +2196,10 @@ class SignTaskService(SignTaskCrudMixin):
             raise RuntimeError("签到任务服务正在停机，暂不接受新任务")
         current_task = asyncio.current_task()
         self._register_background_run(task_key, current_task)
+        telemetry = get_runtime_context().telemetry
+        token = run_trace.set(RunTrace.for_task(run_id, account_name, task_name))
+        outcome = RunOutcome.FAILED
+        failure_code = FailureCategory.UNKNOWN
         try:
             import inspect
 
@@ -2136,9 +2213,33 @@ class SignTaskService(SignTaskCrudMixin):
                 p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
             ):
                 kwargs["force"] = force
-            return await execute_sign_task(self, account_name, task_name, **kwargs)
+            result = await execute_sign_task(self, account_name, task_name, **kwargs)
+            if result.get("skipped"):
+                outcome = RunOutcome.SKIPPED
+            elif result.get("success"):
+                outcome = RunOutcome.SUCCEEDED
+            else:
+                try:
+                    failure_code = FailureCategory(result.get("failure_category"))
+                except ValueError:
+                    pass
+            return result
+        except asyncio.CancelledError:
+            outcome = RunOutcome.CANCELLED
+            raise
         finally:
-            self._unregister_background_run(task_key, current_task)
+            try:
+                telemetry.record_run(outcome, failure_code)
+                log_runtime_event(
+                    "run_finished",
+                    outcome.value,
+                    failure_code=(
+                        failure_code.value if outcome == RunOutcome.FAILED else None
+                    ),
+                )
+            finally:
+                run_trace.reset(token)
+                self._unregister_background_run(task_key, current_task)
 
 
 # 创建全局实例

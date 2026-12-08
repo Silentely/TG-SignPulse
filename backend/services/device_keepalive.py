@@ -175,13 +175,13 @@ class DeviceKeepaliveService:
                 "results": [],
             }
 
-        state = self._load_state()
+        state = await asyncio.to_thread(self._load_state)
         account_state = state.setdefault("accounts", {})
         now = utc_now()
         cutoff = now - timedelta(days=interval_days)
 
         service = get_telegram_service()
-        accounts = service.list_accounts(force_refresh=True)
+        accounts = await asyncio.to_thread(service.list_accounts, force_refresh=True)
         results: List[Dict[str, Any]] = []
         kept_alive = skipped = failed = 0
         flood_mgr = get_flood_backoff_manager()

@@ -158,3 +158,103 @@ def get_runtime_status(
         "execution_engine_name": eng_name,
         "execution_engine_source": eng_src,
     }
+
+
+def record_scheduler_delay(event: Any) -> None:
+    """Measure scheduler submission delay relative to the intended due time."""
+    if not event.job_id.startswith(("sign-", "range-oneshot-")):
+        return
+
+    from tg_signer.runtime import get_runtime_context
+    from tg_signer.runtime.diagnostics import Latency
+
+    telemetry = get_runtime_context().telemetry
+    now = time.time()
+    for scheduled_time in event.scheduled_run_times:
+        telemetry.observe(Latency.SCHEDULER, (now - scheduled_time.timestamp()) * 1000)
+
+
+def get_runtime_diagnostics(
+    *, lifecycle: dict[str, Any] | None, telemetry: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Collect aggregate diagnostics only, excluding task names and error details."""
+    from dataclasses import asdict
+
+    import psutil
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from backend.core.database import get_session_local
+    from backend.infrastructure.persistence.uow import UnitOfWork
+    from backend.services.flood_backoff import get_flood_backoff_manager
+    from backend.services.sign_history_events import delivery_snapshot
+    from tg_signer.core.client import count_connected_clients
+    from tg_signer.core.plugins import PluginRegistry
+    from tg_signer.runtime.events import get_event_bus
+
+    counters = telemetry["counters"] if telemetry is not None else {}
+    queue: dict[str, Any] = {
+        "available": False,
+        "worker_active": bool(counters.get("execution_workers", 0)),
+        "metrics": None,
+    }
+    try:
+        with UnitOfWork(get_session_local()) as uow:
+            queue.update(available=True, metrics=uow.queue.metrics_snapshot())
+    except SQLAlchemyError as exc:
+        # 仅保留异常类型，数据库 URL、SQL 文本和参数均不进入诊断响应或诊断日志。
+        logger.warning("读取运行队列指标失败 (%s)", type(exc).__name__)
+
+    if lifecycle is not None:
+        lifecycle["components"] = {
+            name: component["status"]
+            for name, component in lifecycle["components"].items()
+        }
+
+    process = psutil.Process()
+    cpu_times = process.cpu_times()
+    plugins = PluginRegistry.list_plugins()
+    latest_results = [
+        history[0].success
+        for name in plugins
+        if (history := PluginRegistry.get_execution_history(name, limit=1))
+    ]
+    cooling = get_flood_backoff_manager().get_all_cooling_accounts()
+    bus = get_event_bus()
+    acquisitions = counters.get("telegram_connects", 0) + counters.get(
+        "telegram_reuses", 0
+    )
+
+    return {
+        "lifecycle": lifecycle,
+        "telemetry": telemetry,
+        "queue": queue,
+        "telegram": {
+            "connected_clients": count_connected_clients(),
+            "cooling_accounts": len(cooling),
+            "max_cooldown_seconds": max(
+                (info["remaining_seconds"] for info in cooling.values()), default=0
+            ),
+            "connection_reuse_rate": (
+                round(counters["telegram_reuses"] / acquisitions, 4)
+                if acquisitions
+                else None
+            ),
+        },
+        "events": {
+            **asdict(bus.metrics()),
+            "queue_backlog": sum(
+                item.queue_depth for item in bus.list_subscription_metrics()
+            ),
+            "sign_history": delivery_snapshot(),
+        },
+        "plugins": {
+            "registered": len(plugins),
+            "disabled": sum(not meta.enabled for meta in plugins.values()),
+            "latest_execution_succeeded": sum(latest_results),
+            "latest_execution_failed": len(latest_results) - sum(latest_results),
+        },
+        "process": {
+            "rss_bytes": process.memory_info().rss,
+            "cpu_seconds": round(cpu_times.user + cpu_times.system, 3),
+        },
+    }

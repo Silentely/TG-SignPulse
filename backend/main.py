@@ -499,7 +499,7 @@ async def on_startup() -> None:
         logging.getLogger("backend.startup").warning(
             "初始化素材数据字典服务异常: %s", exc
         )
-    await init_scheduler(sync_on_startup=False)
+    sched = await init_scheduler(sync_on_startup=False)
 
     # Pre-export session strings from .session files to avoid SQLite locks during task execution
     # sqlite 打开/锁等待是同步阻塞调用，挪到线程池执行：
@@ -513,6 +513,18 @@ async def on_startup() -> None:
     runtime_ctx.supervisor.reset()
     runtime_ctx.lifecycle.mark_starting()
     app.state.runtime = runtime_ctx
+    if sched is not None:
+        from apscheduler.events import EVENT_JOB_SUBMITTED
+
+        from backend.services.ops_diagnostics import record_scheduler_delay
+
+        sched.remove_listener(record_scheduler_delay)
+        sched.add_listener(record_scheduler_delay, EVENT_JOB_SUBMITTED)
+    runtime_ctx.supervisor.spawn(
+        runtime_ctx.telemetry.sample_loop_lag(),
+        name="backend-event-loop-lag",
+        group="core",
+    )
 
     async def _close_semantic_runtime_if_active() -> None:
         from backend.services.semantic.runtime import get_active_semantic_runtime

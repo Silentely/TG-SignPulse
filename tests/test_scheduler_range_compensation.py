@@ -1,3 +1,5 @@
+import asyncio
+import threading
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
@@ -13,6 +15,14 @@ from backend.scheduler import (
     _job_run_sign_task,
     sync_jobs,
 )
+
+
+def _stub_scan(*tasks):
+    from backend.services.sign_tasks import TaskConfigScan
+
+    service = MagicMock()
+    service.accept_task_config_scan.return_value = True
+    return service, TaskConfigScan(list(tasks), 0, {})
 
 
 def test_get_range_window_normal():
@@ -200,6 +210,8 @@ async def test_job_run_sign_task_bypasses_sleep_on_compensation():
 
 @pytest.mark.asyncio
 async def test_sync_jobs_schedules_compensation_for_midday_restart():
+    import threading
+
     _RANGE_COMPENSATION_RUNS.clear()
     tz = ZoneInfo("Asia/Shanghai")
     # Midday restart at 11:14
@@ -208,9 +220,7 @@ async def test_sync_jobs_schedules_compensation_for_midday_restart():
     scheduler = AsyncIOScheduler(timezone=tz)
     scheduler_mod.scheduler = scheduler
 
-    mock_service = MagicMock()
-    mock_service._expand_wildcard_tasks = MagicMock()
-    mock_service.list_tasks.return_value = [
+    mock_service, snapshot = _stub_scan(
         {
             "name": "pixel_task",
             "account_name": "acc1",
@@ -224,7 +234,14 @@ async def test_sync_jobs_schedules_compensation_for_midday_restart():
                 "success": True,
             },
         }
-    ]
+    )
+    scan_threads = []
+
+    def scan():
+        scan_threads.append(threading.get_ident())
+        return snapshot
+
+    mock_service.scan_task_configs.side_effect = scan
 
     with patch("backend.scheduler.instance_lock.has_scheduler_lock", return_value=True):
         with patch(
@@ -238,6 +255,7 @@ async def test_sync_jobs_schedules_compensation_for_midday_restart():
 
                 await sync_jobs()
 
+    assert scan_threads and scan_threads[0] != threading.get_ident()
     job_id = "sign-acc1-pixel_task"
     assert job_id in _RANGE_COMPENSATION_RUNS
     job = scheduler.get_job(job_id)
@@ -245,6 +263,307 @@ async def test_sync_jobs_schedules_compensation_for_midday_restart():
     # Verify next_run_time was modified to compensation time within today's window
     assert job.next_run_time == _RANGE_COMPENSATION_RUNS[job_id]
     assert now <= job.next_run_time <= datetime(2026, 9, 21, 18, 0, 0, tzinfo=tz)
+
+
+@pytest.mark.asyncio
+async def test_sync_jobs_discards_scan_when_scheduler_replaced(monkeypatch):
+    from backend.scheduler import instance_lock
+
+    original = AsyncIOScheduler(timezone="UTC")
+    replacement = AsyncIOScheduler(timezone="UTC")
+    monkeypatch.setattr(scheduler_mod, "scheduler", original)
+    monkeypatch.setattr(instance_lock, "has_scheduler_lock", lambda: True)
+
+    loop = asyncio.get_running_loop()
+
+    def scan():
+        loop.call_soon_threadsafe(setattr, scheduler_mod, "scheduler", replacement)
+        return _stub_scan({"account_name": "acc", "name": "task", "sign_at": "08:00"})
+
+    monkeypatch.setattr(scheduler_mod, "_load_sign_tasks_for_sync", scan)
+    await sync_jobs()
+
+    assert scheduler_mod.scheduler is replacement
+    assert original.get_job("sign-acc-task") is None
+    assert replacement.get_job("sign-acc-task") is None
+
+
+@pytest.mark.asyncio
+async def test_sync_jobs_preserves_job_updated_during_scan(monkeypatch):
+    from backend.scheduler import instance_lock
+
+    scheduler = AsyncIOScheduler(timezone="UTC")
+    scheduler.start(paused=True)
+    monkeypatch.setattr(scheduler_mod, "scheduler", scheduler)
+    monkeypatch.setattr(instance_lock, "has_scheduler_lock", lambda: True)
+    loop = asyncio.get_running_loop()
+
+    def update_job():
+        scheduler.add_job(
+            _job_run_sign_task,
+            trigger="cron",
+            hour=9,
+            id="sign-acc-task",
+            args=["acc", "task"],
+            replace_existing=True,
+        )
+
+    def scan():
+        loop.call_soon_threadsafe(update_job)
+        return _stub_scan({"account_name": "acc", "name": "task", "sign_at": "08:00"})
+
+    try:
+        update_job()
+        monkeypatch.setattr(scheduler_mod, "_load_sign_tasks_for_sync", scan)
+        await sync_jobs()
+        assert scheduler.get_job("sign-acc-task").next_run_time.hour == 9
+    finally:
+        scheduler.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+async def test_sync_jobs_does_not_create_cron_for_task_deleted_during_scan(
+    isolated_env, monkeypatch
+):
+    from backend.scheduler import instance_lock
+    from backend.services.sign_tasks import SignTaskService
+
+    monkeypatch.setattr(scheduler_mod, "scheduler", None)
+    service = SignTaskService()
+    service.create_task(task_name="task", account_name="acc", sign_at="08:00", chats=[])
+
+    scheduler = AsyncIOScheduler(timezone="UTC")
+    scheduler.start(paused=True)
+    monkeypatch.setattr(scheduler_mod, "scheduler", scheduler)
+    monkeypatch.setattr(instance_lock, "has_scheduler_lock", lambda: True)
+    loop = asyncio.get_running_loop()
+    scan_read = asyncio.Event()
+    release_scan = threading.Event()
+
+    def scan():
+        snapshot = service.scan_task_configs()
+        loop.call_soon_threadsafe(scan_read.set)
+        assert release_scan.wait(5)
+        return service, snapshot
+
+    monkeypatch.setattr(scheduler_mod, "_load_sign_tasks_for_sync", scan)
+    pending = asyncio.create_task(sync_jobs())
+    try:
+        await asyncio.wait_for(scan_read.wait(), timeout=5)
+        assert scheduler.get_job("sign-acc-task") is None
+        assert service.delete_task("task", account_name="acc")
+        release_scan.set()
+        await pending
+        assert scheduler.get_job("sign-acc-task") is None
+    finally:
+        release_scan.set()
+        await asyncio.gather(pending, return_exceptions=True)
+        scheduler.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_config_workflow", [False, True])
+async def test_sync_jobs_discards_json_deleted_during_scan_and_does_not_refill_cache(
+    isolated_env, monkeypatch, use_config_workflow
+):
+    from apscheduler.events import EVENT_JOB_ADDED
+
+    from backend.scheduler import instance_lock
+    from backend.services import config_workflows, sign_tasks
+    from backend.services.config import get_config_service
+
+    monkeypatch.setattr(scheduler_mod, "scheduler", None)
+    monkeypatch.setattr(scheduler_mod, "_SYNC_JOBS_LOCK", asyncio.Lock())
+    service = sign_tasks.SignTaskService()
+    monkeypatch.setattr(sign_tasks, "_sign_task_service", service)
+    service.create_task(task_name="task", account_name="acc", sign_at="08:00", chats=[])
+    scheduler = AsyncIOScheduler(timezone="UTC")
+    scheduler.start(paused=True)
+    monkeypatch.setattr(scheduler_mod, "scheduler", scheduler)
+    monkeypatch.setattr(instance_lock, "has_scheduler_lock", lambda: True)
+    loop = asyncio.get_running_loop()
+    config_read = asyncio.Event()
+    config_deleted = asyncio.Event()
+    release = threading.Event()
+    added = []
+    scheduler.add_listener(lambda event: added.append(event.job_id), EVENT_JOB_ADDED)
+    load = service._load_task_config
+
+    def paused_load(*args, **kwargs):
+        loaded = load(*args, **kwargs)
+        if loaded and not release.is_set():
+            loop.call_soon_threadsafe(config_read.set)
+            assert release.wait(5)
+        return loaded
+
+    invalidate = config_workflows._invalidate_sign_task_cache
+
+    def notify_invalidation():
+        invalidate()
+        config_deleted.set()
+
+    monkeypatch.setattr(service, "_load_task_config", paused_load)
+    monkeypatch.setattr(
+        config_workflows, "_invalidate_sign_task_cache", notify_invalidation
+    )
+    first = asyncio.create_task(sync_jobs())
+    deletion = None
+    try:
+        await asyncio.wait_for(config_read.wait(), timeout=5)
+        if use_config_workflow:
+            deletion = asyncio.create_task(
+                config_workflows.delete_sign_config("task", "acc")
+            )
+            await asyncio.wait_for(config_deleted.wait(), timeout=5)
+        else:
+            assert get_config_service().delete_sign_config("task", account_name="acc")
+        release.set()
+        await first
+        assert scheduler.get_job("sign-acc-task") is None
+        assert service.list_tasks() == []
+        if deletion is not None:
+            assert await deletion
+        await sync_jobs()
+        assert scheduler.get_job("sign-acc-task") is None
+        assert service.list_tasks() == []
+        assert "sign-acc-task" not in added
+    finally:
+        release.set()
+        await asyncio.gather(
+            first, *([deletion] if deletion else []), return_exceptions=True
+        )
+        scheduler.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+async def test_sync_jobs_revalidates_json_after_worker_returns_snapshot(
+    isolated_env, monkeypatch
+):
+    import json
+
+    from backend.scheduler import instance_lock
+    from backend.services import sign_tasks
+
+    monkeypatch.setattr(scheduler_mod, "scheduler", None)
+    service = sign_tasks.SignTaskService()
+    monkeypatch.setattr(sign_tasks, "_sign_task_service", service)
+    service.create_task(task_name="task", account_name="acc", sign_at="12:00", chats=[])
+    scheduler = AsyncIOScheduler(timezone="UTC")
+    scheduler.start(paused=True)
+    monkeypatch.setattr(scheduler_mod, "scheduler", scheduler)
+    monkeypatch.setattr(instance_lock, "has_scheduler_lock", lambda: True)
+    config_path = service.signs_dir / "acc" / "task" / "config.json"
+    scan = scheduler_mod._scan_sign_tasks
+    loop = asyncio.get_running_loop()
+    triggers = []
+    attempts = []
+
+    def update_file():
+        config = json.loads(config_path.read_text())
+        config["sign_at"] = "18:00"
+        config_path.write_text(json.dumps(config))
+
+    def scan_then_change_file():
+        attempts.append(1)
+        snapshot = scan()
+        loop.call_soon_threadsafe(update_file)
+        return snapshot
+
+    add_job = scheduler.add_job
+
+    def record_add_job(func, trigger=None, **kwargs):
+        if kwargs.get("id") == "sign-acc-task":
+            triggers.append(str(trigger.fields[5]))
+        return add_job(func, trigger, **kwargs)
+
+    monkeypatch.setattr(scheduler, "add_job", record_add_job)
+    try:
+        with monkeypatch.context() as scoped:
+            scoped.setattr(scheduler_mod, "_scan_sign_tasks", scan_then_change_file)
+            await sync_jobs()
+        assert len(attempts) == sign_tasks.TASK_CONFIG_SCAN_ATTEMPTS
+        assert scheduler.get_job("sign-acc-task") is None
+        await sync_jobs()
+        assert triggers == ["18"]
+        assert str(scheduler.get_job("sign-acc-task").trigger.fields[5]) == "18"
+        assert service.list_tasks()[0]["sign_at"] == "18:00"
+    finally:
+        scheduler.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_scan", [False, True])
+async def test_sync_jobs_preserves_in_place_reschedule_and_serializes_next_scan(
+    monkeypatch, cancel_scan
+):
+    from backend.scheduler import instance_lock
+
+    scheduler = AsyncIOScheduler(timezone="UTC")
+    scheduler.start(paused=True)
+    monkeypatch.setattr(scheduler_mod, "scheduler", scheduler)
+    monkeypatch.setattr(scheduler_mod, "_SYNC_JOBS_LOCK", asyncio.Lock())
+    monkeypatch.setattr(instance_lock, "has_scheduler_lock", lambda: True)
+    loop = asyncio.get_running_loop()
+    first_read = asyncio.Event()
+    second_read = asyncio.Event()
+    release_first = threading.Event()
+    release_second = threading.Event()
+    reads = []
+
+    def scan():
+        first = not reads
+        reads.append(first)
+        loop.call_soon_threadsafe((first_read if first else second_read).set)
+        assert (release_first if first else release_second).wait(5)
+        return _stub_scan(
+            {
+                "account_name": "acc",
+                "name": "task",
+                "sign_at": "08:00" if first else "09:00",
+            }
+        )
+
+    monkeypatch.setattr(scheduler_mod, "_load_sign_tasks_for_sync", scan)
+    job = scheduler.add_job(
+        _job_run_sign_task,
+        "cron",
+        hour=8,
+        id="sign-acc-task",
+        args=["acc", "task"],
+    )
+    first = asyncio.create_task(sync_jobs())
+    second = None
+    try:
+        await asyncio.wait_for(first_read.wait(), timeout=5)
+        assert scheduler.reschedule_job(job.id, trigger="cron", hour=9) is job
+        if cancel_scan:
+            first.cancel()
+        second = asyncio.create_task(sync_jobs())
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(second_read.wait(), timeout=0.2)
+        release_first.set()
+        if cancel_scan:
+            with pytest.raises(asyncio.CancelledError):
+                await first
+        else:
+            await first
+        await asyncio.wait_for(second_read.wait(), timeout=5)
+        assert scheduler.get_job(job.id) is job
+        assert str(job.trigger.fields[5]) == "9"
+        release_second.set()
+        await second
+        assert [item.id for item in scheduler.get_jobs() if item.id == job.id] == [
+            job.id
+        ]
+        assert str(scheduler.get_job(job.id).trigger.fields[5]) == "9"
+    finally:
+        release_first.set()
+        release_second.set()
+        await asyncio.gather(
+            *(task for task in (first, second) if task is not None),
+            return_exceptions=True,
+        )
+        scheduler.shutdown(wait=False)
 
 
 @pytest.mark.parametrize(

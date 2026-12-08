@@ -13,7 +13,12 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import os
+import signal
+import subprocess
+import sys
 import time
+from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, event
@@ -78,8 +83,14 @@ class _DbCheckpointSink:
 
 @pytest.fixture
 def fi_session_factory(tmp_path):
+    factory = _fault_injection_session_factory(tmp_path)
+    yield factory
+    factory.kw["bind"].dispose()
+
+
+def _fault_injection_session_factory(path: Path):
     engine = create_engine(
-        f"sqlite:///{tmp_path / 'fault_injection.db'}",
+        f"sqlite:///{path / 'fault_injection.db'}",
         connect_args={"check_same_thread": False, "timeout": 5.0},
     )
 
@@ -92,6 +103,133 @@ def fi_session_factory(tmp_path):
 
     Base.metadata.create_all(bind=engine)
     return sessionmaker(bind=engine, autoflush=False, autocommit=False)
+
+
+def _restart_graph() -> ExecutionGraph:
+    return ExecutionGraph(
+        entry_node_id="send_confirmation",
+        nodes={
+            "send_confirmation": ActionNode(
+                id="send_confirmation", next_node_id="claim_reward"
+            ),
+            "claim_reward": ActionNode(
+                id="claim_reward", next_node_id=TERMINAL_COMPLETE_ID
+            ),
+        },
+    )
+
+
+def _record_external_operation(path: Path, node_id: str) -> None:
+    mark_operation_attempted()
+    with (path / "mock_telegram.log").open("a", encoding="utf-8") as log:
+        log.write(f"{node_id}\n")
+
+
+async def _run_worker_until_killed(path: Path, kill_point: str) -> None:
+    """Run in a separate interpreter so SIGKILL bypasses every cleanup hook."""
+    factory = _fault_injection_session_factory(path)
+
+    async def execute(node, ctx):
+        if node.id == "claim_reward" and kill_point == "before_operation":
+            os.kill(os.getpid(), signal.SIGKILL)
+        _record_external_operation(path, node.id)
+        if node.id == "claim_reward" and kill_point == "after_operation":
+            os.kill(os.getpid(), signal.SIGKILL)
+        if node.id == "send_confirmation":
+            ctx.set_var("confirmed_points", 12)
+        return StepOutcome(node_id=node.id, status=NodeStatus.SUCCESS)
+
+    async def after_checkpoint(node, _outcome, _ctx):
+        if node.id == "send_confirmation" and kill_point == "after_checkpoint":
+            os.kill(os.getpid(), signal.SIGKILL)
+
+    await run_pulseflow_with_checkpoints(
+        PulseFlowEngine(),
+        _restart_graph(),
+        ScopedFlowContext(),
+        execute,
+        run_id="restarted_workflow",
+        sink=_DbCheckpointSink(factory),
+        intent_sink=DbOperationIntentSink(factory),
+        on_step_finish=after_checkpoint,
+    )
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGKILL"), reason="Requires POSIX SIGKILL")
+@pytest.mark.parametrize(
+    "kill_point", ["before_operation", "after_operation", "after_checkpoint"]
+)
+@pytest.mark.asyncio
+async def test_worker_sigkill_recovers_from_sqlite_without_repeating_external_operations(
+    tmp_path, kill_point
+):
+    repo_root = Path(__file__).resolve().parents[1]
+    isolated_env = {
+        **os.environ,
+        "PYTHONPATH": str(repo_root),
+        "APP_DATA_DIR": str(tmp_path),
+        "DATA_DIR": str(tmp_path),
+    }
+    isolated_env.pop("APP_DATABASE_URL", None)
+    worker = await asyncio.to_thread(
+        subprocess.run,
+        [
+            sys.executable,
+            "-c",
+            "import asyncio, sys; from pathlib import Path; "
+            "from tests.test_flow_fault_injection import _run_worker_until_killed; "
+            "asyncio.run(_run_worker_until_killed(Path(sys.argv[1]), sys.argv[2]))",
+            str(tmp_path),
+            kill_point,
+        ],
+        cwd=tmp_path,
+        env=isolated_env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert worker.returncode == -signal.SIGKILL, worker.stderr
+
+    factory = _fault_injection_session_factory(tmp_path)
+    checkpoint_sink = _DbCheckpointSink(factory)
+    intent_sink = DbOperationIntentSink(factory)
+    log_path = tmp_path / "mock_telegram.log"
+    initial_operations = log_path.read_text(encoding="utf-8").splitlines()
+    assert initial_operations == (
+        ["send_confirmation", "claim_reward"]
+        if kill_point == "after_operation"
+        else ["send_confirmation"]
+    )
+
+    async def resume_operation(node, ctx):
+        assert node.id == "claim_reward"
+        assert ctx.get("vars.confirmed_points") == 12
+        _record_external_operation(tmp_path, node.id)
+        return StepOutcome(node_id=node.id, status=NodeStatus.SUCCESS)
+
+    try:
+        resume = resume_pulseflow_from_checkpoint(
+            PulseFlowEngine(),
+            _restart_graph(),
+            ScopedFlowContext(),
+            resume_operation,
+            run_id="restarted_workflow",
+            sink=checkpoint_sink,
+            intent_sink=intent_sink,
+        )
+        if kill_point == "after_operation":
+            with pytest.raises(UncertainSideEffectError):
+                await resume
+        else:
+            result = await resume
+            assert result["status"] == "success"
+            assert result["path"] == ["claim_reward"]
+        assert log_path.read_text(encoding="utf-8").splitlines() == [
+            "send_confirmation",
+            "claim_reward",
+        ]
+    finally:
+        factory.kw["bind"].dispose()
 
 
 @pytest.mark.asyncio

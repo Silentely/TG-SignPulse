@@ -235,6 +235,10 @@ class AIProviderManager:
         """
         start_time = time.monotonic()
         errors: List[str] = []
+        from tg_signer.runtime import get_runtime_context
+        from tg_signer.runtime.diagnostics import Latency
+
+        telemetry = get_runtime_context().telemetry
 
         if not providers:
             raise AIAllProvidersFailedError("未配置任何 AI 提供方")
@@ -262,6 +266,7 @@ class AIProviderManager:
             if provider.model:
                 call_payload.setdefault("model", provider.model)
 
+            started_attempt = time.monotonic()
             try:
                 result = await asyncio.wait_for(
                     self._call_single_provider(
@@ -293,6 +298,10 @@ class AIProviderManager:
                     "AI 节点 %s 临时服务故障，进入下一候选: %s", provider.id, e
                 )
                 errors.append(f"{provider.id}: {str(e)}")
+            finally:
+                telemetry.observe(
+                    Latency.AI, (time.monotonic() - started_attempt) * 1000
+                )
 
         raise AIAllProvidersFailedError(
             f"全部 AI 提供方均调用失败: {'; '.join(errors)}"

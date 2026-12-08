@@ -113,11 +113,13 @@ print(json.dumps({{
         env["PYTHONPATH"] = str(repo_root)
         env["APP_DATA_DIR"] = str(work_dir)
         env["DATA_DIR"] = str(work_dir)
+        env["APP_DATABASE_URL"] = f"sqlite:///{work_dir}/db.sqlite"
         env["APP_SCHEDULER_LOCK"] = "0"
         env["APP_DISABLE_BACKGROUND_TASKS"] = "0"
         env["SECRET_KEY"] = "benchmark-secret-key-not-production"
         proc = subprocess.run(
             [str(python_exe), "-c", probe_code],
+            cwd=repo_root,
             env=env,
             capture_output=True,
             text=True,
@@ -176,9 +178,11 @@ print(json.dumps({{"task_count": len(items), "cold_ms": cold_ms, "hot_ms": hot_m
             env["PYTHONPATH"] = str(repo_root)
             env["APP_DATA_DIR"] = str(work_dir)
             env["DATA_DIR"] = str(work_dir)
+            env["APP_DATABASE_URL"] = f"sqlite:///{work_dir}/db.sqlite"
             env["SECRET_KEY"] = "benchmark-secret-key-not-production"
             proc = subprocess.run(
                 [str(python_exe), "-c", probe_code],
+                cwd=repo_root,
                 env=env,
                 capture_output=True,
                 text=True,
@@ -240,6 +244,90 @@ async def measure_scheduler_latency(*, samples: int) -> Dict[str, Any]:
         "p95_ms": round(pct(delays_ms, 95), 2),
         "max_ms": round(max(delays_ms), 2),
     }
+
+
+def measure_scheduler_sync_responsiveness(
+    *,
+    repo_root: Path,
+    python_exe: Path,
+    data_dir: Path | None,
+    tasks: int,
+    samples: int,
+) -> Dict[str, Any]:
+    """Measure timer lateness during a real scheduler sync with synthetic tasks."""
+    with tempfile.TemporaryDirectory(
+        prefix="tgsp-bench-sync-", dir=data_dir
+    ) as work_dir:
+        probe = f"""
+import asyncio, json
+from unittest.mock import patch
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from backend import scheduler as scheduler_module
+from backend.services.sign_tasks import get_sign_task_service
+
+async def main():
+    service = get_sign_task_service()
+    for i in range({tasks}):
+        service.create_task(
+            task_name=f"bench_sync_{{i:03d}}",
+            sign_at="08:00",
+            chats=[{{"chat_id": 100000 + i, "actions": [{{"action": 1, "text": "/checkin"}}]}}],
+            account_name=f"bench_{{i % 5}}",
+            execution_mode="fixed",
+        )
+    scheduler = AsyncIOScheduler(timezone="UTC")
+    scheduler.start(paused=True)
+    loop = asyncio.get_running_loop()
+    lateness = []
+    sync_time = []
+    try:
+        with patch.object(scheduler_module, "scheduler", scheduler), patch(
+            "backend.scheduler.instance_lock.has_scheduler_lock", return_value=True
+        ):
+            for _ in range({samples}):
+                tick = loop.create_future()
+                start = loop.time()
+                deadline = start + 0.001
+                loop.call_at(deadline, lambda: tick.set_result(loop.time()))
+                await scheduler_module.sync_jobs()
+                sync_time.append((loop.time() - start) * 1000)
+                lateness.append(max(0, ((await tick) - deadline) * 1000))
+        scheduled = sum(job.id.startswith("sign-") for job in scheduler.get_jobs())
+        assert scheduled == {tasks}, scheduled
+    finally:
+        scheduler.shutdown(wait=False)
+    print(json.dumps({{"lateness": lateness, "sync_time": sync_time}}))
+
+asyncio.run(main())
+"""
+        env = os.environ.copy()
+        env.update(
+            PYTHONPATH=str(repo_root),
+            APP_DATA_DIR=work_dir,
+            DATA_DIR=work_dir,
+            APP_DATABASE_URL=f"sqlite:///{work_dir}/db.sqlite",
+            SECRET_KEY="benchmark-secret-key-not-production",
+        )
+        proc = subprocess.run(
+            [str(python_exe), "-c", probe],
+            cwd=repo_root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("{")]
+        if proc.returncode or not lines:
+            return {"error": proc.stderr[-1000:], "returncode": proc.returncode}
+        data = json.loads(lines[-1])
+        return {
+            "tasks": tasks,
+            "samples": samples,
+            "timer_lateness_p50_ms": round(pct(data["lateness"], 50), 3),
+            "timer_lateness_p95_ms": round(pct(data["lateness"], 95), 3),
+            "sync_p50_ms": round(pct(data["sync_time"], 50), 3),
+            "sync_p95_ms": round(pct(data["sync_time"], 95), 3),
+        }
 
 
 async def measure_pulseflow_execution(*, samples: int) -> Dict[str, Any]:
@@ -619,6 +707,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--cold-runs", type=int, default=15)
     parser.add_argument("--hot-runs", type=int, default=30)
     parser.add_argument("--scheduler-samples", type=int, default=30)
+    parser.add_argument("--scheduler-sync-samples", type=int, default=15)
     parser.add_argument("--pulseflow-samples", type=int, default=100)
     parser.add_argument("--sqlite-workers", type=_parse_int_list, default=[8, 16])
     parser.add_argument("--sqlite-writes", type=int, default=40)
@@ -654,6 +743,7 @@ async def run_benchmarks(args: argparse.Namespace) -> Dict[str, Any]:
             "cold_runs": args.cold_runs,
             "hot_runs": args.hot_runs,
             "scheduler_samples": args.scheduler_samples,
+            "scheduler_sync_samples": args.scheduler_sync_samples,
             "pulseflow_samples": args.pulseflow_samples,
             "sqlite_workers": args.sqlite_workers,
             "sqlite_writes": args.sqlite_writes,
@@ -678,6 +768,13 @@ async def run_benchmarks(args: argparse.Namespace) -> Dict[str, Any]:
     )
     report["scheduler_latency"] = await measure_scheduler_latency(
         samples=args.scheduler_samples
+    )
+    report["scheduler_sync_responsiveness"] = measure_scheduler_sync_responsiveness(
+        repo_root=repo_root,
+        python_exe=python_exe,
+        data_dir=args.data_dir,
+        tasks=max(args.task_counts),
+        samples=args.scheduler_sync_samples,
     )
     report["pulseflow_execution"] = await measure_pulseflow_execution(
         samples=args.pulseflow_samples

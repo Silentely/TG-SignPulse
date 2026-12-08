@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -46,7 +47,11 @@ from backend.services.backup_restore import (
     RestoreFailed,
     restore_archive,
 )
-from backend.services.ops_diagnostics import get_runtime_status, get_scheduled_jobs
+from backend.services.ops_diagnostics import (
+    get_runtime_diagnostics,
+    get_runtime_status,
+    get_scheduled_jobs,
+)
 
 logger = logging.getLogger("backend.ops")
 
@@ -395,6 +400,20 @@ def runtime_status(
             start_time=getattr(request.app.state, "start_time", None),
             is_sqlite=get_settings().is_sqlite,
         )
+    )
+
+
+@router.get("/runtime-diagnostics")
+async def runtime_diagnostics(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """读取进程内运行时诊断及持久化队列积压。"""
+    runtime = getattr(request.app.state, "runtime", None)
+    return await asyncio.to_thread(
+        get_runtime_diagnostics,
+        lifecycle=runtime.lifecycle.health_snapshot() if runtime is not None else None,
+        telemetry=runtime.telemetry.snapshot() if runtime is not None else None,
     )
 
 

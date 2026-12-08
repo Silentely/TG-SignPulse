@@ -25,6 +25,7 @@ _QUEUE_MAXSIZE = 64
 _lock = threading.Lock()
 _subscribers: Set[asyncio.Queue] = set()
 _loop: Optional[asyncio.AbstractEventLoop] = None
+_dropped_events = 0
 
 
 def _get_loop() -> Optional[asyncio.AbstractEventLoop]:
@@ -100,10 +101,13 @@ def publish_sign_history(entry: Dict[str, Any]) -> None:
     loop = _get_loop()
 
     def _put(q: asyncio.Queue) -> None:
+        global _dropped_events
         try:
             if q.full():
                 try:
                     q.get_nowait()
+                    with _lock:
+                        _dropped_events += 1
                 except asyncio.QueueEmpty:
                     pass
             q.put_nowait(payload)
@@ -125,11 +129,22 @@ def subscriber_count() -> int:
         return len(_subscribers)
 
 
+def delivery_snapshot() -> dict[str, int]:
+    with _lock:
+        return {
+            "subscribers": len(_subscribers),
+            "backlog": sum(q.qsize() for q in _subscribers),
+            "dropped_events": _dropped_events,
+        }
+
+
 def reset_for_tests() -> None:
     """测试用：清空所有订阅。"""
+    global _dropped_events
     with _lock:
         qs = list(_subscribers)
         _subscribers.clear()
+        _dropped_events = 0
     for q in qs:
         try:
             while not q.empty():

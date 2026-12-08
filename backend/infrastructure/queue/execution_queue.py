@@ -20,6 +20,13 @@ from tg_signer.core.flow_durable import (
     ExecutionSnapshot,
     ExecutionStatus,
 )
+from tg_signer.runtime import get_runtime_context
+from tg_signer.runtime.diagnostics import (
+    RuntimeCounter,
+    RunTrace,
+    log_runtime_event,
+    run_trace,
+)
 from tg_signer.runtime.errors import ErrorClassifier
 from tg_signer.runtime.events import DomainEventType, ModularEventBus, create_event
 from tg_signer.runtime.supervisor import TaskSupervisor
@@ -435,6 +442,13 @@ class ExecutionWorker:
         self._loop_task = asyncio.create_task(
             self._run_loop(), name=f"worker_loop:{self.worker_id}"
         )
+        telemetry = get_runtime_context().telemetry
+        telemetry.increment(RuntimeCounter.EXECUTION_WORKERS)
+
+        def record_worker_exit(task: asyncio.Task[Any]) -> None:
+            telemetry.increment(RuntimeCounter.EXECUTION_WORKERS, -1)
+
+        self._loop_task.add_done_callback(record_worker_exit)
 
     async def stop(self, *, timeout: float = 5.0) -> Dict[str, int]:
         """Gracefully stop polling and drain/cancel active job tasks with zero leaks."""
@@ -504,7 +518,19 @@ class ExecutionWorker:
             self._fenced_out_count += 1
             return
 
-        exec_task = asyncio.create_task(self._handler(job))
+        token = run_trace.set(
+            RunTrace.for_task(job.run_id, job.account_name, job.task_name)
+        )
+        try:
+            log_runtime_event(
+                "worker_job_started",
+                "running",
+                worker_id=self.worker_id,
+                attempt=job.attempt,
+            )
+            exec_task = asyncio.create_task(self._handler(job))
+        finally:
+            run_trace.reset(token)
         hb_stop = asyncio.Event()
         fenced_out = False
 

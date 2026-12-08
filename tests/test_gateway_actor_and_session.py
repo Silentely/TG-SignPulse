@@ -243,6 +243,55 @@ async def test_actor_subscriptions_and_connect_error_state_transitions(tmp_path)
 
 
 @pytest.mark.asyncio
+async def test_socket_reset_after_write_does_not_replay_during_account_reconnect(
+    tmp_path,
+):
+    clients = []
+    accepted_writes = []
+
+    def create_client(spec):
+        client = _FakeClient(spec)
+        clients.append(client)
+        return client
+
+    async def close_client(client):
+        client.closed = True
+        client.is_connected = False
+
+    async def write_then_disconnect(client):
+        accepted_writes.append(client)
+        client.is_connected = False
+        raise ConnectionResetError("socket closed before response")
+
+    gateway = TelegramGateway(client_factory=create_client, client_closer=close_client)
+    spec = AccountClientSpec(account_name="reconnecting", workdir=tmp_path)
+    try:
+        with pytest.raises(ConnectionResetError, match="before response"):
+            await gateway.execute_write(spec, write_then_disconnect)
+        assert accepted_writes == clients
+        assert len(clients) == 1
+
+        actor = await gateway.get_actor(spec)
+        await actor.reconnect()
+        assert actor.connection_state == ConnectionState.CONNECTED
+        assert clients[0].closed is True
+        assert len(clients) == 2
+
+        async def read(client):
+            assert client is clients[1]
+            return await client.get_chat("@checkin_bot")
+
+        assert await gateway.execute_read(spec, read) == {
+            "account": "reconnecting",
+            "chat": "@checkin_bot",
+        }
+        assert accepted_writes == [clients[0]]
+    finally:
+        await gateway.shutdown()
+    assert all(client.closed for client in clients)
+
+
+@pytest.mark.asyncio
 async def test_long_flood_wait_on_actor_a_leaves_actor_b_unblocked(tmp_path):
     class _Flood(Exception):
         def __init__(self, sec: float):

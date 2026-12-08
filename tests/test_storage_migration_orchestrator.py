@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 import backend.models  # noqa: F401
@@ -10,6 +10,11 @@ from backend.core.database import Base
 from backend.infrastructure.persistence import (
     StorageMigrationOrchestrator,
     UnitOfWork,
+)
+from backend.models.sign_task import (
+    SignTaskModel,
+    StorageMigrationItemModel,
+    StorageMigrationRunModel,
 )
 
 
@@ -144,6 +149,65 @@ def test_cutover_blocked_when_validation_fails(migration_env):
     assert cut["ok"] is False
     assert cut["reason"] == "validation_failed"
     assert orch.get_storage_mode() == "json"
+
+
+def test_interrupted_backfill_rolls_back_data_and_ledger_then_retries_same_batch(
+    migration_env,
+):
+    tmp_path, signs_dir, factory = migration_env
+    files = [
+        _write_task(
+            signs_dir, "acc1", "morning", {"sign_at": "08:00", "enabled": True}
+        ),
+        _write_task(
+            signs_dir, "acc1", "evening", {"sign_at": "20:00", "enabled": False}
+        ),
+    ]
+    originals = [path.read_bytes() for path in files]
+    state_file = tmp_path / "state.json"
+    orchestrator = StorageMigrationOrchestrator(
+        signs_dir, session_factory_provider=lambda: factory, state_file=state_file
+    )
+    original_inventory = orchestrator.inventory()
+    run_id = "interrupted_backfill"
+
+    def interrupt_commit(session):
+        # Both inserts and migration records reached SQLite, but commit did not.
+        assert session.query(SignTaskModel).count() == 2
+        assert (
+            session.query(StorageMigrationItemModel).filter_by(run_id=run_id).count()
+            == 2
+        )
+        assert (
+            session.query(StorageMigrationRunModel).filter_by(run_id=run_id).count()
+            == 1
+        )
+        raise InterruptedError("backfill interrupted before commit")
+
+    event.listen(factory, "before_commit", interrupt_commit)
+    try:
+        with pytest.raises(InterruptedError, match="before commit"):
+            orchestrator.backfill(original_inventory, run_id=run_id)
+    finally:
+        event.remove(factory, "before_commit", interrupt_commit)
+
+    restored = StorageMigrationOrchestrator(
+        signs_dir, session_factory_provider=lambda: factory, state_file=state_file
+    )
+    assert restored.get_storage_mode() == "json"
+    with UnitOfWork(factory) as uow:
+        assert uow.tasks.get_by_key("acc1", "morning") is None
+        assert uow.tasks.get_by_key("acc1", "evening") is None
+        assert uow.migrations.get_run(run_id) is None
+        assert uow.migrations.list_items(run_id) == []
+
+    retry = restored.backfill(restored.inventory(), run_id=run_id)
+    assert retry["migrated_count"] == 2
+    assert restored.validate(original_inventory).ok is True
+    with UnitOfWork(factory) as uow:
+        assert uow.migrations.get_run(run_id).status == "COMPLETED"
+        assert len(uow.migrations.list_items(run_id)) == len(files)
+    assert [path.read_bytes() for path in files] == originals
 
 
 def test_inventory_records_corrupted_json_without_crashing(migration_env):

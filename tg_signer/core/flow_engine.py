@@ -40,6 +40,13 @@ from tg_signer.core.timeout_defaults import (
 )
 from tg_signer.log_utils import safe_text_preview
 from tg_signer.reply_settings import BotTerminalFailure, is_daily_terminal_failure
+from tg_signer.runtime import get_runtime_context
+from tg_signer.runtime.diagnostics import (
+    Latency,
+    RuntimeCounter,
+    log_runtime_event,
+    run_trace,
+)
 from tg_signer.semantic.action_policy import (
     DEFAULT_RESULT_GOAL,
     resolve_action_semantic_policy,
@@ -219,13 +226,25 @@ class PulseFlowEngine:
         last_semantic_disposition: Optional[str] = None
 
         def _record_node_duration(
-            node: BaseFlowNode, outcome: StepOutcome, started_at: float
+            node: BaseFlowNode, outcome: StepOutcome, started_at: float, attempt: int
         ) -> None:
             if getattr(outcome, "duration_ms", 0.0) <= 0.0:
                 duration_ms = round((time.perf_counter() - started_at) * 1000, 2)
                 outcome.duration_ms = duration_ms
             else:
                 duration_ms = outcome.duration_ms
+            if run_trace.get() is not None:
+                telemetry = get_runtime_context().telemetry
+                telemetry.observe(Latency.NODE, duration_ms)
+                if attempt > 1:
+                    telemetry.increment(RuntimeCounter.NODE_RETRIES, attempt - 1)
+                log_runtime_event(
+                    "node_finished",
+                    outcome.status.value,
+                    node_id=node.id,
+                    attempt=attempt,
+                    level=logging.DEBUG,
+                )
             status_labels = {
                 NodeStatus.SUCCESS: "成功",
                 NodeStatus.TERMINAL_EARLY: "提前终止",
@@ -343,7 +362,7 @@ class PulseFlowEngine:
                             logger.warning(
                                 f"on_step_finish 钩子执行异常 ({node.id}): {hook_err}"
                             )
-                    _record_node_duration(node, outcome, node_started_at)
+                    _record_node_duration(node, outcome, node_started_at, 0)
                     current_id = self._normalize_target(
                         node.next_node_id or TERMINAL_COMPLETE_ID
                     )
@@ -466,7 +485,7 @@ class PulseFlowEngine:
                 if outcome is None:
                     outcome = StepOutcome(node_id=node.id, status=NodeStatus.FAILED)
 
-                _record_node_duration(node, outcome, node_started_at)
+                _record_node_duration(node, outcome, node_started_at, attempt)
                 ctx.record_step_outcome(outcome)
 
                 # 检查受控终止 (SemanticReviewRequired / SemanticStopRequested / non_retryable)

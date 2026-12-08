@@ -653,7 +653,19 @@ class TestCloseClientDualMode:
 
 
 @pytest.mark.asyncio
-async def test_save_session_string_atomic_permissions(tmp_path):
+async def test_save_session_string_atomic_permissions(tmp_path, monkeypatch):
+    import os
+    import threading
+
+    fsync_threads = []
+    fsync = os.fsync
+
+    def record_fsync(fd):
+        fsync_threads.append(threading.get_ident())
+        fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", record_fsync)
+
     class DummyClient(Client):
         def __init__(self, name, workdir):
             self.name = name
@@ -671,7 +683,7 @@ async def test_save_session_string_atomic_permissions(tmp_path):
     raw = target.read_text(encoding="utf-8")
     assert raw.startswith("fernet:")
     assert decrypt_secret(raw) == "1BVtsdummy_session_string_12345"
-    import os
+    assert fsync_threads and all(t != threading.get_ident() for t in fsync_threads)
 
     if hasattr(os, "stat"):
         mode = target.stat().st_mode & 0o777

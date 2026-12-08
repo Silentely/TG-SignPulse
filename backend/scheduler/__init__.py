@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import threading
+from collections.abc import Collection
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -12,12 +14,19 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 from tzlocal import get_localzone
 
+if TYPE_CHECKING:
+    from backend.services.sign_tasks import SignTaskService, TaskConfigScan
+
 scheduler: AsyncIOScheduler | None = None
 _ADAPTIVE_NEXT_RUNS: dict[str, datetime] = {}
 _RANGE_COMPENSATION_RUNS: dict[str, datetime] = {}
 # 启动补跑:等待调度器/账号就绪后再检查,且每个进程只做一次
 STARTUP_CATCH_UP_DELAY_SECONDS = 10.0
 _CATCH_UP_STARTED = False
+_SYNC_JOBS_LOCK = asyncio.Lock()
+_SYNC_SCAN_LOCK = threading.Lock()
+_JOB_MUTATION_LOCK = threading.RLock()
+_SYNC_JOB_CHANGES: set[str] | None = None
 
 
 async def drain_pending_jobs(*, timeout: float) -> None:
@@ -208,6 +217,8 @@ def _compute_range_task_compensation(
     task_config: dict[str, Any],
     tz: ZoneInfo | None = None,
     now: datetime | None = None,
+    *,
+    history_loaded: bool = False,
 ) -> datetime | None:
     """检查 range 模式任务在当前时间窗口内是否需要补偿执行。
 
@@ -247,7 +258,7 @@ def _compute_range_task_compensation(
 
     # 检查是否已在当前窗口内成功执行过
     last_run = task_config.get("last_run")
-    if not isinstance(last_run, dict):
+    if not history_loaded and not isinstance(last_run, dict):
         try:
             from backend.services.sign_tasks import get_sign_task_service
 
@@ -341,7 +352,8 @@ def _compute_catch_up_tasks(
     for task in task_configs or []:
         if not isinstance(task, dict) or not task.get("enabled", True):
             continue
-        if str(task.get("execution_mode") or "fixed") in {"range", "listen"}:
+        execution_mode = str(task.get("execution_mode") or "fixed")
+        if execution_mode in {"range", "listen"}:
             continue
         task_name = str(task.get("name") or "").strip()
         account_name = str(task.get("account_name") or "").strip()
@@ -360,10 +372,33 @@ def _compute_catch_up_tasks(
             {
                 "name": task_name,
                 "account_name": account_name,
+                "sign_at": sign_at,
+                "execution_mode": execution_mode,
                 "scheduled_at": scheduled_at.isoformat(),
             }
         )
     return candidates
+
+
+def _reload_catch_up_candidate(
+    svc: SignTaskService, candidate: dict[str, Any], now: datetime | None
+) -> tuple[dict[str, Any], TaskConfigScan] | None:
+    scan = svc.scan_one_task_config(candidate["name"], candidate["account_name"])
+    if scan is None:
+        return None
+    (task,) = scan.tasks
+    if (
+        str(task.get("sign_at") or "").strip() != candidate["sign_at"]
+        or str(task.get("execution_mode") or "fixed") != candidate["execution_mode"]
+    ):
+        return None
+    eligible = _compute_catch_up_tasks(svc, scan.tasks, now=now)
+    if not eligible:
+        return None
+    (current,) = eligible
+    if any(current[key] != candidate[key] for key in ("name", "account_name")):
+        return None
+    return current, scan
 
 
 async def run_startup_catch_up(
@@ -396,27 +431,41 @@ async def run_startup_catch_up(
 
     svc = get_sign_task_service()
     try:
-        tasks = svc.list_tasks(force_refresh=True)
+        tasks = await asyncio.to_thread(svc.list_tasks, force_refresh=True)
     except Exception:
         logger.exception("Scheduler: 读取签到任务失败，跳过启动补跑")
         return []
 
-    candidates = _compute_catch_up_tasks(svc, tasks, now=now)
+    candidates = await asyncio.to_thread(_compute_catch_up_tasks, svc, tasks, now=now)
     if not candidates:
         logger.info("Scheduler: 启动补跑检查完成，无需补跑")
         return []
 
     ran: list[dict[str, Any]] = []
     for item in candidates:
-        logger.info(
-            "Scheduler: 启动补跑任务 %s (账号=%s)，依据：今日计划时刻 %s 已过且今日无成功记录",
-            item["name"],
-            item["account_name"],
-            item["scheduled_at"],
-        )
         try:
+            reloaded = await asyncio.to_thread(
+                _reload_catch_up_candidate, svc, item, now
+            )
+            if reloaded is None or not has_scheduler_lock():
+                continue
+            current, scan = reloaded
+            if not scan.matches_disk():
+                continue
+            logger.info(
+                "Scheduler: 启动补跑任务 %s (账号=%s)，依据：今日计划时刻 %s 已过且今日无成功记录",
+                item["name"],
+                item["account_name"],
+                current["scheduled_at"],
+            )
             await _job_run_sign_task(item["account_name"], item["name"])
-            ran.append(item)
+            ran.append(
+                {
+                    "name": item["name"],
+                    "account_name": item["account_name"],
+                    "scheduled_at": current["scheduled_at"],
+                }
+            )
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -441,7 +490,9 @@ async def _job_run_sign_task(
     try:
         # 获取任务配置，检查任务有效性与是否启用
         sign_task_service = get_sign_task_service()
-        task_config = sign_task_service.get_task(task_name, account_name)
+        task_config = await asyncio.to_thread(
+            sign_task_service.get_task, task_name, account_name
+        )
         if not task_config or not task_config.get("enabled", True):
             _RANGE_COMPENSATION_RUNS.pop(job_id, None)
             logger.info(
@@ -612,7 +663,7 @@ async def _job_maintenance() -> None:
         from backend.services.sign_tasks import get_sign_task_service
 
         sign_service = get_sign_task_service()
-        sign_service._cleanup_old_logs()
+        await asyncio.to_thread(sign_service._cleanup_old_logs)
         sign_service._prune_stale_entries()
     except Exception as exc:
         logging.getLogger("backend.scheduler").warning(
@@ -712,7 +763,7 @@ async def _job_auto_backup() -> None:
             logger.exception("自动备份失败通知也发送失败")
 
 
-def _sync_auto_backup_job() -> None:
+def _sync_auto_backup_job(cfg: dict[str, Any]) -> None:
     """根据全局设置注册/移除自动备份 interval job。"""
     global scheduler
     if scheduler is None:
@@ -728,9 +779,7 @@ def _sync_auto_backup_job() -> None:
             auto_backup_interval_hours,
             should_run_auto_backup,
         )
-        from backend.services.config import get_config_service
 
-        cfg = get_config_service().get_global_settings()
         if should_run_auto_backup(cfg):
             hours = auto_backup_interval_hours(cfg)
             scheduler.add_job(
@@ -756,9 +805,42 @@ def _sync_auto_backup_job() -> None:
 
 
 async def sync_jobs() -> None:
-    """
-    Sync APScheduler jobs from file-based sign tasks.
-    """
+    """串行加载和应用调度快照，避免旧扫描结果覆盖后续同步。"""
+    async with _SYNC_JOBS_LOCK:
+        await _sync_jobs()
+
+
+def _load_sign_tasks_for_sync() -> tuple[SignTaskService, TaskConfigScan | None]:
+    from backend.services.sign_tasks import get_sign_task_service
+
+    service = get_sign_task_service()
+    service._expand_wildcard_tasks()
+    return service, service.scan_task_configs()
+
+
+def _scan_sign_tasks() -> tuple[SignTaskService, TaskConfigScan | None]:
+    # 取消等待者不会停止已开始的线程，下一次同步仍须等待本次扫描退出。
+    with _SYNC_SCAN_LOCK:
+        return _load_sign_tasks_for_sync()
+
+
+def _job_schedule_snapshot(active_scheduler: AsyncIOScheduler) -> dict[str, tuple]:
+    # MemoryJobStore 返回原 Job，reschedule/modify 会就地替换其调度字段。
+    return {
+        job.id: (job, job.trigger, getattr(job, "next_run_time", None))
+        for job in active_scheduler.get_jobs()
+    }
+
+
+def _note_job_change(job_id: str) -> None:
+    # 只追踪当前扫描期间的变更，已删除任务的标识无需长期保留。
+    if _SYNC_JOB_CHANGES is not None:
+        _SYNC_JOB_CHANGES.add(job_id)
+
+
+async def _sync_jobs() -> None:
+    global _SYNC_JOB_CHANGES
+
     if scheduler is None:
         return
 
@@ -766,6 +848,7 @@ async def sync_jobs() -> None:
     from apscheduler.jobstores.base import JobLookupError
 
     from backend.scheduler.instance_lock import has_scheduler_lock
+    from backend.services.sign_tasks import TASK_CONFIG_SCAN_ATTEMPTS
 
     _tz_logger = logging.getLogger("backend.scheduler")
     if not has_scheduler_lock():
@@ -781,11 +864,17 @@ async def sync_jobs() -> None:
                         pass
         _tz_logger.info("本进程未持有调度锁，已跳过业务任务同步")
         return
+    active_scheduler = scheduler
+    desired_tz = ""
     try:
         from backend.core.config import get_settings
         from backend.services.config import get_config_service
 
-        saved_settings = get_config_service().get_global_settings()
+        saved_settings = await asyncio.to_thread(
+            get_config_service().get_global_settings
+        )
+        if scheduler is not active_scheduler or not has_scheduler_lock():
+            return
         saved_tz = saved_settings.get("timezone")
         desired_tz = saved_tz or get_settings().timezone
         scheduler_tz = str(getattr(scheduler, "timezone", ""))
@@ -795,24 +884,63 @@ async def sync_jobs() -> None:
                 scheduler_tz,
                 desired_tz,
             )
-        _sync_auto_backup_job()
+        _sync_auto_backup_job(saved_settings)
     except (ImportError, AttributeError, ValueError, KeyError) as e:
         _tz_logger.warning("时区变更检测失败: %s", e)
     except Exception:
         _tz_logger.exception("时区变更检测发生未知异常")
 
-    from backend.services.sign_tasks import get_sign_task_service
+    if scheduler is not active_scheduler or not has_scheduler_lock():
+        return
+    changed_ids: set[str] = set()
+    with _JOB_MUTATION_LOCK:
+        jobs_before_scan = _job_schedule_snapshot(active_scheduler)
+        _SYNC_JOB_CHANGES = changed_ids
+    try:
+        for _ in range(TASK_CONFIG_SCAN_ATTEMPTS):
+            service, scan = await asyncio.to_thread(_scan_sign_tasks)
+            with _JOB_MUTATION_LOCK:
+                if scheduler is not active_scheduler or not has_scheduler_lock():
+                    return
+                if scan is None or not service.accept_task_config_scan(scan):
+                    continue
+                jobs_after_scan = _job_schedule_snapshot(active_scheduler)
+                changed_ids.update(jobs_before_scan.keys() - jobs_after_scan.keys())
+                for job_id, current in jobs_after_scan.items():
+                    previous = jobs_before_scan.get(job_id)
+                    if (
+                        previous is None
+                        or previous[0] is not current[0]
+                        or previous[1:] != current[1:]
+                    ):
+                        changed_ids.add(job_id)
+                _apply_sign_task_snapshot(
+                    active_scheduler,
+                    scan.tasks,
+                    jobs_after_scan.keys(),
+                    changed_ids,
+                    desired_tz,
+                )
+                return
+        _tz_logger.debug("任务配置在扫描期间持续变更，延后调度同步")
+    finally:
+        with _JOB_MUTATION_LOCK:
+            if _SYNC_JOB_CHANGES is changed_ids:
+                _SYNC_JOB_CHANGES = None
 
-    # 同步签到任务 (SignTask)
-    existing_ids = {
-        job.id for job in scheduler.get_jobs() if str(job.id or "").startswith("sign-")
-    }
+
+def _apply_sign_task_snapshot(
+    scheduler: AsyncIOScheduler,
+    sign_tasks: list[dict[str, Any]],
+    job_ids: Collection[str],
+    changed_ids: set[str],
+    desired_tz: str,
+) -> None:
+    from apscheduler.jobstores.base import JobLookupError
+
+    existing_ids = {job_id for job_id in job_ids if job_id.startswith("sign-")}
     desired_ids = set()
 
-    sign_task_service = get_sign_task_service()
-    # Expand wildcard tasks for newly added accounts
-    sign_task_service._expand_wildcard_tasks()
-    sign_tasks = sign_task_service.list_tasks(force_refresh=True)
     for st in sign_tasks:
         account_name = str(st.get("account_name") or "").strip()
         task_name = str(st.get("name") or "").strip()
@@ -827,6 +955,8 @@ async def sync_jobs() -> None:
 
         job_id = f"sign-{account_name}-{task_name}"
         desired_ids.add(job_id)
+        if job_id in changed_ids:
+            continue
 
         if not st.get("enabled", True):
             if job_id in existing_ids:
@@ -847,9 +977,11 @@ async def sync_jobs() -> None:
 
         try:
             jitter = int(st.get("jitter_seconds") or 0)
-            trigger = create_cron_trigger(st["sign_at"], jitter=jitter)
+            trigger = create_cron_trigger(
+                st["sign_at"], timezone=desired_tz, jitter=jitter
+            )
             if st.get("execution_mode") == "range" and st.get("range_start"):
-                trigger = create_cron_trigger(st["range_start"])
+                trigger = create_cron_trigger(st["range_start"], timezone=desired_tz)
 
             if job_id in existing_ids:
                 scheduler.reschedule_job(job_id, trigger=trigger)
@@ -901,7 +1033,9 @@ async def sync_jobs() -> None:
                     else:
                         _RANGE_COMPENSATION_RUNS.pop(job_id, None)
                 else:
-                    comp_dt = _compute_range_task_compensation(st, tz=tz)
+                    comp_dt = _compute_range_task_compensation(
+                        st, tz=tz, history_loaded=True
+                    )
                     if comp_dt:
                         _RANGE_COMPENSATION_RUNS[job_id] = comp_dt
                         job = scheduler.get_job(job_id)
@@ -923,7 +1057,7 @@ async def sync_jobs() -> None:
             )
 
     # remove obsolete jobs
-    for job_id in existing_ids - desired_ids:
+    for job_id in existing_ids - desired_ids - changed_ids:
         try:
             scheduler.remove_job(job_id)
         except JobLookupError:
@@ -936,9 +1070,14 @@ async def sync_jobs() -> None:
         for st in sign_tasks
         if st.get("enabled", True) and st.get("execution_mode") == "range"
     }
+    active_range_prefixes.update(
+        f"range-oneshot-{job_id.removeprefix('sign-')}-"
+        for job_id in changed_ids
+        if job_id.startswith("sign-")
+    )
     for j in scheduler.get_jobs():
         jid = str(j.id or "")
-        if jid.startswith("range-oneshot-"):
+        if jid.startswith("range-oneshot-") and jid not in changed_ids:
             if not any(jid.startswith(p) for p in active_range_prefixes):
                 try:
                     scheduler.remove_job(jid)
@@ -960,11 +1099,18 @@ async def init_scheduler(sync_on_startup: bool = True) -> AsyncIOScheduler:
             "max_instances": 10,
         }
         try:
-            saved_settings = get_config_service().get_global_settings()
+            saved_settings = await asyncio.to_thread(
+                get_config_service().get_global_settings
+            )
             saved_tz = saved_settings.get("timezone")
             tz = saved_tz or settings.timezone
         except Exception:
+            saved_settings = {}
             tz = settings.timezone
+
+        # 等待读取设置时，另一初始化调用可能已经创建了调度器。
+        if scheduler is not None:
+            return scheduler
 
         # 尝试抢占调度锁（单实例运行）
         has_lock = try_acquire_scheduler_lock()
@@ -995,7 +1141,7 @@ async def init_scheduler(sync_on_startup: bool = True) -> AsyncIOScheduler:
             replace_existing=True,
         )
 
-        _sync_auto_backup_job()
+        _sync_auto_backup_job(saved_settings)
 
         if sync_on_startup:
             await sync_jobs()
@@ -1003,7 +1149,7 @@ async def init_scheduler(sync_on_startup: bool = True) -> AsyncIOScheduler:
 
 
 def shutdown_scheduler(*, release_lock: bool = True) -> None:
-    global scheduler
+    global scheduler, _SYNC_JOBS_LOCK
     if scheduler:
         try:
             if getattr(scheduler, "running", False):
@@ -1016,6 +1162,7 @@ def shutdown_scheduler(*, release_lock: bool = True) -> None:
         except Exception:
             logging.getLogger("backend.scheduler").exception("调度器关闭发生未知异常")
         scheduler = None
+        _SYNC_JOBS_LOCK = asyncio.Lock()
     if release_lock:
         try:
             from backend.scheduler.instance_lock import release_scheduler_lock
@@ -1052,13 +1199,15 @@ def add_or_update_sign_task_job(
         trigger = create_cron_trigger(cron, jitter=jitter)
 
         # 总是使用 replace_existing=True 来覆盖旧的
-        scheduler.add_job(
-            _job_run_sign_task,
-            trigger=trigger,
-            id=job_id,
-            args=[account_name, task_name],
-            replace_existing=True,
-        )
+        with _JOB_MUTATION_LOCK:
+            _note_job_change(job_id)
+            added_job = scheduler.add_job(
+                _job_run_sign_task,
+                trigger=trigger,
+                id=job_id,
+                args=[account_name, task_name],
+                replace_existing=True,
+            )
         logger.info(
             "Scheduler: 已添加/更新任务 %s -> %s (jitter=%s)", job_id, cron, jitter
         )
@@ -1075,16 +1224,17 @@ def add_or_update_sign_task_job(
                 )
                 comp_dt = _compute_range_task_compensation(task_cfg, tz=tz)
                 if comp_dt:
-                    _RANGE_COMPENSATION_RUNS[job_id] = comp_dt
-                    job = scheduler.get_job(job_id)
-                    if job:
-                        job.modify(next_run_time=comp_dt)
-                        logger.info(
-                            "Scheduler: 动态更新任务 %s (账号=%s) 处于时间段窗口内且未成功执行，已安排补偿执行: %s",
-                            task_name,
-                            account_name,
-                            comp_dt,
-                        )
+                    with _JOB_MUTATION_LOCK:
+                        if scheduler.get_job(job_id) is added_job:
+                            _note_job_change(job_id)
+                            _RANGE_COMPENSATION_RUNS[job_id] = comp_dt
+                            added_job.modify(next_run_time=comp_dt)
+                            logger.info(
+                                "Scheduler: 动态更新任务 %s (账号=%s) 处于时间段窗口内且未成功执行，已安排补偿执行: %s",
+                                task_name,
+                                account_name,
+                                comp_dt,
+                            )
         except Exception as exc:
             logger.debug("Scheduler: 检查任务 %s 补偿异常: %s", job_id, exc)
     except (ValueError, KeyError, RuntimeError) as e:
@@ -1129,20 +1279,23 @@ def remove_sign_task_job(account_name: str, task_name: str) -> None:
 
     logger = logging.getLogger("backend.scheduler")
     job_id = f"sign-{account_name}-{task_name}"
-    _ADAPTIVE_NEXT_RUNS.pop(job_id, None)
-    _RANGE_COMPENSATION_RUNS.pop(job_id, None)
     try:
-        if scheduler.get_job(job_id):
-            scheduler.remove_job(job_id)
-            logger.info("Scheduler: 已移除任务 %s", job_id)
-        oneshot_prefix = f"range-oneshot-{account_name}-{task_name}-"
-        for j in scheduler.get_jobs():
-            if str(j.id or "").startswith(oneshot_prefix):
-                try:
-                    scheduler.remove_job(j.id)
-                    logger.info("Scheduler: 已移除一次性任务 %s", j.id)
-                except JobLookupError:
-                    pass
+        with _JOB_MUTATION_LOCK:
+            # 即使作业本来就不存在，也必须拦住旧快照中的新建操作。
+            _note_job_change(job_id)
+            _ADAPTIVE_NEXT_RUNS.pop(job_id, None)
+            _RANGE_COMPENSATION_RUNS.pop(job_id, None)
+            if scheduler.get_job(job_id):
+                scheduler.remove_job(job_id)
+                logger.info("Scheduler: 已移除任务 %s", job_id)
+            oneshot_prefix = f"range-oneshot-{account_name}-{task_name}-"
+            for j in scheduler.get_jobs():
+                if str(j.id or "").startswith(oneshot_prefix):
+                    try:
+                        scheduler.remove_job(j.id)
+                        logger.info("Scheduler: 已移除一次性任务 %s", j.id)
+                    except JobLookupError:
+                        pass
     except (JobLookupError, RuntimeError) as e:
         logger.error("Scheduler: 移除任务 %s 失败（调度器状态错误）: %s", job_id, e)
     except Exception:
@@ -1166,12 +1319,16 @@ def reschedule_sign_task_once(
     logger = logging.getLogger("backend.scheduler")
     job_id = f"sign-{account_name}-{task_name}"
     try:
-        _ADAPTIVE_NEXT_RUNS[job_id] = run_at
-        job = scheduler.get_job(job_id)
-        if job:
-            job.modify(next_run_time=run_at)
-            logger.info("Scheduler: 动态调整任务 %s 下次运行时间为: %s", job_id, run_at)
-            return True
+        with _JOB_MUTATION_LOCK:
+            _note_job_change(job_id)
+            _ADAPTIVE_NEXT_RUNS[job_id] = run_at
+            job = scheduler.get_job(job_id)
+            if job:
+                job.modify(next_run_time=run_at)
+                logger.info(
+                    "Scheduler: 动态调整任务 %s 下次运行时间为: %s", job_id, run_at
+                )
+                return True
         logger.debug("Scheduler: 未找到任务 %s，无法动态调整运行时间", job_id)
         return False
     except Exception as e:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -158,6 +159,40 @@ def stream_env(monkeypatch):
 
 
 class TestSignHistoryEventStream:
+    @pytest.mark.asyncio()
+    async def test_history_scans_run_off_loop_and_release_subscription_on_cancel(
+        self, stream_env, monkeypatch
+    ):
+        loop_thread = threading.get_ident()
+        calls = []
+
+        class Service:
+            def get_recent_history_logs(self, limit):
+                calls.append((limit, threading.get_ident()))
+                return []
+
+        monkeypatch.setattr(sign_tasks_mod, "get_sign_task_service", Service)
+        monkeypatch.setattr(events, "SSE_FALLBACK_SCAN_INTERVAL", 0)
+        monkeypatch.setattr(events, "SSE_HEARTBEAT_INTERVAL", 0)
+        monkeypatch.setattr(events, "SSE_QUEUE_WAIT_TIMEOUT", 0.01)
+        gen = events._sign_history_event_stream()
+        try:
+            assert (await anext(gen)).startswith(b"event: ready")
+            assert (await anext(gen)) == b": keep-alive\n\n"
+            pending = asyncio.create_task(anext(gen))
+            await asyncio.sleep(0)
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+        finally:
+            await gen.aclose()
+        assert [limit for limit, _ in calls] == [
+            events.SSE_SEED_LIMIT,
+            events.SSE_FALLBACK_SCAN_LIMIT,
+        ]
+        assert all(thread != loop_thread for _, thread in calls)
+        assert stream_env.bus.unsubscribed == [stream_env.bus.queue]
+
     @pytest.mark.asyncio()
     async def test_ready_first_seed_dedupe_and_push(self, stream_env):
         seed = {

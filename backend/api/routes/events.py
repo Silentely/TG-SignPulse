@@ -109,6 +109,12 @@ def _entry_dedupe_key(item: dict) -> str:
     )
 
 
+def _read_recent_sign_history(limit: int) -> list[dict]:
+    from backend.services.sign_tasks import get_sign_task_service
+
+    return get_sign_task_service().get_recent_history_logs(limit=limit)
+
+
 async def _sign_history_event_stream() -> AsyncGenerator[bytes, None]:
     """
     签到历史 SSE：优先订阅进程内事件总线；冷启动用索引种子；
@@ -123,21 +129,18 @@ async def _sign_history_event_stream() -> AsyncGenerator[bytes, None]:
     last_fallback_scan = 0.0
     fallback_interval = SSE_FALLBACK_SCAN_INTERVAL  # 兜底扫索引间隔（秒）
 
-    # 冷启动：索引最近条目仅作去重种子，不重复推送历史
-    try:
-        from backend.services.sign_tasks import get_sign_task_service
-
-        seed = get_sign_task_service().get_recent_history_logs(limit=SSE_SEED_LIMIT)
-        for item in seed:
-            last_seen[_entry_dedupe_key(item)] = True
-    except Exception as exc:
-        _logger.debug("签到历史 SSE 种子加载失败: %s", exc, exc_info=True)
-
-    yield b"event: ready\ndata: {}\n\n"
-    last_heartbeat = time.monotonic()
-
     q = subscribe()
     try:
+        # 在发送 ready 之前订阅，确保客户端收到 ready 后发布的事件进入队列。
+        try:
+            seed = await asyncio.to_thread(_read_recent_sign_history, SSE_SEED_LIMIT)
+            for item in seed:
+                last_seen[_entry_dedupe_key(item)] = True
+        except Exception as exc:
+            _logger.debug("签到历史 SSE 种子加载失败: %s", exc, exc_info=True)
+
+        yield b"event: ready\ndata: {}\n\n"
+        last_heartbeat = time.monotonic()
         while True:
             try:
                 item = await asyncio.wait_for(q.get(), timeout=SSE_QUEUE_WAIT_TIMEOUT)
@@ -156,10 +159,8 @@ async def _sign_history_event_stream() -> AsyncGenerator[bytes, None]:
             if now - last_fallback_scan >= fallback_interval:
                 last_fallback_scan = now
                 try:
-                    from backend.services.sign_tasks import get_sign_task_service
-
-                    entries = get_sign_task_service().get_recent_history_logs(
-                        limit=SSE_FALLBACK_SCAN_LIMIT
+                    entries = await asyncio.to_thread(
+                        _read_recent_sign_history, SSE_FALLBACK_SCAN_LIMIT
                     )
                 except Exception as exc:
                     _logger.debug("签到历史兜底扫描失败: %s", exc)
@@ -178,8 +179,6 @@ async def _sign_history_event_stream() -> AsyncGenerator[bytes, None]:
             if time.monotonic() - last_heartbeat >= SSE_HEARTBEAT_INTERVAL:
                 yield b": keep-alive\n\n"
                 last_heartbeat = time.monotonic()
-    except asyncio.CancelledError:
-        return
     finally:
         unsubscribe(q)
 
@@ -201,12 +200,8 @@ async def sign_history_events(
     # 票据兑换只碰内存字典，无需线程池；保留 _consume_stream_ticket 的同步签名
     _consume_stream_ticket(ticket)
 
-    async def event_generator():
-        async for chunk in _sign_history_event_stream():
-            yield chunk
-
     return StreamingResponse(
-        event_generator(),
+        _sign_history_event_stream(),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

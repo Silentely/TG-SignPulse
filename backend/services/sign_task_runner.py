@@ -13,6 +13,7 @@ import logging
 import os
 import time
 import traceback
+from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
@@ -1482,6 +1483,16 @@ async def execute_sign_task(
 
     try:
         await _runner_load_config(ctx)
+        from tg_signer.runtime.diagnostics import run_trace
+        from tg_signer.semantic.models import config_revision
+
+        trace = run_trace.get()
+        if trace is not None and ctx.raw_task_cfg is not None:
+            # 诊断用配置版本仅接受可序列化的任务定义，不改变旧配置执行路径。
+            with contextlib.suppress(TypeError, ValueError):
+                run_trace.set(
+                    replace(trace, workflow_revision=config_revision(ctx.raw_task_cfg))
+                )
 
         # 非手动触发：当天已成功的账号不再重复签到
         if not ctx.account_invalid_detected:
