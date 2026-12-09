@@ -16,7 +16,7 @@ logger = logging.getLogger("backend.database")
 Base = declarative_base()
 
 # 当前代码期望的数据库 schema 版本。新增结构变更时递增版本号并追加迁移函数。
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _engine: Optional[Engine] = None
 _SessionLocal: Optional[sessionmaker] = None
@@ -148,10 +148,29 @@ def _migrate_to_v2(conn: Connection) -> None:
         model.__table__.create(bind=conn, checkfirst=True)
 
 
+def _migrate_to_v3(conn: Connection) -> None:
+    """v3：补齐持久 PulseFlow 执行/检查点/副作用回执表。
+
+    durable 执行链路（持久 run + 每步检查点 + Operation Intent/Receipt）依赖
+    ``flow_runs`` / ``flow_checkpoints`` / ``flow_operation_intents``。新库由
+    ``Base.metadata.create_all`` 建出；旧库升级时由本迁移补建，``checkfirst``
+    保证可重入且不覆盖已存在数据。
+    """
+    from backend.models.execution import (
+        FlowCheckpointModel,
+        FlowOperationIntentModel,
+        FlowRunModel,
+    )
+
+    for model in (FlowRunModel, FlowCheckpointModel, FlowOperationIntentModel):
+        model.__table__.create(bind=conn, checkfirst=True)
+
+
 # 版本号 -> 迁移函数。必须连续覆盖 1..SCHEMA_VERSION，缺失时启动报错。
 MIGRATIONS: dict[int, Callable[[Connection], None]] = {
     1: _migrate_to_v1,
     2: _migrate_to_v2,
+    3: _migrate_to_v3,
 }
 
 _SCHEMA_VERSION_DDL = """

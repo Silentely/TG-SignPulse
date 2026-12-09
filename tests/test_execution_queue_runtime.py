@@ -564,7 +564,13 @@ async def test_enqueue_task_run_without_snapshot_or_payload(queue_factory, monke
 
 
 @pytest.mark.asyncio
-async def test_handle_claimed_job_rechecks_enabled_and_existence():
+async def test_handle_claimed_job_rechecks_enabled_and_existence(
+    queue_factory, monkeypatch
+):
+    # durable 默认开启：让持久运行与队列落在同一隔离库，避免污染全局数据库。
+    monkeypatch.setattr(
+        execution_queue_runtime, "get_session_local", lambda: queue_factory
+    )
     job = ClaimedJob(
         job_id="j_rc",
         run_id="run_rc",

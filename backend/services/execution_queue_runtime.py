@@ -28,7 +28,10 @@ from backend.infrastructure.queue import (
     TriggerSource,
 )
 from backend.scheduler.trigger_idempotency import build_trigger_idempotency_key
-from backend.services.runtime_settings import get_execution_queue_enabled
+from backend.services.runtime_settings import (
+    get_durable_execution_enabled,
+    get_execution_queue_enabled,
+)
 from tg_signer.core.flow_durable import BusinessResult, build_execution_snapshot
 
 logger = logging.getLogger("backend.services.execution_queue")
@@ -64,6 +67,10 @@ async def handle_claimed_job(job: ClaimedJob) -> BusinessResult:
     入队与执行之间存在窗口：用户可能停用/删除/重命名任务。执行前复查任务
     仍存在且处于启用态，避免已失效任务被照跑；不复核则返回「跳过」业务结果，
     不算失败、不重试，与旧调度路径「触发时查到未启用即放弃」对齐。
+
+    默认（``durable_execution_enabled``，见 ``runtime_settings``）时，签到运行走
+    持久 PulseFlow（每步检查点 + 外部副作用回执 + ``UNCERTAIN`` 熔断）；开关关闭
+    或 durable 初始化失败时自动回退原有直接执行链路。
     """
     from backend.services.sign_tasks import get_sign_task_service
 
@@ -83,7 +90,96 @@ async def handle_claimed_job(job: ClaimedJob) -> BusinessResult:
             job.account_name,
             job.task_name,
         )
+        _mark_durable_not_executed(job, reason="task_absent_or_disabled")
         return BusinessResult.ALREADY_DONE
+
+    # durable 开关默认开启；失败时回退旧链路（返回 None 由调用方继续执行）。
+    if get_durable_execution_enabled() and job.run_id:
+        durable_result = await _run_job_durable(job, service, force=force)
+        if durable_result is not None:
+            return durable_result
+        logger.warning(
+            "队列作业 %s durable 执行不可用，回退直接执行 %s/%s",
+            job.job_id,
+            job.account_name,
+            job.task_name,
+        )
+    return await _run_job_legacy(job, service, force=force)
+
+
+def _mark_durable_not_executed(job: ClaimedJob, *, reason: str) -> None:
+    """任务已失效：best-effort 将持久运行置为 CANCELLED，避免残留 RUNNING 幻影。"""
+    if not job.run_id:
+        return
+    try:
+        controller = _durable_controller(job)
+        controller.mark_not_executed(reason=reason)
+    except Exception:  # noqa: BLE001
+        logger.debug("标记 durable 运行为未执行失败（可忽略）", exc_info=True)
+
+
+def _durable_controller(job: ClaimedJob):
+    from backend.services.durable_execution import DurableExecutionController
+
+    # 与队列共享同一会话工厂：测试对 execution_queue_runtime.get_session_local
+    # 打桩时 durable 运行也落在同一临时库，避免污染全局数据库。
+    return DurableExecutionController(job, session_factory=get_session_local())
+
+
+async def _run_job_durable(
+    job: ClaimedJob, service, *, force: bool
+) -> Optional[BusinessResult]:
+    """持久引擎路径：prepare -> bind -> 执行 -> conclude。返回 None 表示应回退。"""
+    from tg_signer.core.flow_durable_binding import (
+        reset_durable_binding,
+        set_durable_binding,
+    )
+
+    try:
+        controller = _durable_controller(job)
+        decision = controller.prepare()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "队列作业 %s durable prepare 失败（%s），回退直接执行",
+            job.job_id,
+            exc,
+        )
+        return None
+
+    if decision == "uncertain":
+        return BusinessResult.NEEDS_REVIEW
+    if decision == "terminal":
+        return (
+            BusinessResult.NEEDS_REVIEW
+            if controller.is_uncertain()
+            else BusinessResult.ALREADY_DONE
+        )
+
+    binding = controller.binding()
+    token = set_durable_binding(binding)
+    try:
+        result = await service.run_task_with_logs(
+            job.account_name,
+            job.task_name,
+            run_id=job.run_id,
+            force=force,
+        )
+    except JobDeferredError:
+        raise
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        concluded = controller.conclude_on_exception(exc)
+        if concluded is not None:
+            return concluded
+        raise
+    finally:
+        reset_durable_binding(token)
+    return controller.conclude(result)
+
+
+async def _run_job_legacy(job: ClaimedJob, service, *, force: bool) -> BusinessResult:
+    """旧直接执行链路：行为与改造前完全一致。"""
     try:
         result = await service.run_task_with_logs(
             job.account_name,
@@ -123,6 +219,7 @@ def runtime_status() -> Dict[str, Any]:
     worker = _worker
     return {
         "enabled": get_execution_queue_enabled(),
+        "durable_execution_enabled": get_durable_execution_enabled(),
         "worker_active": bool(worker is not None and worker.is_running()),
         "worker": worker.worker_health() if worker is not None else None,
     }

@@ -66,6 +66,11 @@ def test_fresh_database_records_current_version_and_is_idempotent(tmp_path):
     rows = _schema_rows(engine)
     assert [int(row[0]) for row in rows] == list(range(1, database.SCHEMA_VERSION + 1))
     assert {"execution_queue", "schedule_plans"} <= set(inspector.get_table_names())
+    assert {
+        "flow_runs",
+        "flow_checkpoints",
+        "flow_operation_intents",
+    } <= set(inspector.get_table_names())
 
     columns = {col["name"] for col in inspector.get_columns("users")}
     assert {"totp_secret", "token_epoch"} <= columns
@@ -80,6 +85,11 @@ def test_legacy_database_upgrades_without_data_loss(tmp_path):
     columns = {col["name"] for col in inspector.get_columns("users")}
     assert {"totp_secret", "token_epoch"} <= columns
     assert {"execution_queue", "schedule_plans"} <= set(inspector.get_table_names())
+    assert {
+        "flow_runs",
+        "flow_checkpoints",
+        "flow_operation_intents",
+    } <= set(inspector.get_table_names())
     assert [int(row[0]) for row in _schema_rows(engine)] == list(
         range(1, database.SCHEMA_VERSION + 1)
     )
@@ -187,3 +197,39 @@ def test_migrations_run_in_version_order(tmp_path, monkeypatch):
 
     assert order == [1, 2]
     assert [int(row[0]) for row in _schema_rows(engine)] == [1, 2]
+
+
+def test_legacy_database_without_durable_tables_self_heals_and_is_reentrant(
+    tmp_path,
+):
+    """旧库升级：不需要 create_all，也由版本化迁移补出 durable 表，且可重入。"""
+    engine = _legacy_users_engine(tmp_path, "legacy_durable.db")
+    # 模拟 v2 库：已有队列/计划表，还没有 flow_*（v3 才引入）。
+    from backend.models.execution import ExecutionQueueItemModel, SchedulePlanModel
+
+    with engine.begin() as conn:
+        for model in (ExecutionQueueItemModel, SchedulePlanModel):
+            model.__table__.create(bind=conn, checkfirst=True)
+
+    inspector = inspect(engine)
+    assert "flow_runs" not in inspector.get_table_names()
+
+    database.run_migrations(engine)
+    inspector = inspect(engine)
+    assert {
+        "flow_runs",
+        "flow_checkpoints",
+        "flow_operation_intents",
+    } <= set(inspector.get_table_names())
+    assert [int(row[0]) for row in _schema_rows(engine)] == list(
+        range(1, database.SCHEMA_VERSION + 1)
+    )
+
+    # 可重入：重复迁移不导致重复表或数据变化。
+    database.run_migrations(engine)
+    assert len(_schema_rows(engine)) == database.SCHEMA_VERSION
+    assert {
+        "flow_runs",
+        "flow_checkpoints",
+        "flow_operation_intents",
+    } <= set(inspector.get_table_names())

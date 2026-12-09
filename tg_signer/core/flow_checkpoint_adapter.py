@@ -31,6 +31,7 @@ from tg_signer.core.flow_side_effects import (
     inspect_run_side_effect_safety,
     wrap_executor_with_side_effect_guard,
 )
+from tg_signer.core.operation_receipts import OperationAttemptState
 
 
 class NonRecoverableCheckpointError(RuntimeError):
@@ -178,6 +179,75 @@ async def run_pulseflow_with_checkpoints(
     )
 
 
+def _confirmed_operations(
+    intent_sink: OperationIntentSink, run_id: str, *, node_id: Optional[str] = None
+) -> List[str]:
+    """返回已确认但可能未提交到检查点的外部操作 ID。"""
+    confirmed: List[str] = []
+    for record in intent_sink.list_for_run(run_id):
+        if record.state != OperationAttemptState.CONFIRMED:
+            continue
+        if node_id is not None and record.node_id != node_id:
+            continue
+        confirmed.append(record.operation_id)
+    return confirmed
+
+
+def assess_run_start_safety(
+    run_id: str,
+    *,
+    intent_sink: Optional[OperationIntentSink],
+    checkpoint_sink: CheckpointSink,
+    policy: UncertainSideEffectPolicy = UncertainSideEffectPolicy.TERMINATE_UNCERTAIN,
+) -> Optional[DurableCheckpoint]:
+    """执行/恢复前的安全检查，返回可恢复的最新检查点（无则 ``None``）。
+
+    覆盖两类真实崩溃窗口：
+
+    1. 外部操作已尝试/结果未知（``attempted``/``unknown``）—— 任何情况下都
+       禁止自动重发。
+    2. 外部操作已确认（``confirmed``），但对应节点尚未写入检查点：
+       - 完全没有检查点时，说明崩溃发生在第一个节点提交前，无法判断节点是否
+         完整执行，禁止从流程起点重放；
+       - 已有检查点时，若“下一个待执行节点”已存在确认回执，说明该节点可能
+         已在崩溃前执行，同样禁止盲目重发。
+    """
+    latest: Optional[DurableCheckpoint] = None
+    if intent_sink is not None:
+        safety = inspect_run_side_effect_safety(run_id, intent_sink, policy=policy)
+        if not safety.safe_to_resume:
+            raise UncertainSideEffectError(
+                safety.reason,
+                operation_ids=list(safety.uncertain_operation_ids),
+                policy=policy,
+            )
+        latest = checkpoint_sink.load_latest(run_id)
+        if latest is None:
+            confirmed = _confirmed_operations(intent_sink, run_id)
+            if confirmed:
+                raise UncertainSideEffectError(
+                    f"Run '{run_id}' has confirmed external operation(s) without a "
+                    "committed checkpoint; restart from the beginning is unsafe",
+                    operation_ids=confirmed,
+                    policy=policy,
+                )
+        elif latest.next_node_id:
+            confirmed_next = _confirmed_operations(
+                intent_sink, run_id, node_id=latest.next_node_id
+            )
+            if confirmed_next:
+                raise UncertainSideEffectError(
+                    f"Next node '{latest.next_node_id}' of run '{run_id}' already has "
+                    "confirmed external operation(s) without a committed checkpoint; "
+                    "automatic resend is blocked",
+                    operation_ids=confirmed_next,
+                    policy=policy,
+                )
+    else:
+        latest = checkpoint_sink.load_latest(run_id)
+    return latest
+
+
 async def resume_pulseflow_from_checkpoint(
     engine: PulseFlowEngine,
     graph: ExecutionGraph,
@@ -191,18 +261,12 @@ async def resume_pulseflow_from_checkpoint(
     uncertain_policy: UncertainSideEffectPolicy = UncertainSideEffectPolicy.TERMINATE_UNCERTAIN,
 ) -> Dict[str, Any]:
     """Safely resume an interrupted PulseFlow run from its latest durable checkpoint."""
-    if intent_sink is not None:
-        safety = inspect_run_side_effect_safety(
-            run_id, intent_sink, policy=uncertain_policy
-        )
-        if not safety.safe_to_resume:
-            raise UncertainSideEffectError(
-                safety.reason,
-                operation_ids=list(safety.uncertain_operation_ids),
-                policy=uncertain_policy,
-            )
-
-    latest = sink.load_latest(run_id)
+    latest = assess_run_start_safety(
+        run_id,
+        intent_sink=intent_sink,
+        checkpoint_sink=sink,
+        policy=uncertain_policy,
+    )
     if latest is None:
         raise NonRecoverableCheckpointError(f"No checkpoint found for run '{run_id}'")
     if not latest.recoverable:
@@ -236,6 +300,100 @@ async def resume_pulseflow_from_checkpoint(
         initial_completed=latest.completed_node_ids,
         initial_step_index=latest.step_index,
         initial_node_results=latest.node_results,
+        intent_sink=intent_sink,
+        uncertain_policy=uncertain_policy,
+    )
+
+
+async def retry_pulseflow_from_failed_node(
+    engine: PulseFlowEngine,
+    graph: ExecutionGraph,
+    ctx: ScopedFlowContext,
+    executor: Callable[[BaseFlowNode, ScopedFlowContext], Awaitable[StepOutcome]],
+    *,
+    run_id: str,
+    sink: CheckpointSink,
+    event_bus: Optional[TelegramEventBus] = None,
+    intent_sink: Optional[OperationIntentSink] = None,
+    uncertain_policy: UncertainSideEffectPolicy = UncertainSideEffectPolicy.TERMINATE_UNCERTAIN,
+) -> Dict[str, Any]:
+    """流级重试：从失败检查点定点重跑失败节点，不重放已完成节点。
+
+    仅当失败节点没有任何外部操作记录（``not_started``）时才允许重试；一旦
+    该节点已尝试/确认过外部操作，重跑可能造成重复副作用，直接抛
+    ``UncertainSideEffectError`` 交给上层标记 UNCERTAIN。
+    """
+
+    latest = assess_run_start_safety(
+        run_id,
+        intent_sink=intent_sink,
+        checkpoint_sink=sink,
+        policy=uncertain_policy,
+    )
+    if latest is None:
+        raise NonRecoverableCheckpointError(f"No checkpoint found for run '{run_id}'")
+    if not latest.recoverable:
+        raise NonRecoverableCheckpointError(
+            f"Checkpoint step {latest.step_index} for run '{run_id}' is non-recoverable: "
+            f"{latest.non_recoverable_reason or 'unknown'}"
+        )
+    if latest.next_node_id != TERMINAL_FAIL_ID:
+        # 非“失败终态”检查点走普通恢复路径，保持既有语义。
+        return await resume_pulseflow_from_checkpoint(
+            engine,
+            graph,
+            ctx,
+            executor,
+            run_id=run_id,
+            sink=sink,
+            event_bus=event_bus,
+            intent_sink=intent_sink,
+            uncertain_policy=uncertain_policy,
+        )
+
+    if intent_sink is not None:
+        side_effect_records = [
+            record.operation_id
+            for record in intent_sink.list_for_run(run_id)
+            if record.node_id == latest.current_node_id
+            and record.state != OperationAttemptState.NOT_STARTED
+        ]
+        if side_effect_records:
+            raise UncertainSideEffectError(
+                f"Failed node '{latest.current_node_id}' of run '{run_id}' already "
+                "attempted an external operation; retry is blocked",
+                operation_ids=side_effect_records,
+                policy=uncertain_policy,
+            )
+
+    for k, v in latest.variables.items():
+        ctx.set_var(k, v)
+
+    resumed_graph = copy.deepcopy(graph)
+    resumed_graph.resume_from_node_id = latest.current_node_id
+    previous_completed = [
+        node_id
+        for node_id in latest.completed_node_ids
+        if node_id != latest.current_node_id
+    ]
+    previous_node_results = {
+        node_id: result
+        for node_id, result in latest.node_results.items()
+        if node_id != latest.current_node_id
+    }
+    return await run_pulseflow_with_checkpoints(
+        engine,
+        resumed_graph,
+        ctx,
+        executor,
+        run_id=run_id,
+        sink=sink,
+        workflow_version=latest.workflow_version,
+        event_bus=event_bus,
+        initial_completed=previous_completed,
+        # 复用失败节点的步号：重试结果覆盖旧失败检查点，避免留下陈旧记录。
+        initial_step_index=max(0, latest.step_index - 1),
+        initial_node_results=previous_node_results,
         intent_sink=intent_sink,
         uncertain_policy=uncertain_policy,
     )

@@ -174,6 +174,24 @@ def _parse_bool_setting(value: Any, *, default: bool) -> bool:
     return default
 
 
+def get_durable_execution_enabled() -> bool:
+    """是否在持久执行队列 Worker 上启用持久检查点 / UNCERTAIN 恢复（默认开启）。
+
+    面板全局设置 ``durable_execution_enabled`` 优先；未配置时读取
+    ``APP_DURABLE_EXECUTION_ENABLED``，仍为空则默认开启。关闭或 durable 初始化
+    失败时，Worker 自动回退原有 ``run_task_with_logs`` 直接执行链路。
+    """
+    cfg = _global_settings()
+    if isinstance(cfg, dict):
+        raw = cfg.get("durable_execution_enabled")
+        if raw is not None and str(raw).strip() != "":
+            return _parse_bool_setting(raw, default=True)
+    env_raw = os.getenv("APP_DURABLE_EXECUTION_ENABLED")
+    if env_raw is not None and str(env_raw).strip() != "":
+        return _parse_bool_setting(env_raw, default=True)
+    return True
+
+
 def get_execution_queue_enabled() -> bool:
     """是否启用持久执行队列（默认开启）。
 

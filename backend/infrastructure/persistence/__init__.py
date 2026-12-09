@@ -8,6 +8,7 @@ from backend.infrastructure.persistence.execution_repositories import (
     OperationIntentRepository,
 )
 from backend.infrastructure.persistence.flow_adapters import (
+    DbCheckpointSink,
     DbOperationIntentSink,
     DurableWaitScheduler,
 )
@@ -43,6 +44,7 @@ from backend.infrastructure.persistence.uow import (
 
 __all__ = [
     "CheckpointRepository",
+    "DbCheckpointSink",
     "DbOperationIntentSink",
     "DurableWaitScheduler",
     "EventOutboxRepository",

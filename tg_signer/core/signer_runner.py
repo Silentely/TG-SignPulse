@@ -1378,6 +1378,111 @@ class SignerRunnerMixin:
     async def on_edited_message(self, client, message: Message):
         await self._on_message(client, message, is_edit=True)
 
+    async def _run_durable_pulseflow(
+        self,
+        binding,
+        engine,
+        chat: SignChatV3,
+        graph,
+        ctx,
+        executor,
+        bus,
+    ):
+        """在持久检查点适配器上执行 PulseFlow（崩溃安全恢复，不重复外部副作用）。"""
+        from tg_signer.core.flow_checkpoint_adapter import (
+            NonRecoverableCheckpointError,
+            assess_run_start_safety,
+            resume_pulseflow_from_checkpoint,
+            retry_pulseflow_from_failed_node,
+            run_pulseflow_with_checkpoints,
+        )
+        from tg_signer.core.flow_models import (
+            TERMINAL_COMPLETE_ID,
+            TERMINAL_FAIL_ID,
+        )
+        from tg_signer.core.flow_side_effects import UncertainSideEffectError
+
+        scope_run_id = binding.scope_run_id(chat.chat_id, chat.message_thread_id)
+        try:
+            latest = assess_run_start_safety(
+                scope_run_id,
+                intent_sink=binding.intent_sink,
+                checkpoint_sink=binding.checkpoint_sink,
+                policy=binding.uncertain_policy,
+            )
+            if latest is not None:
+                if not latest.recoverable:
+                    raise NonRecoverableCheckpointError(
+                        f"Durable checkpoint for run '{scope_run_id}' is "
+                        f"non-recoverable: {latest.non_recoverable_reason or 'unknown'}"
+                    )
+                if latest.next_node_id in (TERMINAL_COMPLETE_ID, None):
+                    last_status = str(
+                        (latest.node_results.get(latest.current_node_id) or {}).get(
+                            "status"
+                        )
+                        or ""
+                    )
+                    if last_status in {"failed", "timeout"}:
+                        raise NonRecoverableCheckpointError(
+                            f"Durable checkpoint for run '{scope_run_id}' ended in "
+                            f"'{last_status}'; automatic replay is blocked"
+                        )
+                    # 终态检查点：上次已执行完毕但未来得及提交运行结果，
+                    # 直接视为成功，绝不重放任何节点。业务状态沿用引擎语义：
+                    # 未走过 WaitEventNode 终态确认时为 not_evaluated，避免
+                    # 崩溃恢复把未确认的流程误判为已确认。
+                    return {
+                        "status": "success",
+                        "steps": latest.step_index,
+                        "duration_ms": 0.0,
+                        "path": list(latest.completed_node_ids),
+                        "trace": [],
+                        "metrics": {},
+                        "business_status": "not_evaluated",
+                        "operation_receipts": list(latest.operation_receipts),
+                    }
+                if latest.next_node_id == TERMINAL_FAIL_ID:
+                    # 流级重试：保留 task_retry_count 的多轮重试语义，但只允许
+                    # 定点重跑“未产生任何外部操作”的失败节点。
+                    return await retry_pulseflow_from_failed_node(
+                        engine,
+                        graph,
+                        ctx,
+                        executor,
+                        run_id=scope_run_id,
+                        sink=binding.checkpoint_sink,
+                        event_bus=bus,
+                        intent_sink=binding.intent_sink,
+                        uncertain_policy=binding.uncertain_policy,
+                    )
+                return await resume_pulseflow_from_checkpoint(
+                    engine,
+                    graph,
+                    ctx,
+                    executor,
+                    run_id=scope_run_id,
+                    sink=binding.checkpoint_sink,
+                    event_bus=bus,
+                    intent_sink=binding.intent_sink,
+                    uncertain_policy=binding.uncertain_policy,
+                )
+            return await run_pulseflow_with_checkpoints(
+                engine,
+                graph,
+                ctx,
+                executor,
+                run_id=scope_run_id,
+                sink=binding.checkpoint_sink,
+                workflow_version=binding.workflow_version,
+                event_bus=bus,
+                intent_sink=binding.intent_sink,
+                uncertain_policy=binding.uncertain_policy,
+            )
+        except UncertainSideEffectError as exc:
+            binding.note_uncertain(exc.operation_ids)
+            raise
+
     async def _run_pulseflow_chat(
         self, chat: SignChatV3, engine_source: str = "auto"
     ) -> bool:
@@ -1467,8 +1572,38 @@ class SignerRunnerMixin:
                 executor = _CutoverNodeExecutor(
                     self, chat, graph, executed_path=flow_executed_path
                 )
+                durable_binding = None
                 try:
-                    flow_res = await engine.run(graph, ctx, executor, event_bus=bus)
+                    from tg_signer.core.flow_durable_binding import (
+                        get_durable_binding,
+                    )
+
+                    candidate = get_durable_binding()
+                    # 级联任务会从当前上下文派生子任务；账号/任务不匹配时
+                    # 必须忽略继承来的绑定，避免不同任务复用同一批检查点。
+                    if (
+                        candidate is not None
+                        and candidate.account_name
+                        == str(getattr(self, "_account", "") or "")
+                        and candidate.task_name
+                        == str(getattr(self, "task_name", "") or "")
+                    ):
+                        durable_binding = candidate
+                except Exception:
+                    durable_binding = None
+                try:
+                    if durable_binding is not None:
+                        flow_res = await self._run_durable_pulseflow(
+                            durable_binding,
+                            engine,
+                            chat,
+                            graph,
+                            ctx,
+                            executor,
+                            bus,
+                        )
+                    else:
+                        flow_res = await engine.run(graph, ctx, executor, event_bus=bus)
                     self.context.business_status = flow_res.get(
                         "business_status", "not_evaluated"
                     )

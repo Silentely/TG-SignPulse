@@ -288,38 +288,75 @@ def wrap_executor_with_side_effect_guard(
 
         op_token = current_operation.set(receipt)
         hook_token = operation_attempted_hook.set(_on_attempted)
+        receipts_before = len(ctx.operation_receipts)
         try:
             # Stage 3: Execute external operation
             outcome = await executor(node, ctx)
 
+            # 既有 TelegramNodeExecutor 会为同一节点再创建一条更细粒度的回执。
+            # 这里合并内层回执状态，避免外层 Intent 永远停留在 attempted，
+            # 导致正常完成的节点在恢复时被误判为不确定。
+            nested_receipts = ctx.operation_receipts[receipts_before:]
+            nested_attempted = any(
+                r.node_id == node.id
+                and r.state
+                in {
+                    OperationAttemptState.ATTEMPTED,
+                    OperationAttemptState.UNKNOWN,
+                }
+                for r in nested_receipts
+            )
+            nested_confirmed = any(
+                r.node_id == node.id and r.state == OperationAttemptState.CONFIRMED
+                for r in nested_receipts
+            )
+
             # Stage 4: Persist receipt if external operation was attempted
-            if receipt.state == OperationAttemptState.ATTEMPTED:
+            if (
+                receipt.state == OperationAttemptState.ATTEMPTED
+                or nested_confirmed
+                or nested_attempted
+            ):
                 remote_id = (
                     str(outcome.details.get("message_id"))
                     if isinstance(getattr(outcome, "details", None), dict)
                     and outcome.details.get("message_id") is not None
                     else receipt.remote_id
                 )
-                try:
-                    intent_sink.mark_confirmed(
+                if nested_attempted and not nested_confirmed:
+                    # 内层已尝试但未确认：不得标记为成功，保持 UNCERTAIN 阻断重发。
+                    receipt.state = OperationAttemptState.UNKNOWN
+                    intent_sink.mark_unknown(
                         op_id,
-                        remote_id=remote_id,
                         evidence={
+                            "reason": "nested_operation_unconfirmed",
                             "status": getattr(
                                 outcome.status, "value", str(outcome.status)
-                            )
+                            ),
                         },
                     )
-                except Exception as persist_err:
-                    receipt.state = OperationAttemptState.UNKNOWN
-                    raise UncertainSideEffectError(
-                        f"External operation '{op_id}' succeeded but receipt persistence failed: {persist_err}",
-                        operation_ids=[op_id],
-                        policy=policy,
-                    ) from persist_err
-                ctx.mark_operation_confirmed(
-                    op_id, {"node_id": node.id, "remote_id": remote_id}
-                )
+                else:
+                    try:
+                        intent_sink.mark_confirmed(
+                            op_id,
+                            remote_id=remote_id,
+                            evidence={
+                                "status": getattr(
+                                    outcome.status, "value", str(outcome.status)
+                                )
+                            },
+                        )
+                    except Exception as persist_err:
+                        receipt.state = OperationAttemptState.UNKNOWN
+                        raise UncertainSideEffectError(
+                            f"External operation '{op_id}' succeeded but receipt "
+                            f"persistence failed: {persist_err}",
+                            operation_ids=[op_id],
+                            policy=policy,
+                        ) from persist_err
+                    ctx.mark_operation_confirmed(
+                        op_id, {"node_id": node.id, "remote_id": remote_id}
+                    )
             return outcome
         except asyncio.CancelledError:
             if receipt.state != OperationAttemptState.NOT_STARTED:
@@ -334,7 +371,17 @@ def wrap_executor_with_side_effect_guard(
         except UncertainSideEffectError:
             raise
         except Exception as exc:
-            if receipt.state != OperationAttemptState.NOT_STARTED:
+            nested_receipts = ctx.operation_receipts[receipts_before:]
+            nested_attempted = any(
+                r.node_id == node.id
+                and r.state
+                in {
+                    OperationAttemptState.ATTEMPTED,
+                    OperationAttemptState.UNKNOWN,
+                }
+                for r in nested_receipts
+            )
+            if receipt.state != OperationAttemptState.NOT_STARTED or nested_attempted:
                 receipt.state = OperationAttemptState.UNKNOWN
                 try:
                     intent_sink.mark_unknown(

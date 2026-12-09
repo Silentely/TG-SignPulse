@@ -22,6 +22,25 @@ from tg_signer.core.flow_wait_scheduler import ClaimedWait
 from tg_signer.core.operation_receipts import OperationAttemptState
 
 
+class DbCheckpointSink:
+    """SQLAlchemy-backed CheckpointSink for durable PulseFlow resume."""
+
+    def __init__(self, session_factory: Any) -> None:
+        self._session_factory = session_factory
+
+    def save(self, checkpoint: DurableCheckpoint) -> None:
+        def _op() -> None:
+            with UnitOfWork(self._session_factory, immediate_write=True) as uow:
+                uow.checkpoints.save_checkpoint(checkpoint)
+                uow.commit()
+
+        run_with_sqlite_retry(_op)
+
+    def load_latest(self, run_id: str) -> Optional[DurableCheckpoint]:
+        with UnitOfWork(self._session_factory) as uow:
+            return uow.checkpoints.get_latest(run_id)
+
+
 class DbOperationIntentSink:
     """SQLAlchemy-backed OperationIntentSink using UnitOfWork + SQLite retry."""
 

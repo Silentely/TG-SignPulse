@@ -289,6 +289,30 @@ class CheckpointRepository:
             DurableCheckpoint.from_dict(json.loads(r.checkpoint_json)) for r in rows
         ]
 
+    def list_non_recoverable_for_run_prefix(
+        self, run_id_prefix: str, *, limit: Optional[int] = None
+    ) -> List[FlowCheckpointModel]:
+        query = (
+            self._session.query(FlowCheckpointModel)
+            .filter(
+                FlowCheckpointModel.run_id.like(f"{run_id_prefix}%"),
+                FlowCheckpointModel.recoverable.is_(False),
+            )
+            .order_by(FlowCheckpointModel.id.asc())
+        )
+        if limit is not None:
+            query = query.limit(limit)
+        return query.all()
+
+    def distinct_run_ids_for_prefix(self, run_id_prefix: str) -> List[str]:
+        rows = (
+            self._session.query(FlowCheckpointModel.run_id)
+            .filter(FlowCheckpointModel.run_id.like(f"{run_id_prefix}%"))
+            .distinct()
+            .all()
+        )
+        return [str(r[0]) for r in rows]
+
     def list_due_waits(
         self, now_ts: float, *, limit: int = 50
     ) -> List[DurableCheckpoint]:
@@ -498,3 +522,57 @@ class OperationIntentRepository:
                 defer(FlowOperationIntentModel.remote_id, raiseload=True),
             )
         return query.offset(offset).limit(limit).all()
+
+    def list_uncertain_for_run_prefix(
+        self,
+        run_id_prefix: str,
+        *,
+        limit: Optional[int] = None,
+    ) -> List[FlowOperationIntentModel]:
+        """列出 ``run_id`` 以 ``run_id_prefix`` 开头的所有不确定回执。
+
+        持久运行使用 ``{run_id}:chat:{chat_id}`` 作用域派生多个子运行，crash
+        恢复前需要跨作用域扫描是否有未确认的外部操作。
+        """
+        uncertain_states = [
+            OperationAttemptState.ATTEMPTED.value,
+            OperationAttemptState.UNKNOWN.value,
+        ]
+        query = (
+            self._session.query(FlowOperationIntentModel)
+            .filter(
+                FlowOperationIntentModel.run_id.like(f"{run_id_prefix}%"),
+                FlowOperationIntentModel.state.in_(uncertain_states),
+            )
+            .order_by(FlowOperationIntentModel.id.asc())
+        )
+        if limit is not None:
+            query = query.limit(limit)
+        return query.all()
+
+    def list_confirmed_for_run_prefix(
+        self,
+        run_id_prefix: str,
+        *,
+        limit: Optional[int] = None,
+    ) -> List[FlowOperationIntentModel]:
+        query = (
+            self._session.query(FlowOperationIntentModel)
+            .filter(
+                FlowOperationIntentModel.run_id.like(f"{run_id_prefix}%"),
+                FlowOperationIntentModel.state == OperationAttemptState.CONFIRMED.value,
+            )
+            .order_by(FlowOperationIntentModel.id.asc())
+        )
+        if limit is not None:
+            query = query.limit(limit)
+        return query.all()
+
+    def distinct_run_ids_for_prefix(self, run_id_prefix: str) -> List[str]:
+        rows = (
+            self._session.query(FlowOperationIntentModel.run_id)
+            .filter(FlowOperationIntentModel.run_id.like(f"{run_id_prefix}%"))
+            .distinct()
+            .all()
+        )
+        return [str(r[0]) for r in rows]
