@@ -147,7 +147,7 @@ def snapshot_sqlite_database(db_path: Path, destination: Path) -> Path:
     with sqlite3.connect(
         db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=30
     ) as source:
-        with sqlite3.connect(destination) as target:
+        with sqlite3.connect(destination, timeout=30) as target:
             source.backup(target, pages=256, sleep=0.01)
             if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise ValueError(f"SQLite integrity failure: {db_path.name}")
@@ -218,7 +218,9 @@ def validate_backup_manifest(
             is_sqlite = source.read(16) == b"SQLite format 3\x00"
         if is_sqlite or path.name in {"db.sqlite", "plugin_storage.db"}:
             try:
-                with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as conn:
+                with sqlite3.connect(
+                    path.as_uri() + "?mode=ro", uri=True, timeout=10
+                ) as conn:
                     if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                         raise ValueError(f"SQLite integrity failure: {path.name}")
             except sqlite3.DatabaseError as exc:

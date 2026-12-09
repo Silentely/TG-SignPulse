@@ -1,6 +1,6 @@
 """L2 AI 供应商注册表、能力解析、预算追踪与 OpenAI 兼容决策提供者。
 
-复用 tg_signer.core.ai_failover.AIProviderManager 与 normalize_ai_response，
+复用 tg_signer.ai_failover.AIProviderManager 与 normalize_ai_response，
 保持与 AxonHub 等 OpenAI 兼容网关的良好兼容，不重复建设大模型 API 网关。
 """
 
@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
-from tg_signer.core.ai_failover import (
+from tg_signer.ai_failover import (
     AIAllProvidersFailedError,
     AIProviderConfigError,
     AIProviderManager,

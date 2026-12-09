@@ -464,7 +464,7 @@ def _read_sqlite_session_api_id(session_file: Path) -> Optional[int]:
     try:
         # 只读打开，避免为探测凭据而创建/修改 Session 文件
         uri = f"file:{Path(session_file).resolve()}?mode=ro"
-        conn = sqlite3.connect(uri, uri=True, timeout=5, check_same_thread=False)
+        conn = sqlite3.connect(uri, uri=True, timeout=10, check_same_thread=False)
         try:
             row = conn.execute("SELECT api_id FROM sessions LIMIT 1").fetchone()
         finally:
@@ -553,7 +553,7 @@ def replace_session_file(
 
     # 先把暂存库的 WAL 尽量合并回主库，避免替换后丢失最新写入
     try:
-        conn = sqlite3.connect(str(staged), timeout=5)
+        conn = sqlite3.connect(str(staged), timeout=10)
         try:
             conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         finally:

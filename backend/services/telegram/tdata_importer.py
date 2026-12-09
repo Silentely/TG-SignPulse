@@ -233,7 +233,7 @@ def convert_tdata_to_session(
             key = getattr(auth_key_obj, "key", None)
             user_id = getattr(account, "UserId", getattr(account, "user_id", 0))
             if key:
-                conn = sqlite3.connect(target_session_file)
+                conn = sqlite3.connect(target_session_file, timeout=10)
                 try:
                     conn.executescript(SCHEMA)
                     conn.execute(

@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import logging
 import os
-import sqlite3
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -15,22 +14,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-
-# Monkeypatch sqlite3.connect to increase default timeout
-_original_sqlite3_connect = sqlite3.connect
-
-
-def _patched_sqlite3_connect(*args, **kwargs):
-    # Force timeout to be at least 10 seconds, even if Pyrogram sets it to 1
-    if "timeout" in kwargs:
-        if kwargs["timeout"] < 10:
-            kwargs["timeout"] = 10
-    else:
-        kwargs["timeout"] = 30
-    return _original_sqlite3_connect(*args, **kwargs)
-
-
-sqlite3.connect = _patched_sqlite3_connect
 
 from backend.api import router as api_router  # noqa: E402
 from backend.core.config import get_settings  # noqa: E402

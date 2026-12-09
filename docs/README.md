@@ -147,19 +147,24 @@ TG-SignPulse/
 Browser (Vue 3 SPA)
   └── FastAPI API (/api)
         ├── AuthService (JWT + TOTP)
+        ├── Runtime Foundation (RuntimeContext / TaskSupervisor / 生命周期 / 诊断)
         ├── TelegramService (账号管理)
         ├── SignTaskService (任务 CRUD + 执行)
         ├── SemanticService (JEV 语义决策、熔断、规则建议)
         ├── PluginService (自定义插件进程控制与 IPC)
         ├── KeywordMonitorService (后台监听)
         ├── APScheduler (定时触发)
-        ├── SQLite (WAL mode)
+        ├── SQLite (WAL mode) + PersistenceBridge (JSON 主写 / ORM 镜像)
         └── tg_signer Engine
               ├── Pyrogram/Kurigram Client
+              ├── PulseFlow v4 (ExecutionGraph / 持久化检查点与副作用组件)
               ├── OpenAI API (AI 多模态动作)
               ├── JevClient (SystemOne 语义决策与熔断降级)
               └── Telegram API
 ```
+
+> 运行时组件（持久化队列、Gateway、Durable Checkpoint、L0/L2 决策）的"已接入 / 组件级"边界见
+> [系统架构 - 自动化运行时分层](reference/architecture.md#自动化运行时分层-下一代演进)。
 
 ## 镜像版本说明
 

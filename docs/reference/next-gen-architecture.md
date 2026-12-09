@@ -385,6 +385,16 @@ flowchart LR
 
 Standalone 持续使用单容器与 SQLite。镜像在降权后以同 UID 的 Tini 管理 Uvicorn，兼容既有数据卷，保留原 capability 和只读根文件系统。旧自定义 Compose 需调整 `init` 设置。备份格式、数据库结构与公开契约无需迁移，回滚前应保存应用数据及用于解密的原实例密钥。参阅 [Docker 部署](../deploy/docker.md) 与 [备份与恢复](../guide/backup-webdav.md)。
 
+### ADR-019（Batch 11）最终复审的生产接线边界与收口清理
+
+- **原有问题**：五轮最终复审确认，Batch 1–10 中的 Gateway、持久化执行队列、`PersistentSchedulePlanner`、Durable Checkpoint 适配器与 DecisionEngine 的 L0/L2 能力均已实现并通过组件级测试，但默认生产入口仍直接走 `client.py` 引用计数客户端、APScheduler 直接派发与 `PulseFlowEngine.run()`。此前的交付描述容易被读成"线上已启用"，与真实执行路径不符。
+- **最终方案**：
+  - 保持默认执行语义不变，不把未经生产灰度验证的队列/网关/检查点切入主链路；在 [系统架构](./architecture.md#自动化运行时分层-下一代演进) 与 [最终交付报告](./next-gen-baseline-and-roadmap.md#_4-最终交付报告-a–g-batch-11-终态) 中逐项标注"已接入 / 部分接入 / 组件级"，并保留 `PULSEFLOW_ENGINE_OVERRIDE=classic` 回滚闸门。
+  - 本轮只落地经过复审证明安全且低风险的收口：移除 `backend/main.py` 对标准库 `sqlite3.connect` 的全局 monkey patch；把 `ai_failover` 实现下沉到 `tg_signer/ai_failover.py`，`tg_signer.core.ai_failover` 用 `sys.modules` 别名保持兼容，消除决策域导入触发插件目录扫描的副作用；补充 `PersistenceBridge.rename_account`/异常降级/时间解析测试与插件调试命名空间超时加固。
+  - 未接线的组件保留为明确标注的扩展点，不删除：删除会丢失已通过的故障注入与契约测试，并与"仍承担兼容职责的适配器不得贸然删除"的约束冲突。
+- **兼容性与回滚**：公开 API/CLI/插件契约不变；`tg_signer.core.ai_failover` 旧导入路径继续可用；移除全局 sqlite 补丁后，Pyrogram 会话超时由 `kurigram_compat` 显式传递 30s，其余模块保有各自显式超时。
+- **已知边界**：L0 确定性规则与 L2 LLM Provider 的启用属于产品策略，需主人拍板；持久化队列/检查点/Gateway 的正式 Cutover 需配套迁移、灰度与回滚演练，不在本批强行推进。
+
 ---
 
 ## 7. 数据权威来源（Source of Truth）治理总表（Batch 2b 确立）

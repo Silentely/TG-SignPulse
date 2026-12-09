@@ -194,7 +194,7 @@ def _inspect_sqlite_bytes(data: bytes) -> str:
             f.flush()
             temp_path = f.name
         try:
-            disk_conn = sqlite3.connect(temp_path)
+            disk_conn = sqlite3.connect(temp_path, timeout=10)
             res = _classify_sqlite_conn(disk_conn)
             disk_conn.close()
             return res
@@ -272,7 +272,7 @@ def convert_telethon_to_pyrogram_sqlite(
     telethon_db_path: Path, pyrogram_dest_path: Path
 ) -> None:
     """Convert a Telethon .session SQLite file into Pyrogram-compatible SQLite schema."""
-    src_conn = sqlite3.connect(str(telethon_db_path))
+    src_conn = sqlite3.connect(str(telethon_db_path), timeout=10)
     try:
         # Read telethon sessions table: dc_id, server_address, port, auth_key, takeout_id
         cursor = src_conn.cursor()
@@ -300,7 +300,7 @@ def convert_telethon_to_pyrogram_sqlite(
     # Create pyrogram sqlite session
     _cleanup_file_and_aux(pyrogram_dest_path)
 
-    dst_conn = sqlite3.connect(str(pyrogram_dest_path))
+    dst_conn = sqlite3.connect(str(pyrogram_dest_path), timeout=10)
     try:
         dst_cursor = dst_conn.cursor()
         dst_cursor.executescript(SCHEMA)
@@ -366,7 +366,7 @@ def import_pyrogram_sqlite_session(
     temp_dest.write_bytes(raw)
 
     # Validate schema
-    conn = sqlite3.connect(str(temp_dest))
+    conn = sqlite3.connect(str(temp_dest), timeout=10)
     try:
         cursor = conn.cursor()
         cursor.execute("SELECT dc_id, auth_key FROM sessions")
@@ -411,7 +411,7 @@ def import_pyrogram_string_session(
     temp_dest = target_dir / f"{account_name}.pyrogram.tmp.session"
     _cleanup_file_and_aux(temp_dest)
 
-    conn = sqlite3.connect(str(temp_dest))
+    conn = sqlite3.connect(str(temp_dest), timeout=10)
     try:
         cursor = conn.cursor()
         cursor.executescript(SCHEMA)
@@ -538,7 +538,7 @@ async def verify_imported_session(
 
     # Update user_id and is_bot in temp session SQLite
     is_bot = 1 if getattr(me, "is_bot", False) else 0
-    conn = sqlite3.connect(str(temp_session_path))
+    conn = sqlite3.connect(str(temp_session_path), timeout=10)
     try:
         conn.execute("UPDATE sessions SET user_id = ?, is_bot = ?", (user_id, is_bot))
         conn.commit()

@@ -22,6 +22,15 @@ class _FakeFloodWait(Exception):
         self.value = value
 
 
+def test_backend_main_does_not_monkeypatch_global_sqlite3_connect(isolated_env):
+    """后端入口不得再全局劫持 sqlite3.connect；会话超时由 Kurigram 适配层处理。"""
+    import importlib
+
+    before = sqlite3.connect
+    importlib.import_module("backend.main")
+    assert sqlite3.connect is before
+
+
 def test_kurigram_compat_does_not_monkeypatch_global_sqlite3_connect(tmp_path):
     # Installing kurigram patches must NOT replace global sqlite3.connect
     from tg_signer.core.kurigram_compat import install_all_kurigram_patches

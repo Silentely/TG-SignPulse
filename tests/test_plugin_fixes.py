@@ -203,10 +203,14 @@ def test_api_test_plugin_timeout_upper_bound():
     assert resp.status_code == 422
 
 
-def test_api_test_plugin_uses_isolated_test_namespace():
+def test_api_test_plugin_uses_isolated_test_namespace(monkeypatch):
     """调试执行写入的 storage 必须落在 __test__ 前缀命名空间，不触碰生产数据。"""
     from tg_signer.core.plugins import PluginStorageBackend
 
+    # 插件在独立子进程中启动，并行跑全量测试时进程启动会受调度影响。
+    # 调试台默认 5s 预算在 CI 满载时可能超时，用例本身只关心命名空间隔离，
+    # 因此显式放宽超时，避免把资源抖动误判为持久化隔离失败。
+    monkeypatch.setenv("PLUGIN_TEST_TIMEOUT", "30")
     _cleanup_plugin("ns_probe")
     backend = PluginStorageBackend()
     try:
@@ -223,6 +227,10 @@ def test_api_test_plugin_uses_isolated_test_namespace():
             json={"text": "", "chat_id": 555000, "params": {}},
         )
         assert resp.status_code == 200
+        payload = resp.json()
+        # 先断言执行本身成功，失败时直接带出 timeout/error，避免把子进程
+        # 超时或插件异常误读成持久化命名空间串台。
+        assert payload["success"] is True, payload
         # 测试命名空间写入计数
         test_value = backend.get("__test__:555000:ns_probe", "total_trigger_count")
         assert test_value == 1
