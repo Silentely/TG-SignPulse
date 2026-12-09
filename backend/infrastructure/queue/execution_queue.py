@@ -190,13 +190,24 @@ class ExecutionQueue:
             )
             if row is None:
                 return None
-            payload = json.loads(row.payload_json) if row.payload_json else {}
+            try:
+                payload = json.loads(row.payload_json) if row.payload_json else {}
+                trigger_source = TriggerSource(row.trigger_source)
+            except (TypeError, ValueError, json.JSONDecodeError):
+                # 脏数据/旧格式不应让 worker 反复领取同一行；直接置为失败。
+                uow.queue.fail_job(
+                    job_id=row.job_id,
+                    worker_id=worker_id,
+                    fencing_token=row.fencing_token,
+                    error_message="Invalid queued payload or trigger_source",
+                )
+                return None
             return ClaimedJob(
                 job_id=row.job_id,
                 run_id=row.run_id,
                 account_name=row.account_name,
                 task_name=row.task_name,
-                trigger_source=TriggerSource(row.trigger_source),
+                trigger_source=trigger_source,
                 fencing_token=row.fencing_token,
                 attempt=row.attempt,
                 max_attempts=row.max_attempts,
@@ -462,7 +473,11 @@ class ExecutionWorker:
                     await self._loop_task
                 except asyncio.CancelledError:
                     pass
-            self._loop_task = None
+            except Exception:
+                # 轮询循环异常退出时仍需继续收尾在途任务，不能把异常抛给调用方。
+                logger.exception("Execution worker loop exited with an error")
+            finally:
+                self._loop_task = None
         return await self._supervisor.shutdown(timeout=timeout)
 
     def worker_health(self) -> Dict[str, Any]:
@@ -487,20 +502,37 @@ class ExecutionWorker:
     async def _run_loop(self) -> None:
         last_reclaim = 0.0
         while not self._stop_event.is_set():
-            now = time.monotonic()
-            if now - last_reclaim >= self._reclaim_interval:
-                self._queue.reclaim_expired_leases()
-                last_reclaim = now
+            try:
+                now = time.monotonic()
+                if now - last_reclaim >= self._reclaim_interval:
+                    self._queue.reclaim_expired_leases()
+                    last_reclaim = now
 
-            if self._supervisor.active_count() < self._max_concurrency:
-                job = self._queue.claim_next(self.worker_id)
-                if job is not None:
-                    self._supervisor.spawn(
-                        self._execute_claimed(job),
-                        name=f"job:{job.job_id}",
-                        group=job.account_name,
+                if self._supervisor.active_count() < self._max_concurrency:
+                    job = self._queue.claim_next(self.worker_id)
+                    if job is not None:
+                        self._supervisor.spawn(
+                            self._execute_claimed(job),
+                            name=f"job:{job.job_id}",
+                            group=job.account_name,
+                            # 租约过期后同一 job 可能被重新领取；替换旧任务可让
+                            # 已被 fencing 淘汰的旧执行器尽快停止，避免同名任务冲突。
+                            replace_existing=True,
+                        )
+                        continue
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # 单次数据库/脏数据故障不得终止消费循环。
+                logger.exception("Execution worker loop iteration failed")
+                try:
+                    await asyncio.wait_for(
+                        self._stop_event.wait(),
+                        timeout=max(1.0, self._poll_interval),
                     )
-                    continue
+                except asyncio.TimeoutError:
+                    pass
+                continue
 
             try:
                 await asyncio.wait_for(
@@ -557,11 +589,17 @@ class ExecutionWorker:
 
         hb_task = asyncio.create_task(_heartbeat_loop())
         try:
-            await exec_task
+            result = await exec_task
+            business_status = (
+                result
+                if isinstance(result, BusinessResult)
+                else BusinessResult.CONFIRMED
+            )
             completed = self._queue.complete(
                 job_id=job.job_id,
                 worker_id=self.worker_id,
                 fencing_token=job.fencing_token,
+                business_status=business_status,
             )
             if completed:
                 self._processed_count += 1

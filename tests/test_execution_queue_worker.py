@@ -16,7 +16,11 @@ from backend.infrastructure.queue import (
     TriggerRequest,
     TriggerSource,
 )
-from tg_signer.core.flow_durable import ExecutionStatus, build_execution_snapshot
+from tg_signer.core.flow_durable import (
+    BusinessResult,
+    ExecutionStatus,
+    build_execution_snapshot,
+)
 
 
 @pytest.fixture
@@ -198,3 +202,106 @@ async def test_worker_fenced_out_on_complete_does_not_increment_processed_count(
     health = worker.worker_health()
     assert health["processed_count"] == 0
     assert health["fenced_out_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_worker_loop_survives_corrupt_row_and_marks_it_failed(
+    worker_session_factory,
+):
+    queue = ExecutionQueue(worker_session_factory, lease_ttl_seconds=10.0)
+    bad = queue.admit(
+        TriggerRequest(
+            account_name="acc_corrupt",
+            task_name="broken",
+            trigger_source=TriggerSource.MANUAL,
+            idempotency_key="manual:corrupt_1",
+        )
+    )
+    with UnitOfWork(worker_session_factory, immediate_write=True) as uow:
+        row = uow.queue.get_by_job_id(bad.job_id)
+        assert row is not None
+        row.payload_json = "{not-json"
+        uow.commit()
+
+    async def handler(_job: ClaimedJob):  # pragma: no cover - 不应被调用
+        raise AssertionError("corrupt job must never reach the handler")
+
+    worker = ExecutionWorker(
+        queue,
+        handler,
+        worker_id="w_corrupt",
+        poll_interval_seconds=0.02,
+    )
+    worker.start()
+    loop = asyncio.get_running_loop()
+    try:
+        deadline = loop.time() + 2.0
+        while True:
+            with UnitOfWork(worker_session_factory) as uow:
+                row = uow.queue.get_by_job_id(bad.job_id)
+                status = row.status if row is not None else None
+            if status == "failed":
+                break
+            if loop.time() >= deadline:
+                raise AssertionError(f"corrupt job remained in status={status}")
+            await asyncio.sleep(0.02)
+        # 单条脏数据不得终止消费循环
+        assert worker.worker_health()["running"] is True
+    finally:
+        await worker.stop()
+
+
+@pytest.mark.asyncio
+async def test_worker_propagates_handler_business_status(worker_session_factory):
+    queue = ExecutionQueue(worker_session_factory, lease_ttl_seconds=10.0)
+    snap = build_execution_snapshot(
+        run_id="run_business",
+        account_name="acc_biz",
+        task_name="biz",
+        config_revision="rev1",
+        graph_definition={},
+    )
+    queue.admit(
+        TriggerRequest(
+            account_name="acc_biz",
+            task_name="biz",
+            trigger_source=TriggerSource.MANUAL,
+            idempotency_key="manual:biz_1",
+            snapshot=snap,
+        )
+    )
+
+    async def handler(_job: ClaimedJob):
+        return BusinessResult.UNKNOWN
+
+    worker = ExecutionWorker(queue, handler, worker_id="w_biz")
+    assert await worker.run_once() is True
+
+    with UnitOfWork(worker_session_factory) as uow:
+        run = uow.executions.get_by_run_id("run_business")
+        assert run is not None
+        assert run.business_status == BusinessResult.UNKNOWN.value
+
+
+@pytest.mark.asyncio
+async def test_worker_stop_still_shuts_down_jobs_when_loop_died(
+    worker_session_factory,
+):
+    queue = ExecutionQueue(worker_session_factory)
+
+    async def unused_handler(_job: ClaimedJob):  # pragma: no cover
+        return None
+
+    async def died_loop() -> None:
+        raise RuntimeError("polling loop crashed")
+
+    worker = ExecutionWorker(queue, unused_handler, worker_id="w_dead")
+    worker._run_loop = died_loop  # type: ignore[method-assign]
+    worker._supervisor.spawn(asyncio.sleep(3600), name="job:orphan", group="acc_orphan")
+    worker.start()
+    await asyncio.sleep(0.02)
+
+    result = await worker.stop(timeout=0.5)
+
+    assert result["remaining"] == 0
+    assert worker._supervisor.active_count() == 0

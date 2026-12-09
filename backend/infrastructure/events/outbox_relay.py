@@ -44,6 +44,7 @@ class OutboxRelay:
         batch_size: int = 50,
         base_retry_delay: float = 2.0,
         max_retry_delay: float = 300.0,
+        processing_stale_seconds: float = 300.0,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._session_factory = session_factory
@@ -53,6 +54,7 @@ class OutboxRelay:
         self._batch_size = max(1, int(batch_size))
         self._base_retry_delay = max(0.0, float(base_retry_delay))
         self._max_retry_delay = max(self._base_retry_delay, float(max_retry_delay))
+        self._processing_stale_seconds = max(30.0, float(processing_stale_seconds))
         self._clock = clock
         self._handlers: Dict[str, List[OutboxHandler]] = {}
         self._stop_event = asyncio.Event()
@@ -167,9 +169,30 @@ class OutboxRelay:
         with UnitOfWork(self._session_factory) as uow:
             return uow.outbox.stats()
 
+    def _requeue_stale_processing(self) -> int:
+        now_ts = self._clock()
+
+        def _op() -> int:
+            with UnitOfWork(self._session_factory, immediate_write=True) as uow:
+                count = uow.outbox.requeue_stale_processing(
+                    self._processing_stale_seconds, now_ts=now_ts
+                )
+                uow.commit()
+                return count
+
+        return run_with_sqlite_retry(_op)
+
     def start(self) -> None:
         if self._running:
             return
+        try:
+            reclaimed = self._requeue_stale_processing()
+            if reclaimed:
+                logger.warning(
+                    "OutboxRelay reclaimed %s stale processing event(s)", reclaimed
+                )
+        except Exception as exc:
+            logger.warning("OutboxRelay stale-processing recovery failed: %s", exc)
         self._stop_event.clear()
         self._running = True
         if self._supervisor is not None:

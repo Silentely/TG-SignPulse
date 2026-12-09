@@ -302,6 +302,44 @@ def test_disabling_task_or_account_skips_persisted_plan_so_dispatch_ignores_it(
     assert planner.dispatch_due_plans(queue, now_ts=plan.planned_run_at + 10.0) == []
 
 
+def test_repeated_plan_dispatch_after_crash_is_idempotent(planner_session_factory):
+    """admit 与 mark_dispatched 之间崩溃后重派同一计划不得产生第二个活动 job。"""
+    from backend.infrastructure.persistence import UnitOfWork
+
+    planner = PersistentSchedulePlanner(planner_session_factory, rng=random.Random(11))
+    queue = ExecutionQueue(planner_session_factory)
+    now_utc = datetime(2026, 12, 7, 0, 0, 0, tzinfo=timezone.utc)
+    spec = ScheduleSpec(
+        account_name="acc_idem",
+        task_name="daily_idem",
+        schedule_kind="fixed",
+        timezone_name="UTC",
+        config_revision="rev1",
+        fixed_hhmm="08:00",
+    )
+    plan = planner.ensure_plan(spec, now_utc=now_utc)
+    assert plan is not None
+
+    first = planner.dispatch_due_plans(queue, now_ts=plan.planned_run_at + 5.0)
+    assert len(first) == 1
+
+    # 模拟标记 dispatched 前崩溃：计划仍为 planned，下一次同步会再次扫描到它。
+    with UnitOfWork(planner_session_factory, immediate_write=True) as uow:
+        uow.schedule_plans.mark_status(plan.plan_key, "planned")
+        uow.commit()
+
+    # 超过补偿阈值后重派：即使 trigger_source 变为 compensation，也应命中同一幂等键。
+    second = planner.dispatch_due_plans(
+        queue,
+        now_ts=plan.planned_run_at + 300.0,
+        compensation_grace_seconds=60.0,
+    )
+
+    assert second[0].job_id == first[0].job_id
+    with UnitOfWork(planner_session_factory) as uow:
+        assert uow.queue.count_active() == 1
+
+
 def test_leader_coordinator_wraps_instance_lock_and_reserves_pg_boundary(monkeypatch):
     coord = LocalFileSchedulerCoordinator()
     held_state = {"held": False}

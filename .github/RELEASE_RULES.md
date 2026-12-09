@@ -39,7 +39,7 @@
 
 | 位置 | 文件路径 | 说明 |
 |------|----------|------|
-| Python 包版本 | `tg_signer/__init__.py` → `__version__` | **唯一真实来源**，pyproject.toml 动态读取 |
+| Python 包版本 | `tg_signer/version.py` → `__version__` | **唯一真实来源**，`tg_signer/__init__.py` 再导出，pyproject.toml 动态读取 |
 | pyproject.toml | `pyproject.toml` → `[project]` | `dynamic = ["version"]`，无需手动改 |
 | Docker 标签 | `.github/workflows/docker.yml` | 自动从 tag 派生，无需手动改 |
 | CHANGELOG | 根目录 `CHANGELOG.md`（如存在）或 CLAUDE.md 变更记录 | 新增版本条目 |
@@ -59,7 +59,7 @@ python -c "from tg_signer import __version__; print(__version__)"
 ### Step 2：更新版本号
 
 ```bash
-# 修改 tg_signer/__init__.py 中的 __version__
+# 修改 tg_signer/version.py 中的 __version__
 # 例如：__version__ = "2.3.0"
 ```
 
@@ -87,7 +87,7 @@ python -c "from tg_signer import __version__; print(__version__)"
 
 ```bash
 # 提交版本更新
-git add tg_signer/__init__.py CLAUDE.md
+git add tg_signer/version.py CLAUDE.md
 git commit -m "chore: 发布版本号同步至 X.Y.Z"
 
 # 打 tag（必须以 v 开头）

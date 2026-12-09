@@ -182,7 +182,10 @@ async def _activate_staged_restore(data_dir: Path, staging_dir: Path) -> None:
     old = parent_dir / f".{data_dir.name}.restore-old-{uuid.uuid4().hex}"
     failed = parent_dir / f".{data_dir.name}.restore-failed-{uuid.uuid4().hex}"
     local_paths = {LOCAL_SECRET_KEY_FILE, DATA_TEMP_DIR}
-    exclude = {old.name, failed.name, staging_dir.name, ".restore.lock", *local_paths}
+    # 恢复到 data_dir 自身时，.restore.lock 就落在 data_dir 内；切换目录时必须
+    # 一并排除，否则归档内的同名条目会替换正在持有的锁文件，使并发恢复绕过互斥。
+    restore_reserved = {".restore.lock", *local_paths}
+    exclude = {old.name, failed.name, staging_dir.name, *restore_reserved}
     moved_old = False
     moved_new = False
     healthy = True
@@ -209,7 +212,7 @@ async def _activate_staged_restore(data_dir: Path, staging_dir: Path) -> None:
             moved_old = True
             _swap_dir_contents(data_dir, old, exclude_names=exclude)
             moved_new = True
-            _swap_dir_contents(staging_dir, data_dir, exclude_names=local_paths)
+            _swap_dir_contents(staging_dir, data_dir, exclude_names=restore_reserved)
         await _start_restore_services()
         healthy = True
     except BaseException:

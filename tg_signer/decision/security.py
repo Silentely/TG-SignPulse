@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Any, Iterable
 
@@ -226,7 +227,8 @@ def validate_structured_decision(
             "INVALID_CONFIDENCE", f"confidence 无法转为浮点数: {raw_conf!r}"
         ) from exc
 
-    if confidence < 0.0 or confidence > 1.0:
+    # NaN/Infinity 与范围比较恒为 False，必须显式拒绝，避免污染缓存与阈值判断。
+    if not math.isfinite(confidence) or confidence < 0.0 or confidence > 1.0:
         raise DecisionSecurityError(
             "CONFIDENCE_OUT_OF_RANGE",
             f"confidence 必须在 [0.0, 1.0] 范围内，实际为 {confidence}",

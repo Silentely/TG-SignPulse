@@ -124,15 +124,21 @@ class EventOutboxRepository:
     ) -> List[EventOutboxModel]:
         """Claim due pending/failed records atomically within the current transaction."""
         ts = time.time() if now_ts is None else float(now_ts)
+        query = self._session.query(EventOutboxModel).filter(
+            EventOutboxModel.status.in_(
+                [OutboxStatus.PENDING.value, OutboxStatus.FAILED.value]
+            ),
+            EventOutboxModel.next_attempt_at <= ts,
+        )
+        bind = self._session.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            # SQLite 由 BEGIN IMMEDIATE 串行化；PostgreSQL 需行级锁避免多个 relay
+            # 同时领取同一批待投递事件（否则会重复投递副作用）。
+            query = query.with_for_update(skip_locked=True)
         rows = (
-            self._session.query(EventOutboxModel)
-            .filter(
-                EventOutboxModel.status.in_(
-                    [OutboxStatus.PENDING.value, OutboxStatus.FAILED.value]
-                ),
-                EventOutboxModel.next_attempt_at <= ts,
+            query.order_by(
+                EventOutboxModel.next_attempt_at.asc(), EventOutboxModel.id.asc()
             )
-            .order_by(EventOutboxModel.next_attempt_at.asc(), EventOutboxModel.id.asc())
             .limit(max(1, int(limit)))
             .all()
         )
@@ -144,6 +150,39 @@ class EventOutboxRepository:
         if rows:
             self._session.flush()
         return rows
+
+    def requeue_stale_processing(
+        self,
+        older_than_seconds: float,
+        *,
+        now_ts: Optional[float] = None,
+    ) -> int:
+        """回退崩溃/停机后遗留的 PROCESSING 事件，恢复 at-least-once 语义。
+
+        relay 在领取后、落库终态前退出时，事件会停留在 PROCESSING 且永远不会
+        被 ``claim_due`` 再选中。调用方（relay 启动时）按较大的 stale 阈值回收，
+        避免误伤仍在正常处理中的慢任务。
+        """
+        ts = time.time() if now_ts is None else float(now_ts)
+        now_dt = _utc_now()
+        cutoff = now_dt - timedelta(seconds=max(0.0, float(older_than_seconds)))
+        updated = (
+            self._session.query(EventOutboxModel)
+            .filter(
+                EventOutboxModel.status == OutboxStatus.PROCESSING.value,
+                EventOutboxModel.updated_at <= cutoff,
+            )
+            .update(
+                {
+                    "status": OutboxStatus.PENDING.value,
+                    "next_attempt_at": ts,
+                    "updated_at": now_dt,
+                    "last_error": "reclaimed_stale_processing",
+                }
+            )
+        )
+        self._session.flush()
+        return int(updated)
 
     def mark_delivered(self, event_id: str) -> Optional[EventOutboxModel]:
         row = self.get_by_event_id(event_id)
@@ -259,9 +298,14 @@ class EventOutboxRepository:
             payload = json.loads(row.payload_json) if row.payload_json else {}
         except Exception:
             payload = {}
-        occurred_at = (
-            row.created_at.timestamp() if row.created_at is not None else time.time()
-        )
+        # SQLite 的 DateTime(timezone=True) 读取后是 naive UTC；直接 .timestamp()
+        # 会按进程本地时区解释，默认 Asia/Hong_Kong 下偏差 8 小时。
+        if row.created_at is None:
+            occurred_at = time.time()
+        elif row.created_at.tzinfo is None:
+            occurred_at = row.created_at.replace(tzinfo=timezone.utc).timestamp()
+        else:
+            occurred_at = row.created_at.timestamp()
         return EventEnvelope(
             event_id=row.event_id,
             type=row.event_type,

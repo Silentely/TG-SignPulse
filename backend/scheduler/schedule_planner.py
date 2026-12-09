@@ -25,7 +25,6 @@ from backend.infrastructure.queue import (
     TriggerRequest,
     TriggerSource,
 )
-from backend.scheduler.trigger_idempotency import build_trigger_idempotency_key
 
 
 @dataclass(frozen=True)
@@ -285,7 +284,6 @@ class PersistentSchedulePlanner:
                     p.plan_key,
                     p.account_name,
                     p.task_name,
-                    p.local_date,
                     p.config_revision,
                     p.schedule_kind,
                     p.planned_run_at,
@@ -298,7 +296,6 @@ class PersistentSchedulePlanner:
             plan_key,
             account_name,
             task_name,
-            local_date,
             config_revision,
             schedule_kind,
             planned_run_at,
@@ -315,13 +312,9 @@ class PersistentSchedulePlanner:
                     else TriggerSource.SCHEDULED
                 )
             )
-            idem_key = build_trigger_idempotency_key(
-                trigger_source=trigger_source,
-                account_name=account_name,
-                task_name=task_name,
-                local_date=local_date,
-                config_revision=config_revision,
-            )
+            # 同一计划在“准时派发失败后转为补偿派发”时应使用同一个幂等键，
+            # 否则 admit 与 mark_dispatched 之间的崩溃会让同一计划执行两次。
+            idem_key = f"plan:{plan_key}:{config_revision or 'v0'}"
             admitted = queue.admit(
                 TriggerRequest(
                     account_name=account_name,

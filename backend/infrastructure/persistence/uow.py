@@ -143,9 +143,16 @@ class UnitOfWork:
     def __enter__(self) -> "UnitOfWork":
         self._session = self._session_factory()
         if self._immediate_write:
-            bind = self._session.get_bind()
-            if bind is not None and bind.dialect.name == "sqlite":
-                self._session.execute(text("BEGIN IMMEDIATE"))
+            try:
+                bind = self._session.get_bind()
+                if bind is not None and bind.dialect.name == "sqlite":
+                    self._session.execute(text("BEGIN IMMEDIATE"))
+            except BaseException:
+                # __enter__ 抛错时 with 不会调用 __exit__，必须自行归还连接，
+                # 否则重试路径会持续泄漏 checked-out session 直至连接池耗尽。
+                self._session.close()
+                self._session = None
+                raise
         return self
 
     def commit(self) -> None:

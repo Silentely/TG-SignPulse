@@ -32,7 +32,7 @@ class RuntimePage(GenericModel, Generic[Item]):
 
 class RuntimeQueueItem(RuntimeRecord):
     job_id: str
-    run_id: Optional[str] = Field(..., nullable=True)
+    run_id: Optional[str] = Field(default=None)
     account_name: str
     task_name: str
     trigger_source: str
@@ -41,7 +41,7 @@ class RuntimeQueueItem(RuntimeRecord):
     attempt: int
     max_attempts: int
     available_at: float
-    lease_expires_at: Optional[float] = Field(..., nullable=True)
+    lease_expires_at: Optional[float] = Field(default=None)
     created_at: datetime
     updated_at: datetime
 
@@ -54,21 +54,21 @@ class RuntimeRun(RuntimeRecord):
     business_status: str
     config_revision: str
     workflow_version: str
-    failure_code: Optional[str] = Field(..., nullable=True)
+    failure_code: Optional[str] = Field(default=None)
     created_at: datetime
     updated_at: datetime
-    started_at: Optional[datetime] = Field(..., nullable=True)
-    finished_at: Optional[datetime] = Field(..., nullable=True)
+    started_at: Optional[datetime] = Field(default=None)
+    finished_at: Optional[datetime] = Field(default=None)
 
 
 class RuntimeCheckpoint(RuntimeRecord):
     step_index: int
     current_node_id: str
-    next_node_id: Optional[str] = Field(..., nullable=True)
+    next_node_id: Optional[str] = Field(default=None)
     recoverable: bool
     non_recoverable_reason: str
-    wait_kind: Optional[str] = Field(..., nullable=True)
-    resume_deadline: Optional[float] = Field(..., nullable=True)
+    wait_kind: Optional[str] = Field(default=None)
+    resume_deadline: Optional[float] = Field(default=None)
     created_at: datetime
 
 
@@ -84,14 +84,14 @@ class RuntimeOperation(RuntimeRecord):
 class RuntimeRunDetail(BaseModel):
     run: RuntimeRun
     checkpoints: RuntimePage[RuntimeCheckpoint]
-    latest_checkpoint: Optional[RuntimeCheckpoint] = Field(..., nullable=True)
+    latest_checkpoint: Optional[RuntimeCheckpoint] = Field(default=None)
     uncertain_operations: RuntimePage[RuntimeOperation]
 
 
 class RuntimeAccount(BaseModel):
     account_name: str
     connected_clients: int
-    cooldown_until: Optional[float] = Field(..., nullable=True)
+    cooldown_until: Optional[float] = Field(default=None)
     cooldown_seconds: int
 
 
@@ -102,12 +102,12 @@ class RuntimeAccounts(BaseModel):
 class RuntimeMigration(RuntimeRecord):
     run_id: str
     status: str
-    scanned_count: Optional[int] = Field(..., nullable=True)
-    migrated_count: Optional[int] = Field(..., nullable=True)
+    scanned_count: Optional[int] = Field(default=None)
+    migrated_count: Optional[int] = Field(default=None)
     created_at: datetime
 
 
 class RuntimeStorage(BaseModel):
     migration_mode: Literal["json", "orm"]
     task_storage: Literal["json"]
-    latest_migration: Optional[RuntimeMigration] = Field(..., nullable=True)
+    latest_migration: Optional[RuntimeMigration] = Field(default=None)

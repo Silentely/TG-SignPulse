@@ -5598,7 +5598,7 @@ export interface components {
             /** Connected Clients */
             connected_clients: number;
             /** Cooldown Until */
-            cooldown_until: number | null;
+            cooldown_until?: number;
             /** Cooldown Seconds */
             cooldown_seconds: number;
         };
@@ -5614,15 +5614,15 @@ export interface components {
             /** Current Node Id */
             current_node_id: string;
             /** Next Node Id */
-            next_node_id: string | null;
+            next_node_id?: string;
             /** Recoverable */
             recoverable: boolean;
             /** Non Recoverable Reason */
             non_recoverable_reason: string;
             /** Wait Kind */
-            wait_kind: string | null;
+            wait_kind?: string;
             /** Resume Deadline */
-            resume_deadline: number | null;
+            resume_deadline?: number;
             /**
              * Created At
              * Format: date-time
@@ -5636,9 +5636,9 @@ export interface components {
             /** Status */
             status: string;
             /** Scanned Count */
-            scanned_count: number | null;
+            scanned_count?: number;
             /** Migrated Count */
-            migrated_count: number | null;
+            migrated_count?: number;
             /**
              * Created At
              * Format: date-time
@@ -5696,7 +5696,7 @@ export interface components {
             /** Job Id */
             job_id: string;
             /** Run Id */
-            run_id: string | null;
+            run_id?: string;
             /** Account Name */
             account_name: string;
             /** Task Name */
@@ -5714,7 +5714,7 @@ export interface components {
             /** Available At */
             available_at: number;
             /** Lease Expires At */
-            lease_expires_at: number | null;
+            lease_expires_at?: number;
             /**
              * Created At
              * Format: date-time
@@ -5743,7 +5743,7 @@ export interface components {
             /** Workflow Version */
             workflow_version: string;
             /** Failure Code */
-            failure_code: string | null;
+            failure_code?: string;
             /**
              * Created At
              * Format: date-time
@@ -5758,19 +5758,18 @@ export interface components {
              * Started At
              * Format: date-time
              */
-            started_at: string | null;
+            started_at?: string;
             /**
              * Finished At
              * Format: date-time
              */
-            finished_at: string | null;
+            finished_at?: string;
         };
         /** RuntimeRunDetail */
         RuntimeRunDetail: {
             run: components["schemas"]["RuntimeRun"];
             checkpoints: components["schemas"]["RuntimePage_RuntimeCheckpoint_"];
-            /** Latest Checkpoint */
-            latest_checkpoint: components["schemas"]["RuntimeCheckpoint"] | null;
+            latest_checkpoint?: components["schemas"]["RuntimeCheckpoint"];
             uncertain_operations: components["schemas"]["RuntimePage_RuntimeOperation_"];
         };
         /** RuntimeStatusResponse */
@@ -5845,8 +5844,7 @@ export interface components {
              * @enum {string}
              */
             task_storage: "json";
-            /** Latest Migration */
-            latest_migration: components["schemas"]["RuntimeMigration"] | null;
+            latest_migration?: components["schemas"]["RuntimeMigration"];
         };
         /** SampleEntryResponse */
         SampleEntryResponse: {

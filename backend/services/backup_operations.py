@@ -456,6 +456,11 @@ async def export_backup(
         raise BackupExportFailed(
             f"导出备份失败: {exc}",
         ) from exc
+    except BaseException:
+        # CancelledError/KeyboardInterrupt 同样必须清理：归档含会话与数据库，
+        # 取消后残留在临时目录等于明文凭据泄露。
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
 
 
 class WebDavTestResponse(BaseModel):
@@ -575,8 +580,15 @@ def open_backup_webdav_stream(name: str) -> tuple[str, str, Iterator[bytes]]:
         first = next(stream)
 
         def _body():
-            yield first
-            yield from stream
+            try:
+                yield first
+                yield from stream
+            finally:
+                # 客户端断开时 Starlette 不会关闭同步生成器；显式关闭底层流，
+                # 让 iter_webdav_file 的 finally 及时释放 httpx 连接。
+                close = getattr(stream, "close", None)
+                if callable(close):
+                    close()
 
         media_type = (
             "application/octet-stream"

@@ -247,7 +247,15 @@ class ExecutionQueueRepository:
             if row.attempt < row.max_attempts:
                 updated = (
                     self._session.query(ExecutionQueueItemModel)
-                    .filter_by(id=row.id, fencing_token=prev_token)
+                    .filter(
+                        ExecutionQueueItemModel.id == row.id,
+                        ExecutionQueueItemModel.fencing_token == prev_token,
+                        # 复检租约：读取与更新之间可能已被 worker 续租或完成，
+                        # 仅凭 fencing_token 会把已完成作业错误复活。
+                        ExecutionQueueItemModel.status.in_(IN_FLIGHT_QUEUE_STATUSES),
+                        ExecutionQueueItemModel.lease_expires_at.isnot(None),
+                        ExecutionQueueItemModel.lease_expires_at <= now_ts,
+                    )
                     .update(
                         {
                             "status": QueueJobStatus.QUEUED.value,
@@ -279,7 +287,13 @@ class ExecutionQueueRepository:
             else:
                 updated = (
                     self._session.query(ExecutionQueueItemModel)
-                    .filter_by(id=row.id, fencing_token=prev_token)
+                    .filter(
+                        ExecutionQueueItemModel.id == row.id,
+                        ExecutionQueueItemModel.fencing_token == prev_token,
+                        ExecutionQueueItemModel.status.in_(IN_FLIGHT_QUEUE_STATUSES),
+                        ExecutionQueueItemModel.lease_expires_at.isnot(None),
+                        ExecutionQueueItemModel.lease_expires_at <= now_ts,
+                    )
                     .update(
                         {
                             "status": QueueJobStatus.FAILED.value,
@@ -670,7 +684,8 @@ class SchedulePlanRepository:
         ts = now or _utc_now()
         updated = (
             self._session.query(SchedulePlanModel)
-            .filter_by(plan_key=plan_key)
+            # 仅允许 planned -> dispatched，避免覆盖已 skipped/completed 的计划。
+            .filter_by(plan_key=plan_key, status="planned")
             .update(
                 {
                     "status": "dispatched",

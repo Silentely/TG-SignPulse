@@ -111,7 +111,7 @@ AI 请求汇聚在 `tg_signer/ai_tools.py` 的 `_create_visual_completion`：
 
 - 主节点使用 `AsyncOpenAI`，走完整的参数兼容降级阶梯（`reasoning_effort` / `response_format` /
   `temperature` 等逐步裁剪），并带视觉重试。
-- 主节点彻底失败后转「备用节点」，复用核心包 `tg_signer/core/ai_failover.py` 的
+- 主节点彻底失败后转「备用节点」，复用 `tg_signer/ai_failover.py` 的
   `AIProviderManager`：以 OpenAI 兼容 HTTP 直连，携带全局预算与单节点隔离
   （`abort_on_config_error=False`，单个节点配置错误不中断其余节点）。
 - 备用节点来源：`.openai_config.json` 的 `fallback_providers` 字段，或环境变量
