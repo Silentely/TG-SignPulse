@@ -395,6 +395,14 @@ Standalone 持续使用单容器与 SQLite。镜像在降权后以同 UID 的 Ti
 - **兼容性与回滚**：公开 API/CLI/插件契约不变；`tg_signer.core.ai_failover` 旧导入路径继续可用；移除全局 sqlite 补丁后，Pyrogram 会话超时由 `kurigram_compat` 显式传递 30s，其余模块保有各自显式超时。
 - **已知边界**：L0 确定性规则与 L2 LLM Provider 的启用属于产品策略，需主人拍板；持久化队列/检查点/Gateway 的正式 Cutover 需配套迁移、灰度与回滚演练，不在本批强行推进。
 
+### ADR-020（Batch 12）持久执行队列切入默认调度链路
+
+- **原有问题**：`ExecutionQueue`/`ExecutionWorker` 已通过租约、fencing 与故障注入测试，但 APScheduler 仍直接派发 `_job_run_sign_task` 执行业务协程；随机窗口长延迟占用调度协程，重启后无法从持久队列恢复，`/api/runtime/queue` 长期读空表。
+- **最终方案**：新增 `backend/services/execution_queue_runtime.py` 作为生产接线层。调度触发先经 `Trigger Idempotency Key` 准入写入 SQLite `execution_queue`，由持调度锁的主实例启动的有界 `ExecutionWorker` 消费，并调用既有 `SignTaskService.run_task_with_logs(force=False)`；成功/跳过/失败映射为 `BusinessResult`，不改变任务业务判定。随机窗口延迟改为持久 `available_at`，并以窗口结束时间作为 `expires_at`，不再让调度协程长时间 sleep 或依赖内存 one-shot。
+- **兼容与迁移**：新增 schema v2 迁移，自动、可重入地补齐 `execution_queue`/`schedule_plans` 表；旧 JSON、旧任务历史、账号与 Session 存储不变。队列作业写入与 FlowRun 在同一 UoW 事务提交；旧 Worker 由 fencing token 淘汰，不能完成新租约下的作业。
+- **回滚**：`execution_queue_enabled=false`、`APP_EXECUTION_QUEUE_ENABLED=false` 或 Worker 未运行/入队异常时，调度器自动回退原有 APScheduler 直接执行路径；无需回滚数据库结构。
+- **边界**：本批只保证同一触发键不重复建运行、停机重领与并发 fencing，不宣称 Telegram 外部操作 Exactly-Once；持久检查点与 `UNCERTAIN` 人工核验仍按 ADR-002 独立灰度。
+
 ---
 
 ## 7. 数据权威来源（Source of Truth）治理总表（Batch 2b 确立）

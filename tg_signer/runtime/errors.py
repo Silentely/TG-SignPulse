@@ -74,6 +74,7 @@ class ErrorClassifier:
         exc_name_lower = exc_name.lower()
         msg = str(exc) or exc_name
         msg_lower = msg.lower()
+        failure_code_attr = getattr(exc, "failure_code", None)
 
         if isinstance(exc, asyncio.CancelledError):
             return ErrorClassification(
@@ -127,7 +128,6 @@ class ErrorClassifier:
                 message=msg,
             )
 
-        failure_code_attr = getattr(exc, "failure_code", None)
         if (
             "uncertain" in exc_name_lower
             or "uncertain" in msg_lower
@@ -159,6 +159,18 @@ class ErrorClassifier:
                 category=ErrorCategory.NON_RETRYABLE_BUSINESS,
                 failure_code=str(failure_code_attr or f"invalid_{exc_name_lower}"),
                 retryable=False,
+                message=msg,
+            )
+
+        # 领域异常可显式声明重试语义（如运行时停机/队列容量暂满）。务必放在
+        # FloodWait/超时/会话/权限等已知分类之后，避免泛化的 retryable 掩蔽
+        # 真实错误类别或丢失 retry_after_seconds。
+        explicit_retryable = getattr(exc, "retryable", None)
+        if isinstance(explicit_retryable, bool):
+            return ErrorClassification(
+                category=ErrorCategory.UNKNOWN,
+                failure_code=str(failure_code_attr or f"unknown_{exc_name_lower}"),
+                retryable=explicit_retryable,
                 message=msg,
             )
 

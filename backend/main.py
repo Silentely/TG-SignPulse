@@ -509,6 +509,26 @@ async def on_startup() -> None:
         group="core",
     )
 
+    # 持久执行队列 Worker：仅持调度锁的主实例消费，避免多副本重复执行。
+    # 启动失败时保持 enabled 但 Worker 不运行，调度器会自动回退直接执行。
+    queue_status = "disabled"
+    try:
+        from backend.scheduler.instance_lock import has_scheduler_lock
+        from backend.services import execution_queue_runtime as queue_runtime
+
+        if queue_runtime.get_execution_queue_enabled():
+            if has_scheduler_lock():
+                queue_runtime.start_execution_worker()
+                queue_status = "ok"
+            else:
+                queue_status = "skipped_replica"
+    except Exception:
+        queue_status = "failed"
+        logging.getLogger("backend.startup").exception(
+            "持久执行队列 Worker 启动失败，调度器将回退直接执行"
+        )
+    app.state.execution_worker_status = queue_status
+
     async def _close_semantic_runtime_if_active() -> None:
         from backend.services.semantic.runtime import get_active_semantic_runtime
 
@@ -567,6 +587,7 @@ async def _post_startup() -> None:
             "keyword_monitor": "skipped_replica",
             "chatops": "skipped_replica",
             "startup_catch_up": "skipped_replica",
+            "execution_worker": "skipped_replica",
         }
         startup_logger.info(
             "当前实例为只读/副本实例（未持有调度锁），跳过关键词监控和 ChatOps 机器人长轮询启动"
@@ -574,6 +595,10 @@ async def _post_startup() -> None:
         app.state.automation_status = "standby"
         app.state.ready = True
     else:
+        worker_status = getattr(app.state, "execution_worker_status", "disabled")
+        components["execution_worker"] = worker_status
+        if worker_status == "failed":
+            errors["execution_worker"] = "Execution queue worker failed to start"
         try:
             await sync_jobs()
             components["scheduler_sync"] = "ok"
@@ -756,6 +781,17 @@ async def on_shutdown() -> None:
 
         # 仅停止 APScheduler，保留调度锁直到所有后台生产者停止且在途任务排空
         shutdown_scheduler(release_lock=False)
+
+        # 先停止队列消费并给在途作业 15 秒自然完成；超时作业由 Worker 放回队列，
+        # 下次启动继续执行，不会在停机过程中丢失。
+        try:
+            from backend.services import execution_queue_runtime
+
+            await execution_queue_runtime.stop_execution_worker(
+                timeout=15.0, drain=True
+            )
+        except Exception:
+            log.exception("Execution queue worker shutdown failed")
 
         try:
             from backend.services.keyword_monitor import get_keyword_monitor_service

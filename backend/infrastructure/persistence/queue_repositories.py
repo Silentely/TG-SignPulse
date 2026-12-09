@@ -43,6 +43,13 @@ IN_FLIGHT_QUEUE_STATUSES = (
     QueueJobStatus.RUNNING.value,
 )
 
+TERMINAL_QUEUE_STATUSES = (
+    QueueJobStatus.SUCCEEDED.value,
+    QueueJobStatus.FAILED.value,
+    QueueJobStatus.CANCELLED.value,
+    QueueJobStatus.EXPIRED.value,
+)
+
 
 class QueueCapacityExceededError(RuntimeError):
     """Raised when the persistent execution queue reaches its configured depth cap."""
@@ -555,6 +562,123 @@ class ExecutionQueueRepository:
             return True
         return False
 
+    def cancel_owned_job(
+        self,
+        *,
+        job_id: str,
+        worker_id: str,
+        fencing_token: int,
+        reason: str = "cancelled",
+        now: Optional[datetime] = None,
+    ) -> bool:
+        """Cancel a job only if ``(worker_id, fencing_token)`` still owns it.
+
+        用于执行协程被用户取消的场景。与无主 ``cancel_job`` 不同，这里必须
+        校验租约所有权，避免过期 Worker 的取消动作误杀新 Worker 已接管的作业。
+        """
+        ts = now or _utc_now()
+        row = self.get_by_job_id(job_id)
+        if (
+            row is None
+            or row.lease_owner != worker_id
+            or row.fencing_token != fencing_token
+            or row.status not in IN_FLIGHT_QUEUE_STATUSES
+        ):
+            return False
+        updated = (
+            self._session.query(ExecutionQueueItemModel)
+            .filter(
+                ExecutionQueueItemModel.job_id == job_id,
+                ExecutionQueueItemModel.lease_owner == worker_id,
+                ExecutionQueueItemModel.fencing_token == fencing_token,
+                ExecutionQueueItemModel.status.in_(IN_FLIGHT_QUEUE_STATUSES),
+            )
+            .update(
+                {
+                    "status": QueueJobStatus.CANCELLED.value,
+                    "lease_owner": None,
+                    "lease_expires_at": None,
+                    "fencing_token": fencing_token + 1,
+                    "error_message": reason,
+                    "updated_at": ts,
+                    "finished_at": ts,
+                }
+            )
+        )
+        if updated == 1:
+            self._session.expire(row)
+            return True
+        return False
+
+    def _cancel_queued_rows(self, rows, *, reason: str, ts: datetime) -> int:
+        count = 0
+        for row in rows:
+            updated = (
+                self._session.query(ExecutionQueueItemModel)
+                .filter(
+                    ExecutionQueueItemModel.id == row.id,
+                    ExecutionQueueItemModel.status == QueueJobStatus.QUEUED.value,
+                    ExecutionQueueItemModel.fencing_token == row.fencing_token,
+                )
+                .update(
+                    {
+                        "status": QueueJobStatus.CANCELLED.value,
+                        "lease_owner": None,
+                        "lease_expires_at": None,
+                        "fencing_token": row.fencing_token + 1,
+                        "error_message": reason,
+                        "updated_at": ts,
+                        "finished_at": ts,
+                    }
+                )
+            )
+            count += int(updated)
+        return count
+
+    def cancel_queued_by_task(
+        self,
+        *,
+        account_name: str,
+        task_name: str,
+        reason: str = "task_disabled_or_deleted",
+        now: Optional[datetime] = None,
+    ) -> int:
+        """把指定 (account, task) 尚未领取的作业全部置为 cancelled。
+
+        仅处理 ``queued``（未 claim）项，正在执行的租约作业留给 Worker 收尾，
+        与旧路径移除 range-oneshot job 的语义一致：停用/删除后不再补跑。
+        """
+        ts = now or _utc_now()
+        rows = list(
+            self._session.query(ExecutionQueueItemModel)
+            .filter(
+                ExecutionQueueItemModel.account_name == account_name,
+                ExecutionQueueItemModel.task_name == task_name,
+                ExecutionQueueItemModel.status == QueueJobStatus.QUEUED.value,
+            )
+            .all()
+        )
+        return self._cancel_queued_rows(rows, reason=reason, ts=ts)
+
+    def cancel_queued_by_account(
+        self,
+        *,
+        account_name: str,
+        reason: str = "account_renamed",
+        now: Optional[datetime] = None,
+    ) -> int:
+        """账号重命名等场景下取消该账号所有未领取队列作业。"""
+        ts = now or _utc_now()
+        rows = list(
+            self._session.query(ExecutionQueueItemModel)
+            .filter(
+                ExecutionQueueItemModel.account_name == account_name,
+                ExecutionQueueItemModel.status == QueueJobStatus.QUEUED.value,
+            )
+            .all()
+        )
+        return self._cancel_queued_rows(rows, reason=reason, ts=ts)
+
     def cancel_job(
         self, job_id: str, *, reason: str = "cancelled", now: Optional[datetime] = None
     ) -> bool:
@@ -582,6 +706,32 @@ class ExecutionQueueRepository:
             self._session.expire(row)
             return True
         return False
+
+    def prune_terminal(self, before: datetime, *, limit: int = 5000) -> int:
+        """删除 ``before`` 之前结束的终态队列记录，限制单次批量大小。
+
+        队列记录用于诊断与去重，终态后不再参与调度；长期运行需定期清理，
+        避免 `execution_queue` 表随触发次数无限增长。活动/延迟中的作业不受影响。
+        """
+        ids = [
+            row[0]
+            for row in self._session.query(ExecutionQueueItemModel.id)
+            .filter(
+                ExecutionQueueItemModel.status.in_(TERMINAL_QUEUE_STATUSES),
+                ExecutionQueueItemModel.updated_at < before,
+            )
+            .order_by(ExecutionQueueItemModel.id.asc())
+            .limit(max(1, int(limit)))
+            .all()
+        ]
+        if not ids:
+            return 0
+        deleted = (
+            self._session.query(ExecutionQueueItemModel)
+            .filter(ExecutionQueueItemModel.id.in_(ids))
+            .delete(synchronize_session=False)
+        )
+        return int(deleted)
 
     def metrics_snapshot(self, now_ts: Optional[float] = None) -> Dict[str, Any]:
         """Return queue backlog, in-flight, expired, and oldest-wait metrics for Phase 9/11."""

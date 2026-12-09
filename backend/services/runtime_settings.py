@@ -158,3 +158,36 @@ def get_sign_interval_seconds() -> Optional[int]:
     except (TypeError, ValueError):
         return None
     return clamp(value, 0, 3600)
+
+
+def _parse_bool_setting(value: Any, *, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes", "on"}:
+            return True
+        if normalized in {"0", "false", "no", "off"}:
+            return False
+    return default
+
+
+def get_execution_queue_enabled() -> bool:
+    """是否启用持久执行队列（默认开启）。
+
+    面板全局设置 ``execution_queue_enabled`` 优先；未配置时读取
+    ``APP_EXECUTION_QUEUE_ENABLED``，仍为空则默认开启。该开关只影响
+    调度触发是否先入队，关闭/Worker 不可用时自动回退原有 APScheduler
+    直接执行链路。
+    """
+    cfg = _global_settings()
+    if isinstance(cfg, dict):
+        raw = cfg.get("execution_queue_enabled")
+        if raw is not None and str(raw).strip() != "":
+            return _parse_bool_setting(raw, default=True)
+    env_raw = os.getenv("APP_EXECUTION_QUEUE_ENABLED")
+    if env_raw is not None and str(env_raw).strip() != "":
+        return _parse_bool_setting(env_raw, default=True)
+    return True

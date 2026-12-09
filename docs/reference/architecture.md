@@ -141,14 +141,15 @@ AI 请求汇聚在 `tg_signer/ai_tools.py` 的 `_create_visual_completion`：
 | Unified Persistence | `backend/infrastructure/persistence/`（`UnitOfWork`/Repository/`PersistenceBridge`/九阶段迁移编排器） | **部分接入**：通配墓碑走 ORM；任务配置与历史以 JSON 为主写、ORM 镜像双写；正式读切换与旧 JSON 清理未执行 |
 | Durable PulseFlow | `tg_signer/core/flow_durable.py`、`flow_checkpoint_adapter.py`、`flow_side_effects.py`、`backend/infrastructure/persistence/flow_adapters.py` | **组件级**：13 态状态机、检查点、外部副作用 Intent/Receipt 与 `UNCERTAIN` 阻断已实现并通过故障注入；默认签到执行仍直接调用 `PulseFlowEngine.run()`，未启用持久检查点/恢复 |
 | Telegram Gateway | `tg_signer/core/gateway/`（`TelegramGateway`/`SessionManager`/`AccountActor`/`RateLimitManager`/`PeerResolver`/`KurigramAdapter`/`UpdateDispatcher`） | **组件级**：`UpdateDispatcher` 仅由事件桥接适配器与测试构造；生产仍使用 `tg_signer/core/client.py` 的引用计数客户端缓存 |
-| Persistent Queue & Scheduler | `backend/infrastructure/queue/`、`backend/scheduler/schedule_planner.py`、`coordinator.py` | **组件级**：队列、Fencing 租约、Fencing Worker、持久化计划器与幂等键已实现并有测试；默认调度仍由 APScheduler 直接派发，未入队 |
+| Persistent Queue & Scheduler | `backend/infrastructure/queue/`、`backend/services/execution_queue_runtime.py`、`backend/scheduler/trigger_idempotency.py` | **已接入（可回退）**：APScheduler 触发经幂等键准入写入 `execution_queue`，由 Fencing Worker 消费并调用既有 `run_task_with_logs`；`execution_queue_enabled=false` / `APP_EXECUTION_QUEUE_ENABLED=false` 或 Worker 未运行时回退直接派发。`SchedulePlanModel`/`PersistentSchedulePlanner` 仍为组件级扩展点 |
 | Event-Driven | `tg_signer/runtime/events/`、`backend/infrastructure/events/` | **子集接入**：SSE/通知/关键词命中/ChatOps 桥接会向 `ModularEventBus` 发布；`/api/events` 等消费方仍使用既有本地总线，集成事件暂无生产订阅者 |
 | Decision Engine | `tg_signer/decision/` | **子集接入**：`SemanticService.evaluate` 仅允许 L1 JEV + L3 安全停止；L0 规则与 L2 LLM Provider 已实现并有单测，生产默认策略未启用 |
 | Plugin Architecture | `tg_signer/plugins/`（Manifest/7 类协议/生命周期管理器/信任隔离） | **子集接入**：Manifest 与信任/权限边界已接入插件服务；标准化 `PluginLifecycleManager.invoke` 尚未替换既有 `PluginProcessHost` 执行链 |
 | Observability | `tg_signer/runtime/diagnostics.py`、`GET /api/ops/runtime-diagnostics`、`/api/runtime/*` | **已接入**：需登录认证的只读诊断与运行时记录查询；队列/运行详情仅反映已经写入持久化的记录 |
 
-以上「组件级」模块均配有单元/集成/故障注入测试，但**在默认单容器执行路径中不改变现有任务语义**。
-正式切入需主人拍板并配套数据迁移、灰度与回滚演练。
+持久执行队列已接入默认单容器调度链路，但保留运行时开关、Worker 不可用自动回退与旧 APScheduler 直接执行路径；
+其余「组件级」模块均配有单元/集成/故障注入测试，**在默认执行路径中暂不改变现有任务语义**，
+正式切入仍需配套数据迁移、灰度与回滚演练。
 
 ## 数据流
 
@@ -156,6 +157,9 @@ AI 请求汇聚在 `tg_signer/ai_tools.py` 的 `_create_visual_completion`：
 
 ```text
 Scheduler
+  -> Trigger Idempotency Key
+  -> execution_queue (SQLite, 可回退为直接执行)
+  -> ExecutionWorker
   -> SignTaskService
   -> tg_signer core
   -> Telegram
@@ -200,7 +204,7 @@ AI、全局设置和 Telegram API 配置则单独保存在数据目录根部的 
 - **文件配置并发（进程内锁限制）**：任务配置与状态回写（`config.json` 等）依赖 `path_write_lock` 进行“读-改-写”互斥。该锁为**进程内锁（threading.RLock）**，仅保证单 Python 进程内各线程与协程的读写串行化，**不支持多个 API 副本同时挂载共享文件目录进行跨进程并发写入**。若有多副本诉求，需保持单主写入或待后续架构演进（迁移至数据库事务或跨进程分布式锁）。
 - **监听分片**：`APP_MONITOR_SHARD=i/n` + 可选 `APP_MONITOR_ACCOUNT_ALLOWLIST`，按账号拆分关键词监听；**同一账号的 session 仍只能由一个进程持有**。
 - **旧任务 API**：`/api/tasks` 已移除，统一 `/api/sign-tasks`。
-- **任务队列**：默认生产路径仍以进程内 APScheduler + 文件锁 + 监听分片调度；`ExecutionQueue`/`ExecutionWorker`/`PersistentSchedulePlanner` 已作为 SQLite 组件实现并通过租约、fencing 与幂等键测试，但尚未切入默认调度链路，也**不引入 Redis/Celery 等外部服务**。
+- **任务队列**：默认生产路径为 **APScheduler 触发 → SQLite 持久执行队列 → 有界 AsyncIO Worker → 既有 `run_task_with_logs` 执行入口**。固定定时、随机窗口、启动补跑与补偿触发统一经 Trigger Idempotency Key 准入；同一有效触发键在活动期内只保留一个作业，Worker 使用租约、心跳与 fencing token 防止失效实例双跑。队列与计划表由 schema v2 版本化迁移自动补齐，旧库升级无需人工操作。可通过环境变量 `APP_EXECUTION_QUEUE_ENABLED=false` 或全局设置 `execution_queue_enabled=false` 回退为 APScheduler 直接执行；Worker 未启动或入队失败时也会自动回退。**不引入 Redis/Celery 等外部服务**，SQLite + 单容器仍是完整默认模式。外部操作的不确定回执与检查点恢复属于独立灰度范围，不在本队列开关内宣称 Exactly-Once。
 - 数据库锁定的排查步骤见 [运维手册 - 场景 2：数据库锁定](ops.md#场景-2数据库锁定)。
 - 反向代理可以扩展入口流量，但不等同于后端多副本扩展。
 # Reliability contracts

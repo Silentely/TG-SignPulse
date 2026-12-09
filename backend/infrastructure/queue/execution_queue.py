@@ -8,6 +8,7 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Awaitable, Callable, Dict, Optional
 
@@ -32,6 +33,17 @@ from tg_signer.runtime.events import DomainEventType, ModularEventBus, create_ev
 from tg_signer.runtime.supervisor import TaskSupervisor
 
 logger = logging.getLogger("backend.infrastructure.queue")
+
+
+class JobDeferredError(RuntimeError):
+    """作业因运行时停机/资源暂不可用而未开始，可安全重试。
+
+    ``ErrorClassifier`` 会识别显式 ``retryable`` 属性，Worker 据此把作业放回
+    队列而不是标记为永久失败；停机恢复后继续消费。
+    """
+
+    failure_code = "runtime_draining"
+    retryable = True
 
 
 class TriggerSource(str, Enum):
@@ -400,6 +412,71 @@ class ExecutionQueue:
 
         return bool(self._run_write(_tx))
 
+    def cancel_owned(
+        self,
+        *,
+        job_id: str,
+        worker_id: str,
+        fencing_token: int,
+        reason: str = "user_cancelled",
+    ) -> bool:
+        """用户取消：仅当 ``(worker_id, fencing_token)`` 仍持有租约时置为 cancelled。"""
+
+        def _tx(uow: UnitOfWork) -> bool:
+            ok = uow.queue.cancel_owned_job(
+                job_id=job_id,
+                worker_id=worker_id,
+                fencing_token=fencing_token,
+                reason=reason,
+            )
+            if ok:
+                row = uow.queue.get_by_job_id(job_id)
+                if row and row.run_id:
+                    run_row = uow.executions.get_by_run_id(row.run_id)
+                    if run_row is not None and run_row.execution_status in {
+                        ExecutionStatus.PENDING.value,
+                        ExecutionStatus.QUEUED.value,
+                        ExecutionStatus.RUNNING.value,
+                        ExecutionStatus.WAITING.value,
+                        ExecutionStatus.RETRYING.value,
+                    }:
+                        uow.executions.cas_transition(
+                            row.run_id,
+                            expected_version=run_row.state_version,
+                            target_status=ExecutionStatus.CANCELLED,
+                            error_message=reason,
+                        )
+            return ok
+
+        return bool(self._run_write(_tx))
+
+    def cancel_queued_for_task(
+        self, *, account_name: str, task_name: str, reason: str = "task_disabled"
+    ) -> int:
+        """任务停用/删除时取消其所有未领取的队列作业。"""
+        return int(
+            self._run_write(
+                lambda uow: uow.queue.cancel_queued_by_task(
+                    account_name=account_name,
+                    task_name=task_name,
+                    reason=reason,
+                )
+            )
+        )
+
+    def cancel_queued_for_account(
+        self, *, account_name: str, reason: str = "account_renamed"
+    ) -> int:
+        """账号重命名时取消该账号所有未领取的队列作业。"""
+        return int(
+            self._run_write(
+                lambda uow: uow.queue.cancel_queued_by_account(
+                    account_name=account_name,
+                    reason=reason,
+                )
+            )
+        )
+
     def reclaim_expired_leases(self) -> tuple[int, int]:
         now_ts = self._clock()
         return self._run_write(lambda uow: uow.queue.reclaim_expired_leases(now_ts))
@@ -407,6 +484,13 @@ class ExecutionQueue:
     def expire_overdue(self) -> int:
         now_ts = self._clock()
         return int(self._run_write(lambda uow: uow.queue.expire_overdue(now_ts)))
+
+    def prune_terminal(self, before_ts: float, *, limit: int = 5000) -> int:
+        """清理 ``before_ts`` 之前结束的终态队列记录（活动作业不受影响）。"""
+        cutoff = datetime.fromtimestamp(float(before_ts), tz=timezone.utc)
+        return int(
+            self._run_write(lambda uow: uow.queue.prune_terminal(cutoff, limit=limit))
+        )
 
     def health_snapshot(self) -> Dict[str, Any]:
         now_ts = self._clock()
@@ -461,6 +545,39 @@ class ExecutionWorker:
 
         self._loop_task.add_done_callback(record_worker_exit)
 
+    def is_running(self) -> bool:
+        """消费循环是否仍在运行（用于生产接线判断是否可安全入队）。"""
+        return self._loop_task is not None and not self._loop_task.done()
+
+    async def drain(self, *, timeout: float = 15.0) -> Dict[str, int]:
+        """停止领取新作业，但在途作业获得 ``timeout`` 秒自然完成。
+
+        与 ``stop`` 的立即取消不同，应用优雅停机时先 drain，避免把正在发送的
+        Telegram 操作硬中断；超时后仍由 ``supervisor.shutdown`` 协作取消并让
+        Worker 将作业放回队列，下次启动继续执行。
+        """
+        self._stop_event.set()
+        if self._loop_task is not None:
+            try:
+                await asyncio.wait_for(self._loop_task, timeout=max(0.1, timeout))
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                self._loop_task.cancel()
+                try:
+                    await self._loop_task
+                except asyncio.CancelledError:
+                    pass
+            except Exception:
+                logger.exception("Execution worker loop exited with an error")
+            finally:
+                self._loop_task = None
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + max(0.0, timeout)
+        while self._supervisor.active_count() > 0 and loop.time() < deadline:
+            await asyncio.sleep(0.05)
+        remaining = max(0.1, deadline - loop.time())
+        return await self._supervisor.shutdown(timeout=remaining)
+
     async def stop(self, *, timeout: float = 5.0) -> Dict[str, int]:
         """Gracefully stop polling and drain/cancel active job tasks with zero leaks."""
         self._stop_event.set()
@@ -483,7 +600,7 @@ class ExecutionWorker:
     def worker_health(self) -> Dict[str, Any]:
         return {
             "worker_id": self.worker_id,
-            "running": self._loop_task is not None and not self._loop_task.done(),
+            "running": self.is_running(),
             "active_jobs": self._supervisor.active_count(),
             "max_concurrency": self._max_concurrency,
             "processed_count": self._processed_count,
@@ -619,15 +736,26 @@ class ExecutionWorker:
                 except asyncio.CancelledError:
                     pass
             if not fenced_out:
-                self._queue.fail(
-                    job_id=job.job_id,
-                    worker_id=self.worker_id,
-                    fencing_token=job.fencing_token,
-                    error_message="Worker cancelled during shutdown",
-                    retryable=True,
-                    retry_delay_seconds=0.0,
-                )
-                raise
+                if self._stop_event.is_set():
+                    # 停机/重领：作业尚未完成，放回队列供下次启动继续执行。
+                    self._queue.fail(
+                        job_id=job.job_id,
+                        worker_id=self.worker_id,
+                        fencing_token=job.fencing_token,
+                        error_message="Worker cancelled during shutdown",
+                        retryable=True,
+                        retry_delay_seconds=0.0,
+                    )
+                else:
+                    # 用户/服务主动取消：置为 cancelled，不自动重试，
+                    # 避免取消后再次触发外部 Telegram 操作。
+                    self._queue.cancel_owned(
+                        job_id=job.job_id,
+                        worker_id=self.worker_id,
+                        fencing_token=job.fencing_token,
+                        reason="cancelled_during_execution",
+                    )
+            raise
         except Exception as exc:
             cls_info = self._classifier.classify(exc)
             retry_delay = cls_info.retry_after_seconds or 1.0

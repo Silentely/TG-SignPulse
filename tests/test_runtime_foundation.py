@@ -96,6 +96,18 @@ def test_error_classifier_categories():
     assert fw_msg.category == ErrorCategory.FLOOD_WAIT
     assert fw_msg.retry_after_seconds == 15.0
 
+    # 回归：即便异常带显式 retryable=True，也不能被泛化 retryable 分支吞掉，
+    # 必须仍按 FloodWait 分类并保留 retry_after_seconds。
+    ExplicitFlood = type(
+        "ExplicitFloodWaitError",
+        (Exception,),
+        {"value": 7, "retryable": True, "failure_code": "x"},
+    )
+    fw_explicit = clf.classify(ExplicitFlood("FLOOD_WAIT"))
+    assert fw_explicit.category == ErrorCategory.FLOOD_WAIT
+    assert fw_explicit.retryable is True
+    assert fw_explicit.retry_after_seconds == 7.0
+
     assert clf.classify(Unauthorized("AUTH_KEY_UNREGISTERED")).retryable is False
     assert (
         clf.classify(Unauthorized("AUTH_KEY_UNREGISTERED")).category

@@ -102,6 +102,15 @@ def apply_global_settings_to_env(merged: Dict[str, Any]) -> None:
             os.environ.pop("USE_PULSEFLOW_ENGINE", None)
             os.environ.pop("PULSEFLOW_ENGINE_SOURCE", None)
 
+    # 持久执行队列开关：面板保存后回灌环境变量，便于运行时/运维脚本统一读取。
+    # 未出现在 merged 中时保留显式环境变量，避免默认值覆盖运维回退开关。
+    if "execution_queue_enabled" in merged:
+        queue_raw = merged.get("execution_queue_enabled")
+        if queue_raw is not None and str(queue_raw).strip() != "":
+            os.environ["APP_EXECUTION_QUEUE_ENABLED"] = (
+                "true" if _coerce_community_gate(queue_raw) else "false"
+            )
+
     for gkey, ekey in GLOBAL_SETTINGS_ENV_SYNC.items():
         val = merged.get(gkey)
         if val is None or str(val).strip() == "":
@@ -198,6 +207,11 @@ def normalize_global_settings(settings: Dict[str, Any]) -> Dict[str, Any]:
             }
         else:
             normalized["allow_community_plugins"] = bool(value)
+
+    if "execution_queue_enabled" in normalized:
+        normalized["execution_queue_enabled"] = _coerce_community_gate(
+            normalized["execution_queue_enabled"]
+        )
 
     for key, (low, high) in _GLOBAL_SETTING_INT_CLAMPS.items():
         if key in normalized:

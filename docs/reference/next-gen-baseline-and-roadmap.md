@@ -140,7 +140,7 @@
 | Unified Persistence | `backend/infrastructure/persistence/`（`UnitOfWork` + 8 类 Repository、`PersistenceBridge`、九阶段 `StorageMigrationOrchestrator`） | **部分接入**：通配墓碑走 ORM；任务/历史 JSON 主写 + ORM 镜像 |
 | Durable PulseFlow | `tg_signer/core/flow_durable.py`、`flow_checkpoint_adapter.py`、`flow_side_effects.py`、`flow_replay.py`、`flow_wait_scheduler.py` | **组件级**：13 态状态机、检查点、Intent/Receipt/`UNCERTAIN` 已实现并通过故障注入；默认执行仍直接 `engine.run()` |
 | Telegram Gateway | `tg_signer/core/gateway/`（`TelegramGateway`、`SessionManager`、`AccountActor`、`RateLimitManager`、`PeerResolver`、`KurigramAdapter`、`UpdateDispatcher`） | **组件级**：生产仍用 `client.py` 引用计数缓存；`UpdateDispatcher` 仅由事件桥接适配器构造 |
-| Persistent Queue & Scheduler | `backend/infrastructure/queue/`、`backend/scheduler/{schedule_planner,coordinator,trigger_idempotency}.py` | **组件级**：默认仍由 APScheduler 直接派发 |
+| Persistent Queue & Scheduler | `backend/infrastructure/queue/`、`backend/services/execution_queue_runtime.py`、`backend/scheduler/{schedule_planner,coordinator,trigger_idempotency}.py` | **已接入（可回退）**：调度触发入队、Fencing Worker 消费；开关关闭或 Worker 不可用时回退 APScheduler 直接派发 |
 | Event-Driven | `tg_signer/runtime/events/`、`backend/infrastructure/events/` | **子集接入**：SSE/通知/命中/ChatOps 会向 `ModularEventBus` 发布；消费方仍用既有本地总线 |
 | Decision & Plugin | `tg_signer/decision/`、`tg_signer/plugins/` | **子集接入**：L1 JEV + L3 安全停止默认启用；L0/L2 与 `PluginLifecycleManager.invoke` 已有实现与单测，未替换默认链路 |
 | Observability | `tg_signer/runtime/diagnostics.py`、`GET /api/ops/runtime-diagnostics`、`/api/runtime/*`（5 个只读端点，均需登录） | **已接入** |
@@ -322,7 +322,7 @@ Batch 0 历史值保留在 §1.2。下表使用同一依赖镜像重测 Batch 9 
 | Unified Persistence（UnitOfWork/Repository/桥接/迁移编排） | **部分实现** | 通配墓碑 + JSON→ORM 镜像已接入；正式读 Cutover 未执行 |
 | Durable PulseFlow（状态机/检查点/回执） | **已实现且已验证（组件级），默认生产路径未接入** | 13 态状态机、检查点、Intent/Receipt/`UNCERTAIN` 已通过组件与故障注入测试；**不是验证受限**——默认签到执行仍直接 `engine.run()`，未启用持久检查点，未宣称上线 |
 | Telegram Gateway（Actor/会话/限流/分发） | **已实现且已验证（组件级），默认生产路径未接入** | 组件测试通过；**不是验证受限**——生产仍用 `client.py` 引用计数缓存，未接入统一 Gateway 路径 |
-| Persistent Queue & Planner | **已实现且已验证（组件级），默认生产路径未接入** | 组件测试通过；**不是验证受限**——默认调度仍走 APScheduler 直接派发，未入队 |
+| Persistent Queue & Planner | **已接入默认调度（可一键回退）** | 调度触发经幂等键入队，Fencing Worker 消费并调用既有执行入口；`execution_queue_enabled=false` 或 Worker 不可用时回退直接派发；`PersistentSchedulePlanner` 仍为组件级扩展点 |
 | Event-Driven（三层总线/Outbox/桥接） | **部分实现** | 发布与 Outbox 已接入；部分集成事件暂无生产订阅者 |
 | Decision Engine（L0/L1/L2/L3） | **部分实现** | L1+L3 默认启用；L0/L2 已有实现与测试 |
 | Plugin 标准契约（Manifest/7 协议/生命周期） | **部分实现** | Manifest/权限/信任边界已接入；标准化 `invoke` 未替换旧执行链 |
@@ -355,8 +355,8 @@ Batch 0 历史值保留在 §1.2。下表使用同一依赖镜像重测 Batch 9 
 |---|---|---|---|
 | A1 | 统一 Telegram Gateway 未接入生产，与 `client.py` 全局缓存双轨 | `gateway.py` 仅被测试与事件桥接适配器构造；生产 `signer_runner`/`keyword_monitor` 仍用 `_CLIENT_INSTANCES` | **保留并标注**：组件级验证；在架构文档标"组件级"，不在本批强行接线 |
 | A2 | Durable Checkpoint 适配器未挂到默认执行路径 | `signer_runner.py` 直接 `engine.run(graph, ctx, executor)`；`run_pulseflow_with_checkpoints` 仅被回放/测试调用 | **保留并标注**；状态机/回执/UNCERTAIN 组件测试有效，Cutover 待拍板 |
-| A3 | `ExecutionQueue`/`ExecutionWorker` 未被实例化，`/api/runtime/queue` 与 `/api/runtime/runs` 读空表 | 全仓无生产 `.enqueue(`；`ops_diagnostics` 显示 `worker_active=false` | **前端/文档如实呈现**"未启用"；不伪造数据 |
-| A4 | `PersistentSchedulePlanner`/Coordinator/幂等键仅测试可达 | `scheduler/__init__.py` 仍直接派发 `_job_run_sign_task` | **标注组件级**；默认调度语义不变 |
+| A3 | `ExecutionQueue`/`ExecutionWorker` 未被实例化，`/api/runtime/queue` 与 `/api/runtime/runs` 读空表 | 全仓无生产 `.enqueue(`；`ops_diagnostics` 显示 `worker_active=false` | **Batch 12 已接线**：`execution_queue_runtime` 启动 Worker，调度触发入队；保留开关与自动回退 |
+| A4 | `PersistentSchedulePlanner`/Coordinator/幂等键仅测试可达 | `scheduler/__init__.py` 仍直接派发 `_job_run_sign_task` | **Batch 12 已接入幂等键与执行队列**；`PersistentSchedulePlanner` 仍为组件级扩展点，默认调度语义保持 |
 | A5 | `DecisionEngine` 的 L0/L2/缓存在生产不可达 | `semantic/service.py` 硬编码 `allowed_tiers=(L1, L3)`、`allow_cache=False` | **标注部分接入**；启用属产品策略 |
 | A6 | 7 类插件扩展协议与 `PluginLifecycleManager.invoke` 无生产调用 | 仅 `plugins/__init__.py` 再导出与测试引用 | **保留**：标准化契约，供后续替换旧执行链 |
 | A7 | 两条 Telegram 更新摄取路径；`set_update_dispatcher` 无调用方 | `signer_runner` 每次自建 `TelegramEventBus`；setter 仅定义 | **保留并标注**；避免误认为已统一 |

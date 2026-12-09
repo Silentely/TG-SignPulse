@@ -64,7 +64,8 @@ def test_fresh_database_records_current_version_and_is_idempotent(tmp_path):
     inspector = inspect(engine)
     assert "schema_version" in inspector.get_table_names()
     rows = _schema_rows(engine)
-    assert [int(row[0]) for row in rows] == [database.SCHEMA_VERSION]
+    assert [int(row[0]) for row in rows] == list(range(1, database.SCHEMA_VERSION + 1))
+    assert {"execution_queue", "schedule_plans"} <= set(inspector.get_table_names())
 
     columns = {col["name"] for col in inspector.get_columns("users")}
     assert {"totp_secret", "token_epoch"} <= columns
@@ -78,7 +79,10 @@ def test_legacy_database_upgrades_without_data_loss(tmp_path):
     inspector = inspect(engine)
     columns = {col["name"] for col in inspector.get_columns("users")}
     assert {"totp_secret", "token_epoch"} <= columns
-    assert [int(row[0]) for row in _schema_rows(engine)] == [database.SCHEMA_VERSION]
+    assert {"execution_queue", "schedule_plans"} <= set(inspector.get_table_names())
+    assert [int(row[0]) for row in _schema_rows(engine)] == list(
+        range(1, database.SCHEMA_VERSION + 1)
+    )
 
     with engine.connect() as conn:
         row = conn.execute(
@@ -95,9 +99,13 @@ def test_legacy_database_upgrades_without_data_loss(tmp_path):
 def test_missing_migration_function_raises(tmp_path, monkeypatch):
     engine = _fresh_engine(tmp_path, "missing.db")
     monkeypatch.setattr(database, "SCHEMA_VERSION", 3)
-    monkeypatch.setattr(database, "MIGRATIONS", {1: database._migrate_to_v1})
+    monkeypatch.setattr(
+        database,
+        "MIGRATIONS",
+        {1: database._migrate_to_v1, 2: database._migrate_to_v2},
+    )
 
-    with pytest.raises(RuntimeError, match="Missing schema migration for v2"):
+    with pytest.raises(RuntimeError, match="Missing schema migration for v3"):
         database.run_migrations(engine)
 
 
@@ -119,6 +127,47 @@ def test_database_newer_than_program_is_rejected(tmp_path):
 
     with pytest.raises(RuntimeError, match="高于当前程序支持"):
         database.run_migrations(engine)
+
+
+def test_legacy_database_without_queue_tables_self_heals_and_is_reentrant(
+    tmp_path,
+):
+    """旧库升级：不依赖 create_all，也能由版本化迁移补出队列/计划表。"""
+    engine = _legacy_users_engine(tmp_path, "legacy_queue.db")
+
+    inspector = inspect(engine)
+    assert "execution_queue" not in inspector.get_table_names()
+    assert "schedule_plans" not in inspector.get_table_names()
+
+    database.run_migrations(engine)
+    inspector = inspect(engine)
+    assert {"execution_queue", "schedule_plans"} <= set(inspector.get_table_names())
+    assert [int(row[0]) for row in _schema_rows(engine)] == list(
+        range(1, database.SCHEMA_VERSION + 1)
+    )
+
+    # 可重入：重复迁移不改动已存在的队列数据
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO execution_queue ("
+                "job_id, account_name, task_name, trigger_source, "
+                "idempotency_key, priority, status, available_at, fencing_token, "
+                "attempt, max_attempts, created_at, updated_at"
+                ") VALUES ("
+                "'job_legacy', 'acc', 'task', 'scheduled', 'idem_legacy', 0, "
+                "'queued', 0, 0, 0, 3, '2026-01-01 00:00:00', "
+                "'2026-01-01 00:00:00')"
+            )
+        )
+    database.run_migrations(engine)
+    with engine.connect() as conn:
+        assert (
+            conn.execute(text("SELECT COUNT(*) FROM execution_queue")).scalar_one() == 1
+        )
+    assert [int(row[0]) for row in _schema_rows(engine)] == list(
+        range(1, database.SCHEMA_VERSION + 1)
+    )
 
 
 def test_migrations_run_in_version_order(tmp_path, monkeypatch):

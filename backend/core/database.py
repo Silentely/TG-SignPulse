@@ -16,7 +16,7 @@ logger = logging.getLogger("backend.database")
 Base = declarative_base()
 
 # 当前代码期望的数据库 schema 版本。新增结构变更时递增版本号并追加迁移函数。
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _engine: Optional[Engine] = None
 _SessionLocal: Optional[sessionmaker] = None
@@ -134,9 +134,24 @@ def _migrate_to_v1(conn: Connection) -> None:
         )
 
 
+def _migrate_to_v2(conn: Connection) -> None:
+    """v2：补齐持久执行队列与调度计划表。
+
+    旧版本库可能只在 JSON 文件里保存任务与调度状态；升级后需要能直接入队执行。
+    ``create_all`` 会先于迁移执行，因此正常启动路径下本迁移通常是空操作；但
+    独立迁移、备份恢复或手工升级时仍需由版本账本保证缺表可自愈。``checkfirst``
+    保证重复执行（含并发/中断后重试）不会报错或清空已有队列数据。
+    """
+    from backend.models.execution import ExecutionQueueItemModel, SchedulePlanModel
+
+    for model in (ExecutionQueueItemModel, SchedulePlanModel):
+        model.__table__.create(bind=conn, checkfirst=True)
+
+
 # 版本号 -> 迁移函数。必须连续覆盖 1..SCHEMA_VERSION，缺失时启动报错。
 MIGRATIONS: dict[int, Callable[[Connection], None]] = {
     1: _migrate_to_v1,
+    2: _migrate_to_v2,
 }
 
 _SCHEMA_VERSION_DDL = """

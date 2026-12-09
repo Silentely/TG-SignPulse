@@ -6,6 +6,7 @@ from backend.infrastructure.queue.execution_queue import (
     ClaimedJob,
     ExecutionQueue,
     ExecutionWorker,
+    JobDeferredError,
     TriggerRequest,
     TriggerSource,
 )
@@ -16,6 +17,7 @@ __all__ = [
     "DEFAULT_TRIGGER_PRIORITIES",
     "ExecutionQueue",
     "ExecutionWorker",
+    "JobDeferredError",
     "TriggerRequest",
     "TriggerSource",
 ]

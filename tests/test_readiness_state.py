@@ -186,6 +186,7 @@ async def test_healthy_replica_reports_ready_standby_and_skips_primary_services(
             "keyword_monitor": "skipped_replica",
             "chatops": "skipped_replica",
             "startup_catch_up": "skipped_replica",
+            "execution_worker": "skipped_replica",
         }
         assert body["startup_errors"] == {}
     finally:

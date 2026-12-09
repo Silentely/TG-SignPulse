@@ -269,6 +269,21 @@ class SignTaskCrudMixin:
                     _logger.warning(
                         "任务 %s/%s 状态翻转后调度更新失败: %s", account, task_name, exc
                     )
+                if not enabled:
+                    # 停用后不再补跑已入队的作业（执行入口也会二次复查 enabled 兜底）。
+                    try:
+                        from backend.services import execution_queue_runtime
+
+                        execution_queue_runtime.cancel_queued_for_task(
+                            account, task_name, reason="task_disabled"
+                        )
+                    except Exception as exc:
+                        _logger.warning(
+                            "任务 %s/%s 停用后取消队列作业失败: %s",
+                            account,
+                            task_name,
+                            exc,
+                        )
 
             return self.get_task(task_name, account_name=account_name) or {
                 **originals[account_name],
@@ -906,6 +921,16 @@ class SignTaskCrudMixin:
         if old_account_name == new_account_name:
             return
 
+        # 账号改名后，旧账号名下已入队的作业不再属于任何合法任务，直接取消。
+        try:
+            from backend.services import execution_queue_runtime
+
+            execution_queue_runtime.cancel_queued_for_account(
+                old_account_name, reason="account_renamed"
+            )
+        except Exception as exc:
+            _logger.warning("账号重命名时取消旧账号队列作业失败: %s", exc)
+
         old_account_dir = self.signs_dir / old_account_name
         new_account_dir = self.signs_dir / new_account_name
 
@@ -1096,6 +1121,17 @@ class SignTaskCrudMixin:
             status_clean = self._run_status_cleanup_tasks.pop(key, None)
             if status_clean and not status_clean.done():
                 status_clean.cancel()
+        # 同步取消该 (account, task) 尚未领取的队列作业，避免删除/换账号后补跑。
+        try:
+            from backend.services import execution_queue_runtime
+
+            execution_queue_runtime.cancel_queued_for_task(
+                account_name, task_name, reason="task_removed"
+            )
+        except Exception:
+            _logger.warning(
+                "清理任务 %s/%s 未领取队列作业失败", account_name, task_name
+            )
 
     def delete_task(self, task_name: str, account_name: Optional[str] = None) -> bool:
         """Delete one task or one shared multi-account task set.

@@ -74,7 +74,9 @@ def test_full_nine_stage_migration_idempotent_and_rollback(migration_env):
     # 1. Preflight
     pre = orch.preflight()
     assert pre["ok"] is True
-    assert pre["schema_version"] == 1
+    from backend.core.database import SCHEMA_VERSION
+
+    assert pre["schema_version"] == SCHEMA_VERSION
     assert pre["active_storage_mode"] == "json"
 
     # 2. Backup (source files untouched)

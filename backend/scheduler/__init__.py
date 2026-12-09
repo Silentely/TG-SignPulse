@@ -180,6 +180,51 @@ def _get_range_window(
     return start_dt, end_dt
 
 
+def _resolve_range_delay_seconds(
+    task_config: dict[str, Any], tz: ZoneInfo | None
+) -> tuple[float, float | None]:
+    """计算 range 模式本次随机延迟与窗口剩余秒数。
+
+    返回 ``(delay_seconds, remaining_seconds)``；配置缺失/解析失败时返回
+    ``(0.0, None)`` 并记录日志，保持原有「立即执行」兜底语义。延迟截断到
+    窗口剩余时间，跨午夜与 DST 由 ``_get_range_window`` 统一处理。
+    """
+    range_start_str = task_config.get("range_start")
+    range_end_str = task_config.get("range_end")
+    if not range_start_str or not range_end_str:
+        return 0.0, None
+
+    logger = logging.getLogger("backend.scheduler")
+    try:
+        now = datetime.now(tz) if tz is not None else datetime.now()
+        window = _get_range_window(range_start_str, range_end_str, now)
+        if window is None:
+            raise ValueError(f"无法解析时间段 {range_start_str}-{range_end_str}")
+        start_dt, end_dt = window
+        total_seconds = (end_dt - start_dt).total_seconds()
+        if total_seconds <= 0:
+            return 0.0, None
+        remaining = max(0.0, (end_dt - now).total_seconds())
+        delay_seconds = min(random.uniform(0, total_seconds), remaining)
+        logger.debug(
+            "Scheduler: 设置为随机时间段模式 (%s - %s)，将随机等待 %d 秒 (%.2f 分钟)",
+            range_start_str,
+            range_end_str,
+            int(delay_seconds),
+            delay_seconds / 60,
+        )
+        return delay_seconds, remaining
+    except (ValueError, KeyError, TypeError) as exc:
+        logger.error(
+            "Scheduler: 计算随机时间段延迟失败 (%s-%s): %s，将立即执行",
+            range_start_str,
+            range_end_str,
+            exc,
+            exc_info=True,
+        )
+        return 0.0, None
+
+
 def _daily_terminal_failure_recorded(
     last_run: Any, *, now: datetime, tz: ZoneInfo | None
 ) -> bool:
@@ -528,99 +573,110 @@ async def _job_run_sign_task(
         logger.info(
             "Scheduler: 正在运行签到任务 %s (账号: %s)", task_name, account_name
         )
-        if task_config and task_config.get("execution_mode") == "range":
-            if not is_compensation and not is_direct:
-                range_start_str = task_config.get("range_start")
-                range_end_str = task_config.get("range_end")
-                if range_start_str and range_end_str:
-                    try:
-                        # 用应用时区锚定当前时刻（与 cron trigger 语义一致）：
-                        # 原 naive datetime.now() 在进程 TZ 与 Web UI 时区不一致、
-                        # 或窗口跨 DST 切换时会算错窗口
-                        tz = _resolve_scheduler_timezone()
-                        now = datetime.now(tz) if tz is not None else datetime.now()
-                        # 窗口计算统一走 _get_range_window：跨天窗口（22:00→06:00）
-                        # 在凌晨迟到触发时必须回退 start_dt 一天，否则窗口会被算成
-                        # 32 小时，随机延迟可能把执行推到数小时后、远超 range_end
-                        window = _get_range_window(range_start_str, range_end_str, now)
-                        if window is None:
-                            raise ValueError(
-                                f"无法解析时间段 {range_start_str}-{range_end_str}"
-                            )
-                        start_dt, end_dt = window
+        is_range_mode = bool(
+            task_config and task_config.get("execution_mode") == "range"
+        )
+        range_delay_seconds = 0.0
+        range_remaining_seconds: float | None = None
+        if is_range_mode and not is_compensation and not is_direct:
+            range_delay_seconds, range_remaining_seconds = _resolve_range_delay_seconds(
+                task_config, tz
+            )
 
-                        # 计算总秒数
-                        total_seconds = (end_dt - start_dt).total_seconds()
+        # 持久执行队列：调度只负责准入，Worker 负责执行。开关关闭或 Worker
+        # 未运行时保持原有直接执行链路，便于一键回退。
+        from backend.infrastructure.queue import TriggerSource
+        from backend.services import execution_queue_runtime as queue_runtime
 
-                        if total_seconds > 0:
-                            # 生成随机延迟；misfire/迟到触发时截断到窗口剩余时间，
-                            # 避免把执行推过 range_end
-                            remaining = max(0.0, (end_dt - now).total_seconds())
-                            delay_seconds = min(
-                                random.uniform(0, total_seconds), remaining
-                            )
-                            logger.debug(
-                                "Scheduler: 任务 %s (账号=%s) 设置为随机时间段模式 (%s - %s)",
-                                task_name,
-                                account_name,
-                                range_start_str,
-                                range_end_str,
-                            )
-                            logger.debug(
-                                "Scheduler: 将随机等待 %d 秒 (%.2f 分钟) 后执行",
-                                int(delay_seconds),
-                                delay_seconds / 60,
-                            )
+        if queue_runtime.is_queue_execution_active():
+            if is_compensation:
+                trigger_source = TriggerSource.COMPENSATION
+            elif is_direct or is_range_mode:
+                trigger_source = TriggerSource.RANDOM_WINDOW
+            else:
+                trigger_source = TriggerSource.SCHEDULED
+            if not is_range_mode:
+                _ADAPTIVE_NEXT_RUNS.pop(job_id, None)
+            local_now = datetime.now(tz) if tz is not None else datetime.now()
+            # 队列 expires_at = available_at + ttl；range 模式要求窗口结束后
+            # 不再补执行，因此从剩余窗口里扣除随机延迟。
+            queue_ttl_seconds = (
+                max(0.0, range_remaining_seconds - range_delay_seconds)
+                if range_remaining_seconds is not None
+                else None
+            )
+            try:
+                admitted = await asyncio.to_thread(
+                    queue_runtime.enqueue_scheduled_run,
+                    account_name,
+                    task_name,
+                    trigger_source=trigger_source,
+                    local_date=local_now.strftime("%Y-%m-%d"),
+                    config_revision=str(task_config.get("revision") or ""),
+                    delay_seconds=range_delay_seconds,
+                    ttl_seconds=queue_ttl_seconds,
+                    force=False,
+                )
+            except Exception:
+                # 入队失败（数据库锁/容量上限等）回退直接执行，避免调度静默丢任务；
+                # 入队事务失败时不会留下队列记录，因此不会重复执行。
+                logger.exception(
+                    "Scheduler: 任务 %s (账号=%s) 入队失败，回退直接执行",
+                    task_name,
+                    account_name,
+                )
+                admitted = None
+            if admitted is not None:
+                logger.info(
+                    "Scheduler: 任务 %s (账号=%s) 已入队 job_id=%s created=%s 计划执行=%s",
+                    task_name,
+                    account_name,
+                    admitted.job_id,
+                    admitted.created,
+                    datetime.fromtimestamp(admitted.available_at).strftime(
+                        "%Y-%m-%d %H:%M:%S"
+                    ),
+                )
+                return
+            logger.warning(
+                "Scheduler: 持久执行队列暂不可用，任务 %s (账号=%s) 回退直接执行",
+                task_name,
+                account_name,
+            )
 
-                            if delay_seconds > 45.0 and scheduler and scheduler.running:
-                                from apscheduler.jobstores.base import JobLookupError
+        if range_delay_seconds > 0:
+            if range_delay_seconds > 45.0 and scheduler and scheduler.running:
+                from apscheduler.jobstores.base import JobLookupError
 
-                                oneshot_prefix = (
-                                    f"range-oneshot-{account_name}-{task_name}-"
-                                )
-                                for existing_j in scheduler.get_jobs():
-                                    if str(existing_j.id or "").startswith(
-                                        oneshot_prefix
-                                    ):
-                                        try:
-                                            scheduler.remove_job(existing_j.id)
-                                        except JobLookupError:
-                                            pass
-                                one_shot_run_time = now + timedelta(
-                                    seconds=delay_seconds
-                                )
-                                one_shot_id = f"range-oneshot-{account_name}-{task_name}-{int(one_shot_run_time.timestamp())}"
-                                logger.info(
-                                    "Scheduler: 任务 %s (账号=%s) 随机时间段延迟较大 (%.1f 秒)，转为 APScheduler 单次触发任务 %s (计划执行: %s)",
-                                    task_name,
-                                    account_name,
-                                    delay_seconds,
-                                    one_shot_id,
-                                    one_shot_run_time.strftime("%Y-%m-%d %H:%M:%S"),
-                                )
-                                scheduler.add_job(
-                                    _job_run_sign_task,
-                                    trigger=DateTrigger(
-                                        run_date=one_shot_run_time, timezone=tz
-                                    ),
-                                    id=one_shot_id,
-                                    args=[account_name, task_name, True],
-                                    replace_existing=True,
-                                    misfire_grace_time=3600,
-                                )
-                                return
-                            elif delay_seconds > 0:
-                                await asyncio.sleep(delay_seconds)
-
-                    except (ValueError, KeyError, TypeError) as e:
-                        logger.error(
-                            "Scheduler: 计算随机时间段延迟失败 (账号=%s, 任务=%s): %s，将立即执行",
-                            account_name,
-                            task_name,
-                            e,
-                            exc_info=True,
-                        )
-        elif task_config:
+                oneshot_prefix = f"range-oneshot-{account_name}-{task_name}-"
+                for existing_j in scheduler.get_jobs():
+                    if str(existing_j.id or "").startswith(oneshot_prefix):
+                        try:
+                            scheduler.remove_job(existing_j.id)
+                        except JobLookupError:
+                            pass
+                now = datetime.now(tz) if tz is not None else datetime.now()
+                one_shot_run_time = now + timedelta(seconds=range_delay_seconds)
+                one_shot_id = f"range-oneshot-{account_name}-{task_name}-{int(one_shot_run_time.timestamp())}"
+                logger.info(
+                    "Scheduler: 任务 %s (账号=%s) 随机时间段延迟较大 (%.1f 秒)，转为 APScheduler 单次触发任务 %s (计划执行: %s)",
+                    task_name,
+                    account_name,
+                    range_delay_seconds,
+                    one_shot_id,
+                    one_shot_run_time.strftime("%Y-%m-%d %H:%M:%S"),
+                )
+                scheduler.add_job(
+                    _job_run_sign_task,
+                    trigger=DateTrigger(run_date=one_shot_run_time, timezone=tz),
+                    id=one_shot_id,
+                    args=[account_name, task_name, True],
+                    replace_existing=True,
+                    misfire_grace_time=3600,
+                )
+                return
+            await asyncio.sleep(range_delay_seconds)
+        elif task_config and not is_range_mode:
             _ADAPTIVE_NEXT_RUNS.pop(job_id, None)
             # 错峰延迟由 CronTrigger 的 jitter 承担（见 create_cron_trigger），
             # 此处不再重复 sleep，避免实际延迟达到配置上限的两倍
@@ -665,6 +721,16 @@ async def _job_maintenance() -> None:
         sign_service = get_sign_task_service()
         await asyncio.to_thread(sign_service._cleanup_old_logs)
         sign_service._prune_stale_entries()
+        # 终态队列记录仅用于诊断与去重，保留 30 天后清理，避免表随触发次数增长。
+        from backend.services import execution_queue_runtime
+
+        pruned = await asyncio.to_thread(
+            execution_queue_runtime.prune_execution_history
+        )
+        if pruned:
+            logging.getLogger("backend.scheduler").info(
+                "Maintenance: 已清理 %s 条过期执行队列记录", pruned
+            )
     except Exception as exc:
         logging.getLogger("backend.scheduler").warning(
             "Maintenance job failed: %s", exc, exc_info=True

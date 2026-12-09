@@ -50,6 +50,8 @@ def api_client(tmp_path, monkeypatch) -> Iterator[TestClient]:
     monkeypatch.setenv("SIGN_TASK_FORCE_IN_MEMORY", "1")
     monkeypatch.setenv("SIGN_TASK_EXECUTION_TIMEOUT", "5")
     monkeypatch.setenv("AI_REQUEST_TIMEOUT", "5")
+    # 该 fixture 会执行完整 lifespan；关闭队列 Worker，避免后台轮询内存测试库。
+    monkeypatch.setenv("APP_EXECUTION_QUEUE_ENABLED", "false")
     monkeypatch.setenv("ADMIN_PASSWORD", "admin123")
 
     # 重置数据库模块状态

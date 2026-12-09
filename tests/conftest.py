@@ -131,6 +131,9 @@ def isolated_env(
     monkeypatch.setenv("APP_SECRET_KEY", "test-secret-key-0123456789abcdef")
     monkeypatch.setenv("TG_API_ID", "12345")
     monkeypatch.setenv("TG_API_HASH", "test-api-hash")
+    # TestClient lifespan 会启动队列 Worker；内存测试库上持续轮询会干扰鉴权/写入用例。
+    # 队列接线由 test_execution_queue_runtime.py 显式启动验证。
+    monkeypatch.setenv("APP_EXECUTION_QUEUE_ENABLED", "false")
     try:
         yield temp_data_dir
     finally:
