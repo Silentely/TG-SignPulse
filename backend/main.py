@@ -446,6 +446,16 @@ async def on_startup() -> None:
             "全局设置回灌环境变量失败（可忽略）", exc_info=True
         )
     try:
+        # Gateway 开关解析器：面板/环境变量统一下发到 tg_signer 默认执行路径。
+        from backend.services.runtime_settings import get_gateway_enabled
+        from tg_signer.core.gateway.runtime import set_gateway_policy_resolver
+
+        set_gateway_policy_resolver(get_gateway_enabled)
+    except Exception:
+        logging.getLogger("backend.startup").debug(
+            "Telegram Gateway 开关注册失败（可忽略）", exc_info=True
+        )
+    try:
         from backend.services.plugins import initialize_plugins_registry
 
         # 按面板设置加载插件，刷新导入阶段按旧环境变量加载的注册表。
@@ -831,6 +841,14 @@ async def on_shutdown() -> None:
                 log.info("Cleaned up %d plugin worker process(es) on shutdown", cleaned)
         except Exception:
             log.exception("Plugin worker processes cleanup failed")
+
+        # 释放 Gateway 借用绑定与 Actor（不关闭仍在引用计数生命周期内的会话）
+        try:
+            from tg_signer.core.gateway.runtime import shutdown_gateway_runtime
+
+            await shutdown_gateway_runtime()
+        except Exception:
+            log.exception("Telegram Gateway shutdown failed")
 
         # 统一收尾剩余受监督后台任务（延迟清理/后台 Job 等）并释放已注册资源
         # （包括 SemanticRuntime 与 monitor_http_client）

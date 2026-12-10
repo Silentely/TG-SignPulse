@@ -79,6 +79,9 @@ environment:
 | `SIGN_TASK_PEER_DIALOG_LIMIT` | `500` | 任务执行前通过 `get_dialogs` 预热会话缓存的上限条数（最小 1），为内存会话填充频道 access_hash |
 | `CHATS_CACHE_TTL_SECONDS` | `1800` | 账号会话列表缓存文件（`chats_cache.json`）有效期（秒）；刷新时与历史旧缓存增量合并 |
 | `PULSEFLOW_ENGINE_OVERRIDE` | （空=PulseFlow v4） | 紧急回退开关。设为 `classic` 或 `v3` 触发紧急回滚 Classic 引擎运行并记录 Critical 级别告警；若任务为 `flow_graph` 图结构任务则显式拒绝抛错 |
+| `APP_GATEWAY_ENABLED` | `true` | 是否让签到/PulseFlow/关键词监听经统一 `TelegramGateway` 借用既有连接（账号级写串行、FloodWait 冷却、peer 缓存）。设为 `false`（或全局设置文件 `gateway_enabled: false`，面板暂未提供开关）回退直连；绑定失败时也会自动回退 |
+| `APP_EXECUTION_QUEUE_ENABLED` | `true` | 调度触发是否先写入 SQLite 持久执行队列；`false` 或 Worker 不可用时回退 APScheduler 直接执行 |
+| `APP_DURABLE_EXECUTION_ENABLED` | `true` | 队列 Worker 的签到运行是否启用持久检查点与 `UNCERTAIN` 恢复；`false` 时回退 `run_task_with_logs` 直接执行 |
 
 > 说明：已移除「签到前扫历史今日终态即跳过」。手动/定时均直接执行动作流；若 bot 在执行过程中返回「已签到 / 签到成功」等，再停止后续步骤。定时是否当日应跑仍由本地 `sign_record`（`get_now()` / `TZ`·`APP_TIMEZONE`，默认香港时区）控制。
 

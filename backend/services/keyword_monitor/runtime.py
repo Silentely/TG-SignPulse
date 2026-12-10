@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+import weakref
 from typing import Any, Dict, List, Optional, Union
 
 from backend.services.keyword_monitor.continue_actions import (
@@ -106,6 +107,11 @@ class KeywordMonitorService:
         self._last_seen_persist = 0.0
         self._rule_state_store: Optional[Any] = None
         self._dispatcher_adapter: Optional[Any] = None
+        # client -> AccountClientSpec；监听客户端启用更新，绑定借用其连接。
+        # 弱键避免客户端关闭后残留映射，也避免 id 复用串到新客户端。
+        self._gateway_specs: "weakref.WeakKeyDictionary[Any, Any]" = (
+            weakref.WeakKeyDictionary()
+        )
 
     def set_update_dispatcher(self, dispatcher: Optional[Any]) -> None:
         """Bind a unified UpdateDispatcher so client handlers are shared with PulseFlow."""
@@ -152,7 +158,27 @@ class KeywordMonitorService:
         *,
         operation: str,
         max_retries: int = 4,
+        write: bool = True,
     ):
+        # 默认路径经统一 Gateway：写操作走账号级写锁串行，读操作走有界并发；
+        # 两者都经 FloodWait 冷却/单层重试。绑定缺失（Gateway 关闭/初始化失败/
+        # 测试替身）时保持既有直连重试。
+        try:
+            from tg_signer.core.gateway.runtime import get_gateway_runtime
+
+            gateway_runtime = get_gateway_runtime()
+            spec = getattr(self, "_gateway_specs", {}).get(client)
+            binding = await gateway_runtime.ensure_binding(client, spec)
+        except Exception:
+            binding = None
+        if binding is not None:
+            execute = binding.execute_write if write else binding.execute_read
+            return await execute(
+                callback,
+                allow_retry=max_retries > 1,
+                on_retry=lambda: self._ensure_client_ready(client),
+                max_attempts=max_retries,
+            )
         return await call_with_retry(
             callback,
             operation=operation,
@@ -1269,6 +1295,33 @@ class KeywordMonitorService:
                             )
                         continue
 
+                    # 统一 Gateway 借用绑定：监听客户端仍由既有引用计数生命周期
+                    # 持有，网关只接管发送串行化与 FloodWait 冷却。绑定失败不影响监听。
+                    try:
+                        from tg_signer.core.gateway.runtime import (
+                            build_account_client_spec,
+                            get_gateway_runtime,
+                        )
+
+                        spec = build_account_client_spec(
+                            account_name,
+                            workdir=session_dir,
+                            in_memory=in_memory,
+                            session_string=session_string,
+                            proxy=proxy,
+                            api_id=api_id,
+                            api_hash=api_hash,
+                            no_updates=False,
+                        )
+                        self._gateway_specs[client] = spec
+                        await get_gateway_runtime().ensure_binding(client, spec)
+                    except Exception:
+                        logger.debug(
+                            "关键词监听 Gateway 绑定失败，使用直连: account=%s",
+                            account_name,
+                            exc_info=True,
+                        )
+
                     self._handler_refs.append(
                         (
                             account_name,
@@ -1310,6 +1363,13 @@ class KeywordMonitorService:
                         client.remove_handler(*href)
                     except Exception:
                         pass
+                try:
+                    from tg_signer.core.gateway.runtime import release_gateway_client
+
+                    await release_gateway_client(client)
+                except Exception:
+                    pass
+                self._gateway_specs.pop(client, None)
                 try:
                     await client.__aexit__(None, None, None)
                 except Exception:

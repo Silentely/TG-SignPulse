@@ -126,6 +126,24 @@ class BaseUserWorker(Generic[ConfigT]):
             proxy,
             **client_kwargs,
         )
+        # 统一 Telegram Gateway 默认路径所需的不变规格；开关关闭或绑定失败时
+        # 既有直连路径保持不变。构造失败不得影响登录/执行。
+        try:
+            from tg_signer.core.gateway.runtime import build_account_client_spec
+
+            self._gateway_spec = build_account_client_spec(
+                account,
+                workdir=self._session_dir,
+                in_memory=in_memory,
+                session_string=session_string,
+                proxy=proxy,
+                api_id=api_id,
+                api_hash=api_hash,
+                no_updates=no_updates,
+            )
+        except Exception:
+            logger.debug("构造 Gateway 账号规格失败，使用直连路径", exc_info=True)
+            self._gateway_spec = None
         self.loop = self.app.loop
         self.user: Optional[User] = None
         self._config = None
@@ -187,6 +205,26 @@ class BaseUserWorker(Generic[ConfigT]):
         receipt = current_operation.get()
         if receipt is not None and receipt.state == OperationAttemptState.ATTEMPTED:
             max_retries = 1
+
+        # 默认执行路径经统一 Gateway：账号级写锁串行 + FloodWait 冷却/单层重试。
+        # allow_retry 跟随既有重试预算，保证「已尝试过外部操作」时绝不二次发送。
+        try:
+            from tg_signer.core.gateway.runtime import get_gateway_runtime
+
+            gateway_runtime = get_gateway_runtime()
+            binding = await gateway_runtime.ensure_binding(
+                self.app, getattr(self, "_gateway_spec", None)
+            )
+        except Exception:
+            binding = None
+        if binding is not None:
+            return await binding.execute_write(
+                callback,
+                allow_retry=max_retries > 1,
+                on_retry=self._ensure_app_ready,
+                max_attempts=max_retries,
+            )
+
         return await call_with_retry(
             callback,
             operation=operation,

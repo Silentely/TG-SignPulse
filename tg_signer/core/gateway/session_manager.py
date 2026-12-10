@@ -48,8 +48,18 @@ class SessionManager:
         mode = "memory" if spec.in_memory else "file"
         return f"{spec.account_name}::{mode}"
 
-    async def get_actor(self, spec: AccountClientSpec) -> AccountActor:
-        """Return an AccountActor for ``spec``, rebuilding if credentials/proxy/device changed."""
+    async def get_actor(
+        self,
+        spec: AccountClientSpec,
+        *,
+        invalidate_client_cache: bool = True,
+    ) -> AccountActor:
+        """Return an AccountActor for ``spec``, rebuilding if credentials/proxy/device changed.
+
+        ``invalidate_client_cache=False`` 供默认执行路径的借用模式使用：客户端
+        由 ``tg_signer.core.client`` 引用计数生命周期持有，配置指纹变化只重建
+        Actor，不得把仍在使用的客户端从缓存与引用计数中移除。
+        """
         key = self.actor_key_for(spec)
         fp = spec.config_fingerprint()
         old_actor: Optional[AccountActor] = None
@@ -75,7 +85,8 @@ class SessionManager:
 
         if old_actor is not None:
             await old_actor.close()
-            self._adapter.invalidate_cache(spec.account_name)
+            if invalidate_client_cache:
+                self._adapter.invalidate_cache(spec.account_name)
         return actor
 
     async def invalidate_account(self, account_name: str) -> int:

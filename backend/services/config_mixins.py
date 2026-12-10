@@ -111,6 +111,15 @@ def apply_global_settings_to_env(merged: Dict[str, Any]) -> None:
                 "true" if _coerce_community_gate(queue_raw) else "false"
             )
 
+    # 统一 Telegram Gateway 开关：默认开启；面板关闭时回灌 false，让默认
+    # 执行路径回退既有 client.py 直连。未出现在 merged 中时保留环境变量。
+    if "gateway_enabled" in merged:
+        gateway_raw = merged.get("gateway_enabled")
+        if gateway_raw is not None and str(gateway_raw).strip() != "":
+            os.environ["APP_GATEWAY_ENABLED"] = (
+                "true" if _coerce_community_gate(gateway_raw) else "false"
+            )
+
     for gkey, ekey in GLOBAL_SETTINGS_ENV_SYNC.items():
         val = merged.get(gkey)
         if val is None or str(val).strip() == "":
@@ -212,6 +221,14 @@ def normalize_global_settings(settings: Dict[str, Any]) -> Dict[str, Any]:
         normalized["execution_queue_enabled"] = _coerce_community_gate(
             normalized["execution_queue_enabled"]
         )
+
+    if "gateway_enabled" in normalized:
+        raw_gateway = normalized.get("gateway_enabled")
+        if raw_gateway is None or str(raw_gateway).strip() == "":
+            # 空值等同未设置：回退环境变量/默认开启，避免导入空值静默关闭网关。
+            normalized.pop("gateway_enabled", None)
+        else:
+            normalized["gateway_enabled"] = _coerce_community_gate(raw_gateway)
 
     for key, (low, high) in _GLOBAL_SETTING_INT_CLAMPS.items():
         if key in normalized:

@@ -177,13 +177,45 @@ class SignerRunnerMixin:
                 "SIGN_TASK_PEER_DIALOG_LIMIT", DEFAULT_DIALOG_LIMIT, 1
             )
             cache_lookup = getattr(self, "_find_cached_chat", None)
-            return await resolve_peer_id(
-                self.app,
+
+            async def _resolve():
+                return await resolve_peer_id(
+                    self.app,
+                    chat.chat_id,
+                    name=chat.name,
+                    expected_name=chat.name,
+                    dialog_limit=dialog_limit,
+                    cache_lookup=cache_lookup,
+                )
+
+            # 经统一 Gateway 借用绑定：peer 解析走账号只读并发预算，并按账号
+            # TTL 缓存结果；未绑定（开关关闭/测试替身）时保持原直连行为。
+            try:
+                from tg_signer.core.gateway.runtime import (
+                    get_gateway_runtime,
+                    peer_cache_scope,
+                )
+
+                binding = await get_gateway_runtime().ensure_binding(
+                    self.app, getattr(self, "_gateway_spec", None)
+                )
+            except Exception:
+                binding = None
+            if binding is None:
+                return await _resolve()
+            # peer 预热落在客户端本地存储：缓存键必须包含客户端作用域与解析
+            # 输入，string session 每轮新客户端不会复用旧客户端的解析结果。
+            cache_key = (
+                peer_cache_scope(self.app),
                 chat.chat_id,
-                name=chat.name,
-                expected_name=chat.name,
-                dialog_limit=dialog_limit,
-                cache_lookup=cache_lookup,
+                chat.name,
+                dialog_limit,
+            )
+            return await binding.resolve_peer(
+                chat.chat_id,
+                lambda _ref: _resolve(),
+                cache_key=cache_key,
+                on_retry=self._ensure_app_ready,
             )
         except asyncio.CancelledError:
             raise

@@ -647,6 +647,27 @@ def _resolve_account_credential_pair(name: str):
     return resolved
 
 
+def resolve_account_api_credentials(
+    name: str,
+    api_id: int = None,
+    api_hash: str = None,
+):
+    """解析账号实际使用的 (api_id, api_hash)。
+
+    统一 ``get_client`` 与 Gateway ``AccountClientSpec`` 的解析口径，避免两处
+    各自推断凭据导致指纹不一致；显式传入必须成对，否则 fail-closed。
+    """
+    if bool(api_id) != bool(api_hash):
+        raise ApiConfigError("API ID 与 API Hash 必须成对提供，禁止与全局配置单边拼接")
+    if not api_id or not api_hash:
+        account_pair = _resolve_account_credential_pair(name)
+        if account_pair is not None:
+            api_id, api_hash = account_pair
+        else:
+            api_id, api_hash = get_api_config()
+    return api_id, api_hash
+
+
 def _credential_fingerprint(api_id, api_hash) -> str:
     import hashlib
 
@@ -731,6 +752,14 @@ async def _safe_close_client(client, timeout: float = 5.0) -> None:
                     await asyncio.wait_for(res, timeout=2.0)
         except Exception:
             pass
+        # 客户端已经关闭：解除 Gateway 借用绑定，避免 Actor 继续指向失效连接。
+        # 延迟导入防止 client.py <- gateway.runtime 的模块级循环依赖。
+        try:
+            from tg_signer.core.gateway.runtime import release_gateway_client
+
+            await release_gateway_client(client)
+        except Exception:
+            pass
 
 
 async def close_cached_clients() -> None:
@@ -758,15 +787,9 @@ def get_client(
     proxy = proxy or get_proxy()
 
     # fail-closed：显式只传了 api_id / api_hash 中的一项时，禁止与全局配置拼接
-    if bool(api_id) != bool(api_hash):
-        raise ApiConfigError("API ID 与 API Hash 必须成对提供，禁止与全局配置单边拼接")
-
-    if not api_id or not api_hash:
-        account_pair = _resolve_account_credential_pair(name)
-        if account_pair is not None:
-            api_id, api_hash = account_pair
-        else:
-            api_id, api_hash = get_api_config()
+    api_id, api_hash = resolve_account_api_credentials(
+        name, api_id=api_id, api_hash=api_hash
+    )
 
     credential_fp = _credential_fingerprint(api_id, api_hash)
 

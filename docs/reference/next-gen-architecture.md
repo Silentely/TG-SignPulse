@@ -403,6 +403,15 @@ Standalone 持续使用单容器与 SQLite。镜像在降权后以同 UID 的 Ti
 - **回滚**：`execution_queue_enabled=false`、`APP_EXECUTION_QUEUE_ENABLED=false` 或 Worker 未运行/入队异常时，调度器自动回退原有 APScheduler 直接执行路径；无需回滚数据库结构。
 - **边界**：本批只保证同一触发键不重复建运行、停机重领与并发 fencing，不宣称 Telegram 外部操作 Exactly-Once；持久检查点与 `UNCERTAIN` 人工核验仍按 ADR-002 独立灰度。
 
+### ADR-021（Batch 4c，路线图 Batch 4 收尾）统一 Telegram Gateway 切入默认执行路径
+
+- **原有问题**：`TelegramGateway`/`AccountActor`/`RateLimitManager`/`PeerResolver` 已完成组件级验证，但生产默认仍直接使用 `client.py` 的引用计数客户端：发送路径没有账号级统一写串行，FloodWait 冷却只在各层各自处理，peer 预热每次重新解析；无法为后续会话所有权与运行时可观测性提供单一口径。
+- **最终方案**：新增 `tg_signer/core/gateway/runtime.py` 作为默认接线层。签到、PulseFlow 与关键词监听在既有 `async with client` 连接生命周期内，按账号规格取得 `AccountActor` 并**借用**该连接：写操作经账号级写锁串行并由 `RateLimitManager` 统一 FloodWait 冷却与单层有界重试；经绑定执行的读操作（peer 解析、监听消息读取）受有界并发约束；peer 预热结果按账号 + 客户端作用域 TTL 缓存（string session 每轮新客户端仍会重新预热）。借用模式不重复 `connect()`、不关闭客户端，客户端关闭（引用计数归零/监听停止）时自动解除绑定。按钮回调确认等自带超时/重试语义的链路只借用写锁串行化，保留原有错误处理。
+- **开关与回退**：`gateway_enabled` / `APP_GATEWAY_ENABLED`（默认开启；面板暂未提供开关，可通过环境变量或全局设置文件配置）；关闭、客户端未连接、Gateway 初始化/绑定失败时逐次回退既有直连路径。开关解析器由 backend 启动时注册，CLI 直接读取环境变量。**登录、Session 导入、凭据与旧数据格式均不变；手动「立即执行」仍为同步直跑，但其发送操作同样经 Gateway 串行与冷却**。
+- **兼容与迁移**：不新增数据库表、不改变 `/data` 目录结构、不迁移旧 JSON/Session；`AccountClientSpec` 仅复用 `get_client` 的凭据与代理解析口径（设备字段当前无调用入口，保持默认）。新旧客户端缓存键、`file`/`memory` 模式隔离与引用计数语义保持原样（ADR-011 决策继续有效）。
+- **回滚**：`APP_GATEWAY_ENABLED=false`（或全局设置 `gateway_enabled: false`）重启即恢复全部直连路径；无需回滚数据或回退版本。
+- **已知边界**：`Message.click` 兜底、部分只读历史扫描、插件上下文内的直接客户端调用，以及关键词监听 continue 动作里的按钮回调请求仍走 SDK 既有链路（任务级账号锁仍保证同账号任务串行）；`UpdateDispatcher` 维持现有统一入口，未在本批强拆监听。同账号 `file`/`memory` 双模式仍按 ADR-011 保持独立 Actor（写锁不跨模式共享），但账号 FloodWait 冷却按账号名共享（保护同一账号），避免提前合并会话；FloodWait 超过 300 秒时不再在发送调用内长时间阻塞，而是以 `FloodWaitActiveError`（含整数 `value` 与 `retry_after_seconds`）记录账号冷却并快速失败，由任务级失败分类与冷却策略接手（300 秒与既有 `call_with_retry(max_flood_wait=300)` 对齐；捕获原始 Pyrogram `FloodWait` 类型的自定义代码需改用共享解析器）。
+
 ---
 
 ## 7. 数据权威来源（Source of Truth）治理总表（Batch 2b 确立）

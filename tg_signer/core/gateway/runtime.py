@@ -1,0 +1,489 @@
+"""默认执行路径的 Telegram Gateway 绑定（Batch 4c）。
+
+把既有 ``TelegramGateway`` / ``AccountActor`` / ``RateLimitManager`` /
+``PeerResolver`` 接入签到、PulseFlow 与关键词监听的默认连接路径：
+
+* 执行前按 ``AccountClientSpec`` 取得账号 ``AccountActor``，并**借用**既有
+  ``tg_signer.core.client`` 引用计数连接（不重复 connect、不提前 close）；
+* 写操作（发送文本/骰子/转发等）经账号级写锁串行化，并经 ``RateLimitManager``
+  统一 FloodWait 冷却与单层有界重试；
+* 经绑定执行的读操作（如 peer 解析、监听消息读取）走有界并发信号量；peer
+  预热结果经 ``PeerResolver`` 按账号 + 客户端作用域 TTL 缓存；
+* ``gateway_enabled`` / ``APP_GATEWAY_ENABLED``（默认开启）关闭，或 Gateway
+  初始化/绑定失败时，调用方逐次回退既有直连路径，确保网关故障不影响登录与
+  发起执行；已进入绑定的 Telegram 操作错误仍按既有任务失败分类处理。
+
+为兼容 CLI 的多事件循环（``_run_signers_isolated``）与测试隔离，运行时实例按
+事件循环惰性创建；绑定只存在于同一 loop 内，跨 loop 不共享 asyncio.Lock。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import contextvars
+import itertools
+import logging
+import os
+import weakref
+from dataclasses import dataclass
+from typing import Any, Awaitable, Callable, Dict, Optional, TypeVar
+
+from tg_signer.core.gateway.account_actor import AccountActor, ExecutionLease
+from tg_signer.core.gateway.gateway import TelegramGateway
+from tg_signer.core.gateway.kurigram_adapter import AccountClientSpec
+from tg_signer.core.gateway.rate_limit import AccountRateBudget, RateLimitManager
+from tg_signer.core.gateway.session_manager import SessionManager
+
+T = TypeVar("T")
+
+logger = logging.getLogger("tg-signer.gateway")
+
+# 与既有 ``call_with_retry(max_flood_wait=300)`` 默认值对齐：短 FloodWait
+# 在网关内等待并重试，超限交给上层失败分类与账号冷却。
+DEFAULT_INLINE_FLOOD_WAIT_CAP_SECONDS = 300.0
+# 与既有 call_with_retry(max_retries=4) 的总尝试次数对齐，避免多层重试叠加。
+DEFAULT_GATEWAY_RETRY_BUDGET = 3
+
+_POLICY_RESOLVER: Optional[Callable[[], bool]] = None
+_ENABLED_OVERRIDE: Optional[bool] = None
+
+# 每个事件循环一个运行时：CLI 会为每次运行新建 loop，asyncio.Lock 不可跨 loop 复用。
+_RUNTIMES: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, GatewayRuntime]" = (
+    weakref.WeakKeyDictionary()
+)
+
+# 当前协程已持有哪些 GatewayRuntime._lock（用于关闭回调重入时避免自锁）。
+_LOCK_HELD: contextvars.ContextVar[frozenset[int]] = contextvars.ContextVar(
+    "gateway_runtime_locks_held", default=frozenset()
+)
+# 每个客户端对象的稳定 peer 缓存作用域：string session 每轮新建客户端会拿到
+# 新作用域，确保新客户端仍执行 peer 预热，不会复用旧客户端的解析结果。
+_PEER_SCOPE_SEQ = itertools.count(1)
+_PEER_SCOPES: "weakref.WeakKeyDictionary[Any, str]" = weakref.WeakKeyDictionary()
+
+
+def peer_cache_scope(client: Any) -> str:
+    try:
+        scope = _PEER_SCOPES.get(client)
+    except TypeError:  # pragma: no cover - 不可弱引用/不可哈希替身
+        scope = None
+    if not scope:
+        scope = f"{id(client)}:{next(_PEER_SCOPE_SEQ)}"
+        try:
+            _PEER_SCOPES[client] = scope
+        except TypeError:  # pragma: no cover
+            pass
+    return str(scope)
+
+
+def _parse_bool(value: Any, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes", "on"}:
+            return True
+        if normalized in {"0", "false", "no", "off"}:
+            return False
+    return default
+
+
+def set_gateway_policy_resolver(
+    resolver: Optional[Callable[[], bool]],
+) -> None:
+    """注册宿主（backend）的开关解析器；返回 None 时回退环境变量。"""
+    global _POLICY_RESOLVER
+    _POLICY_RESOLVER = resolver
+
+
+def set_gateway_enabled_override(value: Optional[bool]) -> None:
+    """测试/运维显式覆盖开关（优先级最高）。"""
+    global _ENABLED_OVERRIDE
+    _ENABLED_OVERRIDE = value
+
+
+def is_gateway_enabled() -> bool:
+    """是否走统一 Gateway 默认路径（默认 True）。"""
+    if _ENABLED_OVERRIDE is not None:
+        return bool(_ENABLED_OVERRIDE)
+    if _POLICY_RESOLVER is not None:
+        try:
+            return bool(_POLICY_RESOLVER())
+        except Exception:  # noqa: BLE001 - 解析失败按默认开启处理
+            logger.debug("Gateway 开关解析失败，按默认开启处理", exc_info=True)
+    return _parse_bool(os.getenv("APP_GATEWAY_ENABLED"), True)
+
+
+def build_account_client_spec(
+    account_name: str,
+    *,
+    workdir: Any = ".",
+    in_memory: bool = False,
+    session_string: Optional[str] = None,
+    proxy: Any = None,
+    api_id: Optional[int] = None,
+    api_hash: Optional[str] = None,
+    device_model: Optional[str] = None,
+    system_version: Optional[str] = None,
+    app_version: Optional[str] = None,
+    lang_code: Optional[str] = None,
+    system_lang_code: Optional[str] = None,
+    no_updates: Optional[bool] = None,
+) -> AccountClientSpec:
+    """按 ``get_client`` 的口径构造账号规格（凭据/代理解析一致）。"""
+    from tg_signer.core.client import get_proxy
+
+    # 与 ``get_client`` 的 ``proxy or get_proxy()`` 口径保持一致：空 dict 视为未配置。
+    resolved_proxy = proxy if (isinstance(proxy, dict) and proxy) else get_proxy(proxy)
+    try:
+        from tg_signer.core.client import resolve_account_api_credentials
+
+        api_id, api_hash = resolve_account_api_credentials(
+            account_name, api_id=api_id, api_hash=api_hash
+        )
+    except Exception:  # noqa: BLE001 - 解析失败保留原值，绑定阶段会安全回退
+        logger.debug(
+            "Gateway 账号凭据解析失败，使用原始配置: account=%s",
+            account_name,
+            exc_info=True,
+        )
+    return AccountClientSpec(
+        account_name=str(account_name),
+        workdir=workdir,
+        in_memory=bool(in_memory),
+        session_string=session_string,
+        proxy=resolved_proxy,
+        api_id=api_id,
+        api_hash=api_hash,
+        device_model=device_model,
+        system_version=system_version,
+        app_version=app_version,
+        lang_code=lang_code,
+        system_lang_code=system_lang_code,
+        no_updates=no_updates,
+    )
+
+
+def is_bindable_client(client: Any) -> bool:
+    """只绑定真实 ``Client`` 实例，测试替身/Mock 一律走既有直连路径。"""
+    try:
+        from tg_signer.core.client import Client
+    except Exception:  # pragma: no cover - client 导入失败时安全回退
+        return False
+    return isinstance(client, Client)
+
+
+@dataclass
+class GatewayBinding:
+    """一次执行作用域内对某账号 Actor 的借用绑定。"""
+
+    runtime: "GatewayRuntime"
+    actor: AccountActor
+    client: Any
+    spec: AccountClientSpec
+    lease: ExecutionLease
+
+    async def execute_write(
+        self,
+        fn: Callable[[], Awaitable[T]],
+        *,
+        allow_retry: bool = True,
+        on_retry: Optional[Callable[[], Awaitable[None]]] = None,
+        max_attempts: Optional[int] = None,
+    ) -> T:
+        if self.actor.is_write_held():
+            # 外层已持有写锁：直接执行，避免 ActorReentrancyError 造成原本可用的
+            # 嵌套发送路径回归；串行化仍由外层写锁保证。
+            return await fn()
+        return await self.actor.execute_write(
+            lambda _client: fn(),
+            allow_retry=allow_retry,
+            on_retry=on_retry,
+            max_attempts=max_attempts,
+        )
+
+    async def execute_write_raw(self, fn: Callable[[], Awaitable[T]]) -> T:
+        """仅串行化、保留调用方自带重试语义（如按钮回调确认）。"""
+        if self.actor.is_write_held():
+            return await fn()
+        return await self.actor.execute_write_raw(lambda _client: fn())
+
+    async def execute_read(
+        self,
+        fn: Callable[[], Awaitable[T]],
+        *,
+        allow_retry: bool = True,
+        on_retry: Optional[Callable[[], Awaitable[None]]] = None,
+        max_attempts: Optional[int] = None,
+    ) -> T:
+        return await self.actor.execute_read(
+            lambda _client: fn(),
+            allow_retry=allow_retry,
+            on_retry=on_retry,
+            max_attempts=max_attempts,
+        )
+
+    async def resolve_peer(
+        self,
+        peer_ref: Any,
+        fetcher: Callable[[Any], Awaitable[Any]],
+        *,
+        force_refresh: bool = False,
+        cache_key: Any = None,
+        on_retry: Optional[Callable[[], Awaitable[None]]] = None,
+    ) -> Any:
+        async def _fetch(ref: Any) -> Any:
+            return await self.actor.execute_read(
+                lambda _client: fetcher(ref), on_retry=on_retry
+            )
+
+        # cache_key 需同时覆盖客户端身份（peer 预热是客户端本地存储状态）与
+        # 解析输入（name/username/dialog_limit），避免新客户端复用旧解析结果。
+        return await self.runtime.gateway.peer_resolver.resolve(
+            self.spec.account_name,
+            cache_key if cache_key is not None else peer_ref,
+            _fetch,
+            force_refresh=force_refresh,
+        )
+
+    async def release(self) -> None:
+        """释放租约并解除借用；调用方需保证该绑定仍是当前注册绑定。"""
+        try:
+            self.actor.release_lease(self.lease.owner_id)
+        finally:
+            await self.actor.release_adopted_client(self.client)
+
+
+class GatewayRuntime:
+    """当前事件循环内共享的 Gateway 绑定、冷却与健康状态。"""
+
+    def __init__(
+        self,
+        *,
+        gateway: Optional[TelegramGateway] = None,
+        rate_limiter: Optional[RateLimitManager] = None,
+    ) -> None:
+        budget = AccountRateBudget(
+            max_concurrent_reads=4,
+            max_gateway_retries=DEFAULT_GATEWAY_RETRY_BUDGET,
+            inline_flood_wait_cap_seconds=DEFAULT_INLINE_FLOOD_WAIT_CAP_SECONDS,
+            base_backoff_seconds=1.0,
+        )
+        self.rate_limiter = rate_limiter or RateLimitManager(default_budget=budget)
+        self.gateway = gateway or TelegramGateway(rate_limiter=self.rate_limiter)
+        self._bindings: "weakref.WeakKeyDictionary[Any, GatewayBinding]" = (
+            weakref.WeakKeyDictionary()
+        )
+        self._by_actor: Dict[str, GatewayBinding] = {}
+        self._lock = asyncio.Lock()
+        self._shutdown = False
+
+    # ---------- 绑定生命周期 ----------
+
+    @contextlib.asynccontextmanager
+    async def _critical_section(self):
+        """运行注册表临界区；同一协程重入（关闭回调链）时直接放行避免自锁。"""
+        held = _LOCK_HELD.get()
+        if id(self) in held:
+            yield
+            return
+        token = _LOCK_HELD.set(held | {id(self)})
+        try:
+            async with self._lock:
+                yield
+        finally:
+            _LOCK_HELD.reset(token)
+
+    async def _drop_binding_locked(self, binding: GatewayBinding) -> None:
+        """在持有 ``_lock`` 时移除绑定并解除借用（不关闭客户端）。"""
+        self._bindings.pop(binding.client, None)
+        if self._by_actor.get(binding.actor.actor_key) is binding:
+            self._by_actor.pop(binding.actor.actor_key, None)
+        try:
+            await binding.release()
+        except Exception:  # noqa: BLE001 - 清理失败不阻断新绑定
+            logger.debug("Gateway 绑定释放失败", exc_info=True)
+
+    async def ensure_binding(
+        self, client: Any, spec: Optional[AccountClientSpec]
+    ) -> Optional[GatewayBinding]:
+        """取得/创建绑定；任何初始化问题都返回 None 让调用方回退直连。"""
+        if self._shutdown or spec is None or not is_gateway_enabled():
+            return None
+        if not is_bindable_client(client):
+            return None
+        if not bool(getattr(client, "is_connected", False)):
+            # 尚未连接时由既有 async with client 负责建立连接，绑定等下一次调用。
+            return None
+
+        actor_key = SessionManager.actor_key_for(spec)
+        fingerprint = spec.config_fingerprint()
+        async with self._critical_section():
+            if self._shutdown:
+                return None
+            existing = self._bindings.get(client)
+            if existing is not None and existing.actor.actor_key != actor_key:
+                # 模式（file/memory）切换：同一客户端不能同时属于两个 Actor。
+                await self._drop_binding_locked(existing)
+                existing = None
+            if existing is not None:
+                if existing.actor.config_fingerprint != fingerprint:
+                    # 凭据/代理/设备/模式变更：释放旧绑定，交给 SessionManager
+                    # 按新指纹重建 Actor；旧客户端不被关闭。
+                    await self._drop_binding_locked(existing)
+                    existing = None
+                elif not existing.actor.adopted:
+                    # 连接中断后 Actor 会主动解除借用（避免指向失效连接）；
+                    # 客户端重新连上时应恢复借用，而不是让旧绑定永久失败。
+                    try:
+                        await existing.actor.adopt_client(client)
+                    except Exception:  # noqa: BLE001 - 恢复失败回退直连
+                        await self._drop_binding_locked(existing)
+                        return None
+                if existing is not None:
+                    existing.actor.touch()
+                    return existing
+
+            previous = self._by_actor.get(actor_key)
+            if previous is not None and previous.client is not client:
+                # 同一账号/模式出现新的客户端实例（上一连接已随引用计数关闭）：
+                # 旧绑定解除借用，但绝不关闭任何一方的客户端。
+                await self._drop_binding_locked(previous)
+
+            try:
+                actor = await self.gateway.sessions.get_actor(
+                    spec, invalidate_client_cache=False
+                )
+                await actor.adopt_client(client)
+            except Exception as exc:  # noqa: BLE001 - 初始化失败回退直连
+                logger.warning(
+                    "Telegram Gateway 初始化失败，回退既有直连链路: account=%s error=%s",
+                    spec.account_name,
+                    exc,
+                )
+                return None
+
+            lease = actor.acquire_lease(f"binding:{id(client)}")
+            binding = GatewayBinding(
+                runtime=self,
+                actor=actor,
+                client=client,
+                spec=spec,
+                lease=lease,
+            )
+            self._bindings[client] = binding
+            self._by_actor[actor_key] = binding
+            return binding
+
+    def binding_for_client(self, client: Any) -> Optional[GatewayBinding]:
+        """已绑定客户端的查表（不隐式创建绑定）。"""
+        if self._shutdown or not is_gateway_enabled():
+            return None
+        return self._bindings.get(client)
+
+    async def release_client(self, client: Any) -> None:
+        """解除某客户端的绑定（不关闭客户端）。
+
+        在临界区内完成 pop 与借用解除，避免并发 ``ensure_binding`` 在释放
+        空窗内接管同一客户端后被旧的 release 误解除。
+        """
+        async with self._critical_section():
+            binding = self._bindings.pop(client, None)
+            if binding is None:
+                return
+            if self._by_actor.get(binding.actor.actor_key) is binding:
+                self._by_actor.pop(binding.actor.actor_key, None)
+            try:
+                await binding.release()
+            except Exception:  # noqa: BLE001 - 关闭路径不得抛出
+                logger.debug("Gateway 绑定释放失败", exc_info=True)
+
+    async def execute_write_for_client(
+        self,
+        client: Any,
+        callback: Callable[[], Awaitable[T]],
+        *,
+        allow_retry: bool = True,
+        on_retry: Optional[Callable[[], Awaitable[None]]] = None,
+        max_attempts: Optional[int] = None,
+    ) -> T:
+        binding = self._bindings.get(client)
+        if binding is None:
+            return await callback()
+        return await binding.execute_write(
+            callback,
+            allow_retry=allow_retry,
+            on_retry=on_retry,
+            max_attempts=max_attempts,
+        )
+
+    async def execute_write_raw_for_client(
+        self, client: Any, callback: Callable[[], Awaitable[T]]
+    ) -> T:
+        binding = self._bindings.get(client)
+        if binding is None:
+            return await callback()
+        return await binding.execute_write_raw(callback)
+
+    def health_snapshot(self):
+        return self.gateway.health_snapshot()
+
+    async def shutdown(self) -> None:
+        async with self._critical_section():
+            self._shutdown = True
+            bindings = list(self._bindings.values())
+            self._bindings.clear()
+            self._by_actor.clear()
+        for binding in bindings:
+            try:
+                await binding.release()
+            except Exception:  # noqa: BLE001
+                logger.debug("Gateway 关闭时释放绑定失败", exc_info=True)
+        try:
+            await self.gateway.shutdown()
+        except Exception:  # noqa: BLE001
+            logger.debug("Telegram Gateway 关闭失败", exc_info=True)
+
+
+def get_gateway_runtime() -> GatewayRuntime:
+    """返回当前事件循环的 Gateway 运行时（惰性创建）。"""
+    loop = asyncio.get_running_loop()
+    runtime = _RUNTIMES.get(loop)
+    if runtime is None:
+        runtime = GatewayRuntime()
+        _RUNTIMES[loop] = runtime
+    return runtime
+
+
+async def release_gateway_client(client: Any) -> None:
+    """关闭/停止客户端时解除绑定；跨 loop 或未初始化时静默跳过。"""
+    if client is None or not _RUNTIMES:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    runtime = _RUNTIMES.get(loop)
+    if runtime is not None:
+        await runtime.release_client(client)
+
+
+async def shutdown_gateway_runtime() -> None:
+    """应用关闭时释放所有 loop 的绑定与 Actor（默认路径只解除借用）。"""
+    runtimes = list(_RUNTIMES.values())
+    _RUNTIMES.clear()
+    for runtime in runtimes:
+        try:
+            await runtime.shutdown()
+        except Exception:  # noqa: BLE001
+            logger.debug("Gateway 运行时关闭失败", exc_info=True)
+
+
+def reset_gateway_runtime_for_tests() -> None:
+    """测试辅助：丢弃当前进程的运行时注册表（不执行异步关闭）。"""
+    _RUNTIMES.clear()
+    set_gateway_enabled_override(None)
+    set_gateway_policy_resolver(None)

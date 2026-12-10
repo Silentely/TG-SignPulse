@@ -117,6 +117,12 @@ tg_signer/
 - `UserSigner` 多重继承：Runner + Actions + Matchers + Config + `BaseUserWorker[SignConfigV3]`
 - 工作目录约定：`_workdir` / `_tasks_dir = "signs"`（backend 会覆盖适配）
 
+### 统一 Telegram Gateway 默认路径（`core/gateway/`）
+
+- `gateway/runtime.py`：按事件循环惰性创建 `GatewayRuntime`；执行期在既有 `async with client` 内把连接**借用**给 `AccountActor`（`adopt_client`），写操作经账号级写锁 + `RateLimitManager`，peer 预热经 `PeerResolver`，客户端关闭时自动解绑。
+- 开关：`gateway_enabled` / `APP_GATEWAY_ENABLED`（默认开）；关闭、客户端未连接或绑定失败逐次回退既有 `client.py` 直连。`AccountActor` 借用模式绝不 `connect()`/`close()` 客户端，会话生命周期仍属 `client.py` 引用计数。
+- 接入点：`core/runtime.py:_call_with_retry`（签到/CLI 发送）、`core/signer_runner.py:_resolve_chat_peer`、`core/signer_actions.py:request_callback_answer`（仅串行化）、`backend/services/keyword_monitor/runtime.py`（启动绑定 + 发送/转发）。
+
 ## 对外接口（库视角）
 
 | 符号 | 来源 | 调用方 |

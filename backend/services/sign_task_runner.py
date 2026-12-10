@@ -1378,6 +1378,14 @@ async def _runner_finalize(state: TaskExecutionContext | Dict[str, Any]) -> None
                 # 取不到 key（非 Client 实例的测试替身）时按 0 处理，保持原有清理语义。
                 app_key = getattr(app, "key", None) or ""
                 if get_client_refcount(app_key) <= 0:
+                    # 真正断开前解除 Gateway 借用绑定；若连接仍被监听等其它
+                    # 协程引用（refcount>0），保留绑定避免影响共享会话。
+                    with contextlib.suppress(Exception):
+                        from tg_signer.core.gateway.runtime import (
+                            release_gateway_client,
+                        )
+
+                        await release_gateway_client(app)
                     with contextlib.suppress(Exception):
                         await app.stop()
 

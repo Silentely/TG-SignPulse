@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import math
+import random
 import time
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Dict, Optional, TypeVar
@@ -10,6 +13,9 @@ from typing import Awaitable, Callable, Dict, Optional, TypeVar
 from tg_signer.runtime.errors import ErrorCategory, ErrorClassification, ErrorClassifier
 
 T = TypeVar("T")
+
+# 与既有任务日志同源：子 logger 会传播到 "tg-signer" 的 TaskLogHandler。
+logger = logging.getLogger("tg-signer.gateway")
 
 
 class FloodWaitActiveError(RuntimeError):
@@ -30,7 +36,9 @@ class FloodWaitActiveError(RuntimeError):
         )
         self.account_name = account_name
         self.retry_after_seconds = float(retry_after_seconds)
-        self.value = self.retry_after_seconds
+        # 既有 FloodWait 解析链（tg_signer.utils / flow_adapter）按整数
+        # ``value`` 识别等待秒数；向上取整避免提前重试撞冷却。
+        self.value = int(math.ceil(self.retry_after_seconds))
         self.cooldown_until = float(cooldown_until)
 
 
@@ -127,11 +135,20 @@ class RateLimitManager:
         fn: Callable[[], Awaitable[T]],
         *,
         allow_retry: bool = True,
+        on_retry: Optional[Callable[[], Awaitable[None]]] = None,
+        max_attempts: Optional[int] = None,
     ) -> T:
-        """Execute an operation under per-account cooldown & bounded single-layer retry."""
+        """Execute an operation under per-account cooldown & bounded single-layer retry.
+
+        ``max_attempts`` 允许调用方收紧总尝试次数（例如既有 ``call_with_retry``
+        的 ``max_retries``），但不会放大账号默认重试预算。
+        """
         self.ensure_not_cooling_down(account_name)
         budget = self.get_account_budget(account_name)
-        max_attempts = 1 + (budget.max_gateway_retries if allow_retry else 0)
+        attempts = 1 + (budget.max_gateway_retries if allow_retry else 0)
+        if max_attempts is not None:
+            attempts = min(attempts, max(1, int(max_attempts)))
+        max_attempts = attempts
         acct_stats = self._stats.setdefault(
             account_name, {"flood_waits": 0, "retries": 0, "rejected_cooldown": 0}
         )
@@ -152,9 +169,22 @@ class RateLimitManager:
                         and wait_sec <= budget.inline_flood_wait_cap_seconds
                     ):
                         acct_stats["retries"] += 1
+                        logger.warning(
+                            "账号 %s 触发 FloodWait，%ss 后重试 (%s/%s)",
+                            account_name,
+                            int(wait_sec),
+                            attempt,
+                            max_attempts,
+                        )
+                        await self._run_retry_hook(on_retry)
                         await self._sleep(wait_sec)
                         self.clear_cooldown(account_name)
                         continue
+                    logger.warning(
+                        "账号 %s 触发长时 FloodWait (%ss)，进入冷却并交由上层失败分类",
+                        account_name,
+                        int(wait_sec),
+                    )
                     err = FloodWaitActiveError(
                         account_name,
                         retry_after_seconds=wait_sec,
@@ -171,7 +201,21 @@ class RateLimitManager:
                     and attempt < max_attempts
                 ):
                     acct_stats["retries"] += 1
-                    await self._sleep(budget.base_backoff_seconds * attempt)
+                    # 与既有 call_with_retry 一致的指数退避（1/2/4… 秒，±20% 抖动）
+                    base = budget.base_backoff_seconds * (2 ** (attempt - 1))
+                    delay = min(8.0, base)
+                    if delay > 0:
+                        delay = round(delay * random.uniform(0.8, 1.2), 2)
+                    logger.warning(
+                        "账号 %s 操作暂时失败，%ss 后重试 (%s/%s): %s",
+                        account_name,
+                        delay,
+                        attempt,
+                        max_attempts,
+                        type(exc).__name__,
+                    )
+                    await self._run_retry_hook(on_retry)
+                    await self._sleep(delay)
                     continue
 
                 try:
@@ -181,3 +225,15 @@ class RateLimitManager:
                     pass
                 raise
         raise RuntimeError("unreachable")  # pragma: no cover
+
+    @staticmethod
+    async def _run_retry_hook(
+        on_retry: Optional[Callable[[], Awaitable[None]]],
+    ) -> None:
+        """重试前执行调用方提供的重连钩子；失败不阻断重试预算。"""
+        if on_retry is None:
+            return
+        try:
+            await on_retry()
+        except Exception:  # noqa: BLE001 - 与既有 call_with_retry 一致：重连失败仅降级
+            pass

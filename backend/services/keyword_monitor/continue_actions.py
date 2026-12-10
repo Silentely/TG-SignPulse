@@ -436,6 +436,7 @@ async def click_keyboard_sequence_result(
                         client,
                         lambda _mid=msg_id: client.get_messages(target_chat_id, _mid),
                         operation=f"keyword monitor refresh message {target_chat_id}:{msg_id}",
+                        write=False,
                     )
                     if refreshed is not None:
                         current_message = refreshed
@@ -511,6 +512,7 @@ async def load_recent_messages(
         client,
         _load_messages,
         operation=f"keyword monitor get_chat_history {chat_id}",
+        write=False,
     )
 
 

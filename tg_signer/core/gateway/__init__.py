@@ -15,6 +15,15 @@ from tg_signer.core.gateway.rate_limit import (
     FloodWaitActiveError,
     RateLimitManager,
 )
+from tg_signer.core.gateway.runtime import (
+    GatewayBinding,
+    GatewayRuntime,
+    build_account_client_spec,
+    get_gateway_runtime,
+    is_gateway_enabled,
+    release_gateway_client,
+    shutdown_gateway_runtime,
+)
 from tg_signer.core.gateway.session_manager import SessionManager
 from tg_signer.core.gateway.update_dispatcher import (
     DispatcherMetrics,
@@ -34,6 +43,8 @@ __all__ = [
     "DispatcherMetrics",
     "ExecutionLease",
     "FloodWaitActiveError",
+    "GatewayBinding",
+    "GatewayRuntime",
     "KurigramAdapter",
     "PeerResolver",
     "RateLimitManager",
@@ -42,5 +53,10 @@ __all__ = [
     "UpdateDispatcher",
     "UpdateEvent",
     "UpdateSubscription",
+    "build_account_client_spec",
+    "get_gateway_runtime",
+    "is_gateway_enabled",
+    "release_gateway_client",
+    "shutdown_gateway_runtime",
     "update_event_from_message",
 ]

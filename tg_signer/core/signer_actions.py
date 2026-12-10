@@ -1786,15 +1786,32 @@ class SignerActionsMixin:
         if hasattr(self, "context"):
             self.context.last_callback_unconfirmed = False
 
+        # 回调确认自带超时/FloodWait 语义；绑定存在时只借用账号写锁串行化，
+        # 不接管重试与冷却分类，保持原有行为与错误处理。
+        try:
+            from tg_signer.core.gateway.runtime import get_gateway_runtime
+
+            gateway_binding = get_gateway_runtime().binding_for_client(client)
+        except Exception:
+            gateway_binding = None
+
+        async def _request_callback_answer():
+            return await client.request_callback_answer(
+                chat_id,
+                message_id,
+                callback_data=callback_data,
+                timeout=int(timeout),
+                **kwargs,
+            )
+
         for attempt in range(1, max_retries + 1):
             try:
-                answer = await client.request_callback_answer(
-                    chat_id,
-                    message_id,
-                    callback_data=callback_data,
-                    timeout=int(timeout),
-                    **kwargs,
-                )
+                if gateway_binding is not None:
+                    answer = await gateway_binding.execute_write_raw(
+                        _request_callback_answer
+                    )
+                else:
+                    answer = await _request_callback_answer()
                 callback_message = self._normalize_log_text(
                     getattr(answer, "message", None), 220
                 )
