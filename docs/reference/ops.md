@@ -64,7 +64,7 @@ APScheduler 触发
 - **队列表自动升级**：升级旧数据卷时，启动流程会按 schema 版本账本执行 v2 迁移，自动创建 `execution_queue` 与 `schedule_plans` 表；迁移可重入，不会清空已有数据，也不需要手工改库。
 - **查看积压**：`GET /api/runtime/queue` 与 `GET /api/ops/runtime-diagnostics` 的 `queue.metrics` 展示 queued/leased/running/succeeded/failed/expired 与最久等待时间；`worker_active=false` 表示当前进程没有队列 Worker。终态队列记录仅用于诊断与去重，保留 30 天后由每日维护任务分批清理，活动与延迟中的作业不受影响。
 - **一键回退**：设置环境变量 `APP_EXECUTION_QUEUE_ENABLED=false`（或全局设置文件中的 `execution_queue_enabled: false`）后重启。新触发会回到原有 APScheduler 直接执行链路；已经入队的作业仍由当前 Worker 在处理完之前消费，重启后 Worker 不再启动。删除该变量/键并重启即恢复队列模式。
-- **持久执行回退**：若仅想关闭持久检查点/UNCERTAIN 熔断、保留队列调度，设置 `APP_DURABLE_EXECUTION_ENABLED=false`（或全局设置 `durable_execution_enabled: false`）后重启。Worker 消费的签到运行会回退为直接调用 `run_task_with_logs`，不写 `flow_runs`/检查点/回执。`UNCERTAIN` 仅阻止盲目重发，不会触发自动重试，需面板 `/api/runtime/runs` 人工介入。
+- **持久执行回退**：若仅想关闭持久检查点/UNCERTAIN 熔断、保留队列调度，设置 `APP_DURABLE_EXECUTION_ENABLED=false`（或全局设置 `durable_execution_enabled: false`）后重启。Worker 消费的签到运行会回退为直接调用 `run_task_with_logs`，不写 `flow_runs`/检查点/回执。`UNCERTAIN` 仅阻止盲目重发，不会触发自动重试，需面板 `/api/runtime/runs` 人工介入。含子流程/并行分支的执行图暂不启用持久检查点（子图检查点命名空间尚在演进），会回退非持久执行并记录一条 WARNING 日志；关闭 durable 开关即可统一回退。
 - **统一 Telegram 连接回退**：默认签到、PulseFlow 与关键词监听的发送/预热路径经统一 `TelegramGateway` 借用既有客户端连接（账号级写串行、FloodWait 冷却按账号隔离、peer 预热缓存）。设置 `APP_GATEWAY_ENABLED=false`（或全局设置文件 `gateway_enabled: false`，面板暂未提供开关）后重启即恢复全部直连路径；Gateway 初始化/绑定失败或客户端未连接时也会逐次自动回退，不影响登录与执行。该开关不改变 Session/凭据/任务数据。
 - **自动降级**：Worker 启动失败、队列表不可写或入队异常时，调度器会记录错误并自动回退直接执行，不会静默丢任务。
 - **边界**：队列保证同一触发键不重复建运行、失效 Worker 被 fencing 淘汰；Telegram 外部操作的不确定回执与检查点恢复属于独立持久化范围，不因此宣称 Exactly-Once。

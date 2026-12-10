@@ -83,6 +83,25 @@ def _coerce_community_gate(value: Any) -> bool:
     return bool(value)
 
 
+def _coerce_optional_gate(value: Any) -> Optional[bool]:
+    """归一化默认开启的布尔开关；无法识别的值返回 None（等同未设置）。
+
+    与运行时解析保持一致：非法/空值不落成 False，避免导入脏值静默关闭
+    默认开启的队列/Gateway；运行时对非法值回退默认 True。
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes", "on"}:
+            return True
+        if normalized in {"0", "false", "no", "off"}:
+            return False
+    return None
+
+
 def apply_global_settings_to_env(merged: Dict[str, Any]) -> None:
     """将面板全局设置回灌到环境变量，供 tg_signer 等仍读 env 的路径使用。
 
@@ -104,21 +123,15 @@ def apply_global_settings_to_env(merged: Dict[str, Any]) -> None:
 
     # 持久执行队列开关：面板保存后回灌环境变量，便于运行时/运维脚本统一读取。
     # 未出现在 merged 中时保留显式环境变量，避免默认值覆盖运维回退开关。
-    if "execution_queue_enabled" in merged:
-        queue_raw = merged.get("execution_queue_enabled")
-        if queue_raw is not None and str(queue_raw).strip() != "":
-            os.environ["APP_EXECUTION_QUEUE_ENABLED"] = (
-                "true" if _coerce_community_gate(queue_raw) else "false"
-            )
-
-    # 统一 Telegram Gateway 开关：默认开启；面板关闭时回灌 false，让默认
-    # 执行路径回退既有 client.py 直连。未出现在 merged 中时保留环境变量。
-    if "gateway_enabled" in merged:
-        gateway_raw = merged.get("gateway_enabled")
-        if gateway_raw is not None and str(gateway_raw).strip() != "":
-            os.environ["APP_GATEWAY_ENABLED"] = (
-                "true" if _coerce_community_gate(gateway_raw) else "false"
-            )
+    for gate_key, env_key in (
+        ("execution_queue_enabled", "APP_EXECUTION_QUEUE_ENABLED"),
+        ("gateway_enabled", "APP_GATEWAY_ENABLED"),
+    ):
+        if gate_key not in merged:
+            continue
+        gate_value = _coerce_optional_gate(merged.get(gate_key))
+        if gate_value is not None:
+            os.environ[env_key] = "true" if gate_value else "false"
 
     for gkey, ekey in GLOBAL_SETTINGS_ENV_SYNC.items():
         val = merged.get(gkey)
@@ -217,18 +230,16 @@ def normalize_global_settings(settings: Dict[str, Any]) -> Dict[str, Any]:
         else:
             normalized["allow_community_plugins"] = bool(value)
 
-    if "execution_queue_enabled" in normalized:
-        normalized["execution_queue_enabled"] = _coerce_community_gate(
-            normalized["execution_queue_enabled"]
-        )
-
-    if "gateway_enabled" in normalized:
-        raw_gateway = normalized.get("gateway_enabled")
-        if raw_gateway is None or str(raw_gateway).strip() == "":
-            # 空值等同未设置：回退环境变量/默认开启，避免导入空值静默关闭网关。
-            normalized.pop("gateway_enabled", None)
+    for gate_key in ("execution_queue_enabled", "gateway_enabled"):
+        if gate_key not in normalized:
+            continue
+        gate_value = _coerce_optional_gate(normalized.get(gate_key))
+        if gate_value is None:
+            # 空值/非法值等同未设置：回退环境变量/默认开启，避免导入脏值
+            # 静默关闭默认开启的队列或 Gateway。
+            normalized.pop(gate_key, None)
         else:
-            normalized["gateway_enabled"] = _coerce_community_gate(raw_gateway)
+            normalized[gate_key] = gate_value
 
     for key, (low, high) in _GLOBAL_SETTING_INT_CLAMPS.items():
         if key in normalized:

@@ -280,6 +280,127 @@ async def test_failed_node_checkpoint_records_terminal_fail_and_blocks_resume():
         )
 
 
+def test_graph_has_nested_execution_detects_subflow_and_parallel():
+    """含嵌套执行节点的图回退非持久执行，避免子图检查点污染顶层作用域。"""
+    from tg_signer.core.flow_checkpoint_adapter import graph_has_nested_execution
+    from tg_signer.core.flow_models import ParallelNode, SubflowNode
+
+    leaf = ExecutionGraph(
+        entry_node_id="leaf",
+        nodes={"leaf": ActionNode(id="leaf", next_node_id=TERMINAL_COMPLETE_ID)},
+    )
+    linear = ExecutionGraph(
+        entry_node_id="a",
+        nodes={
+            "a": ActionNode(id="a", next_node_id="b"),
+            "b": ActionNode(id="b", next_node_id=TERMINAL_COMPLETE_ID),
+        },
+    )
+    assert graph_has_nested_execution(linear) is False
+
+    subflow = ExecutionGraph(
+        entry_node_id="s",
+        nodes={
+            "s": SubflowNode(
+                id="s",
+                subflow_graph=leaf,
+                next_node_id=TERMINAL_COMPLETE_ID,
+            )
+        },
+    )
+    assert graph_has_nested_execution(subflow) is True
+
+    parallel = ExecutionGraph(
+        entry_node_id="p",
+        nodes={
+            "p": ParallelNode(
+                id="p",
+                branches=[leaf],
+                next_node_id=TERMINAL_COMPLETE_ID,
+            )
+        },
+    )
+    assert graph_has_nested_execution(parallel) is True
+
+    # 子流程里再套子流程也要识别（递归遍历）。
+    nested = ExecutionGraph(
+        entry_node_id="n",
+        nodes={
+            "n": SubflowNode(
+                id="n",
+                subflow_graph=subflow,
+                next_node_id=TERMINAL_COMPLETE_ID,
+            )
+        },
+    )
+    assert graph_has_nested_execution(nested) is True
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_persists_last_output_for_resume():
+    """检查点保留上一步输出，供 ``{prev.output}`` 等模板在恢复后继续使用。"""
+    from tg_signer.core.flow_checkpoint_adapter import InMemoryCheckpointSink
+
+    sink = InMemoryCheckpointSink()
+    graph = ExecutionGraph(
+        entry_node_id="step",
+        nodes={"step": ActionNode(id="step", next_node_id=TERMINAL_COMPLETE_ID)},
+    )
+
+    async def exec_step(node, ctx):
+        ctx.last_output = "bot reply"
+        return StepOutcome(node_id=node.id, status=NodeStatus.SUCCESS)
+
+    await run_pulseflow_with_checkpoints(
+        PulseFlowEngine(),
+        graph,
+        ScopedFlowContext(),
+        exec_step,
+        run_id="run_output:chat:1",
+        sink=sink,
+    )
+
+    latest = sink.load_latest("run_output:chat:1")
+    assert latest is not None
+    assert latest.last_output == "bot reply"
+    assert latest.business_status == "not_evaluated"
+    # JSON 往返（DB 落盘路径）后仍保留。
+    restored = DurableCheckpoint.from_dict(latest.to_dict())
+    assert restored.last_output == "bot reply"
+    assert restored.business_status == "not_evaluated"
+
+
+def test_derive_business_status_prefers_uncertain_and_partial():
+    """终态恢复的业务状态推导顺序：unknown > partial > confirmed > failed。"""
+    from tg_signer.core.flow_checkpoint_adapter import _derive_business_status
+
+    assert (
+        _derive_business_status(
+            {"w": {"status": "success", "wait_confirmed": True}},
+            [{"state": "unknown"}],
+        )
+        == "unknown"
+    )
+    assert (
+        _derive_business_status(
+            {
+                "w": {"status": "success", "wait_confirmed": True},
+                "p": {"status": "success", "business_status": "partial"},
+            },
+            [],
+        )
+        == "partial"
+    )
+    assert (
+        _derive_business_status(
+            {"w": {"status": "success", "wait_confirmed": True}}, []
+        )
+        == "confirmed"
+    )
+    assert _derive_business_status({"a": {"status": "failed"}}, []) == "failed"
+    assert _derive_business_status({"a": {"status": "success"}}, []) == "not_evaluated"
+
+
 def test_resolve_next_transition_matches_all_engine_routing_rules():
     graph = ExecutionGraph(
         entry_node_id="n1",

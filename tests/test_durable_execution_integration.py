@@ -247,6 +247,8 @@ async def test_checkpoint_resume_skips_completed_and_reuses_ops(factory):
         mark_operation_attempted()
         if node.id == "n1":
             ctx.set_var("marker", "ok")
+        if node.id == "n2":
+            ctx.last_output = "bot reply"
         return StepOutcome(node_id=node.id, status=NodeStatus.SUCCESS)
 
     async def crash_after_commit(node, _outcome, _ctx):
@@ -276,11 +278,13 @@ async def test_checkpoint_resume_skips_completed_and_reuses_ops(factory):
     # n1/n2 已提交检查点：手工从检查点恢复时只能继续 n3，已完成节点不重跑。
     executed_second: list[str] = []
     recovered_vars: list[object] = []
+    recovered_last: list[str] = []
 
     async def healthy_exec(node, ctx):
         executed_second.append(node.id)
         if node.id == "n3":
             recovered_vars.append(ctx.get_var("marker"))
+            recovered_last.append(str(getattr(ctx, "last_output", "") or ""))
         return StepOutcome(node_id=node.id, status=NodeStatus.SUCCESS)
 
     res = await resume_pulseflow_from_checkpoint(
@@ -296,6 +300,8 @@ async def test_checkpoint_resume_skips_completed_and_reuses_ops(factory):
     # 人工恢复路径：已完成 n1/n2 不重复执行，只跑 n3。
     assert executed_second == ["n3"]
     assert recovered_vars == ["ok"]
+    # 上一步输出随检查点恢复，模板 {prev.output}/{last_message} 不会拿到空值。
+    assert recovered_last == ["bot reply"]
 
     with UnitOfWork(factory) as uow:
         cps = uow.checkpoints.list_for_run(scope)
@@ -383,6 +389,57 @@ async def test_guard_reconciles_nested_receipts(factory):
     assert latest is not None and latest.recoverable is True
 
 
+@pytest.mark.asyncio
+async def test_inner_receipt_attempt_persists_outer_intent_before_crash(factory):
+    """生产 executor 自建内层回执时，外层 Intent 仍须先落 ATTEMPTED。
+
+    否则进程崩在发送途中（无异常回调）时 DB 看不到“已尝试”，恢复会重发。
+    """
+    sink = DbCheckpointSink(factory)
+    intent_sink = DbOperationIntentSink(factory)
+    scope = "run_inner:chat:1"
+    graph = ExecutionGraph(
+        entry_node_id="s1",
+        nodes={"s1": ActionNode(id="s1", next_node_id=TERMINAL_COMPLETE_ID)},
+    )
+    outer_op = f"{scope}:s1:1"
+    observed_states: list[tuple[str, OperationAttemptState]] = []
+
+    async def exec_with_inner_receipt(node, ctx):
+        from tg_signer.core.operation_receipts import current_operation
+
+        inner = ctx.begin_operation(f"{node.id}:1", node.id, 1, "telegram")
+        token = current_operation.set(inner)
+        try:
+            mark_operation_attempted()
+            observed_states.extend(
+                (r.operation_id, r.state) for r in intent_sink.list_for_run(scope)
+            )
+            # 模拟发送途中进程被杀：没有机会走异常/取消收尾。
+            raise asyncio.CancelledError("simulated hard crash while sending")
+        finally:
+            current_operation.reset(token)
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_pulseflow_with_checkpoints(
+            PulseFlowEngine(),
+            graph,
+            ScopedFlowContext(),
+            exec_with_inner_receipt,
+            run_id=scope,
+            sink=sink,
+            intent_sink=intent_sink,
+        )
+
+    assert (outer_op, OperationAttemptState.ATTEMPTED) in observed_states
+    with UnitOfWork(factory) as uow:
+        rows = {
+            r.operation_id: r.state for r in uow.operation_intents.list_for_run(scope)
+        }
+        # 取消收尾把已尝试的外层回执保留为不确定，恢复必须阻断重发。
+        assert rows[outer_op] == OperationAttemptState.UNKNOWN.value
+
+
 # ---------- worker + durable 端到端 ----------
 
 
@@ -460,6 +517,57 @@ async def test_worker_durable_end_to_end(factory):
         intents = uow.operation_intents.list_for_run(scope)
         assert len(intents) >= 2
         assert all(i.state == OperationAttemptState.CONFIRMED.value for i in intents)
+
+
+@pytest.mark.asyncio
+async def test_worker_requeues_durable_job_when_service_draining(factory, monkeypatch):
+    """durable 路径遇到停机竞态必须放回队列，不能标记永久失败。
+
+    停机排水窗口内 Worker 仍可能领到作业；``run_task_with_logs`` 以 RuntimeError
+    拒绝时，durable 路径必须和 legacy 一样抛 ``JobDeferredError``，让 Worker 以
+    retryable 失败重新排队，运行状态停在 RETRYING，下次启动按检查点续跑。
+    """
+    _patch_session_factory(monkeypatch, factory)
+    run_id = "run_drain"
+    snapshot = build_execution_snapshot(
+        run_id=run_id,
+        account_name="acc1",
+        task_name="daily",
+        config_revision="rev1",
+        graph_definition={"entry": "sign_task", "task_name": "daily"},
+    )
+    queue = ExecutionQueue(factory, lease_ttl_seconds=30.0)
+    admitted = queue.admit(
+        TriggerRequest(
+            account_name="acc1",
+            task_name="daily",
+            trigger_source=TriggerSource.SCHEDULED,
+            idempotency_key="sched:acc1:daily:2026-12-10:default:rev1",
+            snapshot=snapshot,
+        )
+    )
+    service = _fake_service()
+    service.run_task_with_logs = AsyncMock(
+        side_effect=RuntimeError("签到任务服务正在停机，暂不接受新任务")
+    )
+    with patch(
+        "backend.services.sign_tasks.get_sign_task_service", return_value=service
+    ):
+        worker = ExecutionWorker(
+            queue,
+            execution_queue_runtime.handle_claimed_job,
+            worker_id="w_drain",
+        )
+        assert await worker.run_once() is True
+
+    with UnitOfWork(factory) as uow:
+        row = uow.queue.get_by_job_id(admitted.job_id)
+        assert row is not None
+        assert row.status == "queued"
+        assert row.attempt == 1
+        run_row = uow.executions.get_by_run_id(run_id)
+        assert run_row is not None
+        assert run_row.execution_status == ExecutionStatus.RETRYING.value
 
 
 # ---------- runtime settings ----------
@@ -862,6 +970,8 @@ async def test_signer_durable_hook_terminal_checkpoint_is_success(factory):
             next_node_id=TERMINAL_COMPLETE_ID,
             completed_node_ids=["n1", "n2", "n3"],
             recoverable=True,
+            business_status="confirmed",
+            last_output="done",
         )
     )
     signer = SignerRunnerMixin.__new__(SignerRunnerMixin)
@@ -875,8 +985,8 @@ async def test_signer_durable_hook_terminal_checkpoint_is_success(factory):
         signer, binding, _three_node_graph(), _FakeChat(9), executor, factory
     )
     assert res["status"] == "success"
-    # 恢复结果与引擎语义一致：未经过 WaitEventNode 终态确认即 not_evaluated。
-    assert res["business_status"] == "not_evaluated"
+    # 业务状态沿用检查点中已确认的等待节点结果，而不是一律 not_evaluated。
+    assert res["business_status"] == "confirmed"
     assert executed == []
 
 

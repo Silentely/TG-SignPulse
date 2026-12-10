@@ -45,11 +45,10 @@ def test_get_gateway_enabled_precedence(monkeypatch):
 
 
 def test_normalize_gateway_blank_value_is_treated_as_unset():
-    # 空值/None 不落成 False，避免导入空值静默关闭默认开启的网关
-    normalized = config_mixins.normalize_global_settings({"gateway_enabled": None})
-    assert "gateway_enabled" not in normalized
-    normalized = config_mixins.normalize_global_settings({"gateway_enabled": " "})
-    assert "gateway_enabled" not in normalized
+    # 空值/None/非法值不落成 False，避免导入脏值静默关闭默认开启的网关
+    for blank in (None, " ", "enabled", "banana"):
+        normalized = config_mixins.normalize_global_settings({"gateway_enabled": blank})
+        assert "gateway_enabled" not in normalized
     assert (
         config_mixins.normalize_global_settings({"gateway_enabled": "no"})[
             "gateway_enabled"
@@ -82,3 +81,7 @@ def test_normalize_and_env_sync_gateway_switch(monkeypatch):
     config_mixins.apply_global_settings_to_env({})
     assert os.environ["APP_GATEWAY_ENABLED"] == "true"
     monkeypatch.delenv("APP_GATEWAY_ENABLED", raising=False)
+
+    # 非法值不得回灌成 false（否则会静默关闭默认开启的网关）
+    config_mixins.apply_global_settings_to_env({"gateway_enabled": "banana"})
+    assert "APP_GATEWAY_ENABLED" not in os.environ

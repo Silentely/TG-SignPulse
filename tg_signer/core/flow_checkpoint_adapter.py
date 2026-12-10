@@ -23,6 +23,7 @@ from tg_signer.core.flow_models import (
     BaseFlowNode,
     ExecutionGraph,
     StepOutcome,
+    WaitEventNode,
 )
 from tg_signer.core.flow_side_effects import (
     OperationIntentSink,
@@ -39,6 +40,37 @@ class NonRecoverableCheckpointError(RuntimeError):
 
     non_retryable = True
     failure_code = "checkpoint_non_recoverable"
+
+
+def graph_has_nested_execution(graph: ExecutionGraph) -> bool:
+    """图是否包含子流程/并行分支等“嵌套执行”节点。
+
+    嵌套子图会复用同一 ``on_step_finish`` 与运行作用域写检查点，内部节点会
+    混入顶层的 ``next_node_id``；顶层恢复无法区分内部节点，可能误判整次运行
+    成功（跳过后续节点）或从顶层图找不到节点而失败。持久恢复支持子图命名
+    空间之前，这类图回退到非持久引擎执行，保持改造前的行为。
+    """
+    from tg_signer.core.flow_models import ParallelNode, SubflowNode
+
+    seen: set[int] = set()
+
+    def _walk(candidate: ExecutionGraph) -> bool:
+        marker = id(candidate)
+        if marker in seen:
+            return False
+        seen.add(marker)
+        for node in candidate.nodes.values():
+            if isinstance(node, (SubflowNode, ParallelNode)):
+                return True
+            sub_graph = getattr(node, "subflow_graph", None)
+            if isinstance(sub_graph, ExecutionGraph) and _walk(sub_graph):
+                return True
+            for branch in getattr(node, "branches", ()) or ():
+                if isinstance(branch, ExecutionGraph) and _walk(branch):
+                    return True
+        return False
+
+    return _walk(graph)
 
 
 class CheckpointSink(Protocol):
@@ -94,6 +126,35 @@ def _extract_variables_from_ctx(ctx: ScopedFlowContext) -> Dict[str, Any]:
     return {}
 
 
+def _derive_business_status(
+    node_results: Dict[str, Any], receipts: List[Dict[str, Any]]
+) -> str:
+    """按引擎最终判定口径增量推导业务状态，供终态检查点恢复使用。
+
+    持久运行可能在“全部节点完成、结果尚未提交”时崩溃；若恢复一律返回
+    ``not_evaluated``，会把已确认的等待节点或 partial 结果误降级。
+    """
+    states = {str(r.get("state") or "") for r in receipts if isinstance(r, dict)}
+    if OperationAttemptState.UNKNOWN.value in states:
+        return "unknown"
+    if any(
+        isinstance(result, dict) and result.get("business_status") == "partial"
+        for result in node_results.values()
+    ):
+        return "partial"
+    if any(
+        isinstance(result, dict) and result.get("wait_confirmed")
+        for result in node_results.values()
+    ):
+        return "confirmed"
+    if any(
+        isinstance(result, dict) and result.get("status") == "failed"
+        for result in node_results.values()
+    ):
+        return "failed"
+    return "not_evaluated"
+
+
 async def run_pulseflow_with_checkpoints(
     engine: PulseFlowEngine,
     graph: ExecutionGraph,
@@ -139,15 +200,22 @@ async def run_pulseflow_with_checkpoints(
         next_target, failure_error, _ = PulseFlowEngine.resolve_next_transition(
             graph, node, outcome
         )
+        status_value = getattr(outcome.status, "value", str(outcome.status))
         node_result_entry: Dict[str, Any] = {
-            "status": getattr(outcome.status, "value", str(outcome.status)),
+            "status": status_value,
             "output_text": getattr(outcome, "output_text", None),
             "next_node_id": next_target,
         }
+        details = getattr(outcome, "details", None)
+        if isinstance(details, dict) and details.get("business_status"):
+            node_result_entry["business_status"] = str(details["business_status"])
+        if isinstance(node, WaitEventNode) and status_value == "success":
+            node_result_entry["wait_confirmed"] = True
         if failure_error is not None:
             node_result_entry["error"] = failure_error
         node_results[node.id] = node_result_entry
         receipts = _extract_receipts_from_ctx(context)
+        business_status = _derive_business_status(node_results, receipts)
         rec = classify_node_recoverability(node, receipts)
         cp = DurableCheckpoint(
             run_id=run_id,
@@ -157,6 +225,8 @@ async def run_pulseflow_with_checkpoints(
             completed_node_ids=list(completed_ids),
             node_results=dict(node_results),
             variables=_extract_variables_from_ctx(context),
+            last_output=str(getattr(context, "last_output", "") or ""),
+            business_status=business_status,
             operation_receipts=receipts,
             workflow_version=workflow_version,
             recoverable=rec.recoverable,
@@ -284,6 +354,8 @@ async def resume_pulseflow_from_checkpoint(
 
     for k, v in latest.variables.items():
         ctx.set_var(k, v)
+    if latest.last_output:
+        ctx.last_output = latest.last_output
 
     resumed_graph = copy.deepcopy(graph)
     resumed_graph.resume_from_node_id = latest.next_node_id
@@ -368,6 +440,8 @@ async def retry_pulseflow_from_failed_node(
 
     for k, v in latest.variables.items():
         ctx.set_var(k, v)
+    if latest.last_output:
+        ctx.last_output = latest.last_output
 
     resumed_graph = copy.deepcopy(graph)
     resumed_graph.resume_from_node_id = latest.current_node_id

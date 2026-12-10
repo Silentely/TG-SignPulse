@@ -123,6 +123,12 @@ tg_signer/
 - 开关：`gateway_enabled` / `APP_GATEWAY_ENABLED`（默认开）；关闭、客户端未连接或绑定失败逐次回退既有 `client.py` 直连。`AccountActor` 借用模式绝不 `connect()`/`close()` 客户端，会话生命周期仍属 `client.py` 引用计数。
 - 接入点：`core/runtime.py:_call_with_retry`（签到/CLI 发送）、`core/signer_runner.py:_resolve_chat_peer`、`core/signer_actions.py:request_callback_answer`（仅串行化）、`backend/services/keyword_monitor/runtime.py`（启动绑定 + 发送/转发）。
 
+### 持久 PulseFlow 执行（`core/flow_checkpoint_adapter.py` / `flow_durable_binding.py`）
+
+- 队列 Worker 通过 ContextVar 注入 `DurableRunBinding`；`_run_pulseflow_chat` 检测到账号/任务匹配的绑定时走 `run_pulseflow_with_checkpoints`（每步检查点 + 外部副作用 Intent/Receipt），否则调用 `engine.run`。
+- 崩溃恢复按聊天作用域（`{run_id}:chat:{id}[:thread:{id}]`）恢复变量、上一步输出与业务状态；仅当失败节点未产生任何外部操作时才定点重跑。
+- 限制：含 `SubflowNode` / `ParallelNode` 的图暂回退非持久执行——子图节点会复用顶层检查点作用域，在支持子图命名空间前避免恢复误判。
+
 ## 对外接口（库视角）
 
 | 符号 | 来源 | 调用方 |

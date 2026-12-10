@@ -611,8 +611,10 @@ class ExecutionQueueRepository:
         return False
 
     def _cancel_queued_rows(self, rows, *, reason: str, ts: datetime) -> int:
+        exec_repo = ExecutionRepository(self._session)
         count = 0
         for row in rows:
+            run_id = row.run_id
             updated = (
                 self._session.query(ExecutionQueueItemModel)
                 .filter(
@@ -633,6 +635,21 @@ class ExecutionQueueRepository:
                 )
             )
             count += int(updated)
+            if updated == 1 and run_id:
+                # 入队事务已为每次准入建立 FlowRunModel；批量取消若不结账，
+                # 运行行会永久停在 QUEUED 并出现在运行列表/诊断里。
+                self._session.expire(row)
+                run_row = exec_repo.get_by_run_id(run_id)
+                if run_row is not None and not is_terminal_status(
+                    run_row.execution_status
+                ):
+                    exec_repo.cas_transition(
+                        run_id,
+                        expected_version=run_row.state_version,
+                        target_status=ExecutionStatus.CANCELLED,
+                        error_message=reason,
+                        now=ts,
+                    )
         return count
 
     def cancel_queued_by_task(

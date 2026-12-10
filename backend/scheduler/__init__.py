@@ -22,6 +22,10 @@ _ADAPTIVE_NEXT_RUNS: dict[str, datetime] = {}
 _RANGE_COMPENSATION_RUNS: dict[str, datetime] = {}
 # 启动补跑:等待调度器/账号就绪后再检查,且每个进程只做一次
 STARTUP_CATCH_UP_DELAY_SECONDS = 10.0
+# 队列 range 作业的最小存活余量：随机延迟被截断到窗口末端（或迟到触发）时，
+# 若 ttl 归零，作业会在可领取的同一瞬间被判过期而永远不执行；保留一小段
+# 领取余量，与旧路径「睡到窗口末端后执行」的行为对齐。
+RANGE_QUEUE_EDGE_TTL_SECONDS = 60.0
 _CATCH_UP_STARTED = False
 _SYNC_JOBS_LOCK = asyncio.Lock()
 _SYNC_SCAN_LOCK = threading.Lock()
@@ -599,9 +603,14 @@ async def _job_run_sign_task(
                 _ADAPTIVE_NEXT_RUNS.pop(job_id, None)
             local_now = datetime.now(tz) if tz is not None else datetime.now()
             # 队列 expires_at = available_at + ttl；range 模式要求窗口结束后
-            # 不再补执行，因此从剩余窗口里扣除随机延迟。
+            # 不再补执行，因此从剩余窗口里扣除随机延迟。延迟被截断到窗口
+            # 末端时 ttl 会归零，必须保留最小领取余量，否则作业刚可领取就被
+            # ``expire_overdue`` 判为过期，当天漏跑（旧路径会睡到该时刻执行）。
             queue_ttl_seconds = (
-                max(0.0, range_remaining_seconds - range_delay_seconds)
+                max(
+                    RANGE_QUEUE_EDGE_TTL_SECONDS,
+                    range_remaining_seconds - range_delay_seconds,
+                )
                 if range_remaining_seconds is not None
                 else None
             )

@@ -47,6 +47,19 @@ DEFAULT_POLL_INTERVAL_SECONDS = 0.2
 DEFAULT_HEARTBEAT_SECONDS = 10.0
 DEFAULT_RECLAIM_SECONDS = 10.0
 
+# 停机竞态标记：run_task_with_logs 在服务排水期拒绝新任务时抛出。
+_DRAINING_MARKER = "正在停机"
+
+
+def _raise_deferred_if_draining(exc: BaseException) -> None:
+    """把停机竞态的 RuntimeError 转成可重试的 ``JobDeferredError``。
+
+    Worker 依据显式 ``retryable`` 把作业放回队列，而非标记永久失败；durable
+    与 legacy 两条执行链路共用这一语义，避免只有回退路径能安全重排。
+    """
+    if isinstance(exc, RuntimeError) and _DRAINING_MARKER in str(exc):
+        raise JobDeferredError("sign task service is draining") from exc
+
 
 def _business_result_from_run(result: Any) -> BusinessResult:
     """把既有签到执行结果映射为队列业务结果，不改变任务成功/失败判定。"""
@@ -90,7 +103,11 @@ async def handle_claimed_job(job: ClaimedJob) -> BusinessResult:
             job.account_name,
             job.task_name,
         )
-        _mark_durable_not_executed(job, reason="task_absent_or_disabled")
+        await asyncio.to_thread(
+            _mark_durable_not_executed,
+            job,
+            reason="task_absent_or_disabled",
+        )
         return BusinessResult.ALREADY_DONE
 
     # durable 开关默认开启；失败时回退旧链路（返回 None 由调用方继续执行）。
@@ -137,7 +154,8 @@ async def _run_job_durable(
 
     try:
         controller = _durable_controller(job)
-        decision = controller.prepare()
+        # prepare 内含多次 SQLite 事务；放到线程池避免锁竞争时阻塞事件循环。
+        decision = await asyncio.to_thread(controller.prepare)
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "队列作业 %s durable prepare 失败（%s），回退直接执行",
@@ -151,7 +169,7 @@ async def _run_job_durable(
     if decision == "terminal":
         return (
             BusinessResult.NEEDS_REVIEW
-            if controller.is_uncertain()
+            if await asyncio.to_thread(controller.is_uncertain)
             else BusinessResult.ALREADY_DONE
         )
 
@@ -169,13 +187,16 @@ async def _run_job_durable(
     except asyncio.CancelledError:
         raise
     except Exception as exc:
-        concluded = controller.conclude_on_exception(exc)
+        # 停机竞态必须先于 durable 收尾判定：运行仍在 RUNNING，交给 Worker
+        # 以 retryable 失败放回队列，下次启动按检查点续跑。
+        _raise_deferred_if_draining(exc)
+        concluded = await asyncio.to_thread(controller.conclude_on_exception, exc)
         if concluded is not None:
             return concluded
         raise
     finally:
         reset_durable_binding(token)
-    return controller.conclude(result)
+    return await asyncio.to_thread(controller.conclude, result)
 
 
 async def _run_job_legacy(job: ClaimedJob, service, *, force: bool) -> BusinessResult:
@@ -189,8 +210,7 @@ async def _run_job_legacy(job: ClaimedJob, service, *, force: bool) -> BusinessR
         )
     except RuntimeError as exc:
         # 停机竞态：刚领取的作业尚未开始执行，放回队列等待重启后继续。
-        if "正在停机" in str(exc):
-            raise JobDeferredError("sign task service is draining") from exc
+        _raise_deferred_if_draining(exc)
         raise
     return _business_result_from_run(result)
 

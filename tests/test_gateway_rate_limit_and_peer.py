@@ -226,6 +226,20 @@ def test_account_client_spec_fingerprint_isolates_modes_credentials_proxy_and_de
     }
     assert len(fps) == 5
 
+    # no_updates 只是客户端构造选项：监听(False)与签到任务(常为 True)共享
+    # 同一引用计数客户端时，不能因此反复重建 Actor。
+    assert (
+        AccountClientSpec(
+            account_name="acc1",
+            workdir=tmp_path,
+            in_memory=False,
+            api_id=100,
+            api_hash="hash_a",
+            no_updates=True,
+        ).config_fingerprint()
+        == base.config_fingerprint()
+    )
+
     adapter = KurigramAdapter()
     assert adapter.is_active("nonexistent_acc", workdir=tmp_path) is False
     assert adapter.refcount("nonexistent_key") == 0

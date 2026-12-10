@@ -281,9 +281,19 @@ def wrap_executor_with_side_effect_guard(
         receipt = ctx.begin_operation(op_id, node.id, attempt, kind)
 
         def _on_attempted(active_receipt: OperationReceipt) -> None:
+            # 既有 TelegramNodeExecutor 会把 ``current_operation`` 换成自己的
+            # 细粒度回执（``{node_id}:{attempt}``），而持久 Intent 行使用外层
+            # ``op_id``。若在这里按内层 id 标记，DB 更新会静默落空，外层的
+            # “已尝试”永远不落盘；进程若崩在发送途中，恢复时会重发。因此
+            # 固定标记外层 op_id，并把外层回执同步置为已尝试。
+            if receipt.state == OperationAttemptState.NOT_STARTED:
+                receipt.state = OperationAttemptState.ATTEMPTED
             intent_sink.mark_attempted(
-                active_receipt.operation_id,
-                evidence={"node_id": active_receipt.node_id},
+                op_id,
+                evidence={
+                    "node_id": node.id,
+                    "receipt_id": active_receipt.operation_id,
+                },
             )
 
         op_token = current_operation.set(receipt)
@@ -323,8 +333,9 @@ def wrap_executor_with_side_effect_guard(
                     and outcome.details.get("message_id") is not None
                     else receipt.remote_id
                 )
-                if nested_attempted and not nested_confirmed:
-                    # 内层已尝试但未确认：不得标记为成功，保持 UNCERTAIN 阻断重发。
+                if nested_attempted:
+                    # 内层存在“已尝试但未确认”的回执：即使同时另有确认回执，
+                    # 也不能把整个节点标记成功，保持 UNCERTAIN 阻断重发。
                     receipt.state = OperationAttemptState.UNKNOWN
                     intent_sink.mark_unknown(
                         op_id,

@@ -23,7 +23,11 @@ from backend.infrastructure.queue import (
     TriggerSource,
 )
 from backend.services import execution_queue_runtime
-from tg_signer.core.flow_durable import BusinessResult, ExecutionStatus
+from tg_signer.core.flow_durable import (
+    BusinessResult,
+    ExecutionStatus,
+    build_execution_snapshot,
+)
 
 
 @pytest.fixture
@@ -440,6 +444,52 @@ async def test_range_trigger_enqueues_with_delay_and_expiry(monkeypatch, queue_f
         assert row.expires_at >= row.available_at + 585.0
 
 
+@pytest.mark.asyncio
+async def test_range_trigger_clamped_to_window_edge_keeps_claimable_ttl(
+    monkeypatch, queue_factory
+):
+    """随机延迟被截断到窗口末端时，ttl 不能归零导致作业刚可领取就被判过期。"""
+    from backend.scheduler import _job_run_sign_task
+
+    monkeypatch.setattr(
+        execution_queue_runtime, "get_session_local", lambda: queue_factory
+    )
+    monkeypatch.setattr(
+        execution_queue_runtime, "is_queue_execution_active", lambda: True
+    )
+    # 迟到触发：随机延迟被截断到剩余窗口（delay == remaining）。
+    monkeypatch.setattr(
+        "backend.scheduler._resolve_range_delay_seconds",
+        lambda _cfg, _tz: (600.0, 600.0),
+    )
+    service = MagicMock()
+    service.get_task.return_value = {
+        "name": "range_late",
+        "account_name": "acc_late",
+        "enabled": True,
+        "execution_mode": "range",
+        "range_start": "09:00",
+        "range_end": "10:00",
+        "revision": "rev1",
+    }
+    service.run_task_with_logs = AsyncMock(return_value={"success": True})
+
+    with patch(
+        "backend.services.sign_tasks.get_sign_task_service", return_value=service
+    ):
+        await _job_run_sign_task("acc_late", "range_late")
+
+    service.run_task_with_logs.assert_not_awaited()
+    with UnitOfWork(queue_factory) as uow:
+        rows = uow.queue.list_recent_metadata(status=None, limit=20, offset=0)
+        assert len(rows) == 1
+        row = rows[0]
+        assert row.expires_at is not None
+        # 至少保留最小领取余量，避免 ttl=0 立即过期。
+        assert row.expires_at - row.available_at >= 60.0
+        assert row.status == "queued"
+
+
 def test_prune_execution_history_keeps_active_jobs(queue_factory, monkeypatch):
     import time
 
@@ -674,6 +724,34 @@ def test_cancel_queued_for_task_keeps_running_jobs(queue_factory, monkeypatch):
         assert acc_cq_cancelled == 2
 
 
+def test_cancel_queued_for_task_also_cancels_persisted_run(queue_factory, monkeypatch):
+    """批量取消未领取作业时必须同步结账 FlowRunModel，避免残留 QUEUED 运行。"""
+    monkeypatch.setattr(
+        execution_queue_runtime, "get_session_local", lambda: queue_factory
+    )
+    queue = ExecutionQueue(queue_factory, lease_ttl_seconds=30.0)
+    queue.admit(
+        TriggerRequest(
+            account_name="acc_sync",
+            task_name="t",
+            trigger_source=TriggerSource.SCHEDULED,
+            idempotency_key="sched:acc_sync:t:1:default:rev1",
+            snapshot=build_execution_snapshot(
+                run_id="run_sync_1",
+                account_name="acc_sync",
+                task_name="t",
+                config_revision="rev1",
+                graph_definition={"entry": "sign_task", "task_name": "t"},
+            ),
+        )
+    )
+    assert execution_queue_runtime.cancel_queued_for_task("acc_sync", "t") == 1
+    with UnitOfWork(queue_factory) as uow:
+        run_row = uow.executions.get_by_run_id("run_sync_1")
+        assert run_row is not None
+        assert run_row.execution_status == ExecutionStatus.CANCELLED.value
+
+
 @pytest.mark.asyncio
 async def test_handle_claimed_job_maps_business_results_and_draining(queue_factory):
     service = _fake_service(result={"success": True, "skipped": True})
@@ -766,6 +844,29 @@ async def test_start_stop_worker_toggles_active_state(queue_factory, monkeypatch
         await execution_queue_runtime.stop_execution_worker(timeout=1.0)
     assert execution_queue_runtime.is_queue_execution_active() is False
     assert execution_queue_runtime.runtime_status()["worker"] is None
+
+
+def test_normalize_execution_queue_blank_value_is_treated_as_unset():
+    """空值不落成 False，避免导出/导入空值静默关闭默认开启的队列。"""
+    from backend.services import config_mixins
+
+    for blank in (None, "", "   ", "enabled", "banana"):
+        normalized = config_mixins.normalize_global_settings(
+            {"execution_queue_enabled": blank}
+        )
+        assert "execution_queue_enabled" not in normalized
+    assert (
+        config_mixins.normalize_global_settings({"execution_queue_enabled": "no"})[
+            "execution_queue_enabled"
+        ]
+        is False
+    )
+    assert (
+        config_mixins.normalize_global_settings({"execution_queue_enabled": "1"})[
+            "execution_queue_enabled"
+        ]
+        is True
+    )
 
 
 def test_execution_queue_enabled_prefers_global_setting_then_env(monkeypatch):

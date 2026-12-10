@@ -842,14 +842,6 @@ async def on_shutdown() -> None:
         except Exception:
             log.exception("Plugin worker processes cleanup failed")
 
-        # 释放 Gateway 借用绑定与 Actor（不关闭仍在引用计数生命周期内的会话）
-        try:
-            from tg_signer.core.gateway.runtime import shutdown_gateway_runtime
-
-            await shutdown_gateway_runtime()
-        except Exception:
-            log.exception("Telegram Gateway shutdown failed")
-
         # 统一收尾剩余受监督后台任务（延迟清理/后台 Job 等）并释放已注册资源
         # （包括 SemanticRuntime 与 monitor_http_client）
         try:
@@ -860,6 +852,16 @@ async def on_shutdown() -> None:
             runtime_ctx.supervisor.reset()
         except Exception:
             log.exception("Runtime lifecycle shutdown failed")
+
+        # 受监督任务停止后再释放 Gateway 借用绑定与 Actor，避免已取消任务
+        # 在注册表清空后重新创建一套无人关闭的运行时。
+        # （不关闭仍在引用计数生命周期内的会话）
+        try:
+            from tg_signer.core.gateway.runtime import shutdown_gateway_runtime
+
+            await shutdown_gateway_runtime()
+        except Exception:
+            log.exception("Telegram Gateway shutdown failed")
     finally:
         # 必须在所有后台生产者停止且在途任务排空后再释放调度锁，防止新旧主节点所有权重叠
         try:

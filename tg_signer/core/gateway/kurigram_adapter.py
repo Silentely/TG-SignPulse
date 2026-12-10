@@ -18,10 +18,11 @@ class AccountClientSpec:
     account_name: str
     workdir: Union[str, pathlib.Path] = "."
     in_memory: bool = False
-    session_string: Optional[str] = None
-    proxy: Optional[Dict[str, Any]] = None
+    # 会话字符串 / API Hash / 代理可能内嵌凭据：默认 repr 不得打印明文。
+    session_string: Optional[str] = field(default=None, repr=False)
+    proxy: Optional[Dict[str, Any]] = field(default=None, repr=False)
     api_id: Optional[int] = None
-    api_hash: Optional[str] = None
+    api_hash: Optional[str] = field(default=None, repr=False)
     device_model: Optional[str] = None
     system_version: Optional[str] = None
     app_version: Optional[str] = None
@@ -58,7 +59,9 @@ class AccountClientSpec:
             "app_version": self.app_version,
             "lang_code": self.lang_code,
             "system_lang_code": self.system_lang_code,
-            "no_updates": self.no_updates,
+            # 注意：no_updates 是客户端构造选项，不是 Actor 身份的一部分。
+            # 监听（no_updates=False）与签到任务（常为 True）可能共享同一个
+            # 引用计数客户端；若纳入指纹会导致两侧反复重建 Actor、互踢绑定。
         }
         canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]

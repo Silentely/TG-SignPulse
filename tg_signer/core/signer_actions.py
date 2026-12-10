@@ -1788,12 +1788,13 @@ class SignerActionsMixin:
 
         # 回调确认自带超时/FloodWait 语义；绑定存在时只借用账号写锁串行化，
         # 不接管重试与冷却分类，保持原有行为与错误处理。
-        try:
-            from tg_signer.core.gateway.runtime import get_gateway_runtime
+        def _current_binding():
+            try:
+                from tg_signer.core.gateway.runtime import get_gateway_runtime
 
-            gateway_binding = get_gateway_runtime().binding_for_client(client)
-        except Exception:
-            gateway_binding = None
+                return get_gateway_runtime().binding_for_client(client)
+            except Exception:
+                return None
 
         async def _request_callback_answer():
             return await client.request_callback_answer(
@@ -1804,8 +1805,12 @@ class SignerActionsMixin:
                 **kwargs,
             )
 
+        force_direct = False
         for attempt in range(1, max_retries + 1):
             try:
+                # 每次尝试重新解析绑定：并发释放/重建（监控停止、指纹变化）后
+                # 旧绑定会抛 “binding released”，继续复用只会白白丢点击。
+                gateway_binding = None if force_direct else _current_binding()
                 if gateway_binding is not None:
                     answer = await gateway_binding.execute_write_raw(
                         _request_callback_answer
@@ -1862,6 +1867,9 @@ class SignerActionsMixin:
                         self.context.last_callback_unconfirmed = True
                     return None
             except (ConnectionError, OSError) as e:
+                # 绑定可能已因并发释放/重建失效（错误信息为 binding released /
+                # actor closed）：后续尝试退回直连，避免一直复用旧绑定。
+                force_direct = True
                 self.log(
                     f"网络连接异常，尝试重连 ({attempt}/{max_retries}): {e}",
                     level="WARNING",

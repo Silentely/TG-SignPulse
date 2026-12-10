@@ -431,6 +431,12 @@ class DurableCheckpoint:
     completed_node_ids: List[str] = field(default_factory=list)
     node_results: Dict[str, Any] = field(default_factory=dict)
     variables: Dict[str, Any] = field(default_factory=dict)
+    # 上一步输出：恢复时回填到 ScopedFlowContext.last_output，供
+    # ``{prev.output}`` / ``{last_message}`` 等模板继续取到已产生的文本。
+    last_output: str = ""
+    # 增量推导的业务状态：终态检查点恢复时避免一律退化为 not_evaluated，
+    # 丢失 WaitEventNode 已确认或 partial 的语义。
+    business_status: str = "not_evaluated"
     branch_state: Dict[str, Any] = field(default_factory=dict)
     subflow_stack: List[str] = field(default_factory=list)
     loop_counts: Dict[str, int] = field(default_factory=dict)
@@ -451,6 +457,8 @@ class DurableCheckpoint:
             "completed_node_ids": list(self.completed_node_ids),
             "node_results": scrub_snapshot_secrets(self.node_results),
             "variables": scrub_snapshot_secrets(self.variables),
+            "last_output": self.last_output,
+            "business_status": self.business_status,
             "branch_state": scrub_snapshot_secrets(self.branch_state),
             "subflow_stack": list(self.subflow_stack),
             "loop_counts": dict(self.loop_counts),
@@ -478,6 +486,8 @@ class DurableCheckpoint:
             completed_node_ids=list(data.get("completed_node_ids") or []),
             node_results=dict(data.get("node_results") or {}),
             variables=dict(data.get("variables") or {}),
+            last_output=str(data.get("last_output") or ""),
+            business_status=str(data.get("business_status") or "not_evaluated"),
             branch_state=dict(data.get("branch_state") or {}),
             subflow_stack=list(data.get("subflow_stack") or []),
             loop_counts={

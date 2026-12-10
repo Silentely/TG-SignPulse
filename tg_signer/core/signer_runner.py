@@ -1461,9 +1461,11 @@ class SignerRunnerMixin:
                             f"'{last_status}'; automatic replay is blocked"
                         )
                     # 终态检查点：上次已执行完毕但未来得及提交运行结果，
-                    # 直接视为成功，绝不重放任何节点。业务状态沿用引擎语义：
-                    # 未走过 WaitEventNode 终态确认时为 not_evaluated，避免
-                    # 崩溃恢复把未确认的流程误判为已确认。
+                    # 直接视为成功，绝不重放任何节点。业务状态取检查点中
+                    # 增量推导的值（等待节点已确认/partial 不因恢复而丢失）。
+                    if latest.last_output:
+                        ctx.last_output = latest.last_output
+                    business_status = latest.business_status or "not_evaluated"
                     return {
                         "status": "success",
                         "steps": latest.step_index,
@@ -1471,7 +1473,7 @@ class SignerRunnerMixin:
                         "path": list(latest.completed_node_ids),
                         "trace": [],
                         "metrics": {},
-                        "business_status": "not_evaluated",
+                        "business_status": business_status,
                         "operation_receipts": list(latest.operation_receipts),
                     }
                 if latest.next_node_id == TERMINAL_FAIL_ID:
@@ -1623,6 +1625,20 @@ class SignerRunnerMixin:
                         durable_binding = candidate
                 except Exception:
                     durable_binding = None
+                if durable_binding is not None:
+                    from tg_signer.core.flow_checkpoint_adapter import (
+                        graph_has_nested_execution,
+                    )
+
+                    if graph_has_nested_execution(graph):
+                        # 子流程/并行分支复用同一检查点作用域，内部节点会污染
+                        # 顶层 ``next_node_id``，导致恢复误判成功或失败；在支持
+                        # 子图命名空间前回退非持久执行，保持原有语义。
+                        self.log(
+                            "PulseFlow 含子流程/并行节点，本图暂不启用持久检查点，回退非持久执行",
+                            level="WARNING",
+                        )
+                        durable_binding = None
                 try:
                     if durable_binding is not None:
                         flow_res = await self._run_durable_pulseflow(

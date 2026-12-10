@@ -614,6 +614,52 @@ async def test_request_callback_answer_serializes_when_bound(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_request_callback_answer_falls_back_when_binding_released(monkeypatch):
+    """绑定在重试期间被并发释放时，后续尝试退回直连而不是复用失效绑定。"""
+    _bindable(monkeypatch)
+    callbacks: list[tuple] = []
+
+    class _CallbackClient(_FakeClient):
+        async def request_callback_answer(
+            self, chat_id, message_id, callback_data=None, timeout=None, **kwargs
+        ):
+            callbacks.append((chat_id, message_id, callback_data, timeout))
+            return SimpleNamespace(message="ok")
+
+    client = _CallbackClient()
+    runtime = gw_runtime.get_gateway_runtime()
+    binding = await runtime.ensure_binding(client, _spec("acc_callback_stale"))
+    assert binding is not None
+
+    async def released(_fn):
+        raise ConnectionError("gateway binding released; rebind required")
+
+    binding.execute_write_raw = released
+
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr("tg_signer.core.signer_actions.asyncio.sleep", no_sleep)
+
+    signer = UserSigner.__new__(UserSigner)
+    signer.app = client
+    signer._gateway_spec = _spec("acc_callback_stale")
+    signer.log = lambda *args, **kwargs: None
+    signer.context = SimpleNamespace(
+        last_callback_answer=None, last_callback_unconfirmed=False
+    )
+
+    async def ready():
+        return None
+
+    signer._ensure_app_ready = ready
+    answer = await signer.request_callback_answer(client, 1, 2, "cb-data")
+    assert answer is not None and answer.message == "ok"
+    # 第一次走失效绑定（未打到客户端），第二次退回直连成功。
+    assert callbacks == [(1, 2, "cb-data", 5)]
+
+
+@pytest.mark.asyncio
 async def test_resolve_peer_read_retry_reconnects_same_client(monkeypatch):
     _bindable(monkeypatch)
     slept: list[float] = []

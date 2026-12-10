@@ -285,10 +285,6 @@ class DurableExecutionController:
             logger.warning("durable 不确定回执重扫失败（忽略）", exc_info=True)
         return False
 
-    def has_known_scopes(self) -> bool:
-        """是否已有聊天作用域写过检查点/回执（用于区分首次执行与恢复）。"""
-        return bool(self._scope_run_ids())
-
     def is_uncertain(self) -> bool:
         return self._rescan_uncertain()
 

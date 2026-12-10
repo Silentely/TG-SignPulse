@@ -610,7 +610,7 @@ class ExecutionWorker:
 
     async def run_once(self) -> bool:
         """Attempt to claim and execute a single job synchronously (helpful for tests)."""
-        job = self._queue.claim_next(self.worker_id)
+        job = await asyncio.to_thread(self._queue.claim_next, self.worker_id)
         if job is None:
             return False
         await self._execute_claimed(job)
@@ -622,11 +622,13 @@ class ExecutionWorker:
             try:
                 now = time.monotonic()
                 if now - last_reclaim >= self._reclaim_interval:
-                    self._queue.reclaim_expired_leases()
+                    await asyncio.to_thread(self._queue.reclaim_expired_leases)
                     last_reclaim = now
 
                 if self._supervisor.active_count() < self._max_concurrency:
-                    job = self._queue.claim_next(self.worker_id)
+                    job = await asyncio.to_thread(
+                        self._queue.claim_next, self.worker_id
+                    )
                     if job is not None:
                         self._supervisor.spawn(
                             self._execute_claimed(job),
@@ -692,7 +694,8 @@ class ExecutionWorker:
                     )
                     return
                 except asyncio.TimeoutError:
-                    alive = self._queue.heartbeat(
+                    alive = await asyncio.to_thread(
+                        self._queue.heartbeat,
                         job_id=job.job_id,
                         worker_id=self.worker_id,
                         fencing_token=job.fencing_token,
