@@ -129,6 +129,54 @@ describe('lossless task updates', () => {
     wrapper.unmount()
   })
 
+  it('keeps reply timeouts and unsaved flow edits scoped to the active target', async () => {
+    const replyTask: SignTask = {
+      ...original,
+      chats: [90, 30].map((timeout, index) => ({
+        chat_id: index + 1,
+        name: `bot-${index}`,
+        action_interval: 1,
+        steps: [
+          { step_id: 'send', node_type: 'action', action_type: 'SEND_TEXT', params: { text: `/checkin_${index}` }, next_step_id: 'wait' },
+          { step_id: 'wait', node_type: 'wait_event', timeout_seconds: timeout },
+        ],
+      })),
+    }
+    const wrapper = mount(TaskForm, {
+      props: { initialTask: replyTask, lockTaskName: true },
+      global: { stubs: { CustomSelect: true, MultiSelect: true, TaskFormTargetSection: true, TaskFormActionsSection: true } },
+    })
+    const targetSection = wrapper.findComponent({ name: 'TaskFormTargetSection' })
+    const action = () => wrapper.findComponent({ name: 'TaskFormActionsSection' }).props('actions')[0]!
+    const switchTarget = async (index: number) => {
+      targetSection.vm.$emit('update:activeChatIndex', index)
+      await flushPromises()
+    }
+    await flushPromises()
+    expect(action()).toMatchObject({ value: '/checkin_0', reply_timeout_seconds: 90 })
+
+    await switchTarget(1)
+    expect(action()).toMatchObject({ value: '/checkin_1', reply_timeout_seconds: 30 })
+    expect(wrapper.vm.isDirty).toBe(false)
+    expect(wrapper.vm.buildUpdatePatch().field_mask).toEqual([])
+
+    action().reply_timeout_seconds = 90
+    await switchTarget(0)
+    expect(action()).toMatchObject({ value: '/checkin_0', reply_timeout_seconds: 90 })
+    expect(wrapper.vm.isDirty).toBe(true)
+    await switchTarget(1)
+    expect(action()).toMatchObject({ value: '/checkin_1', reply_timeout_seconds: 90 })
+    const patch = wrapper.vm.buildUpdatePatch()
+    expect(patch.chats?.[0]).toEqual(replyTask.chats[0])
+    expect(patch.chats?.[1]?.steps?.[1]?.timeout_seconds).toBe(90)
+
+    action().reply_timeout_seconds = 30
+    await flushPromises()
+    expect(wrapper.vm.isDirty).toBe(false)
+    expect(wrapper.vm.buildUpdatePatch().field_mask).toEqual([])
+    wrapper.unmount()
+  })
+
   it('sends a notification-only mask from the edit modal without including flows', async () => {
     api.updateSignTask.mockClear()
     const form = defineComponent({

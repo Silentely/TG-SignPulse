@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, reactive, watch, onMounted, onUnmounted, computed } from 'vue'
+import { ref, reactive, shallowReactive, watch, onMounted, onUnmounted, computed } from 'vue'
 import { listAccounts, getAccountChats, searchAccountChats } from '../../lib/api'
 import { getAuthToken } from '../../lib/api/core'
 import { useLatestResponseGuard } from '../../lib/latest-response'
@@ -83,7 +83,9 @@ const draftReady = ref(false)
 let initialDraft: CreateSignTaskRequest | undefined
 const originalTargets = new Map<number, SignTaskChat>()
 const initialTargets = new Map<number, TargetChatDraft>()
-const flowDrafts = new Map<number, Partial<SignTaskChat>>()
+const flowDrafts = shallowReactive(new Map<number, Partial<SignTaskChat>>())
+const flowEditorDrafts = new Map<number, { actions: TaskActionItem[]; listener: typeof listener }>()
+const originalFlowSnapshots = new Map<number, string>()
 const flowEditorEnabled = ref(false)
 const activeRawTarget = computed(() => activeChat.value && originalTargets.get(activeChat.value.id))
 
@@ -91,7 +93,37 @@ const canEditTargetFlow = computed(() => {
   const raw = activeRawTarget.value
   return Boolean(raw && !raw.flow_graph && parseableRawActions(raw))
 })
-watch(activeChatIndex, () => { flowEditorEnabled.value = Boolean(canEditTargetFlow.value) }, { flush: 'sync' })
+const flowEditorSnapshot = () => JSON.stringify({ scheduleMode: scheduleMode.value, actions: actions.value, listener })
+
+const loadTargetFlow = (draftId: number, raw: SignTaskChat) => {
+  // 回填表单触发同步监听，临时关闭写入以避免产生未经编辑的流程草稿。
+  flowEditorEnabled.value = false
+  const draft = flowEditorDrafts.get(draftId)
+  if (draft) {
+    actions.value = draft.actions
+    Object.assign(listener, draft.listener)
+    flowEditorEnabled.value = true
+    return
+  }
+
+  Object.assign(listener, createDefaultListenerState())
+  actions.value = [{ id: nextActionId(), type: 'send_text', value: '', aiPrompt: '' }]
+  flowEditorEnabled.value = hydrateFlowFromPrimaryChat(raw, listener, (items) => { actions.value = items })
+  originalFlowSnapshots.set(draftId, flowEditorSnapshot())
+}
+
+watch(() => activeChat.value?.id, (draftId, previousId) => {
+  if (!draftReady.value || !editingExisting.value) return
+  if (previousId !== undefined && flowEditorEnabled.value) {
+    flowEditorDrafts.set(previousId, { actions: actions.value, listener: { ...listener } })
+  }
+  const raw = activeRawTarget.value
+  if (draftId !== undefined && raw && canEditTargetFlow.value) {
+    loadTargetFlow(draftId, raw)
+  } else {
+    flowEditorEnabled.value = false
+  }
+}, { flush: 'sync' })
 
 const selectedChatId = computed({
   get: () => activeChat.value?.chatId ?? 0,
@@ -153,9 +185,7 @@ const hydrateFromTask = (task: SignTask) => {
       initialTargets.set(draft.id, { ...draft })
     })
     activeChatIndex.value = 0
-    if (hydrateFlowFromPrimaryChat(task.chats[0], listener, (items) => { actions.value = items })) {
-      flowEditorEnabled.value = true
-    }
+    loadTargetFlow(targetChats.value[0].id, task.chats[0])
   } else if (selectedAccounts.value[0] || accounts.value[0]?.name) {
     targetChats.value[0].sourceAccount = selectedAccounts.value[0] || accounts.value[0]?.name || ''
   }
@@ -326,6 +356,10 @@ const buildPayload = () => {
 
 const saveActiveFlowDraft = () => {
   if (!flowEditorEnabled.value || !activeChat.value) return
+  if (editingExisting.value && flowEditorSnapshot() === originalFlowSnapshots.get(activeChat.value.id)) {
+    flowDrafts.delete(activeChat.value.id)
+    return
+  }
   const chat = buildPayload().chats[0]
   if (chat) {
     flowDrafts.set(activeChat.value.id, {
@@ -370,7 +404,8 @@ const currentSnapshot = computed(() => JSON.stringify({
   targetChats: targetChats.value.map(({ chatId, chatName, messageThreadId, senderFilter, sourceAccount }) => (
     { chatId, chatName, messageThreadId, senderFilter, sourceAccount }
   )),
-  actions: actions.value, listener: { ...listener }, adaptive: { ...adaptive },
+  flow: editingExisting.value ? [...flowDrafts] : { actions: actions.value, listener: { ...listener } },
+  adaptive: { ...adaptive },
   nextTaskOnSuccess: nextTaskOnSuccess.value, nextTaskDelaySeconds: nextTaskDelaySeconds.value,
 }))
 const isDirty = computed(() => baselineSnapshot.value !== null && currentSnapshot.value !== baselineSnapshot.value)

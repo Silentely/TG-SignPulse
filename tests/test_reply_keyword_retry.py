@@ -216,9 +216,11 @@ async def test_task_budget_covers_reply_retries(monkeypatch):
 
 
 @pytest.mark.parametrize("steps", [False, True])
-@pytest.mark.parametrize("explicit_timeout", [5, 30])
+@pytest.mark.parametrize(
+    "explicit_timeout,expected_timeout", [(5, 30), (30, 30), (90, 90)]
+)
 def test_explicit_retry_configuration_and_timeout_floor(
-    monkeypatch, steps, explicit_timeout
+    monkeypatch, steps, explicit_timeout, expected_timeout
 ):
     monkeypatch.setenv("SIGN_TASK_REPLY_TIMEOUT", "")
     monkeypatch.setattr(
@@ -259,7 +261,11 @@ def test_explicit_retry_configuration_and_timeout_floor(
         for n in GraphNormalizer.from_chat(chat).nodes.values()
         if isinstance(n, WaitEventNode)
     )
-    assert (wait.timeout_seconds, wait.retry_interval, wait.max_retries) == (30, 7, 0)
+    assert (wait.timeout_seconds, wait.retry_interval, wait.max_retries) == (
+        expected_timeout,
+        7,
+        0,
+    )
     assert wait.retry_keywords == ["custom"]
 
 

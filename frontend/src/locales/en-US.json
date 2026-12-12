@@ -605,7 +605,7 @@
     "replyFailurePatterns": "Failure Match Patterns (One regex per line)",
     "replyFailurePatternsPlaceholder": "e.g.\n签到失败\n打卡失败\n操作失败\n(?i)(?:failed|failure|invalid)",
     "replyTimeout": "Reply Timeout (seconds)",
-    "replyTimeoutPlaceholder": "Default 90s, min 30s",
+    "replyTimeoutPlaceholder": "Inherit global timeout (default 90s)",
     "replyRetryKeywords": "Retry Trigger Keywords (one per line)",
     "replyRetryKeywordsPlaceholder": "Auto retry when matched, e.g. 再试, 重试, 稍后, try again, busy, slow down",
     "replyRetryInterval": "Retry Interval (seconds)",

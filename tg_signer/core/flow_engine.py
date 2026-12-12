@@ -1591,9 +1591,16 @@ class PulseFlowEngine:
                                     mode="assist",
                                     goal=goal,
                                     min_probability=float(
-                                        sem_res.get("min_probability", 0.97)
+                                        sem_res.get(
+                                            "min_probability",
+                                            ResultPolicy.min_probability,
+                                        )
                                     ),
-                                    min_margin=float(sem_res.get("min_margin", 0.25)),
+                                    min_margin=float(
+                                        sem_res.get(
+                                            "min_margin", ResultPolicy.min_margin
+                                        )
+                                    ),
                                 )
                                 eval_deadline = min(deadline, time.monotonic() + 10.0)
                                 _log_msg(

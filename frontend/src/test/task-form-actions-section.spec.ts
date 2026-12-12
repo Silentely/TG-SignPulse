@@ -5,6 +5,7 @@ import i18n from '../i18n'
 import TaskFormActionsSection from '../components/tasks/TaskFormActionsSection.vue'
 import * as pluginsApi from '../lib/api/plugins'
 import type { TaskActionItem } from '../lib/types'
+import { actionsToFlowSteps, buildActions } from '../lib/task-form-utils'
 
 vi.mock('../lib/api/core', () => ({
   withToken: vi.fn((cb) => cb('mock-token')),
@@ -42,6 +43,44 @@ describe('TaskFormActionsSection.vue 动作区插件调试集成', () => {
     expect(action.semantic_result?.mode).toBe('assist')
     await buttonLabel.get('input').setValue(false)
     expect(action.semantic_button?.mode).toBe('off')
+  })
+
+  it('隐藏 JEV 回复采纳门槛并保留已保存的语义配置', async () => {
+    vi.spyOn(pluginsApi, 'getPlugins').mockResolvedValueOnce([])
+    const action: TaskActionItem = reactive({
+      id: 1, type: 'send_text', value: '/checkin', aiPrompt: '', wait_for_reply: true,
+      semantic_result: { mode: 'assist', goal: '签到完成', min_probability: 0.93, min_margin: 0.25 },
+    })
+    const wrapper = mount(TaskFormActionsSection, {
+      props: { actions: [action], stepNum: '2' },
+      global: { plugins: [i18n] },
+    })
+
+    await wrapper.findAll('button').find(btn => btn.attributes('title')?.includes('高级'))!.trigger('click')
+    expect(wrapper.find('input[aria-label="JEV 回复采纳门槛"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('留空使用默认值 0.97')
+    const waitPolicy = actionsToFlowSteps(buildActions([action]))[1].semantic_result
+    expect(waitPolicy).toEqual({ mode: 'assist', goal: '签到完成', min_probability: 0.93, min_margin: 0.25 })
+  })
+
+  it('允许设置回复超时或清空以继承全局设置', async () => {
+    vi.spyOn(pluginsApi, 'getPlugins').mockResolvedValueOnce([])
+    const action: TaskActionItem = reactive({
+      id: 1, type: 'send_text', value: '/checkin', aiPrompt: '', wait_for_reply: true,
+    })
+    const wrapper = mount(TaskFormActionsSection, {
+      props: { actions: [action], stepNum: '2' },
+      global: { plugins: [i18n] },
+    })
+
+    await wrapper.findAll('button').find(btn => btn.attributes('title')?.includes('高级'))!.trigger('click')
+    const timeout = wrapper.get('input[placeholder="继承全局（默认 90 秒）"]')
+    const waitStep = () => actionsToFlowSteps(buildActions([action]))[1]
+    expect((timeout.element as HTMLInputElement).value).toBe('')
+    await timeout.setValue('90')
+    expect(waitStep().timeout_seconds).toBe(90)
+    await timeout.setValue('')
+    expect(waitStep()).not.toHaveProperty('timeout_seconds')
   })
 
   it('当动作类型为 custom_plugin 时展示在线调试按钮，并能打开内联调试弹窗', async () => {

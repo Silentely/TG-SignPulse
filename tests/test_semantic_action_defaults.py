@@ -49,23 +49,26 @@ def test_runtime_without_enabled_credentials_has_no_client(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "policy,available,expected",
+    "policy,available,probability,expected",
     [
-        (None, True, NodeStatus.SUCCESS),
-        ({"mode": "off"}, True, NodeStatus.TIMEOUT),
-        (None, False, NodeStatus.TIMEOUT),
+        (None, True, 0.99, NodeStatus.SUCCESS),
+        (None, True, 0.94, NodeStatus.SUCCESS),
+        (None, True, 0.92, NodeStatus.TIMEOUT),
+        ({"mode": "assist", "min_probability": 0.97}, True, 0.94, NodeStatus.TIMEOUT),
+        ({"mode": "off"}, True, 0.99, NodeStatus.TIMEOUT),
+        (None, False, 0.99, NodeStatus.TIMEOUT),
     ],
 )
 async def test_reply_default_assist_and_visible_logs(
-    monkeypatch, policy, available, expected
+    monkeypatch, policy, available, probability, expected
 ):
     service = SimpleNamespace(
         evaluate=AsyncMock(
             return_value=Decision(
                 status="ok",
                 selected="already_done",
-                probabilities={"already_done": 0.99, "unknown": 0.01},
-                confidence=0.99,
+                probabilities={"already_done": probability, "unknown": 1 - probability},
+                confidence=probability,
             )
         )
     )
@@ -115,8 +118,10 @@ async def test_reply_default_assist_and_visible_logs(
             and "处理=success" in log
             for log in logs
         )
-    else:
+    elif not available or (policy and policy.get("mode") == "off"):
         service.evaluate.assert_not_awaited()
         assert not any("开始语义判断" in log for log in logs)
         if not available:
             assert any("[JEV 回复] 未调用" in log for log in logs)
+    else:
+        assert any("[JEV 回复] 判断返回" in log and "处理=wait" in log for log in logs)

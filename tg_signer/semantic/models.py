@@ -44,7 +44,7 @@ class Decision:
 class SemanticResultPolicy:
     mode: str = "off"
     goal: str = ""
-    min_probability: float = 0.97
+    min_probability: float = 0.93
     min_margin: float = 0.25
 
 

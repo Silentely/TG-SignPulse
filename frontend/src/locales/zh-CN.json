@@ -605,7 +605,7 @@
     "replyFailurePatterns": "失败匹配规则 (每行一条正则)",
     "replyFailurePatternsPlaceholder": "例如：\n签到失败\n打卡失败\n操作失败\n验证码错误|验证失败",
     "replyTimeout": "回复等待超时 (秒)",
-    "replyTimeoutPlaceholder": "默认 90 秒，下限 30 秒",
+    "replyTimeoutPlaceholder": "继承全局（默认 90 秒）",
     "replyRetryKeywords": "重试触发关键词 (每行一个)",
     "replyRetryKeywordsPlaceholder": "命中时自动重试签到指令，默认：再试、重试、稍后、请稍后、人数较多、繁忙、系统繁忙、请 10 秒后",
     "replyRetryInterval": "重试间隔 (秒)",

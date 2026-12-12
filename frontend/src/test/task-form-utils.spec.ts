@@ -321,6 +321,16 @@ describe('custom_plugin (action=99)', () => {
 describe('wait_for_reply and actionsToFlowSteps', () => {
   beforeEach(() => resetActionIdCounter())
 
+  it('distinguishes an inherited reply timeout from an explicit 90 seconds', () => {
+    const [send, wait] = actionsToFlowSteps([{ action: 1, text: '/checkin', wait_for_reply: true }])
+    expect(wait).not.toHaveProperty('timeout_seconds')
+    const actions = parseStepsToActions([send, wait])!
+    expect(actions[0].reply_timeout_seconds).toBeUndefined()
+
+    actions[0].reply_timeout_seconds = 90
+    expect(actionsToFlowSteps(buildActions(actions))[1].timeout_seconds).toBe(90)
+  })
+
   it('parseSingleAction and buildSingleAction preserve wait_for_reply settings', () => {
     const raw: RawTaskAction = {
       action: 1,

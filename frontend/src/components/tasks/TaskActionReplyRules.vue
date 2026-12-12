@@ -50,6 +50,15 @@ const cleanRetryKeywords = () => {
 
 const hasValidPatterns = (arr?: string[]) => Array.isArray(arr) && arr.some((s) => s.trim().length > 0)
 
+function setReplyTimeout(event: Event) {
+  const input = event.target as HTMLInputElement
+  if (!input.validity.valid) {
+    input.value = props.action.reply_timeout_seconds?.toString() ?? ''
+    return
+  }
+  props.action.reply_timeout_seconds = input.value === '' ? undefined : input.valueAsNumber
+}
+
 const onToggleWaitForReply = (checked: boolean) => {
   props.action.wait_for_reply = checked
   if (checked) {
@@ -58,9 +67,6 @@ const onToggleWaitForReply = (checked: boolean) => {
     }
     if (!hasValidPatterns(props.action.reply_failure_patterns)) {
       props.action.reply_failure_patterns = [...DEFAULT_REPLY_FAILURE_PATTERNS]
-    }
-    if (props.action.reply_timeout_seconds === undefined) {
-      props.action.reply_timeout_seconds = 90
     }
     if (!hasValidPatterns(props.action.reply_retry_keywords)) {
       props.action.reply_retry_keywords = [...DEFAULT_REPLY_RETRY_KEYWORDS]
@@ -128,19 +134,21 @@ const onToggleWaitForReply = (checked: boolean) => {
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-        <div class="flex flex-col gap-1">
+        <label class="flex flex-col gap-1">
           <span class="font-medium text-[var(--sp-text)]">
             {{ t('taskForm.replyTimeout') }}
           </span>
           <input
-            v-model.number="action.reply_timeout_seconds"
+            :value="action.reply_timeout_seconds ?? ''"
             type="number"
             min="30"
             max="3600"
+            step="any"
             :placeholder="t('taskForm.replyTimeoutPlaceholder')"
             class="ui-input !h-7 !text-xs !px-2 w-full"
+            @change="setReplyTimeout"
           />
-        </div>
+        </label>
         <div class="flex flex-col gap-1">
           <span class="font-medium text-[var(--sp-text)]">
             {{ t('taskForm.replyRetryInterval') }}
