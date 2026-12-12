@@ -23,7 +23,8 @@ from tg_signer.core.flow_normalizer import GraphNormalizer
 
 
 @pytest.mark.parametrize("steps", [False, True])
-def test_normalized_defaults_and_global_overrides(monkeypatch, steps):
+@pytest.mark.parametrize("global_timeout", [30, 150])
+def test_normalized_defaults_and_global_overrides(monkeypatch, steps, global_timeout):
     monkeypatch.setattr(runtime_settings, "_global_settings", lambda: {})
     for key in (
         "REPLY_TIMEOUT",
@@ -53,7 +54,7 @@ def test_normalized_defaults_and_global_overrides(monkeypatch, steps):
         runtime_settings,
         "_global_settings",
         lambda: {
-            "sign_task_reply_timeout": 150,
+            "sign_task_reply_timeout": global_timeout,
             "sign_task_retry_interval": 15,
             "sign_task_retry_max_attempts": 0,
             "sign_task_retry_keywords": "custom\n稍后",
@@ -65,7 +66,11 @@ def test_normalized_defaults_and_global_overrides(monkeypatch, steps):
         for n in GraphNormalizer.from_chat(chat).nodes.values()
         if isinstance(n, WaitEventNode)
     )
-    assert (wait.timeout_seconds, wait.retry_interval, wait.max_retries) == (150, 15, 0)
+    assert (wait.timeout_seconds, wait.retry_interval, wait.max_retries) == (
+        global_timeout,
+        15,
+        0,
+    )
     assert wait.retry_keywords == ["custom", "稍后"]
 
 
@@ -211,11 +216,15 @@ async def test_task_budget_covers_reply_retries(monkeypatch):
 
 
 @pytest.mark.parametrize("steps", [False, True])
-def test_explicit_retry_configuration_and_timeout_floor(monkeypatch, steps):
-    monkeypatch.setenv("SIGN_TASK_REPLY_TIMEOUT", "200")
+@pytest.mark.parametrize("explicit_timeout", [5, 30])
+def test_explicit_retry_configuration_and_timeout_floor(
+    monkeypatch, steps, explicit_timeout
+):
+    monkeypatch.setenv("SIGN_TASK_REPLY_TIMEOUT", "")
     monkeypatch.setattr(
         runtime_settings, "_global_settings", lambda: {"sign_task_reply_timeout": 200}
     )
+    apply_global_settings_to_env(runtime_settings._global_settings())
     if steps:
         chat = SignChatV3(
             chat_id=1,
@@ -223,7 +232,7 @@ def test_explicit_retry_configuration_and_timeout_floor(monkeypatch, steps):
                 FlowStepConfig(
                     step_id="wait",
                     node_type="wait_event",
-                    timeout_seconds=5,
+                    timeout_seconds=explicit_timeout,
                     retry_keywords=["custom"],
                     retry_interval=7,
                     max_retries=0,
@@ -238,7 +247,7 @@ def test_explicit_retry_configuration_and_timeout_floor(monkeypatch, steps):
                     action=1,
                     text="/sign",
                     wait_for_reply=True,
-                    reply_timeout_seconds=5,
+                    reply_timeout_seconds=explicit_timeout,
                     reply_retry_keywords=["custom"],
                     reply_retry_interval=7,
                     reply_retry_max_attempts=0,
@@ -369,6 +378,7 @@ async def test_retry_exhaustion_with_timeout_word_preserves_category():
     [
         "回答超时，今日不能再签到了，请明天再试",
         "你今天已签到或签到机会已用完 / 总分: 1349",
+        "签到功能已关闭，开启时间请关注 Emby 终点站的公告栏",
     ],
 )
 @pytest.mark.asyncio
@@ -413,7 +423,8 @@ async def test_daily_terminal_failure_bypasses_stale_patterns_and_retry(text):
     )
     assert calls == ["send"]
     assert result["status"] == "failed"
-    assert text in result["error"]
+    assert result["error"] == text
+    assert result["failure_category"] == "strong_failure"
     assert result["non_retryable"] is True
 
 
@@ -460,8 +471,15 @@ def test_old_default_reply_rules_upgrade_but_custom_rules_survive():
     assert wait.success_patterns == ["专用成功回复"]
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "回答超时，今日不能再签到了，请明天再试",
+        "签到功能已关闭，开启时间请关注 Emby 终点站的公告栏",
+    ],
+)
 @pytest.mark.asyncio
-async def test_action_wait_stops_on_daily_terminal_reply():
+async def test_action_wait_stops_on_daily_terminal_reply(text):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
@@ -473,7 +491,7 @@ async def test_action_wait_stops_on_daily_terminal_reply():
     signer = object.__new__(UserSigner)
     reply = SimpleNamespace(
         id=101,
-        text="回答超时，今日不能再签到了，请明天再试",
+        text=text,
         caption=None,
         chat=SimpleNamespace(id=1),
         from_user=SimpleNamespace(is_bot=True),
@@ -486,12 +504,13 @@ async def test_action_wait_stops_on_daily_terminal_reply():
     signer.log = lambda *args, **kwargs: None
     signer._log_received_target_message = lambda *args, **kwargs: None
     signer._choose_option_by_image = AsyncMock()
-    with pytest.raises(BotTerminalFailure, match="今日不能再签到"):
+    with pytest.raises(BotTerminalFailure) as exc_info:
         await signer.wait_for(
             SignChatV3(chat_id=1, actions=[SendTextAction(text="/checkin")]),
             ChooseOptionByImageAction(),
             timeout=1,
         )
+    assert str(exc_info.value) == text
     signer._choose_option_by_image.assert_not_called()
 
 
@@ -521,12 +540,22 @@ def test_saved_graph_reply_defaults_upgrade_without_mutating_source():
         DEFAULT_REPLY_SUCCESS_PATTERNS,
     )
 
+    previous_success_defaults = [
+        "签到成功",
+        "打卡成功",
+        "(已|今天已|今日已)签到",
+        r"(?:请勿|无需|不可|不能)?重复签到",
+        r"获得.+?(?:经验|积分|金币|能量|流量|点数|GB|MB|KB)",
+        r"连续签到.+?天",
+        r"出席率\s*成功",
+        r"(?i)(?:success|successfully|checked[- ]?in)",
+    ]
     source = ExecutionGraph(
         entry_node_id="wait",
         nodes={
             "wait": WaitEventNode(
                 id="wait",
-                success_patterns=["签到成功"],
+                success_patterns=previous_success_defaults,
                 failure_patterns=[r"出席率\s*失败", "签到失败", "操作失败"],
             )
         },
@@ -535,10 +564,12 @@ def test_saved_graph_reply_defaults_upgrade_without_mutating_source():
     assert compiled.nodes["wait"].success_patterns == list(
         DEFAULT_REPLY_SUCCESS_PATTERNS
     )
+    assert "每日成功出勤" in compiled.nodes["wait"].success_patterns
     assert compiled.nodes["wait"].failure_patterns == list(
         DEFAULT_REPLY_FAILURE_PATTERNS
     )
-    assert source.nodes["wait"].success_patterns == ["签到成功"]
+    assert source.nodes["wait"].success_patterns == previous_success_defaults
+    assert "每日成功出勤" not in source.nodes["wait"].success_patterns
 
 
 def test_previous_broad_failure_defaults_upgrade():

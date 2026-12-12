@@ -20,7 +20,7 @@ DEFAULT_RETRY_KEYWORDS: tuple[str, ...] = (
     "busy",
 )
 
-DEFAULT_REPLY_SUCCESS_PATTERNS: tuple[str, ...] = (
+_PREVIOUS_REPLY_SUCCESS_PATTERNS: tuple[str, ...] = (
     "签到成功",
     "打卡成功",
     "(已|今天已|今日已)签到",
@@ -29,6 +29,11 @@ DEFAULT_REPLY_SUCCESS_PATTERNS: tuple[str, ...] = (
     r"连续签到.+?天",
     r"出席率\s*成功",
     r"(?i)(?:success|successfully|checked[- ]?in)",
+)
+
+DEFAULT_REPLY_SUCCESS_PATTERNS: tuple[str, ...] = (
+    *_PREVIOUS_REPLY_SUCCESS_PATTERNS,
+    "每日成功出勤",
 )
 
 DEFAULT_REPLY_FAILURE_PATTERNS: tuple[str, ...] = (
@@ -54,7 +59,8 @@ def is_daily_terminal_failure(text: str) -> bool:
     return bool(
         re.search(
             r"(?:签到)?机会(?:已)?用完|(?:今日|今天|当天)(?:已)?(?:不能|不可|无法)再?签到"
-            r"|(?:回答|答题|验证)(?:超时|失败|错误).*?(?:明天|明日|次日)再试",
+            r"|(?:回答|答题|验证)(?:超时|失败|错误).*?(?:明天|明日|次日)再试"
+            r"|签到功能已关闭",
             str(text or ""),
         )
     )
@@ -66,6 +72,7 @@ def upgrade_reply_patterns(patterns: list[str], *, success: bool) -> list[str]:
         [
             ("签到成功",),
             (r"出席率\s*成功", "签到成功", "操作成功"),
+            _PREVIOUS_REPLY_SUCCESS_PATTERNS,
             (
                 "签到成功",
                 "打卡成功",

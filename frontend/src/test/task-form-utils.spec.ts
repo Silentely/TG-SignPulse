@@ -459,3 +459,21 @@ it('upgrades known legacy reply defaults when loading actions and steps', () => 
   expect(parseStepsToActions(steps)![0].reply_failure_patterns).toContain('回答超时|答题超时')
   expect(parseActions([{ ...raw, reply_success_patterns: ['我的专用成功'] }])[0].reply_success_patterns).toEqual(['我的专用成功'])
 })
+
+it('includes daily attendance in new and saved default reply rules', () => {
+  const action = { action: 1, text: '/checkin', wait_for_reply: true }
+  const previousDefaults = [
+    '签到成功',
+    '打卡成功',
+    '(已|今天已|今日已)签到',
+    '(?:请勿|无需|不可|不能)?重复签到',
+    '获得.+?(?:经验|积分|金币|能量|流量|点数|GB|MB|KB)',
+    '连续签到.+?天',
+    '出席率\\s*成功',
+    '(?i)(?:success|successfully|checked[- ]?in)',
+  ]
+
+  expect(actionsToFlowSteps([action])[1].success_patterns).toContain('每日成功出勤')
+  expect(parseActions([{ ...action, reply_success_patterns: previousDefaults }])[0].reply_success_patterns)
+    .toContain('每日成功出勤')
+})

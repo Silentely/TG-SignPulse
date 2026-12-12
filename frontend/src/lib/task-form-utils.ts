@@ -27,7 +27,7 @@ const ACTION_TYPE_MAP: Record<number, TaskActionType> = {
 
 const DEFAULT_CMD_PREFIX = '/start'
 
-export const DEFAULT_REPLY_SUCCESS_PATTERNS = [
+const PREVIOUS_REPLY_SUCCESS_PATTERNS = [
   "签到成功",
   "打卡成功",
   "(已|今天已|今日已)签到",
@@ -36,6 +36,11 @@ export const DEFAULT_REPLY_SUCCESS_PATTERNS = [
   "连续签到.+?天",
   "出席率\\s*成功",
   "(?i)(?:success|successfully|checked[- ]?in)",
+]
+
+export const DEFAULT_REPLY_SUCCESS_PATTERNS = [
+  ...PREVIOUS_REPLY_SUCCESS_PATTERNS,
+  '每日成功出勤',
 ]
 
 export const DEFAULT_REPLY_FAILURE_PATTERNS = [
@@ -55,6 +60,7 @@ export function upgradeReplyPatterns(patterns: string[] | undefined, success: bo
     ? [
         ['签到成功'],
         ['出席率\\s*成功', '签到成功', '操作成功'],
+        PREVIOUS_REPLY_SUCCESS_PATTERNS,
         [
           "签到成功",
           "打卡成功",
