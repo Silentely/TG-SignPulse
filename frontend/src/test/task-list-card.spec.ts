@@ -9,7 +9,9 @@ import TaskListCard from '../components/tasks/TaskListCard.vue'
 import { makeTaskUi } from './composable-test-utils'
 
 vi.mock('../composables/useI18n', () => ({
-  useI18n: () => ({ t: (k: string) => k }),
+  useI18n: () => ({
+    t: (key: string, params?: { names?: string }) => params?.names || key,
+  }),
 }))
 
 type ExtraProps = Record<string, unknown>
@@ -45,6 +47,17 @@ function mountCard(overrides: Record<string, unknown> = {}) {
     },
   })
 }
+
+describe('TaskListCard account labels', () => {
+  it.each([
+    [{ account_name: 'MIboy-CH', account_names: [] }, 'MIboy-CH'],
+    [{ account_name: 'MIboy-CH', account_names: ['MIboy-CH', 'Bugde-NL'] }, 'MIboy-CH · Bugde-NL'],
+    [{ account_name: '*', account_names: ['*'] }, 'tasks.allAccounts'],
+  ] as const)('shows the accounts assigned to the task', (raw, label) => {
+    const wrapper = mountCard({ raw })
+    expect(wrapper.get(`[title="${label}"]`).text()).toBe(label)
+  })
+})
 
 describe('TaskListCard run button', () => {
   it('启用任务时 run 按钮可用并触发事件', async () => {

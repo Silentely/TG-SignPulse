@@ -357,6 +357,8 @@
     "accountInvalid": "账号失效",
     "accountInvalidHint": "账号登录已失效，请重新登录后再执行",
     "accountFilter": "当前账号",
+    "accountNames": "账号：{names}",
+    "allAccounts": "全部账号",
     "clearAccountFilter": "清除账号筛选",
     "extraTargets": "+{n} 个目标",
     "createModeShared": "一个任务多会话",

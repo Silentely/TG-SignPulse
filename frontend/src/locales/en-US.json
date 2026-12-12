@@ -357,6 +357,8 @@
     "accountInvalid": "Account invalid",
     "accountInvalidHint": "Account session expired; re-login before running",
     "accountFilter": "Account filter",
+    "accountNames": "Accounts: {names}",
+    "allAccounts": "All accounts",
     "clearAccountFilter": "Clear account filter",
     "extraTargets": "+{n} more",
     "createModeShared": "One task, multi-chat",
