@@ -1353,13 +1353,6 @@ async def _runner_finalize(state: TaskExecutionContext | Dict[str, Any]) -> None
             _set_ctx(state, "lock_acquired", False)
 
         svc._active_tasks[task_key] = False
-        if hasattr(svc, "_unregister_background_run"):
-            svc._unregister_background_run(task_key, asyncio.current_task())
-        elif (
-            hasattr(svc, "_background_run_tasks")
-            and task_key in svc._background_run_tasks
-        ):
-            svc._background_run_tasks.pop(task_key, None)
 
         if not state.get("artifact_id") and not state.get("skipped_today"):
             try:

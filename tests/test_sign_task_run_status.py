@@ -8,7 +8,9 @@ import pytest
 
 from backend.services.sign_task_run_status import (
     PHASE_COOLDOWN,
+    PHASE_FINALIZING,
     PHASE_STARTING,
+    RUN_STATE_CANCELLED,
     RUN_STATE_FINISHED,
     RUN_STATE_RUNNING,
     RUN_STATE_TIMEOUT,
@@ -392,6 +394,113 @@ async def test_run_task_with_logs_registers_and_unregisters_handle():
     assert seen["handle"] is asyncio.current_task()
     # 正常结束后摘除，避免残留指向已完成协程的句柄
     assert svc._background_run_tasks == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("result", "expected_state"),
+    [
+        ({"success": True}, RUN_STATE_FINISHED),
+        ({"success": False, "error": "签到失败"}, RUN_STATE_FINISHED),
+        ({"success": False, "timed_out": True}, RUN_STATE_TIMEOUT),
+        (RuntimeError("收尾失败"), RUN_STATE_FINISHED),
+        (asyncio.CancelledError(), RUN_STATE_CANCELLED),
+    ],
+)
+async def test_scheduled_run_publishes_terminal_status_and_allows_next_run(
+    monkeypatch, result, expected_state
+):
+    from backend.services.task_log_broadcaster import get_task_log_broadcaster
+
+    svc = _make_handle_registry_svc()
+    done_events = []
+    broadcaster = get_task_log_broadcaster()
+    monkeypatch.setattr(
+        broadcaster,
+        "publish_done_nowait",
+        lambda key, event: done_events.append((key, event)),
+    )
+    monkeypatch.setattr(svc, "_schedule_run_status_cleanup", lambda *args: None)
+
+    async def fake_execute(service, account, task, run_id, *, force):
+        assert force is False
+        # 走执行器的重入检查及真实运行状态写入，无需连接 Telegram。
+        if service.is_task_running(task, account, run_id=run_id):
+            return {"success": False, "error": "任务已经在运行中"}
+        service._update_run_phase(account, task, run_id=run_id, phase=PHASE_FINALIZING)
+        if run_id == "next-run":
+            return {"success": True}
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+    monkeypatch.setattr(
+        "backend.services.sign_task_runner.execute_sign_task", fake_execute
+    )
+    if isinstance(result, BaseException):
+        with pytest.raises(type(result)):
+            await svc.run_task_with_logs(
+                "acc1", "daily", run_id="scheduled-run", force=False
+            )
+    else:
+        assert (
+            await svc.run_task_with_logs(
+                "acc1", "daily", run_id="scheduled-run", force=False
+            )
+            == result
+        )
+
+    status = svc.get_task_run_status("acc1", "daily", run_id="scheduled-run")
+    assert status["state"] == expected_state
+    assert status["phase"] is None
+    assert status["finished_at"]
+    assert svc.list_active_runs() == []
+    [(stream_key, done)] = done_events
+    assert stream_key.run_id == "scheduled-run"
+    assert done["state"] == expected_state
+    assert done["is_running"] is False
+    assert await svc.run_task_with_logs(
+        "acc1", "daily", run_id="next-run", force=False
+    ) == {"success": True}
+
+
+@pytest.mark.asyncio
+async def test_scheduled_replay_keeps_running_status_and_its_owner(monkeypatch):
+    svc = _make_handle_registry_svc()
+    finishing = asyncio.Event()
+    release = asyncio.Event()
+
+    async def fake_execute(service, account, task, run_id, *, force):
+        service._update_run_phase(account, task, run_id=run_id, phase=PHASE_FINALIZING)
+        finishing.set()
+        await release.wait()
+        return {"success": True}
+
+    monkeypatch.setattr(
+        "backend.services.sign_task_runner.execute_sign_task", fake_execute
+    )
+    monkeypatch.setattr(svc, "_schedule_run_status_cleanup", lambda *args: None)
+
+    run = asyncio.create_task(svc.run_task_with_logs("acc1", "daily", force=False))
+    try:
+        await asyncio.wait_for(finishing.wait(), timeout=1)
+        status = svc.get_task_run_status("acc1", "daily")
+        assert status["run_id"]
+        replay = await asyncio.wait_for(
+            svc.run_task_with_logs(
+                "acc1", "daily", run_id=status["run_id"], force=False
+            ),
+            timeout=1,
+        )
+        assert replay["error"] == "任务已经在运行中"
+        assert svc.get_task_run_status("acc1", "daily") == status
+        assert svc._background_run_tasks[("acc1", "daily")] is run
+    finally:
+        release.set()
+        await run
+
+    assert svc.get_task_run_status("acc1", "daily")["state"] == RUN_STATE_FINISHED
+    assert svc.list_active_runs() == []
 
 
 @pytest.mark.asyncio

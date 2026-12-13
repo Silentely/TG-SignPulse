@@ -1822,6 +1822,11 @@ class SignTaskService(SignTaskCrudMixin):
             notification_error=notification_error,
             workflow_path=workflow_path,
         )
+        if state == RUN_STATE_RUNNING and is_terminal_run_state(prev.get("state", "")):
+            # 新运行接管同一个任务键，撤销上一轮终态的延迟清理。
+            cleanup = self._run_status_cleanup_tasks.pop(task_key, None)
+            if cleanup is not None:
+                cleanup.cancel()
         self._run_statuses[task_key] = status
         if is_terminal_run_state(state):
             try:
@@ -1888,6 +1893,54 @@ class SignTaskService(SignTaskCrudMixin):
             logger=_service_logger,
             description=f"run status cleanup {account_name}/{task_name}",
         )
+
+    def _finish_run_status(
+        self,
+        account_name: str,
+        task_name: str,
+        run_id: str,
+        result: Dict[str, Any],
+        *,
+        cancelled: bool = False,
+    ) -> None:
+        current = self._run_statuses.get(self._task_key(account_name, task_name))
+        if (
+            not current
+            or current.get("run_id") != run_id
+            or current.get("state") != RUN_STATE_RUNNING
+        ):
+            return
+
+        success = bool(result.get("success"))
+        error = str(result.get("error") or "")
+        output = str(result.get("output") or "")
+        if cancelled:
+            state = RUN_STATE_CANCELLED
+        elif result.get("timed_out") or is_timeout_error_message(error):
+            state = RUN_STATE_TIMEOUT
+        else:
+            state = RUN_STATE_FINISHED
+        self._set_run_status(
+            account_name,
+            task_name,
+            run_id=run_id,
+            state=state,
+            success=success,
+            error=error,
+            output=output,
+            finished_at=utc_now_iso(),
+            failure_category=resolve_terminal_failure_category(
+                state=state,
+                success=success,
+                result_category=result.get("failure_category"),
+                error=error,
+                output=output,
+            ),
+            persistence_error=result.get("persistence_error"),
+            notification_error=result.get("notification_error"),
+            workflow_path=result.get("workflow_path"),
+        )
+        self._schedule_run_status_cleanup(account_name, task_name)
 
     def _register_background_run(
         self, task_key: tuple[str, str], task: Optional[asyncio.Task]
@@ -1971,7 +2024,8 @@ class SignTaskService(SignTaskCrudMixin):
 
         task_key = self._task_key(account_name, task_name)
         existing_status = self._run_statuses.get(task_key)
-        if self._active_tasks.get(task_key):
+        background = self._background_run_tasks.get(task_key)
+        if self._active_tasks.get(task_key) or (background and not background.done()):
             if existing_status:
                 return dict(existing_status)
             return idle_running_placeholder(started_at=utc_now_iso())
@@ -1998,54 +2052,28 @@ class SignTaskService(SignTaskCrudMixin):
         )
 
         async def runner() -> None:
-            result: Dict[str, Any]
-            state = RUN_STATE_FINISHED
+            # 公共执行入口负责正常收尾；这里兜底处理进入执行前的异常。
             try:
-                result = await self.run_task_with_logs(
+                await self.run_task_with_logs(
                     account_name, task_name, run_id=run_id, visited_chain=visited_chain
                 )
-                if result.get("timed_out") or is_timeout_error_message(
-                    str(result.get("error") or "")
-                ):
-                    state = RUN_STATE_TIMEOUT
             except asyncio.CancelledError:
-                state = RUN_STATE_CANCELLED
-                result = build_runner_failure_result(cancelled=True)
-            except Exception as exc:
-                result = build_runner_failure_result(error=str(exc) or "")
-                if result.get("timed_out"):
-                    state = RUN_STATE_TIMEOUT
-
-            current_status = self._run_statuses.get(task_key)
-            if current_status and current_status.get("run_id") == run_id:
-                success = bool(result.get("success", False))
-                error = str(result.get("error") or "")
-                output = str(result.get("output") or "")
-                category = resolve_terminal_failure_category(
-                    state=state,
-                    success=success,
-                    result_category=result.get("failure_category"),
-                    error=error,
-                    output=output,
-                )
-                self._set_run_status(
+                self._finish_run_status(
                     account_name,
                     task_name,
-                    run_id=run_id,
-                    state=state,
-                    success=success,
-                    error=error,
-                    output=output,
-                    started_at=started_at,
-                    finished_at=utc_now_iso(),
-                    phase=None,
-                    failure_category=category,
-                    persistence_error=result.get("persistence_error"),
-                    notification_error=result.get("notification_error"),
-                    workflow_path=result.get("workflow_path"),
+                    run_id,
+                    build_runner_failure_result(cancelled=True),
+                    cancelled=True,
                 )
-                self._schedule_run_status_cleanup(account_name, task_name)
-            self._unregister_background_run(task_key, asyncio.current_task())
+            except Exception as exc:
+                self._finish_run_status(
+                    account_name,
+                    task_name,
+                    run_id,
+                    build_runner_failure_result(error=str(exc) or ""),
+                )
+            finally:
+                self._unregister_background_run(task_key, asyncio.current_task())
 
         background_task = create_logged_task(
             runner(),
@@ -2189,17 +2217,41 @@ class SignTaskService(SignTaskCrudMixin):
         # 登记当前协程为可取消句柄：调度器/ChatOps 直接调用本方法（不经 start_task_run），
         # 不登记则 cancel_task_run 找不到句柄。HTTP 路径下 current_task 即 start_task_run
         # 创建的 runner() 任务，重复登记同一对象无副作用。
-        # 此处只算 key 不做名校验：execute_sign_task 会校验并在失败时抛错，
-        # finally 中的摘除保证不会留下残留句柄。
-        task_key = self._task_key(account_name, task_name)
         if getattr(self, "_draining", False):
             raise RuntimeError("签到任务服务正在停机，暂不接受新任务")
+        account_name = validate_storage_name(account_name, field_name="account_name")
+        task_name = validate_storage_name(task_name, field_name="task_name")
+        task_key = self._task_key(account_name, task_name)
         current_task = asyncio.current_task()
+        background = self._background_run_tasks.get(task_key)
+        if (
+            background is not None
+            and background is not current_task
+            and not background.done()
+        ) or self.is_task_running(task_name, account_name, run_id=run_id):
+            return build_runner_failure_result(error="任务已经在运行中")
+
+        if not run_id and not force:
+            run_id = uuid.uuid4().hex
+        status = self._run_statuses.get(task_key) or {}
+        if run_id and (
+            status.get("run_id") != run_id or status.get("state") != RUN_STATE_RUNNING
+        ):
+            self._set_run_status(
+                account_name,
+                task_name,
+                run_id=run_id,
+                state=RUN_STATE_RUNNING,
+                phase=PHASE_STARTING,
+                phase_detail="任务已启动",
+                preserve_started_at=False,
+            )
         self._register_background_run(task_key, current_task)
         telemetry = get_runtime_context().telemetry
         token = run_trace.set(RunTrace.for_task(run_id, account_name, task_name))
         outcome = RunOutcome.FAILED
         failure_code = FailureCategory.UNKNOWN
+        result: Optional[Dict[str, Any]] = None
         try:
             import inspect
 
@@ -2226,9 +2278,21 @@ class SignTaskService(SignTaskCrudMixin):
             return result
         except asyncio.CancelledError:
             outcome = RunOutcome.CANCELLED
+            result = build_runner_failure_result(cancelled=True)
+            raise
+        except Exception as exc:
+            result = build_runner_failure_result(error=str(exc) or "")
             raise
         finally:
             try:
+                if run_id and result is not None:
+                    self._finish_run_status(
+                        account_name,
+                        task_name,
+                        run_id,
+                        result,
+                        cancelled=outcome == RunOutcome.CANCELLED,
+                    )
                 telemetry.record_run(outcome, failure_code)
                 log_runtime_event(
                     "run_finished",
