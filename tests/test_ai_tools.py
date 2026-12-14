@@ -1453,11 +1453,68 @@ class SuccessTextDetectionTest(unittest.TestCase):
         )
         self.assertTrue(signer._text_has_terminal_success_text("打卡成功，获得 5 积分"))
         self.assertTrue(signer._text_has_terminal_success_text("今日已打卡"))
-        self.assertTrue(signer._text_has_terminal_success_text("明天再来吧"))
         self.assertTrue(signer._callback_text_has_terminal_success_text("今日已打卡"))
         self.assertTrue(
             signer._callback_text_has_terminal_success_text("今日已完成签到")
         )
+
+    def test_explicit_checkin_success_replies(self):
+        from tg_signer.core import UserSigner
+
+        signer = object.__new__(UserSigner)
+        for text in (
+            "✅ 今日签到已记录！",
+            "本日签到已登记",
+            "今日打卡已记录",
+            "您今天已签过到",
+            "🎉 每日成功出勤",
+            "🎉 出席率 成功！",
+            "✅ 签到成功！+1 积分",
+            "Checked in successfully!",
+            "You have already checked in today.",
+            "You are checked in for today.",
+            "Daily check in successful.",
+            "✅ Check-in recorded.",
+            "Attendance recorded for today.",
+            "Daily attendance confirmed.",
+            "验证码错误\n✅ 今日签到已记录",
+            "Check-in failed\n✅ Checked in successfully!",
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(signer._text_has_terminal_success_text(text))
+                self.assertTrue(signer._callback_text_has_terminal_success_text(text))
+
+    def test_reward_failure_and_unconfirmed_replies_are_not_terminal_success(self):
+        from tg_signer.core import UserSigner
+
+        signer = object.__new__(UserSigner)
+        for text in (
+            "🎉 出席特别奖励\n收到的奖励：+2 硬币",
+            "领取成功",
+            "任务完成",
+            "明天再来吧",
+            "请勿重复签到",
+            "签到失败，请明天再来",
+            "签到成功后可获得奖励",
+            "签到成功，但验证失败",
+            "请先完成验证后签到\n签到成功后才能领取奖励",
+            "请完成验证，成功后会显示：\n签到成功",
+            "签到成功\n签到失败",
+            "Daily bonus received: +2 coins",
+            "Reward claimed successfully",
+            "You have not completed check-in",
+            "Check-in is not successful",
+            "Check-in unsuccessful",
+            "If you have already checked in today, come back tomorrow.",
+            "Please sign in successfully to claim your reward",
+            "Check-in pending. You will receive coins when your check-in is successful.",
+            "Complete verification to see the message:\nChecked in successfully!",
+            "Checked in successfully!\nCheck-in failed",
+            "Checked in successfully? Complete verification first.",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(signer._text_has_terminal_success_text(text))
+                self.assertFalse(signer._callback_text_has_terminal_success_text(text))
 
     def test_sign_opportunity_exhausted_is_not_success(self):
         """签到机会已用完不能证明签到成功。"""

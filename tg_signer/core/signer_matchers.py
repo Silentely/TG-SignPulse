@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 from typing import Optional
 
@@ -36,6 +37,54 @@ from tg_signer.core.context import chat_scope_key
 from tg_signer.core.flow_models import WaitEventNode
 from tg_signer.core.plugins import PluginRegistry
 from tg_signer.reply_settings import BotTerminalFailure, is_daily_terminal_failure
+
+# 只去掉结果行首的常见 Emoji，保留引号等可能表示示例的标记。
+_REPLY_DECORATION = re.compile(r"^[\s\u2600-\u27bf\ufe0f\U0001f300-\U0001faff]+")
+_CHECKIN_SUCCESS_LINE = re.compile(
+    r"""
+    (?:
+        (?:欢迎回来[!！,，]\s*)?
+        (?:您|你)?(?:今日|今天|本日)?
+        (?:
+            (?:签到|打卡)\s*(?:成功|已(?:完成|登记|记录))
+            | 已(?:经)?(?:签到(?:过了?|了)?|打卡(?:了)?|签过到|完成(?:今日|今天|本日)?(?:签到|打卡))
+            | 签到过了
+            | 每日成功出勤
+            | 出席率\s*成功
+            | 已登记(?:今日|今天|本日)出勤
+        )
+        (?:
+            [\s!！。，,：:]*
+            (?:
+                (?:已?获得了?|收到的奖励\s*[：:])\s*(?:\+?\s*\d+\s*)?(?:积分|金币|硬币|经验|能量|点数)
+                | \+\s*\d+\s*(?:积分|金币|硬币|经验|能量|点数)
+                | (?:请)?(?:明天|明日)再来(?:签到|打卡|吧)?
+                | (?:请勿|无需|不可|不能)重复签到
+            )
+        )?
+        | (?:daily\s+)?check[- ]?in\s+(?:successful|succeeded|(?:(?:is|was|has\s+been)\s+)?(?:completed|recorded))
+        | successful\s+check[- ]?in
+        | (?:you\s+(?:have|are)\s+|you['’]ve\s+)?(?:(?:already|successfully)\s+)?checked\s+in
+          (?:\s+successfully)?(?:\s+(?:for\s+)?today)?
+        | (?:daily\s+)?attendance\s+(?:recorded|confirmed|marked\s+as\s+present)(?:\s+for\s+today)?
+    )
+    [\s.!！。]*
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+_CHECKIN_INCOMPLETE_LINE = re.compile(
+    r"^(?:(?:今日|今天)?(?:签到|打卡)\s*(?:失败|未完成|尚未完成|待验证)"
+    r"|(?:请先|请完成)\s*验证"
+    r"|(?:daily\s+)?check[- ]?in\s+(?:(?:is|was)\s+)?(?:failed|failure|pending|unsuccessful|not\b)"
+    r"|you\s+(?:have\s+not|haven['’]t)\s+(?:completed\s+check[- ]?in|checked\s+in)"
+    r"|(?:please\s+)?(?:complete\s+(?:the\s+)?verification|verify\s+first)\b)",
+    re.IGNORECASE,
+)
+_CHECKIN_INSTRUCTION_HEADING = re.compile(
+    r"(?:请|如果|若|当|例如|示例|验证后|成功后|please\b|if\b|when\b|example\b|"
+    r"(?:complete|after)\s+(?:the\s+)?verification\b).*[:：]",
+    re.IGNORECASE,
+)
 
 
 class SignerMatchersMixin:
@@ -438,170 +487,29 @@ class SignerMatchersMixin:
             raise BotTerminalFailure(text)
 
     def _text_has_terminal_success_text(self, text: Optional[str]) -> bool:
-        normalized = str(text or "").strip().lower()
+        normalized = str(text or "").strip()
         if not normalized or is_daily_terminal_failure(normalized):
             return False
-        strong_success_markers = (
-            "签到成功",
-            "已签到",
-            "已经签到",
-            "已经签到过",
-            "今天已经签到",
-            "今日已签到",
-            "今日已经签到",
-            "您今天已经签到",
-            "您今日已签到",
-            "签到过了",
-            "重复签到",
-            "签到已完成",
-            "已完成签到",
-            "今日已完成签到",
-            "打卡成功",
-            "已打卡",
-            "今日已打卡",
-            "明天再来",
-            "明日再来",
-            "已领过",
-            "今日已领",
-            "今日已领取",
-            "签到机会已用完",
-            "机会已用完",
-            "今天不能再签到",
-            "任务完成",
-            "执行完成",
-            "操作完成",
-        )
-        failure_markers = (
-            "失败",
-            "错误",
-            "异常",
-            "未成功",
-            "未签到",
-            "没有签到",
-            "无法",
-            # 否定类时间/状态标记：Bot 常以"还未到签到时间"之类回复告知当前不可签到，
-            # 若不识别会把未生效的签到判成成功。注意与强成功标记「明天再来」区分：
-            # 后者表示今日确已签到完成，属于成功终态。
-            "未到",
-            "尚未",
-            "还未",
-            "未开始",
-            "不是签到时间",
-            "failed",
-            "failure",
-            "error",
-            "invalid",
-        )
-        additional_action_markers = (
-            "请完成",
-            "请先",
-            "请根据",
-            "请回答",
-            "请填写",
-            "请发送",
-            "请点击",
-            "请选择",
-            "进行验证",
-            "完成验证",
-            "验证后",
-            "诗句填空",
-            "填空",
-            "答题",
-            "作答",
-            "输入答案",
-            "发送答案",
-            "验证码",
-            "口令",
-            "滑块",
-            "拖动",
-        )
-        # 按行切分后逐行判断：同一行内失败/动作标记优先于成功标记
-        # 但后续独立行的明确成功可覆盖之前行的失败（如"验证码错误\n签到成功"）
-        lines = [line.strip() for line in normalized.splitlines() if line.strip()]
-        has_any_success_line = False
-        for line in lines:
-            line_has_success = any(m in line for m in strong_success_markers)
-            line_has_failure = any(m in line for m in failure_markers)
-            line_has_action = any(m in line for m in additional_action_markers)
-            if line_has_success and not line_has_failure and not line_has_action:
-                # 纯成功行：标记存在，后续可覆盖
-                has_any_success_line = True
-            elif line_has_success and (line_has_failure or line_has_action):
-                # 矛盾行（如"签到失败，签到成功"、"请完成验证后签到成功"）：不视为成功
+
+        confirmed = False
+        example_follows = False
+        for line in normalized.splitlines():
+            line = _REPLY_DECORATION.sub("", line.strip()).strip()
+            if not line:
                 continue
-        if has_any_success_line:
-            return True
-        # 全局检查：无强成功标记时，回退到通用成功 + 上下文匹配
-        if any(marker in normalized for marker in failure_markers):
-            return False
-        if any(marker in normalized for marker in additional_action_markers):
-            return False
-        generic_success_markers = (
-            "成功",
-            "完成",
-            "success",
-            "successful",
-            "done",
-            "completed",
-        )
-        success_context_markers = (
-            "签到",
-            "任务",
-            "执行",
-            "操作",
-            "领取",
-            "打卡",
-            "run",
-            "task",
-            "checkin",
-            "check-in",
-            "sign",
-        )
-        return any(marker in normalized for marker in generic_success_markers) and any(
-            marker in normalized for marker in success_context_markers
-        )
+            if _CHECKIN_INSTRUCTION_HEADING.fullmatch(line):
+                confirmed = False
+                example_follows = True
+                continue
+            if _CHECKIN_INCOMPLETE_LINE.match(line):
+                confirmed = False
+            elif not example_follows and _CHECKIN_SUCCESS_LINE.fullmatch(line):
+                confirmed = True
+            example_follows = False
+        return confirmed
 
     def _callback_text_has_terminal_success_text(self, text: Optional[str]) -> bool:
-        normalized = str(text or "").strip().lower()
-        if not normalized:
-            return False
-        if not self._text_has_terminal_success_text(normalized):
-            return False
-        callback_success_markers = (
-            "签到成功",
-            "已签到",
-            "已经签到",
-            "已经签到过",
-            "今天已经签到",
-            "今日已签到",
-            "今日已经签到",
-            "您今天已经签到",
-            "您今日已签到",
-            "签到过了",
-            "重复签到",
-            "签到已完成",
-            "已完成签到",
-            "今日已完成签到",
-            "打卡成功",
-            "已打卡",
-            "今日已打卡",
-            "明天再来",
-            "明日再来",
-            "已领过",
-            "今日已领",
-            "今日已领取",
-            "签到机会已用完",
-            "机会已用完",
-            "今天不能再签到",
-            "任务完成",
-            "执行完成",
-            "操作完成",
-            "success",
-            "successful",
-            "done",
-            "completed",
-        )
-        return any(marker in normalized for marker in callback_success_markers)
+        return self._text_has_terminal_success_text(text)
 
     def _message_has_terminal_success_text(self, message: Message) -> bool:
         text = "\n".join(
