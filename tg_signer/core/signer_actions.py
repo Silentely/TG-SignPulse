@@ -1229,6 +1229,9 @@ class SignerActionsMixin:
         *,
         next_action: Optional[ActionT] = None,
     ):
+        context = getattr(self, "context", None)
+        if context is not None:
+            context.last_callback_answer = None
         self._jev_unavailable_logged = False
         self._jev_button_cache = {}
         if timeout is None:
@@ -1402,7 +1405,6 @@ class SignerActionsMixin:
                 return True
             else:
                 timeout = eff_timeout
-        self.context.last_callback_answer = None
         start = time.perf_counter()
         last_message = None
         try:
@@ -1760,7 +1762,6 @@ class SignerActionsMixin:
             )
         finally:
             self.context.waiting_message = None
-            self.context.last_callback_answer = None
 
     async def request_callback_answer(
         self,

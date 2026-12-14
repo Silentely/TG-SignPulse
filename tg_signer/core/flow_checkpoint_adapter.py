@@ -22,6 +22,7 @@ from tg_signer.core.flow_models import (
     TERMINAL_FAIL_ID,
     BaseFlowNode,
     ExecutionGraph,
+    NodeStatus,
     StepOutcome,
     WaitEventNode,
 )
@@ -179,6 +180,19 @@ async def run_pulseflow_with_checkpoints(
     completed_ids: List[str] = list(initial_completed or [])
     node_results: Dict[str, Any] = dict(initial_node_results or {})
     step_counter = int(initial_step_index)
+    resume_node = graph.nodes.get(graph.resume_from_node_id or "")
+    if isinstance(resume_node, WaitEventNode) and resume_node.action_node_id:
+        action_id = resume_node.action_node_id
+        previous = node_results.get(action_id) or {}
+        if (
+            previous.get("status") == NodeStatus.SUCCESS.value
+            and previous.get("next_node_id") == resume_node.id
+            and previous.get("callback_answer")
+        ):
+            ctx.record_step_outcome(
+                StepOutcome.from_dict({"node_id": action_id, **previous})
+            )
+
     effective_executor = (
         wrap_executor_with_side_effect_guard(
             executor,
@@ -211,6 +225,13 @@ async def run_pulseflow_with_checkpoints(
             node_result_entry["business_status"] = str(details["business_status"])
         if isinstance(node, WaitEventNode) and status_value == "success":
             node_result_entry["wait_confirmed"] = True
+        successor = graph.nodes.get(next_target)
+        if (
+            outcome.callback_answer
+            and isinstance(successor, WaitEventNode)
+            and successor.metadata.get("action_node_id") == node.id
+        ):
+            node_result_entry["callback_answer"] = outcome.callback_answer
         if failure_error is not None:
             node_result_entry["error"] = failure_error
         node_results[node.id] = node_result_entry

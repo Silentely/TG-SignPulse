@@ -472,6 +472,7 @@ class TelegramNodeExecutor:
                 status=NodeStatus.SUCCESS,
                 matched_terminal=matched_term,
                 output_text=output_text,
+                callback_answer=self.compat.get_last_callback_answer(),
             )
         except Exception as exc:
             from tg_signer.core.operation_receipts import (

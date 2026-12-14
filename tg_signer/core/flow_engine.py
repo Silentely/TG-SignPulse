@@ -1154,6 +1154,52 @@ class PulseFlowEngine:
 
         node_desc = node.name or "等待机器人回复"
         _log_msg(f"步骤 [{node.id}] 开始执行：{node_desc}")
+        success_rules = node.success_patterns or node.filter_patterns
+        if (
+            node.action_node_id
+            and node.metadata.get("action_node_id") == node.action_node_id
+            and ctx.step_history
+        ):
+            previous = ctx.step_history[-1]
+            callback = previous.callback_answer
+            if (
+                previous.node_id == node.action_node_id
+                and previous.status == NodeStatus.SUCCESS
+                and callback
+                and not is_daily_terminal_failure(callback)
+                and not matches_retry_keyword(callback, retry_keywords)
+                and not any(
+                    self._compile_regex(pattern).search(callback)
+                    for pattern in node.failure_patterns or []
+                )
+            ):
+                for pattern in success_rules or []:
+                    if self._compile_regex(pattern).search(callback):
+                        ctx.system.pop(retry_count_key, None)
+                        ctx.last_received_text = callback
+                        ctx.target_messages.append(
+                            TargetMessage(
+                                chat_id=chat_id,
+                                message_id=None,
+                                thread_id=thread_id,
+                                kind="text",
+                                text=callback,
+                                received_at=time.time(),
+                                source="callback",
+                            )
+                        )
+                        _log_msg(f"按钮回调命中成功规则：{pattern}")
+                        _log_msg(f"步骤 [{node.id}] 执行完成（成功）")
+                        return StepOutcome(
+                            node_id=node.id,
+                            status=NodeStatus.SUCCESS,
+                            output_text=callback,
+                            matched_terminal=True,
+                            details={
+                                "chat_id": chat_id,
+                                "event_type": "CALLBACK_ANSWER",
+                            },
+                        )
         _log_msg(f"等待机器人回复确认，超时 {int(timeout)} 秒")
 
         unmatched_replies: list[str] = []
@@ -1171,12 +1217,6 @@ class PulseFlowEngine:
                     source="event",
                 )
             )
-
-        success_rules = (
-            node.success_patterns
-            if getattr(node, "success_patterns", None)
-            else getattr(node, "filter_patterns", None)
-        )
 
         def _handle_timeout() -> StepOutcome:
             rules_disp = f"，当前设定规则: {success_rules}" if success_rules else ""
@@ -1516,11 +1556,6 @@ class PulseFlowEngine:
                                 details=details,
                             )
                 # 7. success_patterns / filter_patterns 优先成功判定
-                success_rules = (
-                    node.success_patterns
-                    if getattr(node, "success_patterns", None)
-                    else getattr(node, "filter_patterns", None)
-                )
                 if success_rules:
                     for pattern in success_rules:
                         if self._compile_regex(pattern).search(text):

@@ -184,6 +184,7 @@ class FlowCompatibilityBridge:
         ctx = self.runner_context
         if ctx is not None:
             try:
+                ctx.last_callback_answer = None
                 thread_id = getattr(self.chat, "message_thread_id", None)
                 if thread_id is not None:
                     ctx.topic_last_output[(self.chat.chat_id, thread_id)] = ""

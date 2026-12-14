@@ -1,6 +1,8 @@
 # tests/test_flow_reply_confirmation.py
 import asyncio
 import time
+from contextlib import nullcontext
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -13,6 +15,11 @@ from tg_signer.config import (
     SendTextAction,
     SignChatV3,
     SupportAction,
+)
+from tg_signer.core.flow_checkpoint_adapter import (
+    InMemoryCheckpointSink,
+    resume_pulseflow_from_checkpoint,
+    run_pulseflow_with_checkpoints,
 )
 from tg_signer.core.flow_context import ScopedFlowContext
 from tg_signer.core.flow_engine import PulseFlowEngine
@@ -27,6 +34,131 @@ from tg_signer.core.flow_models import (
     WaitEventNode,
 )
 from tg_signer.core.flow_normalizer import GraphNormalizer
+from tg_signer.core.runtime import UserSigner
+from tg_signer.core.signer_runner import _CutoverNodeExecutor
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("callback", "stop_on_terminal", "expected_status", "expected_actions"),
+    [
+        ("✅ 签到成功！+1 积分", False, "success", ["签到", "/next"]),
+        ("✅ 签到成功！+1 积分", True, "success", ["签到"]),
+        ("积分已入账", False, "success", ["签到", "/next"]),
+        ("操作已收到", False, "failed", ["签到"]),
+        ("签到失败，请稍后重试；成功后可领取积分", False, "failed", ["签到"]),
+        ("", False, "failed", ["签到"]),
+    ],
+)
+async def test_button_callback_confirms_only_its_own_step(
+    monkeypatch, callback, stop_on_terminal, expected_status, expected_actions
+):
+    signer = UserSigner.__new__(UserSigner)
+    # 若本次没有回调，上一动作的成功提示也不能被用于本次确认。
+    signer.context = SimpleNamespace(
+        last_callback_answer="✅ 签到成功！+1 积分",
+        chat_messages={123: {1: SimpleNamespace(id=1, text="个人资料")}},
+    )
+    signer.log = lambda *args, **kwargs: None
+    actions = []
+
+    async def fake_click(action, message, **kwargs):
+        actions.append(action.text)
+        if callback:
+            signer.context.last_callback_answer = callback
+        return True, True
+
+    async def fake_send(chat_id, text, delete_after):
+        actions.append(text)
+        return True
+
+    signer._click_keyboard_by_text_result = fake_click
+    signer.send_message = fake_send
+    signer._chat_state_snapshot = AsyncMock(return_value={})
+    signer._maybe_stop_after_send = AsyncMock(return_value=False)
+    signer._wait_for_terminal_success = AsyncMock(return_value=False)
+    signer._wait_for_next_action_candidate = AsyncMock(return_value=False)
+    monkeypatch.setattr(
+        "tg_signer.core.signer_actions.simulate_typing_action",
+        lambda *args, **kwargs: nullcontext(),
+    )
+    chat = SignChatV3(
+        chat_id=123,
+        actions=[
+            ClickKeyboardByTextAction(
+                text="签到",
+                wait_for_reply=True,
+                reply_success_patterns=["签到成功|领取积分|积分已入账"],
+                reply_failure_patterns=["签到失败"],
+                stop_flow_on_terminal=stop_on_terminal,
+                delay=0,
+            ),
+            SendTextAction(text="/next", delay=0),
+        ],
+    )
+    graph = GraphNormalizer.from_chat(chat)
+    graph.nodes["step_0_wait"].timeout_seconds = 0.02
+    ctx = ScopedFlowContext()
+    result = await PulseFlowEngine(event_bus=TelegramEventBus()).run(
+        graph, ctx, _CutoverNodeExecutor(signer, chat, graph)
+    )
+
+    assert result.status == expected_status
+    assert actions == expected_actions
+    if expected_status == "success" and not stop_on_terminal:
+        assert result["path"] == ["step_0", "step_0_wait", "step_1"]
+        assert result.business_status == "confirmed"
+        assert result.last_received_text == callback
+        signer._wait_for_terminal_success.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_button_callback_confirmation_survives_checkpoint_resume():
+    chat = SignChatV3(
+        chat_id=123,
+        actions=[
+            ClickKeyboardByTextAction(
+                text="签到", wait_for_reply=True, reply_success_patterns=["签到成功"]
+            ),
+            SendTextAction(text="/next"),
+        ],
+    )
+    graph = GraphNormalizer.from_chat(chat)
+    graph.nodes["step_0_wait"].timeout_seconds = 0.02
+    sink = InMemoryCheckpointSink()
+    engine = PulseFlowEngine(event_bus=TelegramEventBus())
+    executor = AsyncMock(
+        return_value=StepOutcome(
+            node_id="step_0", status=NodeStatus.SUCCESS, callback_answer="✅ 签到成功"
+        )
+    )
+
+    def interrupt_after_click(*args):
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_pulseflow_with_checkpoints(
+            engine,
+            graph,
+            ScopedFlowContext(),
+            executor,
+            sink=sink,
+            run_id="callback-run",
+            on_step_finish=interrupt_after_click,
+        )
+    latest = sink.load_latest("callback-run")
+    assert latest and latest.next_node_id == "step_0_wait"
+    executor.reset_mock(return_value=True)
+    executor.return_value = StepOutcome(node_id="step_1", status=NodeStatus.SUCCESS)
+    result = await resume_pulseflow_from_checkpoint(
+        engine, graph, ScopedFlowContext(), executor, sink=sink, run_id="callback-run"
+    )
+
+    assert result.status == "success"
+    assert result.business_status == "confirmed"
+    assert result["path"] == ["step_0_wait", "step_1"]
+    executor.assert_awaited_once()
+    assert executor.await_args.args[0].id == "step_1"
 
 
 @pytest.mark.asyncio

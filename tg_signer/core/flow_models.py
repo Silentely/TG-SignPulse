@@ -67,7 +67,7 @@ class TargetMessage:
     kind: Literal["text", "caption", "photo", "other"]
     text: Optional[str]
     received_at: float
-    source: Literal["event", "history_fetch", "legacy_log_fallback"]
+    source: Literal["event", "callback", "history_fetch", "legacy_log_fallback"]
 
 
 class FlowResult(collections.abc.MutableMapping):
@@ -230,6 +230,7 @@ class StepOutcome:
     # 内部控制节点的诊断文本不应覆盖后续动作可见的 Telegram 输出。
     updates_last_output: bool = True
     details: Dict[str, Any] = field(default_factory=dict)
+    callback_answer: str = ""
 
     def to_dict(self, redact_sensitive: bool = False) -> Dict[str, Any]:
         """序列化步骤执行结果，支持敏感数据可选脱敏"""
@@ -238,7 +239,7 @@ class StepOutcome:
             if redact_sensitive
             else dict(self.extracted_vars)
         )
-        return {
+        data = {
             "node_id": self.node_id,
             "status": self.status.value,
             "output_text": self.output_text,
@@ -251,6 +252,13 @@ class StepOutcome:
             "updates_last_output": self.updates_last_output,
             "details": dict(self.details),
         }
+        if self.callback_answer:
+            data["callback_answer"] = (
+                redact_sensitive_value(self.callback_answer)
+                if redact_sensitive
+                else self.callback_answer
+            )
+        return data
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> StepOutcome:
@@ -278,6 +286,7 @@ class StepOutcome:
             duration_ms=float(data.get("duration_ms", 0.0)),
             updates_last_output=bool(data.get("updates_last_output", True)),
             details=dict(data.get("details", {})),
+            callback_answer=str(data.get("callback_answer") or ""),
         )
 
 

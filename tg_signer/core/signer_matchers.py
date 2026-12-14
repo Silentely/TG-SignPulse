@@ -33,6 +33,7 @@ from tg_signer.config import (
     SignChatV3,
 )
 from tg_signer.core.context import chat_scope_key
+from tg_signer.core.flow_models import WaitEventNode
 from tg_signer.core.plugins import PluginRegistry
 from tg_signer.reply_settings import BotTerminalFailure, is_daily_terminal_failure
 
@@ -795,6 +796,13 @@ class SignerMatchersMixin:
         action: Optional[ActionT] = None,
     ) -> str:
         callback_text = (self.context.last_callback_answer or "").strip()
+        if (
+            callback_text
+            and isinstance(next_action, WaitEventNode)
+            and next_action.metadata.get("action_node_id")
+        ):
+            # 关联的回复确认节点会用配置的规则判定这次回调。
+            return "next"
         if self._callback_text_has_terminal_success_text(callback_text):
             if not self._should_stop_flow_after_action(
                 action=action, next_action=next_action

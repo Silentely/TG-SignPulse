@@ -352,6 +352,7 @@ class GraphNormalizer:
                     action_node_id=node_id,
                     next_node_id=next_action_id,
                     on_failure_node_id=TERMINAL_FAIL_ID,
+                    terminal_policy=term_policy,
                     semantic_result=sem_res,
                     metadata={
                         "chat_id": chat.chat_id,
