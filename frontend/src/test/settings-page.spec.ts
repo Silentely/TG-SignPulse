@@ -54,7 +54,6 @@ vi.mock('../composables/useSettingsPage', () => ({
     webdavTestLoading: ref(false),
     webdavListLoading: ref(false),
     remoteWebdavFiles: ref([]),
-    remoteWebdavMessage: ref(''),
     webdavPasswordSet: ref(false),
     botTokenSet: ref(false),
     proxySet: ref(false),

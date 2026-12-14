@@ -1,11 +1,15 @@
 import { mount, flushPromises } from '@vue/test-utils'
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import i18n from '../i18n'
 import JevSettings from '../components/settings/JevSettings.vue'
 import * as semanticApi from '../lib/api/semantic'
 import * as coreApi from '../lib/api/core'
+import { useToast } from '../composables/useToast'
+
+const toast = useToast()
 
 describe('JevSettings 组件测试', () => {
+  afterEach(() => toast.clear())
   beforeEach(() => {
     vi.spyOn(coreApi, 'getAuthToken').mockReturnValue('mock-token')
     vi.spyOn(semanticApi, 'getSemanticConfig').mockResolvedValue({
@@ -81,7 +85,7 @@ describe('JevSettings 组件测试', () => {
     expect(patchArg.base_url).toContain('/v1')
   })
 
-  it('测试连接成功时正确渲染状态行', async () => {
+  it('测试连接成功时通过全局提示显示耗时', async () => {
     vi.spyOn(semanticApi, 'updateSemanticConfig').mockResolvedValue({
       has_api_key: true,
       api_key_masked: 'ah-***',
@@ -105,13 +109,16 @@ describe('JevSettings 组件测试', () => {
     await testBtn.trigger('click')
     await flushPromises()
 
-    const statusEl = wrapper.find('[role="status"]')
-    expect(statusEl.exists()).toBe(true)
-    expect(statusEl.text()).toContain('✅')
-    expect(statusEl.text()).toContain('3.9s')
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(toast.toasts.value).toEqual([
+      expect.objectContaining({
+        type: 'success',
+        message: `${i18n.global.t('settings.jevConnected')} · 3.9s`,
+      }),
+    ])
   })
 
-  it('测试连接失败时正确渲染状态行与状态码错误摘要', async () => {
+  it('测试连接失败时通过全局提示显示状态码和错误摘要', async () => {
     vi.spyOn(semanticApi, 'updateSemanticConfig').mockResolvedValue({
       has_api_key: true,
       api_key_masked: 'ah-***',
@@ -135,11 +142,13 @@ describe('JevSettings 组件测试', () => {
     await testBtn.trigger('click')
     await flushPromises()
 
-    const statusEl = wrapper.find('[role="status"]')
-    expect(statusEl.exists()).toBe(true)
-    expect(statusEl.text()).toContain('❌')
-    expect(statusEl.text()).toContain('401')
-    expect(statusEl.text()).toContain('Invalid api key')
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(toast.toasts.value).toEqual([
+      expect.objectContaining({
+        type: 'error',
+        message: `${i18n.global.t('settings.jevConnectFailed')} · 401 · Invalid api key`,
+      }),
+    ])
   })
   it('支持切换启用状态开关并在保存时提交 enabled', async () => {
     const updateSpy = vi.spyOn(semanticApi, 'updateSemanticConfig').mockResolvedValue({

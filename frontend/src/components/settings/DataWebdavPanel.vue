@@ -19,7 +19,6 @@ const props = defineProps<{
   webdavPasswordSet?: boolean
   backupStatus: BackupStatus | null
   remoteFiles: RemoteBackupFile[]
-  remoteMessage: string
   remoteDownloadName: string
   backupLoading?: boolean
   webdavTestLoading?: boolean
@@ -294,16 +293,15 @@ const applyWebdavPreset = (preset: WebdavPreset) => {
       </div>
 
       <!-- WebDAV 远端文件列表 -->
-      <div v-if="remoteFiles.length || remoteMessage" class="text-xs space-y-2 pt-2 border-t border-[var(--sp-border)]">
+      <div v-if="remoteFiles.length" class="text-xs space-y-2 pt-2 border-t border-[var(--sp-border)]">
         <div class="flex items-center justify-between text-[var(--sp-text-muted)]">
-          <span v-if="remoteFiles.length" class="text-[11px] font-medium text-[var(--sp-text-secondary)]">
+          <span class="text-[11px] font-medium text-[var(--sp-text-secondary)]">
             {{ t('settings.remoteFilesCount', { count: remoteFiles.length }) }}
           </span>
-          <span v-else-if="remoteMessage" class="text-[11px]">{{ remoteMessage }}</span>
           <span class="text-[10px] text-[var(--sp-text-muted)]">{{ t('settings.webdavDownloadHint') }}</span>
         </div>
 
-        <ul v-if="remoteFiles.length" class="space-y-1.5 max-h-44 overflow-y-auto">
+        <ul class="space-y-1.5 max-h-44 overflow-y-auto">
           <li
             v-for="f in remoteFiles"
             :key="f.name + (f.mtime || '')"

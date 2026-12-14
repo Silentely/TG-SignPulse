@@ -10,6 +10,7 @@ import {
 } from '../lib/api'
 import { withToken } from '../lib/api/core'
 import { useI18n } from './useI18n'
+import { useToast } from './useToast'
 import { devLog } from '../lib/devLog'
 import {
   fetchGithubLatestRelease,
@@ -28,6 +29,7 @@ export type VersionBanner = {
 
 export function useSettingsVersionCheck() {
   const { t } = useI18n()
+  const toast = useToast()
 
   const appVersion = ref<AppVersionInfo | null>(null)
   const versionLoading = ref(false)
@@ -184,6 +186,10 @@ export function useSettingsVersionCheck() {
         }
       } finally {
         checkLoading.value = false
+        const result = versionBanner.value as VersionBanner | null
+        if (result?.kind === 'error') toast.error(result.text)
+        else if (result?.kind === 'update') toast.info(result.text)
+        else if (result?.kind === 'latest') toast.success(result.text)
       }
     })
   }

@@ -43,7 +43,6 @@ export function useSettingsBackup(options: {
   const webdavTestLoading = ref(false)
   const webdavListLoading = ref(false)
   const remoteWebdavFiles = ref<RemoteBackupFile[]>([])
-  const remoteWebdavMessage = ref('')
   const webdavPasswordSet = ref(false)
   const remoteDownloadName = ref('')
 
@@ -94,7 +93,6 @@ export function useSettingsBackup(options: {
       return
     }
     webdavListLoading.value = true
-    remoteWebdavMessage.value = ''
     try {
       await saveGlobalSettings(token, options.buildBackupPayload())
       afterWebdavSettingsSaved()
@@ -102,16 +100,16 @@ export function useSettingsBackup(options: {
       const res = await listWebdavBackupFiles(token)
       if (!res.success) {
         remoteWebdavFiles.value = []
-        remoteWebdavMessage.value = res.message || t('settings.webdavListFailed')
-        notifyError(remoteWebdavMessage.value)
+        notifyError(res.message || t('settings.webdavListFailed'))
         return
       }
       remoteWebdavFiles.value = res.files || []
-      remoteWebdavMessage.value =
+      notifySuccess(
         res.message ||
         (remoteWebdavFiles.value.length
           ? t('settings.webdavListOk')
-          : t('settings.webdavListEmpty'))
+          : t('settings.webdavListEmpty')),
+      )
     } catch (e: unknown) {
       remoteWebdavFiles.value = []
       notifyError(resolveApiErrorMessage(e, 'settings.webdavListFailed'))
@@ -282,7 +280,6 @@ export function useSettingsBackup(options: {
     webdavTestLoading,
     webdavListLoading,
     remoteWebdavFiles,
-    remoteWebdavMessage,
     webdavPasswordSet,
     remoteDownloadName,
     afterWebdavSettingsSaved,

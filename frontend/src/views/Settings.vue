@@ -51,7 +51,6 @@ const {
   webdavTestLoading,
   webdavListLoading,
   remoteWebdavFiles,
-  remoteWebdavMessage,
   webdavPasswordSet,
   botTokenSet,
   proxySet,
@@ -157,7 +156,6 @@ watch(
             :webdav-password-set="webdavPasswordSet"
             :backup-status="backupStatus"
             :remote-files="remoteWebdavFiles"
-            :remote-message="remoteWebdavMessage"
             :remote-download-name="remoteDownloadName"
             :data-loading="dataLoading"
             :backup-loading="backupLoading"

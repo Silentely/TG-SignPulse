@@ -3,9 +3,10 @@
  * 灾难恢复指引弹窗：提供 Docker 与宿主机环境下的停服解压恢复命令与一键复制。
  */
 import { ref, computed } from 'vue'
-import { AlertTriangle, Copy, Check } from '@lucide/vue'
+import { AlertTriangle, Copy } from '@lucide/vue'
 import Modal from '../Modal.vue'
 import { useI18n } from '../../composables/useI18n'
+import { useToast } from '../../composables/useToast'
 
 const props = defineProps<{
   open: boolean
@@ -17,9 +18,9 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const toast = useToast()
 
 const restoreEnvTab = ref<'docker' | 'host'>('docker')
-const copied = ref(false)
 
 const restoreCommand = computed(() => {
   const dataDir = props.dataDir || '/app/data'
@@ -32,12 +33,9 @@ const restoreCommand = computed(() => {
 const copyRestoreCommand = async () => {
   try {
     await navigator.clipboard.writeText(restoreCommand.value)
-    copied.value = true
-    setTimeout(() => {
-      copied.value = false
-    }, 2000)
+    toast.success(t('common.copied'))
   } catch {
-    // fallback
+    toast.error(t('common.copyFailed'))
   }
 }
 </script>
@@ -95,8 +93,7 @@ const copyRestoreCommand = async () => {
           :title="t('common.copy')"
           @click="copyRestoreCommand"
         >
-          <Check v-if="copied" class="w-3.5 h-3.5 text-[var(--sp-success)]" />
-          <Copy v-else class="w-3.5 h-3.5" />
+          <Copy class="w-3.5 h-3.5" />
         </button>
         <pre class="whitespace-pre-wrap leading-relaxed">{{ restoreCommand }}</pre>
       </div>

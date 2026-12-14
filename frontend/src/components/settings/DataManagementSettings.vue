@@ -28,7 +28,6 @@ const props = defineProps<{
   /** 远端 WebDAV 文件列表 */
   remoteFiles: RemoteBackupFile[]
   /** 远端列表提示消息 */
-  remoteMessage: string
   /** 当前下载的远端文件名 */
   remoteDownloadName: string
   /** 数据加载中（导入/导出 JSON） */
@@ -149,7 +148,6 @@ const onArchiveImport = (file: File) => {
         :webdav-password-set="webdavPasswordSet"
         :backup-status="backupStatus"
         :remote-files="remoteFiles"
-        :remote-message="remoteMessage"
         :remote-download-name="remoteDownloadName"
         :backup-loading="backupLoading"
         :webdav-test-loading="webdavTestLoading"

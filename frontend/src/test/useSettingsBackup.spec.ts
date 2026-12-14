@@ -146,6 +146,7 @@ describe('useSettingsBackup', () => {
     expect(markSectionClean).toHaveBeenCalledWith('advanced')
     expect(api.listWebdavBackupFiles).toHaveBeenCalledWith('tok')
     expect(backup.remoteWebdavFiles.value).toHaveLength(1)
+    expect(toastSpy.success).toHaveBeenCalledWith('settings.webdavListOk')
   })
 
   it('handleListRemoteBackups surfaces API failure message', async () => {
@@ -157,7 +158,6 @@ describe('useSettingsBackup', () => {
     const { backup } = setup()
     await backup.handleListRemoteBackups()
     expect(backup.remoteWebdavFiles.value).toEqual([])
-    expect(backup.remoteWebdavMessage.value).toBe('forbidden')
     expect(toastSpy.error).toHaveBeenCalledWith('forbidden')
   })
 

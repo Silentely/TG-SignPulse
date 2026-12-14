@@ -5,7 +5,7 @@
  * - 官方模式：只显示 API Key（base url 用官方默认隐藏，模型名与超时放进高级折叠）
  * - 自定义模式：显示 Base URL（提示需包含 /v1）、API Key、模型名（默认 jev）
  * - 保存调 PATCH /semantic/config；测试连接调 POST /semantic/test
- * - 渲染状态行：✅ 连接成功 · 3.9s / ❌ 连接失败 · 401 · Invalid api key
+ * - 测试结果通过全局提示展示
  */
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { Cpu, Eye, EyeOff, ChevronDown, ChevronUp } from '@lucide/vue'
@@ -56,12 +56,6 @@ const form = ref<JevFormState>({
   api_key_masked: '',
 })
 
-interface TestResultState {
-  type: 'success' | 'error'
-  text: string
-}
-
-const testResult = ref<TestResultState | null>(null)
 const baselineSnap = ref<string | null>(null)
 
 const currentSnap = computed(() =>
@@ -170,32 +164,22 @@ const handleTest = async () => {
   if (!token) return
 
   testing.value = true
-  testResult.value = null
 
   try {
     // 保存后「测试连接」：先保存当前变更，确保测试走保存的参数
     const saved = await handleSave(false)
-    if (!saved) {
-      testResult.value = {
-        type: 'error',
-        text: `❌ ${t('settings.jevConnectFailed')} · ${t('settings.jevSaveFailed')}`,
-      }
-      return
-    }
+    if (!saved) return
 
     const res = await testSemanticConnection({}, token)
     if (res.success && res.status === 'ok') {
       const seconds = (res.elapsed_ms / 1000).toFixed(1)
-      testResult.value = {
-        type: 'success',
-        text: `✅ ${t('settings.jevConnected')} · ${seconds}s`,
-      }
+      toast.success(`${t('settings.jevConnected')} · ${seconds}s`)
       if (!form.value.enabled) {
         form.value.enabled = true
         await handleSave(false)
       }
     } else {
-      const parts: string[] = [`❌ ${t('settings.jevConnectFailed')}`]
+      const parts = [t('settings.jevConnectFailed')]
       if (res.http_status) {
         parts.push(String(res.http_status))
       } else if (res.reason_code) {
@@ -204,16 +188,10 @@ const handleTest = async () => {
       if (res.error_message) {
         parts.push(res.error_message)
       }
-      testResult.value = {
-        type: 'error',
-        text: parts.join(' · '),
-      }
+      toast.error(parts.join(' · '))
     }
   } catch (err: unknown) {
-    testResult.value = {
-      type: 'error',
-      text: `❌ ${t('settings.jevConnectFailed')} · ${getErrorMessage(err, 'Network error')}`,
-    }
+    toast.error(`${t('settings.jevConnectFailed')} · ${getErrorMessage(err, 'Network error')}`)
   } finally {
     testing.value = false
   }
@@ -399,19 +377,7 @@ defineExpose({
         </div>
       </div>
 
-      <!-- 6. 测试结果状态行展示（如：✅ 连接成功 · 3.9s 或 ❌ 连接失败 · 401 · Invalid api key） -->
-      <div
-        v-if="testResult"
-        class="p-2.5 rounded-[var(--sp-radius)] text-xs flex items-center gap-2 border"
-        :class="testResult.type === 'success'
-          ? 'bg-[var(--sp-success-soft)] text-[var(--sp-success-text)] border-[var(--sp-success)]/30'
-          : 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)] border-[var(--sp-danger)]/35'"
-        role="status"
-      >
-        <span class="font-medium font-mono text-xs">{{ testResult.text }}</span>
-      </div>
-
-      <!-- 7. 保存按钮 -->
+      <!-- 6. 保存按钮 -->
       <div class="pt-2">
         <button
           type="button"

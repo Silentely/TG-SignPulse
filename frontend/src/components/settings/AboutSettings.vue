@@ -194,18 +194,12 @@ const formatEngineSource = (source?: string) => {
       </div>
 
       <div
-        v-if="versionBanner"
-        class="text-xs rounded-[var(--sp-radius)] px-3 py-2 border"
-        :class="{
-          'border-[var(--sp-link)]/35 bg-[var(--sp-info-soft)] text-[var(--sp-text)]': versionBanner.kind === 'update' || versionBanner.kind === 'info',
-          'border-[var(--sp-success)]/35 bg-[var(--sp-success-soft)] text-[var(--sp-success-text)]': versionBanner.kind === 'latest',
-          'border-[var(--sp-warning)]/35 bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)]': versionBanner.kind === 'error',
-        }"
+        v-if="versionBanner?.kind === 'update' && versionBanner.url"
+        class="text-xs rounded-[var(--sp-radius)] px-3 py-2 border border-[var(--sp-link)]/35 bg-[var(--sp-info-soft)] text-[var(--sp-text)]"
       >
         <div class="font-medium">{{ versionBanner.text }}</div>
-        <p v-if="versionBanner.kind === 'update'" class="mt-1 opacity-90">{{ t('settings.updateAvailableHint') }}</p>
+        <p class="mt-1 opacity-90">{{ t('settings.updateAvailableHint') }}</p>
         <a
-          v-if="versionBanner.url"
           :href="versionBanner.url"
           target="_blank"
           rel="noopener noreferrer"
