@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, toRef, watch } from 'vue'
 import Modal from '../Modal.vue'
 import AccountImpactModal from './AccountImpactModal.vue'
 import AccountApiCredentials from './AccountApiCredentials.vue'
@@ -9,6 +9,7 @@ import { canKeepExistingHash, validateAccountApiCredentials } from '../../lib/ap
 import { getAuthToken } from '../../lib/api/core'
 import { useI18n } from '../../composables/useI18n'
 import { useToast } from '../../composables/useToast'
+import { useFormDirtyGuard } from '../../composables/useFormDirtyGuard'
 import type { AccountUiItem } from '../../lib/types'
 import { getLocalizedErrorMessage } from '../../lib/types'
 
@@ -38,6 +39,7 @@ const form = ref({
 })
 const loading = ref(false)
 const error = ref('')
+const initialSnapshot = ref('')
 
 const apiCredentialsRef = ref<InstanceType<typeof AccountApiCredentials> | null>(null)
 /** 打开弹窗时的 API ID 基线：用于判断用户是否真的改动了凭据 */
@@ -52,9 +54,32 @@ const credentialsChanged = computed(
     form.value.api_hash.trim() !== '',
 )
 
+const isDirty = computed(() =>
+  Boolean(props.isOpen && initialSnapshot.value && JSON.stringify(form.value) !== initialSnapshot.value),
+)
+
+const { requestClose } = useFormDirtyGuard({
+  isDirty,
+  active: toRef(props, 'isOpen'),
+  guardBeforeUnload: true,
+  guardRouteLeave: false,
+  getPrompt: () => ({
+    title: t('common.discardChanges'),
+    message: t('editAccount.discardConfirm'),
+    confirmText: t('common.discardChanges'),
+    cancelText: t('common.cancel'),
+    danger: true,
+  }),
+})
+
+const handleRequestClose = () => {
+  if (loading.value) return
+  void requestClose(() => emit('close'))
+}
+
 const handleClosed = () => emit('closed')
 
-watch(() => props.isOpen, (val) => {
+watch(() => [props.isOpen, props.account?.name] as const, ([val]) => {
   if (val && props.account) {
     initialApiId.value = props.account.raw.api_id != null
       ? String(props.account.raw.api_id)
@@ -66,6 +91,7 @@ watch(() => props.isOpen, (val) => {
       api_id: initialApiId.value,
       api_hash: '',
     }
+    initialSnapshot.value = JSON.stringify(form.value)
     error.value = ''
   }
 }, { immediate: true })
@@ -118,6 +144,7 @@ const handleSave = async (confirmed = false) => {
           }
         : {}),
     })
+    initialSnapshot.value = JSON.stringify(form.value)
     toast.success(t('editAccount.saveSuccess'))
     emit('success')
     emit('close')
@@ -127,11 +154,26 @@ const handleSave = async (confirmed = false) => {
     loading.value = false
   }
 }
+
+const handleRelogin = () => {
+  initialSnapshot.value = JSON.stringify(form.value)
+  emit('relogin', { name: accountNameSafe.value, apiId: form.value.api_id, apiHash: form.value.api_hash })
+}
+
+const accountNameSafe = computed(() => props.account?.name || '')
 </script>
 
 <template>
-  <AccountImpactModal :isOpen="!!renamePlan" :plan="renamePlan" :loading="loading" :error="error" @close="renamePlan = null" @closed="handleClosed" @apply="handleSave(true)" />
-  <Modal :isOpen="isOpen" @close="$emit('close')" @closed="handleClosed" :title="t('editAccount.title')">
+  <Modal
+    :isOpen="isOpen"
+    :title="t('editAccount.title')"
+    size="md"
+    :busy="loading"
+    :close-on-backdrop="!loading"
+    @close="handleRequestClose"
+    @closed="handleClosed"
+    @shortcut-submit="handleSave()"
+  >
     <div class="space-y-4">
       <div v-if="error" class="ui-alert-error" role="alert">
         {{ error }}
@@ -139,10 +181,10 @@ const handleSave = async (confirmed = false) => {
 
       <div class="space-y-1.5">
         <label class="ui-label" for="edit-account-name">{{ t('editAccount.nameLabel') }}</label>
-        <input 
+        <input
           id="edit-account-name"
           v-model="form.new_account_name"
-          type="text" 
+          type="text"
           :placeholder="t('editAccount.namePlaceholder')"
           class="ui-input"
         >
@@ -150,10 +192,10 @@ const handleSave = async (confirmed = false) => {
 
       <div class="space-y-1.5">
         <label class="ui-label" for="edit-account-remark">{{ t('editAccount.remarkLabel') }}</label>
-        <input 
+        <input
           id="edit-account-remark"
           v-model="form.remark"
-          type="text" 
+          type="text"
           :placeholder="t('editAccount.remarkPlaceholder')"
           class="ui-input"
         >
@@ -161,10 +203,10 @@ const handleSave = async (confirmed = false) => {
 
       <div class="space-y-1.5">
         <label class="ui-label" for="edit-account-proxy">{{ t('editAccount.proxyLabel') }}</label>
-        <input 
+        <input
           id="edit-account-proxy"
           v-model="form.proxy"
-          type="text" 
+          type="text"
           placeholder="socks5://..."
           class="ui-input"
         >
@@ -189,7 +231,8 @@ const handleSave = async (confirmed = false) => {
         <button
           type="button"
           class="ui-btn-danger !px-4 !py-2 cursor-pointer"
-          @click="$emit('relogin', { name: account?.name || '', apiId: form.api_id, apiHash: form.api_hash })"
+          :disabled="loading"
+          @click="handleRelogin"
         >
           {{ t('editAccount.relogin') }}
         </button>
@@ -197,18 +240,29 @@ const handleSave = async (confirmed = false) => {
       <button
         type="button"
         class="ui-btn-secondary !px-4 !py-2 cursor-pointer"
-        @click="$emit('close')"
+        :disabled="loading"
+        @click="handleRequestClose"
       >
         {{ t('common.cancel') }}
       </button>
       <button
         type="button"
-        class="ui-btn-primary !px-4 !py-2 cursor-pointer"
+        class="ui-btn-primary !px-4 !py-2 cursor-pointer inline-flex items-center gap-1.5"
         :disabled="loading"
         @click="handleSave()"
       >
+        <span v-if="loading" class="ui-spinner !w-3.5 !h-3.5 !border-2" aria-hidden="true" />
         {{ loading ? t('editAccount.saving') : t('editAccount.saveChanges') }}
       </button>
     </template>
   </Modal>
+  <!-- 嵌套影响预览弹窗：不再转发 closed 事件，避免提前触发外层重登流程 -->
+  <AccountImpactModal
+    :isOpen="!!renamePlan"
+    :plan="renamePlan"
+    :loading="loading"
+    :error="error"
+    @close="renamePlan = null"
+    @apply="handleSave(true)"
+  />
 </template>

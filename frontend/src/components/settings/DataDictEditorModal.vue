@@ -2,9 +2,10 @@
 /**
  * 数据字典创建/编辑弹窗：支持输入字典名、备注及按行分隔的词条内容。
  */
-import { computed } from 'vue'
+import { computed, ref, toRef, watch } from 'vue'
 import Modal from '../Modal.vue'
 import { useI18n } from '../../composables/useI18n'
+import { useFormDirtyGuard } from '../../composables/useFormDirtyGuard'
 
 const props = defineProps<{
   open: boolean
@@ -45,14 +46,48 @@ const onRemarkInput = (e: Event) => {
 const onEntriesInput = (e: Event) => {
   emit('update:entries', (e.target as HTMLTextAreaElement).value)
 }
+
+const initialSnap = ref('')
+const currentSnap = computed(() => JSON.stringify({ name: props.name, remark: props.remark, entries: props.entries }))
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (isOpen) {
+      initialSnap.value = currentSnap.value
+    }
+  },
+  { immediate: true },
+)
+
+const isDirty = computed(() => props.open && initialSnap.value !== '' && currentSnap.value !== initialSnap.value)
+const { requestClose } = useFormDirtyGuard({
+  isDirty,
+  active: toRef(props, 'open'),
+  guardBeforeUnload: false,
+  guardRouteLeave: false,
+  getPrompt: () => ({
+    title: t('common.discardChanges'),
+    message: t('settings.dataDictDiscardConfirm'),
+    confirmText: t('common.discardChanges'),
+    cancelText: t('common.cancel'),
+    danger: true,
+  }),
+})
+
+const handleClose = () => {
+  void requestClose(() => emit('close'), props.saving)
+}
 </script>
 
 <template>
   <Modal
     :is-open="open"
     :title="modalTitle"
-    max-width-class="max-w-lg"
-    @close="emit('close')"
+    size="lg"
+    :busy="saving"
+    :close-on-backdrop="!saving && !isDirty"
+    @close="handleClose"
+    @shortcut-submit="emit('save')"
   >
     <div class="space-y-4">
       <div v-if="formError" class="ui-alert-error text-xs">
@@ -112,16 +147,17 @@ const onEntriesInput = (e: Event) => {
         type="button"
         class="ui-btn-secondary !px-4 !py-1.5 !text-xs cursor-pointer"
         :disabled="saving"
-        @click="emit('close')"
+        @click="handleClose"
       >
         {{ t('common.cancel') }}
       </button>
       <button
         type="button"
-        class="ui-btn-primary !px-4 !py-1.5 !text-xs cursor-pointer"
+        class="ui-btn-primary !px-4 !py-1.5 !text-xs cursor-pointer inline-flex items-center gap-1.5"
         :disabled="saving"
         @click="emit('save')"
       >
+        <span v-if="saving" class="ui-spinner !w-3.5 !h-3.5 !border-2" aria-hidden="true" />
         {{ saving ? t('common.saving') : t('common.save') }}
       </button>
     </template>

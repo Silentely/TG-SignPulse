@@ -30,7 +30,7 @@ const {
       <RefreshCw class="w-6 h-6 animate-spin text-[var(--sp-accent)]" />
       <span class="text-xs">{{ t('settings.pluginsReloading') }}</span>
     </div>
-    <div v-else class="space-y-4 text-xs text-[var(--sp-text-secondary)] leading-relaxed max-h-[70vh] overflow-y-auto pr-2 custom-scrollbar">
+    <div v-else class="space-y-4 text-xs text-[var(--sp-text-secondary)] leading-relaxed">
       <!-- 插件基础元信息卡片 -->
       <div v-if="marketReadmePlugin" class="p-3 bg-[var(--sp-accent-soft)] border border-[var(--sp-accent)]/30 rounded space-y-2">
         <div class="flex items-center justify-between">

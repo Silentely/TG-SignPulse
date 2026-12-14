@@ -232,5 +232,57 @@ describe('useToast', () => {
     dismiss(toasts.value[0].id)
     expect(toasts.value).toHaveLength(0)
   })
+
+  it('二次 pause/resume 仍按剩余时间精确倒计时', () => {
+    const { toasts, info, pause, resume } = useToast()
+    info('可重复悬停消息')
+    const id = toasts.value[0].id
+
+    // 经过 1500ms 后第一次暂停（剩 2500ms）
+    vi.advanceTimersByTime(1500)
+    pause(id)
+    vi.advanceTimersByTime(5000)
+    expect(toasts.value).toHaveLength(1)
+
+    // 恢复后运行 1000ms，再第二次暂停（应剩 1500ms）
+    resume(id)
+    vi.advanceTimersByTime(1000)
+    pause(id)
+    vi.advanceTimersByTime(5000)
+    expect(toasts.value).toHaveLength(1)
+
+    // 二次恢复后精确 1500ms 移除
+    resume(id)
+    vi.advanceTimersByTime(1499)
+    expect(toasts.value).toHaveLength(1)
+    vi.advanceTimersByTime(1)
+    expect(toasts.value).toHaveLength(0)
+  })
+
+  it('暂停中的 toast 合并相同文案后恢复计时并重置时长', () => {
+    const { toasts, info, pause } = useToast()
+    info('重复提示')
+    const id = toasts.value[0].id
+    vi.advanceTimersByTime(2000)
+    pause(id)
+
+    // 暂停态再次触发相同消息，应清空暂停态并重置为完整 4000ms
+    info('重复提示')
+    expect(toasts.value).toHaveLength(1)
+    expect(toasts.value[0].count).toBe(2)
+    vi.advanceTimersByTime(3999)
+    expect(toasts.value).toHaveLength(1)
+    vi.advanceTimersByTime(1)
+    expect(toasts.value).toHaveLength(0)
+  })
+
+  it('支持附带 action 动作配置', () => {
+    const { toasts, success } = useToast()
+    const onClick = vi.fn()
+    success('已保存', { action: { label: '查看详情', onClick } })
+    expect(toasts.value[0].action?.label).toBe('查看详情')
+    toasts.value[0].action?.onClick()
+    expect(onClick).toHaveBeenCalledTimes(1)
+  })
 })
 

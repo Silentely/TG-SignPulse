@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, onUnmounted } from 'vue'
+import { computed, ref, toRef, watch, onUnmounted } from 'vue'
 import { RefreshCw } from '@lucide/vue'
 import { useRouter } from 'vue-router'
 import Modal from '../Modal.vue'
@@ -7,6 +7,7 @@ import { changePassword, changeUsername, getTOTPStatus, setupTOTP, fetchTOTPQRCo
 import { getAuthToken } from '../../lib/api/core'
 import { useI18n } from '../../composables/useI18n'
 import { useToast } from '../../composables/useToast'
+import { useFormDirtyGuard } from '../../composables/useFormDirtyGuard'
 import { useAuthStore } from '../../stores/auth'
 import { getLocalizedErrorMessage } from '../../lib/types'
 import { useLatestResponseGuard } from '../../lib/latest-response'
@@ -17,7 +18,7 @@ const toast = useToast()
 const authStore = useAuthStore()
 
 const props = defineProps<{ isOpen: boolean }>()
-defineEmits<{ (e: 'close'): void }>()
+const emit = defineEmits<{ (e: 'close'): void }>()
 const router = useRouter()
 
 const activeTab = ref('username')
@@ -197,6 +198,46 @@ const handleLogout = () => {
   router.push('/login')
 }
 
+const isDirty = computed(() =>
+  Boolean(
+    usernameForm.value.new_username.trim() ||
+    usernameForm.value.password.trim() ||
+    form.value.old_password.trim() ||
+    form.value.new_password.trim() ||
+    totpCode.value.trim(),
+  ),
+)
+
+const { requestClose } = useFormDirtyGuard({
+  isDirty,
+  active: toRef(props, 'isOpen'),
+  guardBeforeUnload: false,
+  guardRouteLeave: false,
+  getPrompt: () => ({
+    title: t('common.discardChanges'),
+    message: t('settings.profileDiscardConfirm'),
+    confirmText: t('common.discardChanges'),
+    cancelText: t('common.cancel'),
+    danger: true,
+  }),
+})
+
+const handleClose = () => {
+  void requestClose(() => emit('close'), loading.value)
+}
+
+const handleShortcutSubmit = () => {
+  if (loading.value) return
+  if (activeTab.value === 'username' && usernameForm.value.new_username && usernameForm.value.password) {
+    void handleUsernameChange()
+  } else if (activeTab.value === 'password' && form.value.old_password && form.value.new_password) {
+    void handlePasswordChange()
+  } else if (activeTab.value === 'totp' && totpCode.value) {
+    if (totpEnabled.value) void handleDisableTOTP()
+    else void handleEnableTOTP()
+  }
+}
+
 onUnmounted(() => {
   totpGuard.invalidate()
   revokeQrUrl()
@@ -204,7 +245,15 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <Modal :isOpen="isOpen" @close="$emit('close')" :title="t('profile.title')">
+  <Modal
+    :isOpen="isOpen"
+    :title="t('profile.title')"
+    size="md"
+    :busy="loading"
+    :close-on-backdrop="!loading && !isDirty"
+    @close="handleClose"
+    @shortcut-submit="handleShortcutSubmit"
+  >
     <div class="flex gap-1 mb-6 border-b border-[var(--sp-border)] overflow-x-auto" role="tablist">
       <button 
         @click="activeTab = 'username'; error = ''; successMessage = ''"
@@ -241,7 +290,7 @@ onUnmounted(() => {
     </div>
 
     <!-- Username Tab -->
-    <div v-if="activeTab === 'username'" class="space-y-4">
+    <form v-if="activeTab === 'username'" class="space-y-4" @submit.prevent="handleUsernameChange">
       <div class="space-y-1.5">
         <label class="ui-label" for="profile-new-username">{{ t('profile.newUsername') }}</label>
         <input id="profile-new-username" v-model="usernameForm.new_username" type="text" :placeholder="t('profile.newUsernamePlaceholder')" class="ui-input">
@@ -250,17 +299,17 @@ onUnmounted(() => {
         <label class="ui-label" for="profile-username-password">{{ t('profile.currentPassword') }}</label>
         <input id="profile-username-password" v-model="usernameForm.password" type="password" :placeholder="t('profile.currentPasswordPlaceholder')" class="ui-input">
       </div>
-      <button 
-        @click="handleUsernameChange"
+      <button
+        type="submit"
         :disabled="loading || !usernameForm.new_username || !usernameForm.password"
-        class="ui-btn-primary w-full mt-2 !py-2.5"
+        class="ui-btn-primary w-full mt-2 !py-2.5 cursor-pointer"
       >
         {{ loading ? t('profile.changing') : t('profile.confirmChangeUsername') }}
       </button>
-    </div>
+    </form>
 
     <!-- Password Tab -->
-    <div v-else-if="activeTab === 'password'" class="space-y-4">
+    <form v-else-if="activeTab === 'password'" class="space-y-4" @submit.prevent="handlePasswordChange">
       <div class="space-y-1.5">
         <label class="ui-label" for="profile-old-password">{{ t('profile.oldPassword') }}</label>
         <input id="profile-old-password" v-model="form.old_password" type="password" class="ui-input">
@@ -269,14 +318,14 @@ onUnmounted(() => {
         <label class="ui-label" for="profile-new-password">{{ t('profile.newPassword') }}</label>
         <input id="profile-new-password" v-model="form.new_password" type="password" class="ui-input">
       </div>
-      <button 
-        @click="handlePasswordChange"
+      <button
+        type="submit"
         :disabled="loading || !form.old_password || !form.new_password"
-        class="ui-btn-primary w-full mt-2 !py-2.5"
+        class="ui-btn-primary w-full mt-2 !py-2.5 cursor-pointer"
       >
         {{ loading ? t('profile.changing') : t('profile.confirmChangePassword') }}
       </button>
-    </div>
+    </form>
 
     <!-- TOTP Tab -->
     <div v-else class="space-y-4">
@@ -332,20 +381,24 @@ onUnmounted(() => {
     </div>
 
     <template #footer>
-      <button 
-        type="button"
-        class="ui-btn-danger !border-transparent !px-4 !py-2"
-        @click="handleLogout"
-      >
-        {{ t('profile.logout') }}
-      </button>
-      <button 
-        type="button"
-        class="ui-btn-secondary !border-transparent !bg-transparent !px-4 !py-2"
-        @click="$emit('close')"
-      >
-        {{ t('profile.close') }}
-      </button>
+      <div class="flex items-center justify-between w-full">
+        <button
+          type="button"
+          class="ui-btn-danger !px-4 !py-2 cursor-pointer"
+          :disabled="loading"
+          @click="handleLogout"
+        >
+          {{ t('profile.logout') }}
+        </button>
+        <button
+          type="button"
+          class="ui-btn-secondary !px-4 !py-2 cursor-pointer"
+          :disabled="loading"
+          @click="handleClose"
+        >
+          {{ t('profile.close') }}
+        </button>
+      </div>
     </template>
   </Modal>
 </template>

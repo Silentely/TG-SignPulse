@@ -5,6 +5,7 @@
 import { ref, watch } from 'vue'
 import { Play, CheckCircle2, AlertCircle, RefreshCw, Clock } from '@lucide/vue'
 import Modal from '../Modal.vue'
+import PluginParamsSchemaForm from '../plugins/PluginParamsSchemaForm.vue'
 import type { TaskActionItem } from '../../lib/types'
 import { getLocalizedErrorMessage } from '../../lib/types'
 import { testPlugin, type PluginInfo, type PluginTestResponse } from '../../lib/api'
@@ -84,9 +85,12 @@ const runActionPluginTest = async () => {
   <Modal
     :title="`${t('taskForm.debugPlugin')}: ${action?.value ?? ''}`"
     :is-open="isOpen"
-    max-width-class="max-w-xl"
+    variant="drawer"
+    size="xl"
     z-index-class="z-[110]"
+    :busy="debugRunning"
     @close="emit('close')"
+    @shortcut-submit="runActionPluginTest"
   >
     <div v-if="action" class="space-y-4 text-xs">
       <div class="flex items-center justify-between gap-2 text-[var(--sp-text-muted)] text-[11px]">
@@ -120,85 +124,15 @@ const runActionPluginTest = async () => {
       </div>
 
       <!-- 参数调试配置 -->
-      <div v-if="pluginInfo?.params_schema && pluginInfo.params_schema.length" class="p-3 bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)] rounded space-y-2">
+      <div v-if="pluginInfo?.params_schema && pluginInfo.params_schema.length" class="p-3 bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)] rounded space-y-2.5">
         <div class="font-medium text-[11px] text-[var(--sp-text-secondary)]">
           {{ t('settings.pluginsTestParamsLabel') }}
         </div>
-        <div
-          v-for="field in pluginInfo.params_schema"
-          :key="field.name"
-          class="flex flex-col gap-1"
-        >
-          <div class="flex items-baseline gap-1.5 flex-wrap text-[10px] text-[var(--sp-text-muted)]">
-            <span class="font-medium text-[var(--sp-text-secondary)]" :title="field.name">{{ field.label || field.name }}</span>
-            <span v-if="field.required" class="text-[var(--sp-danger)] text-xs font-bold leading-none" title="必填">*</span>
-            <span v-if="field.description" class="text-[10px] text-[var(--sp-text-muted)] truncate" :title="field.description">
-              - {{ field.description }}
-            </span>
-          </div>
-          <label v-if="field.type === 'bool' || field.type === 'boolean'" class="inline-flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              :checked="Boolean(debugParams[field.name])"
-              class="ui-checkbox h-3.5 w-3.5"
-              @change="debugParams[field.name] = ($event.target as HTMLInputElement).checked"
-            />
-            <span class="text-[11px] text-[var(--sp-text-secondary)]">
-              {{ debugParams[field.name] ? t('common.enabled') : t('common.disabled') }}
-            </span>
-          </label>
-          <select
-            v-else-if="(field.type === 'select' || (field.options && field.options.length > 0)) && field.options"
-            :value="debugParams[field.name]"
-            class="ui-input !h-8 !text-xs !px-2 w-full bg-[var(--sp-surface)]"
-            @change="debugParams[field.name] = ($event.target as HTMLSelectElement).value"
-          >
-            <option
-              v-for="opt in field.options"
-              :key="String(opt.value)"
-              :value="opt.value"
-            >
-              {{ opt.label }}
-            </option>
-          </select>
-          <input
-            v-else-if="field.type === 'int' || field.type === 'number'"
-            type="number"
-            :value="debugParams[field.name]"
-            :placeholder="field.placeholder || String(field.default ?? '')"
-            class="ui-input !h-8 !text-xs !px-2 w-full"
-            @input="debugParams[field.name] = ($event.target as HTMLInputElement).value === '' ? undefined : Number(($event.target as HTMLInputElement).value)"
-          />
-          <input
-            v-else
-            type="text"
-            :value="String(debugParams[field.name] ?? '')"
-            :placeholder="field.placeholder || String(field.default ?? '')"
-            class="ui-input !h-8 !text-xs !px-2 w-full"
-            @input="debugParams[field.name] = ($event.target as HTMLInputElement).value"
-          />
-        </div>
-      </div>
-
-      <div class="flex items-center justify-between gap-2 pt-1">
-        <button
-          type="button"
-          class="ui-btn-secondary !py-1 !px-2.5 !text-xs cursor-pointer"
-          @click="applyDebugParamsToAction"
-        >
-          {{ t('common.save') }}
-        </button>
-
-        <button
-          type="button"
-          class="ui-btn-primary !px-4 !py-1.5 !text-xs inline-flex items-center gap-1.5 cursor-pointer"
-          :disabled="debugRunning"
-          @click="runActionPluginTest"
-        >
-          <RefreshCw v-if="debugRunning" class="w-3.5 h-3.5 animate-spin" />
-          <Play v-else class="w-3.5 h-3.5 fill-current" />
-          {{ debugRunning ? t('settings.pluginsTestRunning') : t('settings.pluginsRunTest') }}
-        </button>
+        <PluginParamsSchemaForm
+          :schema="pluginInfo.params_schema"
+          :values="debugParams"
+          @update-param="(k, v) => { debugParams[k] = v }"
+        />
       </div>
 
       <!-- 调试结果回显 -->
@@ -236,5 +170,38 @@ const runActionPluginTest = async () => {
         </div>
       </div>
     </div>
+
+    <template #footer>
+      <div class="flex items-center justify-between gap-2 w-full flex-wrap">
+        <button
+          type="button"
+          class="ui-btn-secondary !py-1.5 !px-3 !text-xs cursor-pointer"
+          :disabled="debugRunning"
+          @click="applyDebugParamsToAction"
+        >
+          {{ t('common.save') }}
+        </button>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            class="ui-btn-secondary !px-3.5 !py-1.5 !text-xs cursor-pointer"
+            :disabled="debugRunning"
+            @click="emit('close')"
+          >
+            {{ t('common.close') }}
+          </button>
+          <button
+            type="button"
+            class="ui-btn-primary !px-4 !py-1.5 !text-xs inline-flex items-center gap-1.5 cursor-pointer"
+            :disabled="debugRunning"
+            @click="runActionPluginTest"
+          >
+            <RefreshCw v-if="debugRunning" class="w-3.5 h-3.5 animate-spin" />
+            <Play v-else class="w-3.5 h-3.5 fill-current" />
+            {{ debugRunning ? t('settings.pluginsTestRunning') : t('settings.pluginsRunTest') }}
+          </button>
+        </div>
+      </div>
+    </template>
   </Modal>
 </template>

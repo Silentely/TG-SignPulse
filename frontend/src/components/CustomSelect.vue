@@ -4,6 +4,7 @@ import { ChevronDown, Check } from '@lucide/vue'
 import { useI18n } from '../composables/useI18n'
 
 const props = defineProps<{
+  id?: string
   modelValue: string | number
   options: { label: string, value: string | number, disabled?: boolean, indent?: boolean }[]
   placeholder?: string
@@ -60,6 +61,13 @@ const scrollActiveIntoView = () => {
 const updateDropdownPosition = () => {
   if (!selectRef.value || !isOpen.value) return
   const rect = selectRef.value.getBoundingClientRect()
+  if (
+    rect.height > 0 &&
+    (rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth)
+  ) {
+    isOpen.value = false
+    return
+  }
   const dropdownH = 240
   const spaceBelow = window.innerHeight - rect.bottom
   const spaceAbove = rect.top
@@ -68,17 +76,17 @@ const updateDropdownPosition = () => {
     dropdownStyle.value = {
       position: 'fixed',
       left: rect.left + 'px',
-      bottom: (window.innerHeight - rect.top) + 'px',
-      width: rect.width + 'px',
-      zIndex: '9999',
+      bottom: window.innerHeight - rect.top + 4 + 'px',
+      width: Math.max(rect.width, 120) + 'px',
+      zIndex: '180',
     }
   } else {
     dropdownStyle.value = {
       position: 'fixed',
       left: rect.left + 'px',
       top: rect.bottom + 4 + 'px',
-      width: rect.width + 'px',
-      zIndex: '9999',
+      width: Math.max(rect.width, 120) + 'px',
+      zIndex: '180',
     }
   }
 }
@@ -162,6 +170,7 @@ const hasValue = computed(() => {
 <template>
   <div class="relative" ref="selectRef" :class="className || 'w-full'">
     <button
+      :id="id"
       type="button"
       :disabled="disabled"
       class="ui-select-trigger"

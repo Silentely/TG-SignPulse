@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import i18n from '../i18n'
 import AccountImpactModal from '../components/accounts/AccountImpactModal.vue'
 import { previewAccountChange, applyAccountChange, type AccountChangePlan } from '../lib/api/accounts'
 import { request } from '../lib/api/core'
@@ -22,12 +23,15 @@ describe('account lifecycle impact', () => {
   it('shows resources, retained history and rollback warning before confirmation', async () => {
     const wrapper = mount(AccountImpactModal, {
       props: { isOpen: true, plan, loading: false },
-      global: { stubs: { Modal: { template: '<section><slot /></section>' } } },
+      global: {
+        plugins: [i18n],
+        stubs: { Modal: { template: '<section><slot /><slot name="footer" /></section>' } },
+      },
     })
     expect(wrapper.text()).toContain('daily')
     expect(wrapper.text()).toContain('sign-alice-daily')
     expect(wrapper.text()).toContain('alice/daily')
-    expect(wrapper.text()).toContain('Retain / 保留')
+    expect(wrapper.text()).toContain(i18n.global.t('accounts.impactHistoryRetain'))
     expect(wrapper.text()).toContain('shared (retained)')
     expect(wrapper.text()).toContain('Session removal requires login again.')
     expect(wrapper.emitted('apply')).toBeUndefined()

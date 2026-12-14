@@ -4,6 +4,7 @@
  */
 import type { KeywordHitRecord, KeywordHitGroup } from '../../lib/api'
 import { useI18n } from '../../composables/useI18n'
+import CustomSelect from '../CustomSelect.vue'
 
 const { t } = useI18n()
 
@@ -52,17 +53,18 @@ const emit = defineEmits<{
         {{ t('taskLogs.hitsGroups') }}
       </button>
     </div>
-    <select
+    <CustomSelect
       v-if="hitsView === 'groups'"
-      class="ui-input !h-8 !text-xs !w-auto"
+      class-name="w-36"
       :aria-label="t('taskLogs.groupByLabel')"
-      :value="hitGroupBy"
-      @change="emit('update:hitGroupBy', ($event.target as HTMLSelectElement).value as 'task' | 'account' | 'chat')"
-    >
-      <option value="chat">{{ t('taskLogs.groupByChat') }}</option>
-      <option value="account">{{ t('taskLogs.groupByAccount') }}</option>
-      <option value="task">{{ t('taskLogs.groupByTask') }}</option>
-    </select>
+      :model-value="hitGroupBy"
+      :options="[
+        { label: t('taskLogs.groupByChat'), value: 'chat' },
+        { label: t('taskLogs.groupByAccount'), value: 'account' },
+        { label: t('taskLogs.groupByTask'), value: 'task' },
+      ]"
+      @update:model-value="(val) => emit('update:hitGroupBy', String(val) as 'task' | 'account' | 'chat')"
+    />
     <span class="text-[10px] text-[var(--sp-text-muted)] hidden md:inline">{{ t('taskLogs.hitsAutoRefreshHint') }}</span>
     <button
       type="button"

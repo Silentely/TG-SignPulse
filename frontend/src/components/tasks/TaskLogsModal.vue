@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch, computed, onUnmounted } from 'vue'
-import { Download, RefreshCw, Loader2 } from '@lucide/vue'
+import { Download, RefreshCw, Loader2, Play, Square, Edit2 } from '@lucide/vue'
 import Modal from '../Modal.vue'
 import TaskLogsHitsPanel from './TaskLogsHitsPanel.vue'
 import TaskLogsHistoryPanel from './TaskLogsHistoryPanel.vue'
@@ -35,7 +35,18 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'close'): void
+  (e: 'rerun', task: TaskUiItem): void
+  (e: 'cancel-run', task: TaskUiItem): void
+  (e: 'edit', task: TaskUiItem): void
 }>()
+
+const modalTitle = computed(() =>
+  props.task?.name ? `${t('taskLogs.title')} · ${props.task.name}` : t('taskLogs.title'),
+)
+
+const displayAccount = computed(() =>
+  props.task ? props.runAccount || getTaskAccountName(props.task) : '',
+)
 
 const logs = ref<SignTaskHistoryItem[]>([])
 const loading = ref(false)
@@ -231,9 +242,16 @@ const hitLink = (hit: KeywordHitRecord) => safeHitUrl(hit.url)
 </script>
 
 <template>
-  <Modal :isOpen="isOpen" @close="emit('close')" :title="t('taskLogs.title')" maxWidthClass="max-w-4xl">
+  <Modal :isOpen="isOpen" @close="emit('close')" :title="modalTitle" variant="drawer" size="xl">
     <template #header-extra>
       <div class="flex items-center gap-2 flex-wrap justify-end">
+        <span
+          v-if="displayAccount"
+          class="ui-badge !text-[11px] font-mono bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] border border-[var(--sp-border)] max-w-[10rem] truncate"
+          :title="displayAccount"
+        >
+          {{ displayAccount }}
+        </span>
         <!-- 实时流连接状态徽章 -->
         <span
           v-if="connectionState && connectionState !== 'closed'"
@@ -290,14 +308,14 @@ const hitLink = (hit: KeywordHitRecord) => safeHitUrl(hit.url)
       </div>
     </template>
 
-    <div class="px-1 min-h-[400px] max-h-[60vh] overflow-y-auto flex flex-col">
+    <div class="px-1 flex flex-col">
       <TaskRuleSuggestionsPanel
         v-if="props.task?.name && panelTab !== 'calendar'"
         :account-name="getTaskAccountName(props.task)"
         :task-name="props.task?.name"
         class="mb-3"
       />
-      <div v-if="task" class="mb-3 flex flex-wrap items-center gap-1 border-b border-[var(--sp-border)] pb-2" role="tablist">
+      <div v-if="task" class="sticky top-0 z-10 -mx-1 px-1 pt-0.5 mb-3 flex flex-wrap items-center gap-1 border-b border-[var(--sp-border)] pb-2 bg-[var(--sp-surface-elevated)]" role="tablist">
         <button
           type="button"
           role="tab"
@@ -398,5 +416,45 @@ const hitLink = (hit: KeywordHitRecord) => safeHitUrl(hit.url)
         />
       </div>
     </div>
+
+    <template #footer>
+      <div class="flex items-center justify-between gap-2 w-full flex-wrap">
+        <div v-if="task" class="flex items-center gap-2 flex-wrap">
+          <button
+            v-if="isRunning"
+            type="button"
+            class="ui-btn-danger !px-3 !py-1.5 !text-xs inline-flex items-center gap-1.5 cursor-pointer"
+            @click="emit('cancel-run', task)"
+          >
+            <Square class="w-3.5 h-3.5" />
+            {{ t('tasks.cancelRun') }}
+          </button>
+          <button
+            v-else
+            type="button"
+            class="ui-btn-primary !px-3 !py-1.5 !text-xs inline-flex items-center gap-1.5 cursor-pointer"
+            @click="emit('rerun', task)"
+          >
+            <Play class="w-3.5 h-3.5" />
+            {{ t('tasks.rerun') }}
+          </button>
+          <button
+            type="button"
+            class="ui-btn-secondary !px-3 !py-1.5 !text-xs inline-flex items-center gap-1.5 cursor-pointer"
+            @click="emit('edit', task)"
+          >
+            <Edit2 class="w-3.5 h-3.5" />
+            {{ t('tasks.editTask') }}
+          </button>
+        </div>
+        <button
+          type="button"
+          class="ui-btn-secondary !px-4 !py-1.5 !text-xs cursor-pointer ml-auto"
+          @click="emit('close')"
+        >
+          {{ t('common.close') }}
+        </button>
+      </div>
+    </template>
   </Modal>
 </template>

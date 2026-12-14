@@ -149,13 +149,13 @@ onBeforeUnmount(() => pending?.abort())
       <div class="flex flex-wrap items-end gap-3">
         <div>
           <label class="block text-xs mb-1" for="runtime-view">{{ t('runtime.viewLabel') }}</label>
-          <select id="runtime-view" v-model="view" class="ui-input !w-auto">
+          <select id="runtime-view" v-model="view" class="ui-select !w-auto">
             <option v-for="key in views" :key="key" :value="key">{{ t(`runtime.views.${key}`) }}</option>
           </select>
         </div>
         <div v-if="view === 'runs'">
           <label class="block text-xs mb-1" for="runtime-run-status">{{ t('runtime.runState') }}</label>
-          <select id="runtime-run-status" v-model="runStatus" class="ui-input !w-auto">
+          <select id="runtime-run-status" v-model="runStatus" class="ui-select !w-auto">
             <option value="">{{ t('runtime.allStates') }}</option>
             <option v-for="state in ['UNCERTAIN', 'WAITING', 'RETRYING', 'RECOVERING', 'INTERRUPTED']" :key="state" :value="state">
               {{ statusText(state) }}
@@ -164,7 +164,7 @@ onBeforeUnmount(() => pending?.abort())
         </div>
         <div v-if="view === 'queue'">
           <label class="block text-xs mb-1" for="runtime-queue-status">{{ t('runtime.runState') }}</label>
-          <select id="runtime-queue-status" v-model="queueStatus" class="ui-input !w-auto">
+          <select id="runtime-queue-status" v-model="queueStatus" class="ui-select !w-auto">
             <option value="">{{ t('runtime.allStates') }}</option>
             <option v-for="state in ['queued', 'leased', 'running', 'failed', 'expired']" :key="state" :value="state">
               {{ statusText(state) }}

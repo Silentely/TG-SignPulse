@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import i18n from '../i18n'
 import DataDictSettings from '../components/settings/DataDictSettings.vue'
 import { useAuthStore } from '../stores/auth'
+import { useConfirm } from '../composables/useConfirm'
 import * as dataDictApi from '../lib/api/data-dict'
 
 vi.mock('../lib/api/data-dict', () => ({
@@ -121,5 +122,35 @@ describe('DataDictSettings 我的字典列表', () => {
 
     const grid = wrapper.find('.grid.lg\\:grid-cols-\\[minmax\\(0\\,2fr\\)_minmax\\(0\\,3fr\\)\\]')
     expect(grid.exists()).toBe(true)
+  })
+
+  it('删除字典使用全局 useConfirm 而非原生 window.confirm', async () => {
+    vi.mocked(dataDictApi.listDataDicts).mockResolvedValue(dicts(1))
+    vi.mocked(dataDictApi.deleteDataDict).mockResolvedValue({ ok: true } as never)
+    const nativeConfirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { state, accept, cancel } = useConfirm()
+    if (state.value.open) cancel()
+
+    const wrapper = mountSettings()
+    try {
+      await flushPromises()
+      const deleteBtn = wrapper.find(`button[title="${i18n.global.t('tasks.delete')}"]`)
+      expect(deleteBtn.exists()).toBe(true)
+
+      await deleteBtn.trigger('click')
+      await flushPromises()
+
+      expect(nativeConfirmSpy).not.toHaveBeenCalled()
+      expect(state.value.open).toBe(true)
+      expect(state.value.danger).toBe(true)
+
+      await accept()
+      await flushPromises()
+      expect(dataDictApi.deleteDataDict).toHaveBeenCalledWith('tok', 'dict_1')
+    } finally {
+      if (state.value.open) cancel()
+      nativeConfirmSpy.mockRestore()
+      wrapper.unmount()
+    }
   })
 })

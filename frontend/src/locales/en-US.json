@@ -187,7 +187,11 @@
     "trendsLegendTotal": "Total runs",
     "trendsLegendRate": "Success rate",
     "trendsCommonFailures": "Top failures",
-    "trendsChartAria": "Sign-in runs and success rate chart for the last {days} days"
+    "trendsChartAria": "Sign-in runs and success rate chart for the last {days} days",
+    "viewFullLog": "View full record",
+    "logDetailTitle": "Execution Log Details",
+    "loadingDetail": "Loading log details...",
+    "detailHint": "Click for flow trace"
   },
   "accounts": {
     "noRemark": "No remark",
@@ -277,7 +281,22 @@
     "createdDate": "Created",
     "downloadSessionFile": "Download as file",
     "exportStandaloneSessionTitle": "Standalone SessionString",
-    "exportStandaloneSessionNotice": "This session was derived via the official Telegram authorization protocol with an independent AuthKey. It can be used in other tools without causing panel logout or session conflicts. Store it securely."
+    "exportStandaloneSessionNotice": "This session was derived via the official Telegram authorization protocol with an independent AuthKey. It can be used in other tools without causing panel logout or session conflicts. Store it securely.",
+    "impactTitle": "Account Change Impact",
+    "impactDeleteOp": "Delete",
+    "impactAffectedTasks": "Affected Tasks ({count})",
+    "impactAffectedJobs": "Scheduled Jobs ({count})",
+    "impactAffectedMonitors": "Active Monitors ({count})",
+    "impactHistory": "History Records ({count})",
+    "impactHistoryRetain": "Retain",
+    "impactHistoryDelete": "Delete permanently",
+    "impactPluginStorage": "Plugin Storage",
+    "impactApplying": "Applying...",
+    "impactConfirm": "Confirm change",
+    "openLogs": "Logs",
+    "openTasks": "Tasks",
+    "reloginNow": "Relogin now",
+    "reloginNeededHint": "Session expired or verification needed"
   },
   "tasks": {
     "empty": "No tasks yet",
@@ -377,7 +396,21 @@
     "tagsLabel": "Tags",
     "viewLiveLogs": "View Live Logs",
     "clickToViewLiveLogs": "Click to view live logs",
-    "runAlreadyFinished": "Task run has already finished"
+    "runAlreadyFinished": "Task run has already finished",
+    "stepBasic": "01 Basic & Schedule",
+    "stepTarget": "02 Target Chats",
+    "stepFlow": "03 Flow Steps",
+    "stepNotify": "04 Notifications",
+    "saveSuccess": "Task saved",
+    "sortBy": "Sort",
+    "sortDefault": "Default",
+    "sortFailedFirst": "Failed first",
+    "sortName": "By name",
+    "sortNextRun": "Recent run",
+    "filterFailedOnly": "Issues only",
+    "rerun": "Run now",
+    "editTask": "Edit task",
+    "actionCount": "{count} steps"
   },
   "sharedTemplates": {
     "title": "Shared templates",
@@ -397,7 +430,12 @@
     "invalidFields": "Shared task configuration must be a valid JSON object",
     "saved": "Template saved",
     "saveFailed": "Could not save the template",
-    "syncWarnings": "Template saved with task sync warnings"
+    "syncWarnings": "Template saved with task sync warnings",
+    "formatJson": "Format JSON",
+    "jsonValid": "Valid JSON",
+    "jsonInvalid": "Invalid JSON",
+    "diffSummary": "Changed fields: {fields}",
+    "noDiff": "No changes"
   },
   "taskForm": {
     "jevButtonAssist": "JEV semantic button matching",
@@ -1446,7 +1484,31 @@
     "cloudflareApiToken": "Cloudflare Workers AI API Token",
     "cloudflareApiTokenPlaceholder": "Saved (leave empty to keep; enter a new token to replace)",
     "cloudflareApiTokenKeepHint": "Saved, leave empty to keep",
-    "cloudflareApiTokenHint": "Enter your Cloudflare Workers AI API Token; requests are sent as a Bearer Token. For a model's first use, click \"Test AI Connection\" to complete model authorization. Leave empty to keep the saved token."
+    "cloudflareApiTokenHint": "Enter your Cloudflare Workers AI API Token; requests are sent as a Bearer Token. For a model's first use, click \"Test AI Connection\" to complete model authorization. Leave empty to keep the saved token.",
+    "pluginsTabEditor": "Source",
+    "pluginsTabTest": "Test",
+    "pluginsTabHistory": "History",
+    "pluginsTabStorage": "Storage",
+    "pluginsTabDoc": "Docs",
+    "pluginsJumpToErrorLine": "Jump to line {line}",
+    "pluginsToolsMore": "More tools",
+    "pluginsExpandLogSummary": "Expand summary",
+    "pluginsCollapseLogSummary": "Collapse summary",
+    "pluginsCreateDiscardConfirm": "Discard new plugin form?",
+    "pluginsCloneDiscardConfirm": "Discard plugin clone form?",
+    "pluginsNoParamSchema": "No configurable parameters declared by this plugin",
+    "groupAll": "All",
+    "groupGeneral": "General",
+    "groupAi": "AI & Runtime",
+    "groupPlugins": "Plugins",
+    "groupNotify": "Notifications",
+    "groupData": "Data & Dict",
+    "groupSystem": "System",
+    "discardAllChanges": "Discard all",
+    "discardAllConfirm": "Discard all unsaved settings changes and reload?",
+    "dirtyJumpHint": "Click any modified section to jump",
+    "profileDiscardConfirm": "Discard unsaved changes in User Profile?",
+    "dataDictDiscardConfirm": "Discard unsaved dictionary changes?"
   },
   "profile": {
     "title": "Profile",
@@ -1567,7 +1629,15 @@
     "tdataPasswordPlaceholder": "Enter local passcode if TData is protected",
     "tdataConverterUnavailable": "TData converter dependency (opentele) is not installed on server",
     "tdataPasswordRequired": "This TData archive is passcode-protected; please enter passcode",
-    "tdataPasswordInvalid": "Incorrect TData passcode; please check and try again"
+    "tdataPasswordInvalid": "Incorrect TData passcode; please check and try again",
+    "moreOptions": "More options (Remark / Proxy)",
+    "dropzoneHint": "Drag & drop file here, or click to browse",
+    "dropzoneActive": "Drop file to select",
+    "qrStepReady": "Generate QR",
+    "qrStepScan": "Scan in app",
+    "qrStepPassword": "2FA / Finish",
+    "qrRefresh": "Refresh QR",
+    "discardConfirm": "Verification is still in progress. Close and discard?"
   },
   "editAccount": {
     "title": "Edit Account",
@@ -1580,7 +1650,8 @@
     "saveChanges": "Save Changes",
     "saveFailed": "Save failed",
     "saveSuccess": "Account updated",
-    "saving": "Saving..."
+    "saving": "Saving...",
+    "discardConfirm": "You have unsaved account changes. Discard and close?"
   },
   "runtime": {
     "title": "Runtime diagnostics",
@@ -1748,7 +1819,14 @@
     "copied": "Copied",
     "copyFailed": "Copy Failed",
     "warning": "Warning",
-    "clear": "Clear"
+    "clear": "Clear",
+    "typeToConfirm": "Type \"{text}\" to confirm",
+    "shortcutSearch": "Search or jump...",
+    "shortcutClose": "Close",
+    "discardChanges": "Discard changes",
+    "jumpTo": "Jump to",
+    "more": "More",
+    "required": "Required"
   },
   "login": {
     "subtitle": "Telegram multi-account automation panel",
@@ -1864,5 +1942,30 @@
     "dismiss": "Dismiss",
     "apply": "Accept & Update",
     "goToTasks": "Go to Tasks"
+  },
+  "commandPalette": {
+    "title": "Command Palette",
+    "placeholder": "Search pages, actions, accounts, tasks, or settings...",
+    "empty": "No matching commands or targets",
+    "groupNav": "Navigation",
+    "groupActions": "Quick Actions",
+    "groupAccounts": "Accounts",
+    "groupTasks": "Tasks",
+    "groupSettings": "Settings Sections",
+    "actionAddAccount": "Add New Account",
+    "actionNewTask": "New Sign Task",
+    "actionToggleTheme": "Toggle Light / Dark Theme",
+    "actionToggleLang": "Switch Language (ZH/EN)",
+    "actionOpenProfile": "Open User Profile",
+    "settingGeneral": "General & Proxy",
+    "settingAi": "AI & Task Runtime",
+    "settingJev": "JEV Semantic Policy Engine",
+    "settingPlugins": "Plugin Loading Policy",
+    "settingNotify": "Bot Notifications & Quiet Hours",
+    "settingData": "Backup & Data Dictionaries",
+    "settingRuntime": "Runtime Diagnostics & About",
+    "hintNavigate": "Navigate",
+    "hintSelect": "Execute",
+    "hintClose": "Close"
   }
 }

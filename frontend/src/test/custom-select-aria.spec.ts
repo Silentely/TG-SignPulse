@@ -85,4 +85,27 @@ describe('Select aria-activedescendant', () => {
     expect(trigger.attributes('aria-activedescendant')).toBe((opts[1] as HTMLElement).id)
     wrapper.unmount()
   })
+
+  it('MultiSelect 在 allMode 下点击单项时退出全选并保留其余 N-1 项', async () => {
+    const wrapper = mount(MultiSelect, {
+      props: {
+        modelValue: [] as string[],
+        allMode: true,
+        options: OPTIONS,
+      },
+      attachTo: document.body,
+    })
+    const trigger = wrapper.find('button.ui-select-trigger')
+    await trigger.trigger('click')
+
+    const opts = document.body.querySelectorAll<HTMLElement>('[role="option"]')
+    expect(opts.length).toBe(OPTIONS.length + 1)
+    // 点击第一项（甲 = 'a'）
+    opts[1].click()
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.emitted('update:allMode')).toEqual([[false]])
+    expect(wrapper.emitted('update:modelValue')).toEqual([[['b']]])
+    wrapper.unmount()
+  })
 })

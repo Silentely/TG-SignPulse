@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { BookOpen, Plus, Layers, Gauge, BarChart3 } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
+import { useConfirm } from '../../composables/useConfirm'
 import { useToast } from '../../composables/useToast'
 import { useAuthStore } from '../../stores/auth'
 import { getLocalizedErrorMessage } from '../../lib/types'
@@ -24,6 +25,7 @@ import DataDictEditorModal from './DataDictEditorModal.vue'
 import DataDictSampleModal from './DataDictSampleModal.vue'
 
 const { t } = useI18n()
+const { confirm } = useConfirm()
 const { success, error } = useToast()
 const authStore = useAuthStore()
 
@@ -203,8 +205,13 @@ const handleSave = async () => {
 }
 
 const handleDelete = async (name: string) => {
-  const confirmMsg = t('settings.dataDictDeleteConfirm', { name })
-  if (!window.confirm(confirmMsg)) return
+  const ok = await confirm({
+    title: t('common.delete'),
+    message: t('settings.dataDictDeleteConfirm', { name }),
+    confirmText: t('common.delete'),
+    danger: true,
+  })
+  if (!ok) return
 
   const token = authStore.token
   if (!token) return

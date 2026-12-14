@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { Upload } from '@lucide/vue'
 import { importAccountSession, importAccountSessionFile } from '../../lib/api'
 import { useI18n } from '../../composables/useI18n'
 import { getErrorCode, getLocalizedErrorMessage, getRawErrorMessage } from '../../lib/types'
@@ -18,6 +19,7 @@ const emit = defineEmits<{
   (e: 'update:tdataPassword', value: string): void
   (e: 'update:loading', value: boolean): void
   (e: 'update:error', value: string): void
+  (e: 'update:activeSession', value: boolean): void
 }>()
 
 const { t } = useI18n()
@@ -28,20 +30,38 @@ const selectedFileName = ref('')
 const sessionContent = ref('')
 const forceOverwrite = ref(false)
 const highlightTdataPassword = ref(false)
+const isDragging = ref(false)
 const tdataPasswordInputRef = ref<HTMLInputElement | null>(null)
+
+const syncActiveSession = () => {
+  emit('update:activeSession', Boolean(selectedFile.value || sessionContent.value.trim()))
+}
+
+const applyFile = (file: File) => {
+  selectedFile.value = file
+  selectedFileName.value = file.name
+  highlightTdataPassword.value = false
+  if (!props.accountName) {
+    const baseName = file.name.replace(/\.(session|zip)$/i, '').trim()
+    if (baseName) {
+      emit('update:accountName', baseName)
+    }
+  }
+  syncActiveSession()
+}
 
 const handleFileChange = (e: Event) => {
   const input = e.target as HTMLInputElement
   if (input.files && input.files[0]) {
-    selectedFile.value = input.files[0]
-    selectedFileName.value = input.files[0].name
-    highlightTdataPassword.value = false
-    if (!props.accountName) {
-      const baseName = input.files[0].name.replace(/\.(session|zip)$/i, '').trim()
-      if (baseName) {
-        emit('update:accountName', baseName)
-      }
-    }
+    applyFile(input.files[0])
+  }
+}
+
+const handleDrop = (e: DragEvent) => {
+  isDragging.value = false
+  const file = e.dataTransfer?.files?.[0]
+  if (file) {
+    applyFile(file)
   }
 }
 
@@ -56,6 +76,8 @@ const reset = () => {
   sessionContent.value = ''
   forceOverwrite.value = false
   highlightTdataPassword.value = false
+  isDragging.value = false
+  emit('update:activeSession', false)
 }
 
 const submit = async (token: string) => {
@@ -101,6 +123,7 @@ const submit = async (token: string) => {
         ...props.getApiCredentialPayload(),
       })
     }
+    emit('update:activeSession', false)
     await props.onImportSuccess(token)
   } catch (e: unknown) {
     const code = getErrorCode(e)
@@ -129,38 +152,70 @@ defineExpose({ submit, reset })
 
 <template>
   <div class="space-y-3">
-    <!-- Import Subtype Radio -->
-    <div class="flex gap-4 items-center">
-      <span class="text-xs font-medium text-[var(--sp-text-secondary)]">{{ t('addAccount.importType') }}:</span>
-      <label class="flex items-center gap-1.5 text-xs text-[var(--sp-text-secondary)] cursor-pointer">
-        <input type="radio" value="file" v-model="importSubtype" class="accent-[var(--sp-accent)]" />
-        {{ t('addAccount.importFile') }}
-      </label>
-      <label class="flex items-center gap-1.5 text-xs text-[var(--sp-text-secondary)] cursor-pointer">
-        <input type="radio" value="string" v-model="importSubtype" class="accent-[var(--sp-accent)]" />
-        {{ t('addAccount.importString') }}
-      </label>
+    <!-- Import Subtype Segmented Toggle -->
+    <div class="space-y-1.5">
+      <span class="ui-label">{{ t('addAccount.importType') }}</span>
+      <div class="ui-segment" role="group" :aria-label="t('addAccount.importType')">
+        <button
+          type="button"
+          class="ui-segment-btn cursor-pointer"
+          :class="importSubtype === 'file' ? 'ui-segment-btn-active' : ''"
+          :aria-pressed="importSubtype === 'file'"
+          @click="importSubtype = 'file'"
+        >
+          {{ t('addAccount.importFile') }}
+        </button>
+        <button
+          type="button"
+          class="ui-segment-btn cursor-pointer"
+          :class="importSubtype === 'string' ? 'ui-segment-btn-active' : ''"
+          :aria-pressed="importSubtype === 'string'"
+          @click="importSubtype = 'string'"
+        >
+          {{ t('addAccount.importString') }}
+        </button>
+      </div>
     </div>
 
-    <!-- File Upload -->
+    <!-- File Dropzone -->
     <div v-if="importSubtype === 'file'" class="space-y-1.5">
-      <label class="ui-label" for="add-account-file-btn">
+      <label class="ui-label" for="add-account-file-input">
         {{ t('addAccount.sessionFile') }} <span class="text-[var(--sp-danger-text)]">*</span>
       </label>
-      <div class="flex items-center gap-3">
-        <label id="add-account-file-btn" class="ui-btn-secondary !px-4 !py-2 cursor-pointer whitespace-nowrap">
-          {{ t('addAccount.selectFile') }}
-          <input
-            type="file"
-            accept=".session,.zip"
-            class="hidden"
-            @change="handleFileChange"
-          />
-        </label>
-        <span class="text-xs text-[var(--sp-text-muted)] truncate max-w-xs">
-          {{ selectedFileName || t('addAccount.sessionFileHint') }}
+      <label
+        for="add-account-file-input"
+        class="flex flex-col items-center justify-center gap-1.5 p-4 rounded-[var(--sp-radius-md)] border border-dashed text-center cursor-pointer transition-colors"
+        :class="
+          isDragging
+            ? 'border-[var(--sp-accent)] bg-[var(--sp-accent-soft)] text-[var(--sp-accent-text)]'
+            : selectedFileName
+              ? 'border-[var(--sp-accent)]/50 bg-[var(--sp-surface)] text-[var(--sp-text)]'
+              : 'border-[var(--sp-border-strong)] bg-[var(--sp-surface-muted)] text-[var(--sp-text-muted)] hover:border-[var(--sp-accent)]/60'
+        "
+        @dragenter.prevent="isDragging = true"
+        @dragover.prevent="isDragging = true"
+        @dragleave.prevent="isDragging = false"
+        @drop.prevent="handleDrop"
+      >
+        <Upload class="w-5 h-5 text-[var(--sp-accent-text)]" />
+        <span class="text-xs font-medium text-[var(--sp-text)] truncate max-w-full">
+          {{
+            isDragging
+              ? t('addAccount.dropzoneActive')
+              : selectedFileName || t('addAccount.dropzoneHint')
+          }}
         </span>
-      </div>
+        <span class="text-[11px] text-[var(--sp-text-muted)]">
+          {{ t('addAccount.sessionFileHint') }}
+        </span>
+        <input
+          id="add-account-file-input"
+          type="file"
+          accept=".session,.zip"
+          class="sr-only"
+          @change="handleFileChange"
+        />
+      </label>
     </div>
 
     <!-- TData Password (shown when importSubtype === 'file') -->
@@ -191,6 +246,7 @@ defineExpose({ submit, reset })
         rows="3"
         :placeholder="t('addAccount.sessionStringPlaceholder')"
         class="ui-input font-mono text-xs"
+        @input="syncActiveSession"
       ></textarea>
     </div>
 

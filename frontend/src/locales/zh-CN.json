@@ -187,7 +187,11 @@
     "trendsLegendTotal": "执行总数",
     "trendsLegendRate": "成功率趋势",
     "trendsCommonFailures": "常见故障",
-    "trendsChartAria": "近 {days} 天签到执行与成功率趋势图表"
+    "trendsChartAria": "近 {days} 天签到执行与成功率趋势图表",
+    "viewFullLog": "查看完整记录",
+    "logDetailTitle": "执行日志详情",
+    "loadingDetail": "正在加载详细日志...",
+    "detailHint": "点按查看流程轨迹"
   },
   "accounts": {
     "noRemark": "暂无备注",
@@ -277,7 +281,22 @@
     "createdDate": "创建于",
     "downloadSessionFile": "下载为文件",
     "exportStandaloneSessionTitle": "独立 SessionString",
-    "exportStandaloneSessionNotice": "此会话由 Telegram 官方授权协议派生，具备独立 AuthKey，可用于其他工具，不会造成面板掉线或互踢。请妥善保管。"
+    "exportStandaloneSessionNotice": "此会话由 Telegram 官方授权协议派生，具备独立 AuthKey，可用于其他工具，不会造成面板掉线或互踢。请妥善保管。",
+    "impactTitle": "账号变更影响",
+    "impactDeleteOp": "删除",
+    "impactAffectedTasks": "关联任务 ({count})",
+    "impactAffectedJobs": "调度作业 ({count})",
+    "impactAffectedMonitors": "实时监听 ({count})",
+    "impactHistory": "历史记录 ({count})",
+    "impactHistoryRetain": "保留历史",
+    "impactHistoryDelete": "永久删除",
+    "impactPluginStorage": "插件命名空间",
+    "impactApplying": "执行中...",
+    "impactConfirm": "确认变更",
+    "openLogs": "日志",
+    "openTasks": "任务",
+    "reloginNow": "立即重新登录",
+    "reloginNeededHint": "会话已失效或需重新验证"
   },
   "tasks": {
     "empty": "还没有任务",
@@ -377,7 +396,21 @@
     "tagsLabel": "标签",
     "viewLiveLogs": "查看实时运行日志",
     "clickToViewLiveLogs": "点击查看实时运行日志",
-    "runAlreadyFinished": "该任务运行已结束"
+    "runAlreadyFinished": "该任务运行已结束",
+    "stepBasic": "01 基本与调度",
+    "stepTarget": "02 目标会话",
+    "stepFlow": "03 执行流程",
+    "stepNotify": "04 通知策略",
+    "saveSuccess": "任务配置已保存",
+    "sortBy": "排序",
+    "sortDefault": "默认排序",
+    "sortFailedFirst": "最近失败优先",
+    "sortName": "按名称",
+    "sortNextRun": "按最近运行",
+    "filterFailedOnly": "仅看异常",
+    "rerun": "立即运行",
+    "editTask": "编辑任务",
+    "actionCount": "{count} 步"
   },
   "sharedTemplates": {
     "title": "共享模板",
@@ -397,7 +430,12 @@
     "invalidFields": "公共任务配置必须是有效的 JSON 对象",
     "saved": "模板已保存",
     "saveFailed": "保存模板失败",
-    "syncWarnings": "模板已保存，部分任务同步时出现问题"
+    "syncWarnings": "模板已保存，部分任务同步时出现问题",
+    "formatJson": "格式化 JSON",
+    "jsonValid": "JSON 语法有效",
+    "jsonInvalid": "JSON 语法错误",
+    "diffSummary": "已修改字段：{fields}",
+    "noDiff": "内容未变化"
   },
   "taskForm": {
     "jevButtonAssist": "JEV 按钮语义匹配",
@@ -1446,7 +1484,31 @@
     "cloudflareApiToken": "Cloudflare Workers AI API Token",
     "cloudflareApiTokenPlaceholder": "已保存（留空不修改，输入新 Token 可覆盖）",
     "cloudflareApiTokenKeepHint": "已保存，留空不修改",
-    "cloudflareApiTokenHint": "填写 Cloudflare Workers AI 的 API Token；请求会以 Bearer Token 方式发送。首次使用 Cloudflare 模型时，请点击“测试 AI 连接”完成模型授权。留空表示不修改已保存的 Token。"
+    "cloudflareApiTokenHint": "填写 Cloudflare Workers AI 的 API Token；请求会以 Bearer Token 方式发送。首次使用 Cloudflare 模型时，请点击“测试 AI 连接”完成模型授权。留空表示不修改已保存的 Token。",
+    "pluginsTabEditor": "源码编辑",
+    "pluginsTabTest": "调试测试",
+    "pluginsTabHistory": "调用历史",
+    "pluginsTabStorage": "存储管理",
+    "pluginsTabDoc": "说明文档",
+    "pluginsJumpToErrorLine": "跳转第 {line} 行",
+    "pluginsToolsMore": "更多工具",
+    "pluginsExpandLogSummary": "展开摘要",
+    "pluginsCollapseLogSummary": "收起摘要",
+    "pluginsCreateDiscardConfirm": "确定放弃正在创建的插件信息？",
+    "pluginsCloneDiscardConfirm": "确定放弃当前克隆设置？",
+    "pluginsNoParamSchema": "该插件未声明可配置参数",
+    "groupAll": "全部",
+    "groupGeneral": "常规与代理",
+    "groupAi": "AI 与执行",
+    "groupPlugins": "插件",
+    "groupNotify": "消息通知",
+    "groupData": "数据与字典",
+    "groupSystem": "系统与诊断",
+    "discardAllChanges": "放弃全部修改",
+    "discardAllConfirm": "确定放弃当前所有未保存的系统设置修改并重新加载吗？",
+    "dirtyJumpHint": "点击下方已修改区块可快速定位",
+    "profileDiscardConfirm": "个人中心表单有未保存的输入，确定放弃并关闭吗？",
+    "dataDictDiscardConfirm": "字典有未保存的修改，确定放弃并关闭吗？"
   },
   "profile": {
     "title": "个人中心",
@@ -1567,7 +1629,15 @@
     "tdataPasswordPlaceholder": "若该 TData 归档设置了本地密码请在此输入",
     "tdataConverterUnavailable": "服务端未安装 TData 转换依赖 (opentele)，请先联系管理员安装",
     "tdataPasswordRequired": "该 TData 设置了本地密码，请输入本地密码后重试",
-    "tdataPasswordInvalid": "TData 本地密码错误，请重新输入"
+    "tdataPasswordInvalid": "TData 本地密码错误，请重新输入",
+    "moreOptions": "更多选项（备注 / 代理）",
+    "dropzoneHint": "拖拽文件到此处，或点击浏览选择",
+    "dropzoneActive": "松开以上传文件",
+    "qrStepReady": "生成二维码",
+    "qrStepScan": "手机扫码",
+    "qrStepPassword": "2FA / 完成",
+    "qrRefresh": "刷新二维码",
+    "discardConfirm": "当前登录验证尚未完成，确定关闭并放弃吗？"
   },
   "editAccount": {
     "title": "编辑账号",
@@ -1580,7 +1650,8 @@
     "saveChanges": "保存更改",
     "saveFailed": "保存失败",
     "saveSuccess": "账号已更新",
-    "saving": "保存中..."
+    "saving": "保存中...",
+    "discardConfirm": "有未保存的账号修改，确定放弃并关闭吗？"
   },
   "runtime": {
     "title": "运行时诊断",
@@ -1748,7 +1819,14 @@
     "copied": "已复制",
     "copyFailed": "复制失败",
     "warning": "警告",
-    "clear": "清除"
+    "clear": "清除",
+    "typeToConfirm": "请输入 \"{text}\" 以确认",
+    "shortcutSearch": "搜索或跳转...",
+    "shortcutClose": "关闭",
+    "discardChanges": "放弃修改",
+    "jumpTo": "跳转",
+    "more": "更多",
+    "required": "必填"
   },
   "login": {
     "subtitle": "Telegram 多账号自动化面板",
@@ -1864,5 +1942,30 @@
     "dismiss": "忽略",
     "apply": "采纳并更新",
     "goToTasks": "前往任务编排"
+  },
+  "commandPalette": {
+    "title": "快捷命令面板",
+    "placeholder": "输入页面名称、操作、账号、任务或设置区块...",
+    "empty": "没有匹配的命令或目标",
+    "groupNav": "页面导航",
+    "groupActions": "快捷操作",
+    "groupAccounts": "账号",
+    "groupTasks": "任务",
+    "groupSettings": "设置区块",
+    "actionAddAccount": "添加新账号",
+    "actionNewTask": "新建签到任务",
+    "actionToggleTheme": "切换浅色/深色主题",
+    "actionToggleLang": "切换界面语言 (中/EN)",
+    "actionOpenProfile": "打开个人中心",
+    "settingGeneral": "常规与代理设置",
+    "settingAi": "AI 与任务执行策略",
+    "settingJev": "JEV 语义决策引擎",
+    "settingPlugins": "插件加载策略",
+    "settingNotify": "Bot 通知与免打扰",
+    "settingData": "备份与数据字典",
+    "settingRuntime": "运行时诊断与系统信息",
+    "hintNavigate": "选择",
+    "hintSelect": "执行",
+    "hintClose": "关闭"
   }
 }

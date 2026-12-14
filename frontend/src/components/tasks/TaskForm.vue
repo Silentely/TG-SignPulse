@@ -419,66 +419,72 @@ onMounted(() => { loadAccounts() })
 <template>
   <div class="space-y-6 text-left">
     <!-- 01 基础信息 + 高级选项 -->
-    <TaskFormBasicSection
-      ref="basicSectionRef"
-      v-model:task-name="taskName"
-      v-model:selected-accounts="selectedAccounts"
-      v-model:all-accounts-mode="allAccountsMode"
-      v-model:schedule-mode="scheduleMode"
-      v-model:schedule="schedule"
-      v-model:task-tags="taskTags"
-      v-model:tags-input="tagsInput"
-      :account-options="accountOptions"
-      :lock-task-name="props.lockTaskName"
-    >
-      <TaskFormAdvancedSection
-        v-model:show-advanced="showAdvanced"
-        v-model:retry-count="retryCount"
-        v-model:next-task-on-success="nextTaskOnSuccess"
-        v-model:next-task-delay-seconds="nextTaskDelaySeconds"
-      />
-    </TaskFormBasicSection>
+    <section id="task-section-basic">
+      <TaskFormBasicSection
+        ref="basicSectionRef"
+        v-model:task-name="taskName"
+        v-model:selected-accounts="selectedAccounts"
+        v-model:all-accounts-mode="allAccountsMode"
+        v-model:schedule-mode="scheduleMode"
+        v-model:schedule="schedule"
+        v-model:task-tags="taskTags"
+        v-model:tags-input="tagsInput"
+        :account-options="accountOptions"
+        :lock-task-name="props.lockTaskName"
+      >
+        <TaskFormAdvancedSection
+          v-model:show-advanced="showAdvanced"
+          v-model:retry-count="retryCount"
+          v-model:next-task-on-success="nextTaskOnSuccess"
+          v-model:next-task-delay-seconds="nextTaskDelaySeconds"
+        />
+      </TaskFormBasicSection>
+    </section>
 
     <!-- 02 目标会话 -->
-    <TaskFormTargetSection
-      v-model:active-chat-index="activeChatIndex"
-      v-model:create-mode="createMode"
-      v-model:selected-account="selectedAccount"
-      v-model:selected-chat-id="selectedChatId"
-      v-model:selected-chat-name="selectedChatName"
-      v-model:message-thread-id="messageThreadId"
-      v-model:sender-filter="senderFilter"
-      v-model:chat-search="chatState.search"
-      :is-editing="isEditing"
-      :target-chats="targetChats"
-      :selected-accounts="selectedAccounts"
-      :show-advanced="showAdvanced"
-      :available-chats="chatState.available"
-      :chat-search-results="chatState.searchResults"
-      :chat-search-loading="chatState.searchLoading"
-      :chat-list-refreshing="chatState.refreshing"
-      :chat-list-error="chatState.error"
-      :bulk-selected-chat-ids="chatState.bulkSelectedIds"
-      @add-target="addTargetChat"
-      @remove-target="removeTargetChat"
-      @refresh-chats="refreshChats"
-      @select-chat="selectChat"
-      @toggle-bulk-chat="toggleBulkChat"
-      @apply-bulk-picked="applyBulkPickedChats"
-    />
+    <section id="task-section-target">
+      <TaskFormTargetSection
+        v-model:active-chat-index="activeChatIndex"
+        v-model:create-mode="createMode"
+        v-model:selected-account="selectedAccount"
+        v-model:selected-chat-id="selectedChatId"
+        v-model:selected-chat-name="selectedChatName"
+        v-model:message-thread-id="messageThreadId"
+        v-model:sender-filter="senderFilter"
+        v-model:chat-search="chatState.search"
+        :is-editing="isEditing"
+        :target-chats="targetChats"
+        :selected-accounts="selectedAccounts"
+        :show-advanced="showAdvanced"
+        :available-chats="chatState.available"
+        :chat-search-results="chatState.searchResults"
+        :chat-search-loading="chatState.searchLoading"
+        :chat-list-refreshing="chatState.refreshing"
+        :chat-list-error="chatState.error"
+        :bulk-selected-chat-ids="chatState.bulkSelectedIds"
+        @add-target="addTargetChat"
+        @remove-target="removeTargetChat"
+        @refresh-chats="refreshChats"
+        @select-chat="selectChat"
+        @toggle-bulk-chat="toggleBulkChat"
+        @apply-bulk-picked="applyBulkPickedChats"
+      />
+    </section>
 
-    <!-- 03/04 执行流程（高阶流程提示 / 关键词监听 / 动作序列） -->
-    <TaskFormFlowSection
-      v-model:actions="actions"
-      :schedule-mode="scheduleMode"
-      :editing-existing="editingExisting"
-      :can-edit-target-flow="canEditTargetFlow"
-      :flow-editor-enabled="flowEditorEnabled"
-      :preserved-target-label="String(activeRawTarget?.name || activeRawTarget?.chat_id || '')"
-      :listener="listener"
-      :adaptive="adaptive"
-      @patch-listener="Object.assign(listener, $event)"
-      @patch-adaptive="Object.assign(adaptive, $event)"
-    />
+    <!-- 03 执行流程（高阶流程提示 / 关键词监听 / 动作序列） -->
+    <section id="task-section-flow">
+      <TaskFormFlowSection
+        v-model:actions="actions"
+        :schedule-mode="scheduleMode"
+        :editing-existing="editingExisting"
+        :can-edit-target-flow="canEditTargetFlow"
+        :flow-editor-enabled="flowEditorEnabled"
+        :preserved-target-label="String(activeRawTarget?.name || activeRawTarget?.chat_id || '')"
+        :listener="listener"
+        :adaptive="adaptive"
+        @patch-listener="Object.assign(listener, $event)"
+        @patch-adaptive="Object.assign(adaptive, $event)"
+      />
+    </section>
   </div>
 </template>

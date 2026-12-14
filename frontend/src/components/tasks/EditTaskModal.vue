@@ -1,27 +1,46 @@
 <script setup lang="ts">
-import { ref, watch, useTemplateRef, computed, toRef } from 'vue'
+import { ref, watch, useTemplateRef, computed, toRef, nextTick } from 'vue'
 import Modal from '../Modal.vue'
 import TaskForm from './TaskForm.vue'
 import { updateSignTask } from '../../lib/api'
 import { getAuthToken } from '../../lib/api/core'
 import type { SignTask, UpdateSignTaskRequest } from '../../lib/api'
 import { useI18n } from '../../composables/useI18n'
+import { useToast } from '../../composables/useToast'
 import { useFormDirtyGuard } from '../../composables/useFormDirtyGuard'
 import { getLocalizedErrorMessage } from '../../lib/types'
 import { resolveTaskAccountName } from '../../lib/task-list-map'
 
 const { t } = useI18n()
+const toast = useToast()
 
 const props = defineProps<{ isOpen: boolean, task: SignTask }>()
 const emit = defineEmits<{ (e: 'close'): void, (e: 'success'): void }>()
 
 const taskFormRef = useTemplateRef<InstanceType<typeof TaskForm>>('taskForm')
+const errorRef = ref<HTMLElement | null>(null)
 const notifyOnFailure = ref(true)
 const notifyOnSuccess = ref(true)
 const formDirty = ref(false)
 
 const loading = ref(false)
 const error = ref('')
+
+const sectionSteps = computed(() => [
+  { id: 'task-section-basic', label: t('tasks.stepBasic') },
+  { id: 'task-section-target', label: t('tasks.stepTarget') },
+  { id: 'task-section-flow', label: t('tasks.stepFlow') },
+  { id: 'task-section-notify', label: t('tasks.stepNotify') },
+])
+
+const scrollToSection = (id: string) => {
+  document.getElementById(id)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+}
+
+const scrollToError = async () => {
+  await nextTick()
+  errorRef.value?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+}
 
 const isDirty = computed(() => {
   const notifDirty =
@@ -39,8 +58,8 @@ const { requestClose: guardClose } = useFormDirtyGuard({
     confirmText: t('taskModal.discardChanges'),
     cancelText: t('common.cancel'),
   }),
-  guardBeforeUnload: false,
-  guardRouteLeave: false,
+  guardBeforeUnload: true,
+  guardRouteLeave: true,
 })
 
 const requestClose = async () => {
@@ -64,9 +83,11 @@ watch(() => props.isOpen, (val) => {
 const handleSave = async () => {
   const token = getAuthToken()
   if (!token || !props.task) return
-  if (!taskFormRef.value?.validateForSubmit()) return
+  if (!taskFormRef.value?.validateForSubmit()) {
+    scrollToSection('task-section-basic')
+    return
+  }
 
-  // 命令式取最新 payload（TaskForm 已去除 update:payload 双通道，保存路径直接读取）
   const body = taskFormRef.value.buildUpdatePatch() as UpdateSignTaskRequest
   const notifications: UpdateSignTaskRequest = {}
   if (notifyOnFailure.value !== (props.task.notify_on_failure ?? true)) notifications.notify_on_failure = notifyOnFailure.value
@@ -75,7 +96,6 @@ const handleSave = async () => {
   loading.value = true
   error.value = ''
   try {
-    // Resolve account_name: use direct value, skip wildcard, fallback to account_names
     const accountName = resolveTaskAccountName(props.task)
     await updateSignTask(
       token,
@@ -87,12 +107,14 @@ const handleSave = async () => {
       },
       accountName || undefined,
     )
+    toast.success(t('tasks.saveSuccess'))
     taskFormRef.value?.markClean?.()
     formDirty.value = false
     emit('success')
     emit('close')
   } catch (e: unknown) {
     error.value = getLocalizedErrorMessage(e, t, t('taskModal.saveFailed'))
+    await scrollToError()
   } finally {
     loading.value = false
   }
@@ -100,25 +122,30 @@ const handleSave = async () => {
 </script>
 
 <template>
-  <Modal :isOpen="isOpen" @close="requestClose" :title="t('taskModal.editTitle')" maxWidthClass="max-w-3xl">
-    <template #header-extra>
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 ml-4">
-        <label class="flex items-center gap-1.5 cursor-pointer" :title="t('taskForm.notifyChannelHint')">
-          <input type="checkbox" v-model="notifyOnFailure" class="ui-checkbox">
-          <span class="text-xs font-medium text-[var(--sp-text-secondary)]">{{ t('taskForm.notifyOnFailure') }}</span>
-        </label>
-        <label class="flex items-center gap-1.5 cursor-pointer" :title="t('taskForm.notifyChannelHint')">
-          <input type="checkbox" v-model="notifyOnSuccess" class="ui-checkbox">
-          <span class="text-xs font-medium text-[var(--sp-text-secondary)]">{{ t('taskForm.notifyOnSuccess') }}</span>
-        </label>
-      </div>
+  <Modal
+    :isOpen="isOpen"
+    :title="t('taskModal.editTitle')"
+    maxWidthClass="max-w-3xl"
+    :busy="loading"
+    :close-on-backdrop="!loading && !isDirty"
+    @close="requestClose"
+    @shortcut-submit="handleSave"
+  >
+    <template #subheader>
+      <nav class="px-5 py-2 flex items-center gap-1.5 overflow-x-auto custom-scrollbar" :aria-label="t('taskModal.editTitle')">
+        <button
+          v-for="step in sectionSteps"
+          :key="step.id"
+          type="button"
+          class="px-2.5 py-1 rounded-[var(--sp-radius-sm)] text-[11px] font-medium text-[var(--sp-text-secondary)] bg-[var(--sp-surface)] border border-[var(--sp-border)] hover:border-[var(--sp-accent)] hover:text-[var(--sp-accent-text)] whitespace-nowrap transition-colors cursor-pointer"
+          @click="scrollToSection(step.id)"
+        >
+          {{ step.label }}
+        </button>
+      </nav>
     </template>
 
-    <div class="space-y-4 px-1">
-      <div v-if="error" class="ui-alert-error">
-        {{ error }}
-      </div>
-      
+    <div class="space-y-6 px-1">
       <TaskForm
         v-if="isOpen && task"
         ref="taskForm"
@@ -126,11 +153,39 @@ const handleSave = async () => {
         lock-task-name
         @dirty-change="formDirty = $event"
       />
+
+      <section id="task-section-notify" class="ui-form-section space-y-2.5">
+        <div class="ui-form-step">
+          <span class="ui-form-step-num">04</span>
+          <span class="ui-form-step-title">{{ t('tasks.stepNotify') }}</span>
+        </div>
+        <div class="flex flex-wrap gap-4 pt-1">
+          <label class="flex items-center gap-2 text-xs text-[var(--sp-text-secondary)] cursor-pointer">
+            <input v-model="notifyOnFailure" type="checkbox" class="ui-checkbox" />
+            {{ t('taskForm.notifyOnFailure') }}
+          </label>
+          <label class="flex items-center gap-2 text-xs text-[var(--sp-text-secondary)] cursor-pointer">
+            <input v-model="notifyOnSuccess" type="checkbox" class="ui-checkbox" />
+            {{ t('taskForm.notifyOnSuccess') }}
+          </label>
+        </div>
+        <p class="text-[10px] text-[var(--sp-text-muted)] leading-relaxed">{{ t('taskForm.notifyChannelHint') }}</p>
+      </section>
+
+      <div v-if="error" ref="errorRef" class="ui-alert-error whitespace-pre-wrap" role="alert">
+        {{ error }}
+      </div>
     </div>
 
     <template #footer>
-      <button type="button" @click="requestClose" class="ui-btn-secondary !px-4 !py-2 cursor-pointer">{{ t('common.cancel') }}</button>
-      <button type="button" @click="handleSave" :disabled="loading" class="ui-btn-primary !px-4 !py-2 cursor-pointer">
+      <button type="button" @click="requestClose" :disabled="loading" class="ui-btn-secondary !px-4 !py-2 cursor-pointer">{{ t('common.cancel') }}</button>
+      <button
+        type="button"
+        @click="handleSave"
+        :disabled="loading"
+        class="ui-btn-primary !px-4 !py-2 cursor-pointer inline-flex items-center gap-1.5"
+      >
+        <span v-if="loading" class="ui-spinner !w-3.5 !h-3.5 !border-2" aria-hidden="true" />
         {{ loading ? t('common.saving') : t('taskModal.saveChanges') }}
       </button>
     </template>

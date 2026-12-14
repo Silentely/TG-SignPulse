@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { ref, computed, watch, onUnmounted } from 'vue'
-import { Plus, Power, Pause, Play, Trash2, Search, LayoutTemplate } from '@lucide/vue'
+import { Plus, Power, Pause, Play, Trash2, Search, LayoutTemplate, AlertTriangle } from '@lucide/vue'
 import FilterChip from '../FilterChip.vue'
+import CustomSelect from '../CustomSelect.vue'
 import { BUILT_IN_TEMPLATES } from '../../lib/task-templates'
 import type { TaskListModeFilter } from '../../lib/task-list-filter'
 import { useI18n } from '../../composables/useI18n'
 import { useEscClose } from '../../composables/useEscClose'
+import { useSearchShortcut } from '../../composables/useSearchShortcut'
+
+export type TaskSortBy = 'default' | 'failed_first' | 'name' | 'recent'
 
 const props = defineProps<{
   searchQuery: string
@@ -19,12 +23,17 @@ const props = defineProps<{
   showTemplateMenu: boolean
   allTags?: string[]
   selectedTag?: string
+  sortBy?: TaskSortBy
+  failedOnly?: boolean
+  failedCount?: number
 }>()
 
 const emit = defineEmits<{
   (e: 'update:searchQuery', v: string): void
   (e: 'update:modeFilter', v: TaskListModeFilter): void
   (e: 'update:selectedTag', v: string): void
+  (e: 'update:sortBy', v: TaskSortBy): void
+  (e: 'update:failedOnly', v: boolean): void
   (e: 'toggle-select-all'): void
   (e: 'clear-selection'): void
   (e: 'batch', action: 'enable' | 'disable' | 'run' | 'delete'): void
@@ -39,6 +48,15 @@ const emit = defineEmits<{
 const { t } = useI18n()
 
 const localSearchQuery = ref(props.searchQuery)
+const searchInputRef = ref<HTMLInputElement | null>(null)
+useSearchShortcut(searchInputRef)
+
+const sortOptions = computed(() => [
+  { label: t('tasks.sortDefault'), value: 'default' },
+  { label: t('tasks.sortFailedFirst'), value: 'failed_first' },
+  { label: t('tasks.sortName'), value: 'name' },
+  { label: t('tasks.sortNextRun'), value: 'recent' },
+])
 
 watch(
   () => props.searchQuery,
@@ -113,6 +131,7 @@ onUnmounted(() => document.removeEventListener('click', closeTemplateMenuOnOutsi
       <div class="relative flex-1 min-w-0">
         <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--sp-text-muted)] pointer-events-none" />
         <input
+          ref="searchInputRef"
           :value="localSearchQuery"
           type="search"
           class="ui-input !pl-8 !h-9 !text-xs"
@@ -156,6 +175,28 @@ onUnmounted(() => document.removeEventListener('click', closeTemplateMenuOnOutsi
         >
           {{ t('tasks.filterScheduled') }}
         </button>
+        <button
+          type="button"
+          class="px-2.5 py-1 rounded-[var(--sp-radius-sm)] border font-medium transition-colors cursor-pointer inline-flex items-center gap-1"
+          :aria-pressed="Boolean(failedOnly)"
+          :class="failedOnly
+            ? 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)] border-[var(--sp-danger)]/45'
+            : 'border-[var(--sp-border)] text-[var(--sp-text-secondary)] hover:border-[var(--sp-border-strong)] hover:bg-[var(--sp-surface-muted)]'"
+          @click="emit('update:failedOnly', !failedOnly)"
+        >
+          <AlertTriangle class="w-3 h-3" />
+          {{ t('tasks.filterFailedOnly') }}
+          <span v-if="failedCount" class="font-mono opacity-85">({{ failedCount }})</span>
+        </button>
+      </div>
+      <div v-if="sortBy !== undefined" class="shrink-0 w-32">
+        <CustomSelect
+          :model-value="sortBy"
+          :options="sortOptions"
+          :aria-label="t('tasks.sortBy')"
+          class-name="w-full"
+          @update:model-value="(val) => emit('update:sortBy', String(val) as TaskSortBy)"
+        />
       </div>
       <div v-if="selectedCount" class="flex items-center gap-2 shrink-0">
         <span class="text-xs font-mono text-[var(--sp-info-text)]">
@@ -269,6 +310,13 @@ onUnmounted(() => document.removeEventListener('click', closeTemplateMenuOnOutsi
         @clear="emit('update:modeFilter', 'all')"
       >
         {{ t('tasks.filterScheduled') }}
+      </FilterChip>
+      <FilterChip
+        v-if="failedOnly"
+        tone="orange"
+        @clear="emit('update:failedOnly', false)"
+      >
+        {{ t('tasks.filterFailedOnly') }}
       </FilterChip>
       <FilterChip
         v-if="selectedTag"

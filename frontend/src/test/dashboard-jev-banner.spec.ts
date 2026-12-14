@@ -90,10 +90,10 @@ describe('Dashboard JEV Status and Circuit Breaker Alert', () => {
     expect(alert.text()).toContain('dashboard.jevBreakerTitle')
     expect(alert.text()).toContain('dashboard.jevBreakerDesc:5')
 
-    // clicking settings button pushes to settings
+    // clicking settings button pushes to settings JEV section
     const btn = alert.find('button')
     await btn.trigger('click')
-    expect(mockPush).toHaveBeenCalledWith({ name: 'settings' })
+    expect(mockPush).toHaveBeenCalledWith({ name: 'settings', query: { section: 'jev' } })
   })
 
   it('displays disabled status when jev is not enabled', () => {

@@ -1,5 +1,10 @@
 import { ref } from 'vue'
 
+export interface ToastAction {
+  label: string
+  onClick: () => void
+}
+
 export interface ToastItem {
   id: number
   message: string
@@ -8,11 +13,14 @@ export interface ToastItem {
   type: 'success' | 'error' | 'warning' | 'info'
   /** 相同文案合并计数：连续重复通知折叠展示，避免刷屏顶掉其它消息 */
   count: number
+  /** 可选动作按钮（如：查看详情 / 跳转日志） */
+  action?: ToastAction
 }
 
 export interface ToastOptions {
   description?: string
   duration?: number
+  action?: ToastAction
 }
 
 /** 同时展示的 toast 上限，超出时淘汰最早的条目 */
@@ -68,7 +76,7 @@ export const useToast = () => {
 
   /**
    * 恢复指定 toast 的自动关闭倒计时，从暂停时剩余的时长继续。
-   * 未暂停过或已消失的 toast 忽略。
+   * 同时刷新 expiresAtMap，保证二次 pause/resume 仍能精确计算剩余时间。
    */
   const resume = (id: number) => {
     const remaining = remainingMap.get(id)
@@ -78,6 +86,7 @@ export const useToast = () => {
       removeToast(id)
       return
     }
+    expiresAtMap.set(id, Date.now() + remaining)
     const timer = setTimeout(() => {
       removeToast(id)
     }, remaining)
@@ -108,7 +117,11 @@ export const useToast = () => {
     )
     if (merged) {
       merged.count += 1
+      if (opts.action) {
+        merged.action = opts.action
+      }
       if (duration > 0) {
+        remainingMap.delete(merged.id)
         expiresAtMap.set(merged.id, Date.now() + duration)
         const oldTimer = timers.get(merged.id)
         if (oldTimer) clearTimeout(oldTimer)
@@ -133,6 +146,7 @@ export const useToast = () => {
       description: opts.description?.trim() || undefined,
       type,
       count: 1,
+      action: opts.action,
     })
     if (duration > 0) {
       expiresAtMap.set(id, Date.now() + duration)

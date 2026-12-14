@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onUnmounted, ref } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
+import { Check, RefreshCw } from '@lucide/vue'
 import {
   startQrLogin,
   getQrLoginStatus,
@@ -25,17 +26,28 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:loading', value: boolean): void
   (e: 'update:error', value: string): void
+  (e: 'update:activeSession', value: boolean): void
+  (e: 'requirePassword'): void
 }>()
 
 const { t } = useI18n()
 
 const qrImage = ref('')
 const loginId = ref('')
+const needs2FA = ref(false)
 /** 二维码加载失败/已过期：清空图片后展示错误占位与重新获取入口 */
 const qrLoadFailed = ref(false)
 let pollHandle: ChainPollHandle | null = null
 let qrRequestSeq = 0
 let unmounted = false
+
+const stepIndex = computed(() => {
+  if (needs2FA.value) return 3
+  if (qrImage.value && loginId.value) return 2
+  return 1
+})
+
+const hasQrSession = computed(() => Boolean(loginId.value || qrImage.value))
 
 const handleQrImageError = () => {
   qrImage.value = ''
@@ -46,11 +58,11 @@ const cancelPendingLogin = () => {
   qrRequestSeq += 1
   pollHandle?.stop()
   pollHandle = null
+  emit('update:activeSession', false)
   if (loginId.value) {
     const token = getAuthToken()
     const pendingLoginId = loginId.value
     loginId.value = ''
-    // 取消请求走后台：保持 reset 同步，避免登录方式切换时表单被迟到响应二次清空
     if (token) {
       void cancelQrLogin(token, pendingLoginId).catch((e: unknown) => {
         devLog.warn('cancelQrLogin failed:', getLocalizedErrorMessage(e, t))
@@ -63,6 +75,7 @@ const reset = () => {
   cancelPendingLogin()
   qrImage.value = ''
   qrLoadFailed.value = false
+  needs2FA.value = false
   loginId.value = ''
 }
 
@@ -74,15 +87,18 @@ const pollStatus = async (token: string, lid: string) => {
       pollHandle?.stop()
       pollHandle = null
       loginId.value = ''
+      needs2FA.value = false
+      emit('update:activeSession', false)
       await props.onLoginSuccess(token)
     } else if (res.status === 'waiting_for_password' || res.status === 'password_required') {
-      // 如果已经填了密码，自动提交
       if (props.password) {
         pollHandle?.stop()
         pollHandle = null
         await handleQrPasswordSubmit(token, lid)
       } else {
+        needs2FA.value = true
         emit('update:error', t('addAccount.needPassword'))
+        emit('requirePassword')
         pollHandle?.stop()
         pollHandle = null
         emit('update:loading', false)
@@ -90,8 +106,9 @@ const pollStatus = async (token: string, lid: string) => {
     } else if (res.status === 'failed' || res.status === 'expired') {
       pollHandle?.stop()
       pollHandle = null
-      // 二维码已失效：清空图片避免用户继续扫描无意义的旧码
       qrImage.value = ''
+      needs2FA.value = false
+      emit('update:activeSession', false)
       emit(
         'update:error',
         res.status === 'expired'
@@ -113,17 +130,18 @@ const handleQrPasswordSubmit = async (token: string, lid: string) => {
       login_id: lid,
       password: props.password,
     })
-    // 如果后端直接返回 success，说明登录已完成，无需再轮询
     if (res.success) {
       loginId.value = ''
+      needs2FA.value = false
+      emit('update:activeSession', false)
       await props.onLoginSuccess(token)
       return
     }
-    // 否则继续轮询等待最终状态
     pollHandle?.stop()
     pollHandle = startChainPoll(() => pollStatus(token, lid), { intervalMs: 3000 })
   } catch (e: unknown) {
     emit('update:error', getLocalizedErrorMessage(e, t, t('addAccount.passwordFailed')))
+    emit('requirePassword')
     emit('update:loading', false)
   }
 }
@@ -140,13 +158,13 @@ const handleGetQr = async () => {
   const seq = ++qrRequestSeq
   emit('update:loading', true)
   emit('update:error', '')
+  needs2FA.value = false
   try {
     const res = await startQrLogin(token, {
       account_name: props.accountName,
       proxy: props.proxy || undefined,
       ...props.getApiCredentialPayload(),
     })
-    // 若等待期间弹窗被关闭、切换登录方式或触发了新的取码请求，立即取消过期 login_id，避免泄漏轮询
     if (unmounted || seq !== qrRequestSeq) {
       if (res.login_id) {
         void cancelQrLogin(token, res.login_id).catch((e: unknown) => {
@@ -158,6 +176,7 @@ const handleGetQr = async () => {
     loginId.value = res.login_id
     qrImage.value = res.qr_image || ''
     qrLoadFailed.value = false
+    emit('update:activeSession', true)
 
     pollHandle?.stop()
     pollHandle = startChainPoll(() => pollStatus(token, res.login_id), { intervalMs: 3000 })
@@ -174,16 +193,12 @@ const handleGetQr = async () => {
 
 const submit = async (token: string) => {
   if (!loginId.value) {
-    emit('update:error', t('addAccount.scanFirst'))
-    emit('update:loading', false)
+    await handleGetQr()
     return
   }
   if (props.password) {
-    // handleQrPasswordSubmit 自行管理 loading：提交失败需复位，重启轮询则保持禁用
     await handleQrPasswordSubmit(token, loginId.value)
   } else if (pollHandle?.active) {
-    // 没有密码但轮询仍在运行：保留轮询等待扫码完成，
-    // 停掉后扫码完成不会再被 pollStatus 检测到
     emit('update:loading', false)
     emit('update:error', t('addAccount.waitScan'))
   } else {
@@ -198,22 +213,44 @@ onUnmounted(() => {
   cancelPendingLogin()
 })
 
-defineExpose({ submit, reset })
+defineExpose({ submit, reset, generateQr: handleGetQr, hasQrSession, needs2FA })
 </script>
 
 <template>
-  <div class="ui-form-section mt-2">
-    <div class="flex justify-between items-center mb-4">
-      <span class="text-sm text-[var(--sp-text-secondary)] font-medium">{{ t('addAccount.qrHint') }}</span>
+  <div class="ui-form-section mt-2 space-y-3">
+    <!-- 3 步扫码进度指示 -->
+    <div class="grid grid-cols-3 gap-1.5 text-[11px]" role="status">
+      <div
+        v-for="(label, idx) in [t('addAccount.qrStepReady'), t('addAccount.qrStepScan'), t('addAccount.qrStepPassword')]"
+        :key="idx"
+        class="flex items-center gap-1.5 px-2 py-1 rounded-[var(--sp-radius-sm)] border"
+        :class="
+          stepIndex > idx + 1
+            ? 'border-[var(--sp-success)]/35 bg-[var(--sp-success-soft)] text-[var(--sp-success-text)]'
+            : stepIndex === idx + 1
+              ? 'border-[var(--sp-accent)]/40 bg-[var(--sp-accent-soft)] text-[var(--sp-accent-text)] font-medium'
+              : 'border-[var(--sp-border)] bg-[var(--sp-surface)] text-[var(--sp-text-muted)]'
+        "
+      >
+        <Check v-if="stepIndex > idx + 1" class="w-3 h-3 shrink-0" />
+        <span v-else class="font-mono text-[10px] shrink-0">{{ idx + 1 }}.</span>
+        <span class="truncate">{{ label }}</span>
+      </div>
+    </div>
+
+    <div class="flex justify-between items-center gap-2">
+      <span class="text-xs text-[var(--sp-text-secondary)] font-medium">{{ t('addAccount.qrHint') }}</span>
       <button
         type="button"
         @click="handleGetQr"
         :disabled="loading"
-        class="ui-btn-secondary !px-3 !py-1.5 !text-xs cursor-pointer"
+        class="ui-btn-secondary !px-3 !py-1.5 !text-xs cursor-pointer inline-flex items-center gap-1.5 shrink-0"
       >
-        {{ t('addAccount.getQr') }}
+        <RefreshCw class="w-3 h-3" :class="loading ? 'animate-spin' : ''" />
+        {{ qrImage ? t('addAccount.qrRefresh') : t('addAccount.getQr') }}
       </button>
     </div>
+
     <div class="flex justify-center items-center h-48 w-full bg-[var(--sp-surface)] rounded-[var(--sp-radius)] border border-[var(--sp-border)]">
       <img v-if="qrImage" :src="qrImage" class="w-40 h-40" alt="" @error="handleQrImageError" />
       <div v-else class="flex flex-col items-center gap-2">

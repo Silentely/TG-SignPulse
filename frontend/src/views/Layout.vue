@@ -16,11 +16,16 @@ import {
   Sun,
   Menu,
   X,
+  Search,
 } from '@lucide/vue'
 import Github from '../components/icons/GithubIcon.vue'
 import SignPulseMark from '../components/icons/SignPulseMark.vue'
+import { hasOpenModal } from '../components/Modal.vue'
+import CommandPalette from '../components/CommandPalette.vue'
 import { useTheme } from '../composables/useTheme'
 import { useI18n } from '../composables/useI18n'
+import { useAccountsStore } from '../stores/accounts'
+import { useActiveRunsStore } from '../stores/activeRuns'
 import { lockBodyScroll, unlockBodyScroll } from '../lib/body-scroll-lock'
 import UserProfileModal from '../components/settings/UserProfileModal.vue'
 import { devLog } from '../lib/devLog'
@@ -30,9 +35,17 @@ const route = useRoute()
 const router = useRouter()
 const { isDark, toggleTheme } = useTheme()
 const { locale, toggleLanguage, t } = useI18n()
+const accountsStore = useAccountsStore()
+const activeRunsStore = useActiveRunsStore()
 const isMobileMenuOpen = ref(false)
 const showProfileModal = ref(false)
+const commandPaletteRef = ref<InstanceType<typeof CommandPalette> | null>(null)
 const sidebarVersion = ref('')
+
+const unhealthyAccountsCount = computed(() =>
+  accountsStore.accounts.filter((a) => a.status === 'invalid' || Boolean(a.needs_relogin)).length,
+)
+const activeRunsCount = computed(() => activeRunsStore.runs.length)
 const menuButtonRef = ref<HTMLButtonElement | null>(null)
 const drawerCloseButtonRef = ref<HTMLButtonElement | null>(null)
 
@@ -57,11 +70,11 @@ const loadSidebarVersion = async () => {
 
 const goSettingsAbout = () => {
   isMobileMenuOpen.value = false
-  router.push({ name: 'settings' })
+  router.push({ name: 'settings', query: { section: 'about' } })
 }
 
 const onKeydown = (e: KeyboardEvent) => {
-  if (e.key === 'Escape' && isMobileMenuOpen.value) {
+  if (e.key === 'Escape' && isMobileMenuOpen.value && !hasOpenModal()) {
     isMobileMenuOpen.value = false
   }
 }
@@ -91,6 +104,9 @@ onMounted(() => {
   window.addEventListener('keydown', onKeydown)
   mobileQuery.addEventListener('change', onViewportChange)
   void loadSidebarVersion()
+  if (getAuthToken()) {
+    void accountsStore.ensureAccounts().catch(() => { /* 非关键角标预热，失败静默忽略 */ })
+  }
   scheduleViewWarmup()
 })
 onUnmounted(() => {
@@ -247,7 +263,20 @@ const handleNavClick = () => {
               :class="route.name === nav.name ? 'opacity-100 text-[var(--sp-accent-text)]' : 'opacity-75'"
               stroke-width="1.75"
             />
-            <span class="ml-2.5 text-[13px] tracking-[0.005em]">{{ t(nav.labelKey) }}</span>
+            <span class="ml-2.5 text-[13px] tracking-[0.005em] flex-1 truncate">{{ t(nav.labelKey) }}</span>
+            <span
+              v-if="nav.name === 'accounts' && unhealthyAccountsCount > 0"
+              class="ml-auto px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)] border border-[var(--sp-danger)]/30 leading-none"
+            >
+              {{ unhealthyAccountsCount }}
+            </span>
+            <span
+              v-else-if="nav.name === 'tasks' && activeRunsCount > 0"
+              class="ml-auto inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-[var(--sp-accent-soft)] text-[var(--sp-accent-text)] border border-[var(--sp-accent)]/30 leading-none"
+            >
+              <span class="ui-pulse-dot !w-1.5 !h-1.5" aria-hidden="true" />
+              {{ activeRunsCount }}
+            </span>
           </router-link>
         </div>
       </nav>
@@ -265,7 +294,10 @@ const handleNavClick = () => {
       </div>
     </aside>
 
-    <main class="flex-1 w-full pl-0 lg:pl-60 flex flex-col min-h-screen transition-all duration-300 max-w-[100vw]">
+    <main
+      class="flex-1 w-full pl-0 lg:pl-60 flex flex-col min-h-screen transition-all duration-300 max-w-[100vw]"
+      :inert="isMobileMenuOpen || undefined"
+    >
       <header class="ui-header-glass sticky top-0 z-30 h-[52px] flex items-center justify-between px-4 sm:px-6 lg:px-8 shrink-0">
         <div class="flex items-center gap-3 min-w-0">
           <button
@@ -282,35 +314,57 @@ const handleNavClick = () => {
             {{ currentTitle }}
           </h1>
         </div>
-        <div class="flex items-center gap-0.5 p-0.5 rounded-[var(--sp-radius-md)] border border-[var(--sp-border-subtle)] bg-[var(--sp-surface)]/80">
+        <div class="flex items-center gap-2">
           <button
             type="button"
-            class="ui-icon-btn cursor-pointer"
-            :title="t('common.github')"
-            :aria-label="t('common.github')"
-            @click="openGithub"
+            class="hidden sm:inline-flex items-center gap-2 h-8 px-2.5 rounded-[var(--sp-radius-md)] border border-[var(--sp-border-subtle)] bg-[var(--sp-surface)]/80 hover:border-[var(--sp-border-strong)] text-xs text-[var(--sp-text-muted)] hover:text-[var(--sp-text)] transition-colors cursor-pointer"
+            :title="t('commandPalette.title')"
+            :aria-label="t('commandPalette.title')"
+            @click="commandPaletteRef?.open()"
           >
-            <Github class="w-4 h-4" />
+            <Search class="w-3.5 h-3.5 shrink-0" />
+            <span class="hidden md:inline">{{ t('common.shortcutSearch') }}</span>
+            <kbd class="px-1.5 py-0.5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] text-[10px] font-mono leading-none">⌘K</kbd>
           </button>
-          <button
-            type="button"
-            class="ui-icon-btn cursor-pointer"
-            :title="locale === 'zh' ? t('language.switchToEn') : t('language.switchToZh')"
-            :aria-label="t('common.changeLanguage')"
-            @click="toggleLanguage"
-          >
-            <Globe class="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            class="ui-icon-btn cursor-pointer"
-            :title="isDark ? t('common.lightMode') : t('common.darkMode')"
-            :aria-label="isDark ? t('common.lightMode') : t('common.darkMode')"
-            @click="toggleTheme($event)"
-          >
-            <Moon v-if="!isDark" class="w-4 h-4" />
-            <Sun v-else class="w-4 h-4" />
-          </button>
+          <div class="flex items-center gap-0.5 p-0.5 rounded-[var(--sp-radius-md)] border border-[var(--sp-border-subtle)] bg-[var(--sp-surface)]/80">
+            <button
+              type="button"
+              class="ui-icon-btn sm:!hidden cursor-pointer"
+              :title="t('commandPalette.title')"
+              :aria-label="t('commandPalette.title')"
+              @click="commandPaletteRef?.open()"
+            >
+              <Search class="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              class="ui-icon-btn cursor-pointer"
+              :title="t('common.github')"
+              :aria-label="t('common.github')"
+              @click="openGithub"
+            >
+              <Github class="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              class="ui-icon-btn cursor-pointer"
+              :title="locale === 'zh' ? t('language.switchToEn') : t('language.switchToZh')"
+              :aria-label="t('common.changeLanguage')"
+              @click="toggleLanguage"
+            >
+              <Globe class="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              class="ui-icon-btn cursor-pointer"
+              :title="isDark ? t('common.lightMode') : t('common.darkMode')"
+              :aria-label="isDark ? t('common.lightMode') : t('common.darkMode')"
+              @click="toggleTheme($event)"
+            >
+              <Moon v-if="!isDark" class="w-4 h-4" />
+              <Sun v-else class="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -324,6 +378,7 @@ const handleNavClick = () => {
       </div>
 
       <UserProfileModal :isOpen="showProfileModal" @close="showProfileModal = false" />
+      <CommandPalette ref="commandPaletteRef" @open-profile="showProfileModal = true" />
     </main>
   </div>
 </template>

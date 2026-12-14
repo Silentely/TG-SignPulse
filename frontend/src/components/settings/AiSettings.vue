@@ -5,6 +5,7 @@
  */
 import { Sparkles, Eye, EyeOff, Plus, X } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
+import CustomSelect from '../CustomSelect.vue'
 import SettingsFieldHint from './SettingsFieldHint.vue'
 import type { AiFormState } from '../../lib/settings-form'
 
@@ -114,15 +115,16 @@ const removeFallbackProvider = (index: number) => {
       <!-- 提供商类型选择 -->
       <div class="space-y-1.5">
         <label class="ui-label" for="ai-provider">{{ t('settings.aiProvider') }}</label>
-        <select
+        <CustomSelect
           id="ai-provider"
-          :value="aiModelValue.provider || 'openai'"
-          @change="onProviderChange(($event.target as HTMLSelectElement).value as 'openai' | 'cloudflare')"
-          class="ui-input"
-        >
-          <option value="openai">{{ t('settings.aiProviderOpenAI') }}</option>
-          <option value="cloudflare">{{ t('settings.aiProviderCloudflare') }}</option>
-        </select>
+          :model-value="aiModelValue.provider || 'openai'"
+          :aria-label="t('settings.aiProvider')"
+          :options="[
+            { label: t('settings.aiProviderOpenAI'), value: 'openai' },
+            { label: t('settings.aiProviderCloudflare'), value: 'cloudflare' },
+          ]"
+          @update:model-value="(val) => onProviderChange(String(val) as 'openai' | 'cloudflare')"
+        />
       </div>
 
       <!-- Cloudflare 账户 ID（仅在 cloudflare 时展示） -->

@@ -402,7 +402,7 @@ export function useLogsPage() {
     routeForcedFailureStatus = false
 
     const nextQuery = { ...route.query }
-    for (const key of ['account', 'task', 'category', 'at']) {
+    for (const key of ['account', 'task', 'category', 'at', 'status']) {
       delete nextQuery[key]
     }
     await router.replace({ name: 'logs', query: nextQuery })
@@ -414,6 +414,9 @@ export function useLogsPage() {
     const queryTask = typeof route.query.task === 'string' ? route.query.task.trim() : ''
     const queryCategory =
       typeof route.query.category === 'string' ? route.query.category.trim() : ''
+    const rawStatus = typeof route.query.status === 'string' ? route.query.status.trim() : ''
+    const queryStatus: '' | 'success' | 'error' =
+      rawStatus === 'success' || rawStatus === 'error' ? rawStatus : ''
 
     const accountFilterChanged = filterAccount.value !== queryAccount
     filterAccount.value = queryAccount
@@ -423,6 +426,10 @@ export function useLogsPage() {
       filterCategory.value = queryCategory
       filterStatus.value = 'error'
       routeForcedFailureStatus = true
+    } else if (queryStatus) {
+      filterCategory.value = ''
+      filterStatus.value = queryStatus
+      routeForcedFailureStatus = false
     } else {
       filterCategory.value = ''
       if (routeForcedFailureStatus && filterStatus.value === 'error') {
@@ -443,7 +450,7 @@ export function useLogsPage() {
   })
 
   watch(
-    () => [route.query.category, route.query.account, route.query.task, route.query.at] as const,
+    () => [route.query.category, route.query.account, route.query.task, route.query.at, route.query.status] as const,
     async (next, previous) => {
       const accountFilterChanged = applyRouteQueryFilters()
 

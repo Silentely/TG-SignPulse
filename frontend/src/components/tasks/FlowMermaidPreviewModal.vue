@@ -370,16 +370,16 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- Footer Buttons -->
-      <div class="flex justify-end gap-2 pt-2 border-t border-[var(--sp-border)]">
-        <button
-          type="button"
-          class="ui-btn-secondary !px-3 !py-1.5 !text-xs cursor-pointer"
-          @click="emit('close')"
-        >
-          {{ t('common.close') }}
-        </button>
-      </div>
+      <!-- Footer Buttons removed from body into #footer -->
     </div>
+    <template #footer>
+      <button
+        type="button"
+        class="ui-btn-secondary !px-3.5 !py-1.5 !text-xs cursor-pointer"
+        @click="emit('close')"
+      >
+        {{ t('common.close') }}
+      </button>
+    </template>
   </Modal>
 </template>

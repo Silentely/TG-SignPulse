@@ -588,6 +588,23 @@ describe('useLogsPage (route + mount)', () => {
     expect(result.selectedLog.value?.account).toBe('acc-2')
     unmount()
   })
+
+  it('applies ?status=error and ?status=success deep-link query filters', async () => {
+    routeMocks.state.query = { status: 'error' }
+    const { result, unmount } = mountComposable(() => useLogsPage())
+    try {
+      await flushPromises()
+      expect(result.filterStatus.value).toBe('error')
+      expect(result.logs.value.every((l) => l.status === 'error')).toBe(true)
+
+      await routeMocks.router.replace({ name: 'logs', query: { status: 'success' } })
+      await flushPromises()
+      expect(result.filterStatus.value).toBe('success')
+      expect(result.logs.value.every((l) => l.status === 'success')).toBe(true)
+    } finally {
+      unmount()
+    }
+  })
 })
 
 describe('useLogsPage (detail guard)', () => {

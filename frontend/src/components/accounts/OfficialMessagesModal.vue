@@ -57,7 +57,7 @@ watch(
 </script>
 
 <template>
-  <Modal :isOpen="isOpen" :title="title" @close="emit('close')">
+  <Modal :isOpen="isOpen" :title="title" variant="drawer" size="xl" @close="emit('close')">
     <div class="space-y-4">
       <div class="flex items-start justify-between gap-3 p-3 rounded-[var(--sp-radius)] bg-[var(--sp-info-soft)] border border-[var(--sp-link)]/30">
         <div class="flex items-start gap-2 min-w-0">
@@ -67,15 +67,6 @@ watch(
             <div class="mt-1 text-[var(--sp-text-secondary)]">{{ t('accounts.officialMessagesHint') }}</div>
           </div>
         </div>
-        <button
-          type="button"
-          class="ui-btn-secondary !px-2.5 !py-1 !text-xs shrink-0 cursor-pointer"
-          :disabled="loading"
-          @click="loadMessages"
-        >
-          <RefreshCw class="w-3 h-3" :class="loading ? 'animate-spin' : ''" />
-          {{ t('common.refresh') }}
-        </button>
       </div>
 
       <div v-if="error" class="ui-alert-error" role="alert">
@@ -90,7 +81,7 @@ watch(
         <p class="ui-empty-desc">{{ t('accounts.noOfficialMessages') }}</p>
       </div>
 
-      <div v-else class="max-h-[60vh] overflow-auto space-y-3 pr-1">
+      <div v-else class="space-y-3">
         <div
           v-for="message in messages"
           :key="message.id || `${message.date}-${message.text}`"
@@ -104,5 +95,24 @@ watch(
         </div>
       </div>
     </div>
+
+    <template #footer>
+      <button
+        type="button"
+        class="ui-btn-secondary !px-3 !py-1.5 !text-xs inline-flex items-center gap-1.5 cursor-pointer"
+        :disabled="loading"
+        @click="loadMessages"
+      >
+        <RefreshCw class="w-3.5 h-3.5" :class="loading ? 'animate-spin' : ''" />
+        {{ t('common.refresh') }}
+      </button>
+      <button
+        type="button"
+        class="ui-btn-secondary !px-4 !py-1.5 !text-xs cursor-pointer"
+        @click="emit('close')"
+      >
+        {{ t('common.close') }}
+      </button>
+    </template>
   </Modal>
 </template>

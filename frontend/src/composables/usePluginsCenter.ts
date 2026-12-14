@@ -558,6 +558,69 @@ export function createPluginsCenterState() {
     }
   }
 
+  /** 工作台跨弹窗一键切换：无需退回列表页，带未保存编辑守卫 */
+  const switchPluginWorkspace = async (
+    target: 'editor' | 'test' | 'history' | 'storage' | 'doc',
+    pluginName: string,
+  ) => {
+    const plugin =
+      plugins.value.find((p) => p.name === pluginName) ||
+      (editor.currentSourcePlugin.value?.name === pluginName ? editor.currentSourcePlugin.value : null) ||
+      (playground.currentTestPlugin.value?.name === pluginName ? playground.currentTestPlugin.value : null) ||
+      (modals.currentStoragePlugin.value?.name === pluginName ? modals.currentStoragePlugin.value : null)
+    if (!plugin) return
+
+    if (
+      editor.isSourceModalOpen.value &&
+      target !== 'editor' &&
+      editor.isEditingSource.value &&
+      !editor.currentSourcePlugin.value?.builtin &&
+      editor.editedSourceCode.value !== editor.sourceCode.value
+    ) {
+      const confirmed = await confirm({
+        title: t('settings.pluginsUnsavedChangesTitle'),
+        message: t('settings.pluginsUnsavedChangesMsg'),
+        confirmText: t('settings.pluginsDiscardAndClose'),
+        cancelText: t('common.cancel'),
+        danger: true,
+      })
+      if (!confirmed) return
+    }
+
+    editor.isSourceModalOpen.value = false
+    editor.isEditingSource.value = false
+    editor.showDiffView.value = false
+    playground.isTestModalOpen.value = false
+    modals.isHistoryModalOpen.value = false
+    modals.isStorageModalOpen.value = false
+    modals.isDocModalOpen.value = false
+
+    if (target === 'editor') {
+      await editor.openSourceModal(plugin)
+    } else if (target === 'test') {
+      playground.openTestModal(plugin)
+    } else if (target === 'history') {
+      void modals.openHistoryModal(plugin)
+    } else if (target === 'storage') {
+      void modals.openStorageModal(plugin)
+    } else if (target === 'doc') {
+      modals.openDocModal(plugin)
+    }
+  }
+
+  /** 从调试报错行号直达源码编辑对应行 */
+  const openEditorAtLine = async (pluginName: string, lineNo: number) => {
+    await switchPluginWorkspace('editor', pluginName)
+    const plugin = editor.currentSourcePlugin.value
+    if (plugin && !plugin.builtin && !editor.isEditingSource.value) {
+      editor.isEditingSource.value = true
+      editor.editedSourceCode.value = editor.sourceCode.value
+    }
+    setTimeout(() => {
+      editor.jumpToSourceLine(lineNo)
+    }, 60)
+  }
+
   const handleDocumentClick = (e: MouseEvent) => {
     const target = e.target as HTMLElement
     if (!target.closest('.plugin-more-dropdown-container')) {
@@ -629,6 +692,8 @@ export function createPluginsCenterState() {
     copyInstallCommand,
     toggleMoreDropdown,
     switchTab,
+    switchPluginWorkspace,
+    openEditorAtLine,
     // Sub-modules
     ...playground,
     ...editor,

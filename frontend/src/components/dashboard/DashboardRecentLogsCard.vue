@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { RefreshCw, CheckCircle2, XCircle, AlertTriangle } from '@lucide/vue'
+import { ref, watch } from 'vue'
+import { RefreshCw, CheckCircle2, XCircle, AlertTriangle, ExternalLink } from '@lucide/vue'
 import type { DashboardLog } from '../../lib/types'
+import { getTaskHistoryLogDetail, type TaskHistoryLogDetail } from '../../lib/api'
+import { getAuthToken } from '../../lib/api/core'
+import { useLatestResponseGuard } from '../../lib/latest-response'
 import { failureCategoryLabel as mapFailureCategoryLabel } from '../../lib/run-status'
 import Modal from '../Modal.vue'
+import FlowLogViewer from '../FlowLogViewer.vue'
+import TaskRuleSuggestionsPanel from '../tasks/TaskRuleSuggestionsPanel.vue'
 import { useI18n } from '../../composables/useI18n'
 
 defineProps<{
@@ -21,6 +26,40 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const selectedLog = ref<DashboardLog | null>(null)
+const logDetail = ref<TaskHistoryLogDetail | null>(null)
+const detailLoading = ref(false)
+const detailGuard = useLatestResponseGuard()
+
+watch(selectedLog, async (log) => {
+  logDetail.value = null
+  detailLoading.value = false
+  if (!log || !log.created_at) {
+    detailGuard.invalidate()
+    return
+  }
+  const token = getAuthToken()
+  if (!token) return
+  const seq = detailGuard.next()
+  detailLoading.value = true
+  try {
+    const res = await getTaskHistoryLogDetail(token, {
+      account_name: log.account,
+      task_name: log.task,
+      created_at: log.created_at,
+    })
+    if (detailGuard.isCurrent(seq)) {
+      logDetail.value = res
+    }
+  } catch {
+    if (detailGuard.isCurrent(seq)) {
+      logDetail.value = null
+    }
+  } finally {
+    if (detailGuard.isCurrent(seq)) {
+      detailLoading.value = false
+    }
+  }
+})
 
 /** 日志行稳定 key：SSE 前插/轮询替换时避免 index 复用错位 */
 const logKey = (log: DashboardLog) =>
@@ -74,9 +113,8 @@ const failureCategoryLabel = (cat?: string) => mapFailureCategoryLabel(cat, t)
           role="button"
           tabindex="0"
           :aria-label="`${log.account} ${log.task} ${log.time}`"
-          :title="t('dashboard.openInLogs')"
+          :title="t('dashboard.detailHint')"
           @click="selectedLog = log"
-          @dblclick="emit('open-log', log)"
           @keydown.enter="selectedLog = log"
           @keydown.space.prevent="selectedLog = log"
         >
@@ -113,10 +151,16 @@ const failureCategoryLabel = (cat?: string) => mapFailureCategoryLabel(cat, t)
     </div>
   </div>
 
-  <!-- Log Detail Modal -->
-  <Modal :isOpen="!!selectedLog" @close="selectedLog = null" :title="t('logs.detailTitle')" maxWidthClass="max-w-lg">
-    <div v-if="selectedLog" class="space-y-3 text-sm">
-      <div class="flex items-center gap-3">
+  <!-- Log Detail Drawer -->
+  <Modal
+    :isOpen="!!selectedLog"
+    :title="selectedLog ? `${t('dashboard.logDetailTitle')} · ${selectedLog.task}` : t('logs.detailTitle')"
+    variant="drawer"
+    size="xl"
+    @close="selectedLog = null"
+  >
+    <div v-if="selectedLog" class="space-y-4 text-sm">
+      <div class="flex items-center gap-2 flex-wrap">
         <span
           class="ui-badge text-xs"
           :class="selectedLog.status === 'success' ? 'ui-badge-success' : 'ui-badge-error'"
@@ -125,39 +169,72 @@ const failureCategoryLabel = (cat?: string) => mapFailureCategoryLabel(cat, t)
           <XCircle v-else class="w-3.5 h-3.5 shrink-0" />
           <span>{{ selectedLog.status === 'success' ? t('logs.execSuccess') : t('logs.execFailed') }}</span>
         </span>
+        <span
+          v-if="selectedLog.status === 'error' && failureCategoryLabel(selectedLog.failure_category)"
+          class="ui-badge ui-badge-warn text-xs"
+        >
+          {{ failureCategoryLabel(selectedLog.failure_category) }}
+        </span>
       </div>
-      <div class="grid grid-cols-2 gap-3 text-xs">
+
+      <div class="grid grid-cols-2 gap-3 text-xs bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)] rounded-[var(--sp-radius)] p-3">
         <div class="space-y-0.5">
           <div class="text-[var(--sp-text-muted)]">{{ t('logs.time') }}</div>
-          <div class="text-[var(--sp-text)] font-mono">{{ selectedLog.time }}</div>
+          <div class="text-[var(--sp-text)] font-mono">{{ formatTime(selectedLog.created_at) || selectedLog.time }}</div>
         </div>
         <div class="space-y-0.5">
           <div class="text-[var(--sp-text-muted)]">{{ t('logs.account') }}</div>
-          <div class="text-[var(--sp-text)]">{{ selectedLog.account }}</div>
+          <div class="text-[var(--sp-text)] font-medium">{{ selectedLog.account }}</div>
         </div>
         <div class="col-span-2 space-y-0.5">
           <div class="text-[var(--sp-text-muted)]">{{ t('logs.task') }}</div>
-          <div class="text-[var(--sp-text)]">{{ selectedLog.task }}</div>
+          <div class="text-[var(--sp-text)] font-medium">{{ selectedLog.task }}</div>
         </div>
       </div>
-      <div class="space-y-1">
+
+      <div class="space-y-1.5">
         <div class="text-xs text-[var(--sp-text-muted)]">{{ t('logs.execInfo') }}</div>
         <div
-          class="ui-terminal !max-h-60"
-          :class="selectedLog.status === 'success' ? '!text-[var(--sp-success-text)]' : '!text-[var(--sp-danger-text)]'"
+          class="ui-terminal !max-h-56"
+          :class="selectedLog.status === 'success' ? '!text-[var(--sp-terminal-success)]' : '!text-[var(--sp-terminal-danger)]'"
         >
           {{ selectedLog.text }}
         </div>
       </div>
-      <div class="pt-1 flex justify-end">
-        <button
-          type="button"
-          class="text-xs text-[var(--sp-info-text)] hover:underline cursor-pointer"
-          @click="emit('open-log', selectedLog); selectedLog = null"
-        >
-          {{ t('dashboard.openInLogs') }}
-        </button>
+
+      <div v-if="detailLoading" class="flex items-center gap-2 text-xs text-[var(--sp-text-muted)] py-2" role="status">
+        <RefreshCw class="w-3.5 h-3.5 animate-spin text-[var(--sp-accent)]" />
+        <span>{{ t('dashboard.loadingDetail') }}</span>
       </div>
+      <div v-else-if="logDetail?.flow_logs?.length" class="space-y-1.5">
+        <div class="text-xs text-[var(--sp-text-muted)]">{{ t('logs.detailTitle') }}</div>
+        <FlowLogViewer :lines="logDetail.flow_logs" />
+      </div>
+
+      <TaskRuleSuggestionsPanel
+        v-if="selectedLog.account && selectedLog.task"
+        :account-name="selectedLog.account"
+        :task-name="selectedLog.task"
+      />
     </div>
+
+    <template #footer>
+      <button
+        v-if="selectedLog"
+        type="button"
+        class="ui-btn-secondary !px-3.5 !py-1.5 !text-xs inline-flex items-center gap-1.5 cursor-pointer"
+        @click="emit('open-log', selectedLog); selectedLog = null"
+      >
+        <ExternalLink class="w-3.5 h-3.5" />
+        {{ t('dashboard.viewFullLog') }}
+      </button>
+      <button
+        type="button"
+        class="ui-btn-secondary !px-3.5 !py-1.5 !text-xs cursor-pointer"
+        @click="selectedLog = null"
+      >
+        {{ t('common.close') }}
+      </button>
+    </template>
   </Modal>
 </template>

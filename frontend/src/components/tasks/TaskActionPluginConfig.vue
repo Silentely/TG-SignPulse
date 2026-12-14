@@ -5,6 +5,7 @@
 import { ref } from 'vue'
 import { SlidersHorizontal, Play } from '@lucide/vue'
 import CustomSelect from '../CustomSelect.vue'
+import PluginParamsSchemaForm from '../plugins/PluginParamsSchemaForm.vue'
 import type { TaskActionItem } from '../../lib/types'
 import type { PluginInfo } from '../../lib/api'
 import { useI18n } from '../../composables/useI18n'
@@ -34,7 +35,7 @@ const getPluginOptions = (actionValue?: string) => {
     })
   }
   opts.push({
-    label: `✍️ ${t('taskForm.pluginManualInput')}`,
+    label: t('taskForm.pluginManualInput'),
     value: '__manual__',
   })
   return opts
@@ -51,11 +52,6 @@ const onPluginSelect = (val: string | number) => {
       props.action.mode = matched.mode
     }
   }
-}
-
-const getParamValue = (key: string, fallback: unknown) => {
-  if (!props.action.params) return fallback
-  return props.action.params[key] !== undefined ? props.action.params[key] : fallback
 }
 
 const setParamValue = (key: string, val: unknown) => {
@@ -133,73 +129,12 @@ const setParamValue = (key: string, val: unknown) => {
           <span>{{ t('taskForm.pluginParams') }}</span>
         </span>
       </div>
-      <div
-        v-for="field in pluginInfo.params_schema"
-        :key="field.name"
-        class="flex flex-col gap-1 text-xs"
-      >
-        <div class="flex items-baseline gap-1.5 flex-wrap">
-          <label
-            class="text-[11px] text-[var(--sp-text-secondary)] font-medium cursor-help"
-            :title="field.name"
-          >
-            {{ field.label || field.name }}
-          </label>
-          <span v-if="field.required" class="text-[var(--sp-danger)] text-xs font-bold leading-none" title="必填">*</span>
-          <span v-if="field.description" class="text-[10px] text-[var(--sp-text-muted)] truncate" :title="field.description">
-            - {{ field.description }}
-          </span>
-        </div>
-
-        <!-- 布尔开关 (兼容 bool / boolean) -->
-        <label v-if="field.type === 'bool' || field.type === 'boolean'" class="inline-flex items-center gap-2 cursor-pointer mt-0.5">
-          <input
-            type="checkbox"
-            :checked="Boolean(getParamValue(field.name, field.default))"
-            class="ui-checkbox h-3.5 w-3.5"
-            @change="setParamValue(field.name, ($event.target as HTMLInputElement).checked)"
-          />
-          <span class="text-[11px] text-[var(--sp-text-secondary)]">
-            {{ getParamValue(field.name, field.default) ? t('common.enabled') : t('common.disabled') }}
-          </span>
-        </label>
-
-        <!-- 下拉选择 (当类型为 select 或提供 options 时) -->
-        <select
-          v-else-if="(field.type === 'select' || (field.options && field.options.length > 0)) && field.options"
-          :value="getParamValue(field.name, field.default)"
-          class="ui-input !h-8 !text-xs !px-2 w-full bg-[var(--sp-surface)]"
-          @change="setParamValue(field.name, ($event.target as HTMLSelectElement).value)"
-        >
-          <option
-            v-for="opt in field.options"
-            :key="String(opt.value)"
-            :value="opt.value"
-          >
-            {{ opt.label }}
-          </option>
-        </select>
-
-        <!-- 数值输入 (兼容 int / number) -->
-        <input
-          v-else-if="field.type === 'int' || field.type === 'number'"
-          type="number"
-          :value="getParamValue(field.name, field.default)"
-          :placeholder="field.placeholder || String(field.default ?? '')"
-          class="ui-input !h-8 !text-xs !px-2 w-full"
-          @input="setParamValue(field.name, ($event.target as HTMLInputElement).value === '' ? undefined : Number(($event.target as HTMLInputElement).value))"
-        />
-
-        <!-- 字符串/文本输入 -->
-        <input
-          v-else
-          type="text"
-          :value="String(getParamValue(field.name, field.default) ?? '')"
-          :placeholder="field.placeholder || String(field.default ?? '')"
-          class="ui-input !h-8 !text-xs !px-2 w-full"
-          @input="setParamValue(field.name, ($event.target as HTMLInputElement).value)"
-        />
-      </div>
+      <PluginParamsSchemaForm
+        :schema="pluginInfo.params_schema"
+        :values="action.params || {}"
+        use-field-default
+        @update-param="setParamValue"
+      />
     </div>
 
     <!-- 插件超时设置 -->

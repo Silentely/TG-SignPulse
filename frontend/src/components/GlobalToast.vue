@@ -1,22 +1,27 @@
 <script setup lang="ts">
 import { X, CheckCircle2, AlertCircle, AlertTriangle, Info } from '@lucide/vue'
-import { useToast } from '../composables/useToast'
+import { useToast, type ToastItem } from '../composables/useToast'
 import { useI18n } from '../composables/useI18n'
 
 const { toasts, dismiss, pause, resume } = useToast()
 const { t } = useI18n()
+
+const handleAction = (toast: ToastItem) => {
+  toast.action?.onClick()
+  dismiss(toast.id)
+}
 </script>
 
 <template>
   <Teleport to="body">
-    <div class="fixed bottom-6 right-6 z-[200] flex flex-col gap-2 pointer-events-none max-w-sm w-[min(100vw-2rem,24rem)]">
+    <div class="fixed bottom-20 left-4 right-4 sm:left-auto sm:bottom-20 sm:right-6 z-[200] flex flex-col gap-2 pointer-events-none sm:max-w-sm w-auto sm:w-[24rem]">
       <TransitionGroup
-        enter-active-class="transition duration-200 ease-out"
-        enter-from-class="opacity-0 translate-y-2 scale-95"
+        enter-active-class="transition duration-200 ease-out motion-reduce:transition-none"
+        enter-from-class="opacity-0 translate-y-2 scale-95 motion-reduce:translate-y-0 motion-reduce:scale-100"
         enter-to-class="opacity-100 translate-y-0 scale-100"
-        leave-active-class="transition duration-150 ease-in"
+        leave-active-class="transition duration-150 ease-in motion-reduce:transition-none"
         leave-from-class="opacity-100 translate-y-0 scale-100"
-        leave-to-class="opacity-0 translate-y-2 scale-95"
+        leave-to-class="opacity-0 translate-y-2 scale-95 motion-reduce:translate-y-0 motion-reduce:scale-100"
       >
         <div
           v-for="toast in toasts"
@@ -63,6 +68,14 @@ const { t } = useI18n()
             >
               {{ toast.description }}
             </div>
+            <button
+              v-if="toast.action"
+              type="button"
+              class="mt-1.5 inline-flex items-center text-xs font-medium text-[var(--sp-accent-text)] hover:underline focus-visible:underline cursor-pointer"
+              @click="handleAction(toast)"
+            >
+              {{ toast.action.label }}
+            </button>
           </div>
           <button
             type="button"

@@ -223,6 +223,45 @@ export function useSettingsPage() {
     return labels
   })
 
+  const dirtySectionItems = computed<Array<{ section: string; label: string }>>(() => {
+    const snaps = currentSectionSnaps()
+    const baseline = sectionBaseline.value
+    const list: Array<{ section: string; label: string }> = []
+    if (baseline) {
+      const mapping: Array<[SettingsSection, string, string]> = [
+        ['general', 'general', t('settings.general')],
+        ['tg', 'tg', t('settings.tgApi')],
+        ['advanced', 'data', t('settings.dataManagement')],
+        ['ai', 'ai', t('settings.aiConfig')],
+        ['bot', 'notify', t('settings.botNotify')],
+        ['runtime', 'runtime', t('settings.taskRuntime')],
+      ]
+      for (const [key, sectionId, label] of mapping) {
+        if (baseline[key] !== snaps[key]) {
+          list.push({ section: sectionId, label })
+        }
+      }
+    }
+    if (jevDirty.value) {
+      list.push({ section: 'jev', label: t('settings.jevConfig') })
+    }
+    return list
+  })
+
+  const discardAllChanges = async () => {
+    if (!isDirty.value) return
+    const ok = await confirm({
+      title: t('settings.discardAllChanges'),
+      message: t('settings.discardAllConfirm'),
+      confirmText: t('settings.discardAllChanges'),
+      cancelText: t('common.cancel'),
+      danger: true,
+    })
+    if (!ok) return
+    jevDirty.value = false
+    await loadAllSettings()
+  }
+
   const onBeforeUnload = (e: BeforeUnloadEvent) => {
     if (!isDirty.value) return
     e.preventDefault()
@@ -464,6 +503,8 @@ export function useSettingsPage() {
     revealSecrets,
     isDirty,
     dirtyLabels,
+    dirtySectionItems,
+    discardAllChanges,
     setJevDirty,
     registerJevSave,
     appVersion,

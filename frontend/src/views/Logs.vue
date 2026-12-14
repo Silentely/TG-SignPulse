@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { Trash2, RefreshCw, Download, CheckCircle2, XCircle, AlertTriangle } from '@lucide/vue'
+import { ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { Trash2, RefreshCw, Download, CheckCircle2, XCircle, AlertTriangle, ExternalLink } from '@lucide/vue'
 import { useI18n } from '../composables/useI18n'
 import { useLogsPage } from '../composables/useLogsPage'
+import { useSearchShortcut } from '../composables/useSearchShortcut'
 import Modal from '../components/Modal.vue'
 import CustomSelect from '../components/CustomSelect.vue'
 import DatePicker from '../components/DatePicker.vue'
@@ -12,6 +15,23 @@ import PageRetry from '../components/PageRetry.vue'
 import TaskRuleSuggestionsPanel from '../components/tasks/TaskRuleSuggestionsPanel.vue'
 
 const { t } = useI18n()
+const router = useRouter()
+const searchInputRef = ref<HTMLInputElement | null>(null)
+useSearchShortcut(searchInputRef)
+
+const openTaskFromDetail = () => {
+  if (!selectedLog.value?.task) return
+  const taskName = selectedLog.value.task
+  const accountName = selectedLog.value.account
+  closeLogDetail()
+  void router.push({
+    name: 'tasks',
+    query: {
+      task: taskName,
+      ...(accountName ? { account: accountName } : {}),
+    },
+  })
+}
 
 const {
   activeTab,
@@ -112,6 +132,7 @@ const {
       >
         <template v-if="activeTab === 'tasks'">
           <input
+            ref="searchInputRef"
             v-model="filterTask"
             type="text"
             :placeholder="t('logs.taskName')"
@@ -312,11 +333,12 @@ const {
       </div>
     </div>
 
-    <!-- Log Detail Modal -->
+    <!-- Log Detail Drawer -->
     <Modal
       :isOpen="!!selectedLog"
-      :title="t('logs.detailTitle')"
-      maxWidthClass="max-w-2xl"
+      :title="selectedLog ? `${t('logs.detailTitle')} · ${selectedLog.task}` : t('logs.detailTitle')"
+      variant="drawer"
+      size="xl"
       @close="closeLogDetail"
     >
       <div v-if="selectedLog" class="space-y-3 text-sm">
@@ -376,6 +398,25 @@ const {
           />
         </div>
       </div>
+
+      <template #footer>
+        <button
+          v-if="selectedLog?.task"
+          type="button"
+          class="ui-btn-secondary !px-3.5 !py-1.5 !text-xs inline-flex items-center gap-1.5 cursor-pointer"
+          @click="openTaskFromDetail"
+        >
+          <ExternalLink class="w-3.5 h-3.5" />
+          {{ t('ruleSuggestions.goToTasks') }}
+        </button>
+        <button
+          type="button"
+          class="ui-btn-secondary !px-3.5 !py-1.5 !text-xs cursor-pointer"
+          @click="closeLogDetail"
+        >
+          {{ t('common.close') }}
+        </button>
+      </template>
     </Modal>
   </div>
 </template>

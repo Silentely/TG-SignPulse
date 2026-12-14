@@ -260,7 +260,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <Modal :isOpen="isOpen" :title="title" maxWidthClass="max-w-3xl" @close="emit('close')">
+  <Modal :isOpen="isOpen" :title="title" variant="drawer" size="xl" @close="emit('close')">
     <template #header-extra>
       <span class="text-[11px] text-[var(--sp-text-muted)]">{{ devices.length }} {{ t('accounts.deviceCount') }}</span>
     </template>
@@ -341,7 +341,7 @@ onUnmounted(() => {
             {{ t('accounts.noDevices') }}
           </div>
 
-          <div v-else class="space-y-2 max-h-[300px] overflow-y-auto pr-1">
+          <div v-else class="space-y-2">
             <div
               v-for="device in sortedDevices"
               :key="device.hash"
@@ -437,7 +437,7 @@ onUnmounted(() => {
             {{ t('accounts.noOfficialMessages') }}
           </div>
 
-          <div v-else class="space-y-2 max-h-[220px] overflow-y-auto pr-1">
+          <div v-else class="space-y-2">
             <div
               v-for="(msg, index) in sortedOfficialMessages"
               :key="msg.id ?? index"
@@ -473,7 +473,8 @@ onUnmounted(() => {
   <Modal
     :isOpen="exportedModalOpen"
     :title="t('accounts.exportStandaloneSessionTitle')"
-    maxWidthClass="max-w-xl"
+    size="xl"
+    :close-on-backdrop="false"
     @close="exportedModalOpen = false"
   >
     <div class="space-y-3 text-xs">
@@ -487,10 +488,11 @@ onUnmounted(() => {
       </div>
 
       <div>
-        <label class="block text-[11px] font-medium text-[var(--sp-text-muted)] mb-1">
+        <label for="exported-session-textarea" class="block text-[11px] font-medium text-[var(--sp-text-muted)] mb-1">
           Pyrogram / Kurigram SessionString
         </label>
         <textarea
+          id="exported-session-textarea"
           readonly
           rows="4"
           class="w-full font-mono text-[11px] p-2 rounded border border-[var(--sp-border-strong)] bg-[var(--sp-surface-muted)] select-all break-all"

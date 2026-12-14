@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onUnmounted, ref } from 'vue'
+import { nextTick, onUnmounted, ref } from 'vue'
 import { startAccountLogin, verifyAccountLogin } from '../../lib/api'
 import { getAuthToken } from '../../lib/api/core'
 import { useI18n } from '../../composables/useI18n'
@@ -19,6 +19,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:loading', value: boolean): void
   (e: 'update:error', value: string): void
+  (e: 'update:activeSession', value: boolean): void
+  (e: 'requirePassword'): void
 }>()
 
 const { t } = useI18n()
@@ -28,6 +30,7 @@ const phoneNumber = ref('')
 const phoneCode = ref('')
 const phoneCodeHash = ref('')
 const codeSent = ref(false)
+const codeInputRef = ref<HTMLInputElement | null>(null)
 
 // 验证码重发倒计时：防止重复点击触发 Telegram 限流
 const codeCountdown = ref(0)
@@ -54,6 +57,7 @@ const reset = () => {
   phoneCode.value = ''
   phoneCodeHash.value = ''
   codeSent.value = false
+  emit('update:activeSession', false)
   stopCodeCountdown()
   codeCountdown.value = 0
 }
@@ -78,8 +82,11 @@ const handleSendCode = async () => {
     })
     phoneCodeHash.value = res.phone_code_hash
     codeSent.value = true
+    emit('update:activeSession', true)
     toast.info(t('addAccount.codeSent'))
     startCodeCountdown()
+    await nextTick()
+    codeInputRef.value?.focus()
   } catch (e: unknown) {
     emit('update:error', getLocalizedErrorMessage(e, t, t('addAccount.sendCodeFailed')))
   } finally {
@@ -113,13 +120,16 @@ const submit = async (token: string) => {
       proxy: props.proxy || undefined,
       ...props.getApiCredentialPayload(),
     })
+    emit('update:activeSession', false)
     await props.onLoginSuccess(token)
   } catch (e: unknown) {
     const code = getErrorCode(e)
     if (code === 'SESSION_PASSWORD_NEEDED') {
       emit('update:error', t('addAccount.needPassword'))
+      emit('requirePassword')
     } else if (code === 'PASSWORD_HASH_INVALID') {
       emit('update:error', t('addAccount.passwordFailed'))
+      emit('requirePassword')
     } else {
       emit('update:error', getLocalizedErrorMessage(e, t) || t('addAccount.verifyFailed'))
     }
@@ -156,17 +166,18 @@ defineExpose({ submit, reset })
     <div class="flex gap-2">
       <input
         id="add-account-code"
+        ref="codeInputRef"
         v-model="phoneCode"
         type="text"
         inputmode="numeric"
         autocomplete="one-time-code"
         :placeholder="t('addAccount.codePlaceholder')"
-        class="ui-input flex-1"
+        class="ui-input flex-1 font-mono"
       >
       <button
         type="button"
         @click="handleSendCode"
-        :disabled="loading || !accountName || !phoneNumber || codeCountdown > 0"
+        :disabled="loading || codeCountdown > 0"
         class="ui-btn-secondary !px-4 !py-2 whitespace-nowrap cursor-pointer"
       >
         {{ codeCountdown > 0 ? t('addAccount.resendIn', { s: codeCountdown }) : codeSent ? t('addAccount.resendCode') : t('addAccount.getCode') }}

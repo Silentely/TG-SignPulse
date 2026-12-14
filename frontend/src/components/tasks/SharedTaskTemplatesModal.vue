@@ -36,6 +36,37 @@ const warnings = ref<string[]>([])
 const editorHeading = ref<HTMLElement | null>(null)
 
 const formatFields = (template: TaskTemplate) => JSON.stringify(template.fields ?? {}, null, 2)
+
+const parsedFieldsState = computed<{ valid: boolean; data: Record<string, unknown> | null }>(() => {
+  try {
+    const parsed: unknown = JSON.parse(fieldsJson.value)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { valid: false, data: null }
+    }
+    return { valid: true, data: parsed as Record<string, unknown> }
+  } catch {
+    return { valid: false, data: null }
+  }
+})
+
+const changedFieldKeys = computed<string[]>(() => {
+  if (!selected.value || !parsedFieldsState.value.valid || !parsedFieldsState.value.data) return []
+  const orig = (selected.value.fields ?? {}) as Record<string, unknown>
+  const next = parsedFieldsState.value.data
+  const keys = new Set([...Object.keys(orig), ...Object.keys(next)])
+  const diff: string[] = []
+  for (const key of keys) {
+    if (JSON.stringify(orig[key]) !== JSON.stringify(next[key])) {
+      diff.push(key)
+    }
+  }
+  return diff
+})
+
+const formatJsonInput = () => {
+  if (!parsedFieldsState.value.valid || !parsedFieldsState.value.data) return
+  fieldsJson.value = JSON.stringify(parsedFieldsState.value.data, null, 2)
+}
 const isDirty = computed(() => Boolean(selected.value && (
   selected.value.name !== name.value ||
   selected.value.description !== description.value ||
@@ -166,8 +197,11 @@ async function save() {
   <Modal
     :is-open="isOpen"
     :title="t('sharedTemplates.title')"
-    max-width-class="max-w-xl"
+    size="xl"
+    :busy="busy"
+    :close-on-backdrop="!busy && !isDirty"
     @close="requestClose(() => emit('close'), busy)"
+    @shortcut-submit="save"
   >
     <p v-if="loading" class="text-sm text-[var(--sp-text-muted)]" role="status">
       {{ t('common.loading') }}
@@ -214,16 +248,41 @@ async function save() {
           <label for="shared-template-description" class="ui-label">{{ t('sharedTemplates.description') }}</label>
           <input id="shared-template-description" v-model="description" class="ui-input" :disabled="busy" />
         </div>
-        <div>
-          <label for="shared-template-fields" class="ui-label">{{ t('sharedTemplates.fields') }}</label>
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <label for="shared-template-fields" class="ui-label">{{ t('sharedTemplates.fields') }}</label>
+            <div class="flex items-center gap-2 text-[11px]">
+              <span
+                class="px-1.5 py-0.5 rounded-[var(--sp-radius-sm)] font-medium"
+                :class="parsedFieldsState.valid
+                  ? 'bg-[var(--sp-success-soft)] text-[var(--sp-success-text)]'
+                  : 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)]'"
+              >
+                {{ parsedFieldsState.valid ? t('sharedTemplates.jsonValid') : t('sharedTemplates.jsonInvalid') }}
+              </span>
+              <button
+                type="button"
+                class="text-[var(--sp-accent-text)] hover:underline disabled:opacity-40 cursor-pointer"
+                :disabled="busy || !parsedFieldsState.valid"
+                @click="formatJsonInput"
+              >
+                {{ t('sharedTemplates.formatJson') }}
+              </button>
+            </div>
+          </div>
           <textarea
             id="shared-template-fields"
             v-model="fieldsJson"
-            class="ui-input !h-auto py-2 font-mono"
+            class="ui-input !h-auto py-2 font-mono text-xs"
             rows="6"
             spellcheck="false"
             :disabled="busy"
           />
+          <p v-if="parsedFieldsState.valid" class="text-[11px] text-[var(--sp-text-muted)]">
+            {{ changedFieldKeys.length
+              ? t('sharedTemplates.diffSummary', { fields: changedFieldKeys.join(', ') })
+              : t('sharedTemplates.noDiff') }}
+          </p>
         </div>
         <p v-if="validationError" class="text-sm text-[var(--sp-danger-text)]" role="alert">{{ validationError }}</p>
       </form>
@@ -267,9 +326,10 @@ async function save() {
         v-if="!loading && !loadFailed"
         type="submit"
         form="shared-template-form"
-        class="ui-btn-primary"
-        :disabled="busy || !isDirty"
+        class="ui-btn-primary inline-flex items-center gap-1.5 cursor-pointer"
+        :disabled="busy || !isDirty || !parsedFieldsState.valid"
       >
+        <span v-if="busy" class="ui-spinner !w-3.5 !h-3.5 !border-2" aria-hidden="true" />
         {{ busy ? t('common.processing') : t('common.save') }}
       </button>
     </template>

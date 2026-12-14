@@ -41,4 +41,30 @@ describe('GlobalToast', () => {
 
     wrapper.unmount()
   })
+
+  it('invokes toast action callback and dismisses the toast on click', async () => {
+    const onClick = vi.fn()
+    toastState.toasts = [
+      {
+        id: 2,
+        message: '任务已保存',
+        type: 'success',
+        action: { label: '查看详情', onClick },
+      } as (typeof toastState.toasts)[number],
+    ]
+    toastState.dismiss.mockClear()
+
+    const wrapper = mount(GlobalToast, {
+      global: {
+        stubs: { Teleport: true },
+      },
+    })
+    const actionBtn = wrapper.findAll('button').find((b) => b.text().includes('查看详情'))
+    expect(actionBtn).toBeTruthy()
+    await actionBtn!.trigger('click')
+
+    expect(onClick).toHaveBeenCalledTimes(1)
+    expect(toastState.dismiss).toHaveBeenCalledWith(2)
+    wrapper.unmount()
+  })
 })

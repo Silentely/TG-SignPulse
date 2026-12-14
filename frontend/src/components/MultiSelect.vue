@@ -6,12 +6,15 @@ import { useI18n } from '../composables/useI18n'
 const { t } = useI18n()
 
 const props = defineProps<{
+  id?: string
   modelValue: string[]
   options: { label: string, value: string }[]
   placeholder?: string
   disabled?: boolean
   className?: string
   allMode?: boolean
+  /** 全选首项文案，默认使用 multiSelect.allAccounts，可扩展用于其它多选场景 */
+  allLabel?: string
   /** 无障碍名称；缺省回退到占位文案，再回退到多选默认文案 */
   ariaLabel?: string
 }>()
@@ -27,8 +30,10 @@ const dropdownStyle = ref<Record<string, string>>({})
 /** 键盘导航当前项（对应 options 下标；-1 表示未定位） */
 const activeIndex = ref(-1)
 
+const resolvedAllLabel = computed(() => props.allLabel || t('multiSelect.allAccounts'))
+
 // listbox 关联 id：方向键漫游时经 aria-activedescendant 向读屏播报当前项；
-// -1 漫游位对应「全部账号」首项
+// -1 漫游位对应首项（全选）
 const uid = useId()
 const listboxId = `${uid}-listbox`
 const allOptionId = `${uid}-opt-all`
@@ -44,7 +49,7 @@ const toggle = () => {
   if (props.disabled) return
   isOpen.value = !isOpen.value
   if (isOpen.value) {
-    // 重新打开时重置键盘位置到首项（全部账号），避免残留旧高亮
+    // 重新打开时重置键盘位置到首项（全部），避免残留旧高亮
     activeIndex.value = -1
   }
 }
@@ -68,7 +73,6 @@ const onKeydown = (e: KeyboardEvent) => {
     return
   }
   const list = props.options
-  // 下拉首项为「全部账号」：键盘导航用 -1 表示该项（该按钮始终渲染）
   if (e.key === 'ArrowDown') {
     e.preventDefault()
     if (!list.length) {
@@ -100,7 +104,6 @@ const onKeydown = (e: KeyboardEvent) => {
 const scrollActiveIntoView = () => {
   if (!dropdownRef.value) return
   if (activeIndex.value === -1) {
-    // 全部账号项是下拉首个按钮
     const first = dropdownRef.value.querySelector<HTMLElement>('button')
     first?.scrollIntoView({ block: 'nearest' })
     return
@@ -123,7 +126,10 @@ const toggleAllMode = () => {
 
 const select = (val: string) => {
   if (props.allMode) {
+    // 全选状态下点选某一项：平滑退出全选，转为选中其余全部项（撤销单个勾选项）
     emit('update:allMode', false)
+    emit('update:modelValue', props.options.map(o => o.value).filter(v => v !== val))
+    return
   }
   const next = [...props.modelValue]
   const idx = next.indexOf(val)
@@ -135,6 +141,13 @@ const select = (val: string) => {
 const updateDropdownPosition = () => {
   if (!selectRef.value || !isOpen.value) return
   const rect = selectRef.value.getBoundingClientRect()
+  if (
+    rect.height > 0 &&
+    (rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth)
+  ) {
+    isOpen.value = false
+    return
+  }
   const dropdownH = 240
   const spaceBelow = window.innerHeight - rect.bottom
   const spaceAbove = rect.top
@@ -143,17 +156,17 @@ const updateDropdownPosition = () => {
     dropdownStyle.value = {
       position: 'fixed',
       left: rect.left + 'px',
-      bottom: (window.innerHeight - rect.top) + 'px',
-      width: rect.width + 'px',
-      zIndex: '9999',
+      bottom: window.innerHeight - rect.top + 4 + 'px',
+      width: Math.max(rect.width, 120) + 'px',
+      zIndex: '180',
     }
   } else {
     dropdownStyle.value = {
       position: 'fixed',
       left: rect.left + 'px',
       top: rect.bottom + 4 + 'px',
-      width: rect.width + 'px',
-      zIndex: '9999',
+      width: Math.max(rect.width, 120) + 'px',
+      zIndex: '180',
     }
   }
 }
@@ -188,7 +201,7 @@ onUnmounted(() => {
 })
 
 const selectedLabel = computed(() => {
-  if (props.allMode) return t('multiSelect.allAccounts')
+  if (props.allMode) return resolvedAllLabel.value
   if (props.modelValue.length === 0) return props.placeholder || t('multiSelect.placeholder')
   if (props.modelValue.length === 1) return props.options.find(o => o.value === props.modelValue[0])?.label || props.modelValue[0]
   return `${props.modelValue.length} ${t('multiSelect.selected')}`
@@ -197,6 +210,7 @@ const selectedLabel = computed(() => {
 <template>
   <div class="relative" ref="selectRef" :class="className || 'w-full'">
     <button
+      :id="id"
       type="button"
       class="ui-select-trigger"
       :class="isOpen ? 'ui-select-trigger-open' : ''"
@@ -225,7 +239,7 @@ const selectedLabel = computed(() => {
             :id="allOptionId"
             type="button"
             role="option"
-            :aria-selected="allMode"
+            :aria-selected="Boolean(allMode)"
             class="ui-dropdown-item border-b border-[var(--sp-border-subtle)] mb-1 pb-2"
             :class="[
               allMode ? 'ui-dropdown-item-active' : '',
@@ -234,7 +248,7 @@ const selectedLabel = computed(() => {
             @mousedown.prevent
             @click.stop="toggleAllMode"
           >
-            <span class="truncate font-medium">{{ t('multiSelect.allAccounts') }}</span>
+            <span class="truncate font-medium">{{ resolvedAllLabel }}</span>
             <Check v-if="allMode" class="w-3.5 h-3.5 shrink-0 text-[var(--sp-accent)]" />
           </button>
           <button
@@ -245,16 +259,15 @@ const selectedLabel = computed(() => {
             role="option"
             class="ui-dropdown-item"
             :class="[
-              allMode ? 'opacity-40 pointer-events-none' : '',
-              !allMode && modelValue.includes(opt.value) ? 'ui-dropdown-item-active' : '',
+              allMode || modelValue.includes(opt.value) ? 'ui-dropdown-item-active' : '',
               activeIndex === idx ? 'ui-dropdown-item-focus' : '',
             ]"
-            :aria-selected="!allMode && modelValue.includes(opt.value)"
+            :aria-selected="Boolean(allMode) || modelValue.includes(opt.value)"
             @mousedown.prevent
             @click.stop="select(opt.value)"
           >
             <span class="truncate">{{ opt.label }}</span>
-            <Check v-if="!allMode && modelValue.includes(opt.value)" class="w-3.5 h-3.5 shrink-0 text-[var(--sp-accent)]" />
+            <Check v-if="allMode || modelValue.includes(opt.value)" class="w-3.5 h-3.5 shrink-0 text-[var(--sp-accent)]" />
           </button>
           <div v-if="!options.length" class="px-3 py-2.5 text-xs text-[var(--sp-text-muted)] text-center">{{ t('multiSelect.noOptions') }}</div>
         </div>

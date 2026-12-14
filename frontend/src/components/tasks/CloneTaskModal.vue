@@ -67,7 +67,15 @@ const handleSubmit = () => {
 </script>
 
 <template>
-  <Modal :isOpen="isOpen" :title="t('tasks.cloneTitle')" maxWidthClass="max-w-sm" @close="requestClose">
+  <Modal
+    :isOpen="isOpen"
+    :title="t('tasks.cloneTitle')"
+    size="sm"
+    :busy="busy"
+    :close-on-backdrop="!busy && !isDirty"
+    @close="requestClose"
+    @shortcut-submit="handleSubmit"
+  >
     <div class="space-y-3">
       <p class="text-xs text-[var(--sp-text-muted)]">
         {{ t('tasks.cloneFrom', { name: sourceName || '' }) }}
@@ -88,10 +96,11 @@ const handleSubmit = () => {
       </div>
     </div>
     <template #footer>
-      <button type="button" class="ui-btn-secondary !border-transparent !bg-transparent !px-4 !py-2" @click="requestClose">
+      <button type="button" class="ui-btn-secondary !px-4 !py-2 cursor-pointer" :disabled="busy" @click="requestClose">
         {{ t('common.cancel') }}
       </button>
-      <button type="button" class="ui-btn-primary !px-4 !py-2" :disabled="busy" @click="handleSubmit">
+      <button type="button" class="ui-btn-primary !px-4 !py-2 cursor-pointer inline-flex items-center gap-1.5" :disabled="busy" @click="handleSubmit">
+        <span v-if="busy" class="ui-spinner !w-3.5 !h-3.5 !border-2" aria-hidden="true" />
         {{ busy ? t('tasks.cloning') : t('tasks.clone') }}
       </button>
     </template>

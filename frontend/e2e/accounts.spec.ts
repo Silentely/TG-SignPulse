@@ -59,8 +59,12 @@ test.describe('Accounts Management & Modal Workflows', () => {
       if (await emptyAddBtn.isVisible()) {
         await emptyAddBtn.click();
       } else {
-        const fabBtn = page.locator('button.ui-fab');
-        await fabBtn.click();
+        const toolbarAddBtn = page.getByRole('button', { name: /(添加账号|Add Account)/i }).first();
+        if (await toolbarAddBtn.isVisible()) {
+          await toolbarAddBtn.click();
+        } else {
+          await page.locator('button.ui-fab').click();
+        }
         const codeOptionBtn = page.getByRole('button', { name: /(验证码登录|Code Login)/i }).last();
         await codeOptionBtn.click();
       }

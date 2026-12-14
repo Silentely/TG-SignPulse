@@ -14,7 +14,7 @@ const { isDevGuideOpen } = usePluginsCenterContext()
     max-width-class="max-w-3xl"
     @close="isDevGuideOpen = false"
   >
-    <div class="space-y-4 text-xs text-[var(--sp-text-secondary)] leading-relaxed max-h-[70vh] overflow-y-auto pr-2 custom-scrollbar">
+    <div class="space-y-4 text-xs text-[var(--sp-text-secondary)] leading-relaxed">
       <!-- 1. 架构定位 -->
       <div class="p-3 bg-[var(--sp-accent-soft)] border border-[var(--sp-accent)]/30 rounded space-y-1.5">
         <h4 class="font-semibold text-[var(--sp-text)] text-[13px]">
@@ -112,5 +112,15 @@ AUTHOR = "YourName"
 )</pre>
       </div>
     </div>
+
+    <template #footer>
+      <button
+        type="button"
+        class="ui-btn-secondary !px-3.5 !py-1.5 !text-xs cursor-pointer"
+        @click="isDevGuideOpen = false"
+      >
+        {{ t('common.close') }}
+      </button>
+    </template>
   </Modal>
 </template>

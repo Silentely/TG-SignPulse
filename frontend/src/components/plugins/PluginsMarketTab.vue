@@ -61,7 +61,7 @@ const {
         <span class="font-medium text-[var(--sp-text-secondary)]">{{ t('settings.marketSourceLabel') }}:</span>
         <select
           v-model="marketSourceType"
-          class="ui-input !py-1 !px-2 !text-xs !w-auto"
+          class="ui-select !py-1 !pl-2.5 !pr-8 !text-xs !w-auto"
           @change="handleSourceChange"
         >
           <option value="github">{{ t('settings.marketSourceGithub') }}</option>
@@ -149,7 +149,7 @@ const {
           <span class="text-[11px] shrink-0">{{ t('settings.marketSortLabel') }}:</span>
           <select
             v-model="marketSortBy"
-            class="ui-input !py-1 !px-2 !text-xs !w-auto"
+            class="ui-select !py-1 !pl-2.5 !pr-8 !text-xs !w-auto"
           >
             <option value="default">{{ t('settings.marketSortDefault') }}</option>
             <option value="updated">{{ t('settings.marketSortUpdated') }}</option>
@@ -166,7 +166,7 @@ const {
             type="button"
             class="px-2.5 py-1 rounded-full text-xs transition-colors border"
             :class="marketSelectedStatus === st.key
-              ? 'bg-[var(--sp-accent)] text-white border-[var(--sp-accent)] font-medium'
+              ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)] border-[var(--sp-accent)] font-medium'
               : 'bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] border-transparent hover:border-[var(--sp-border-strong)]'"
             @click="marketSelectedStatus = st.key"
           >
@@ -184,7 +184,7 @@ const {
         type="button"
         class="px-2 py-0.5 rounded text-[11px] transition-colors"
         :class="marketSelectedCategory === cat.key
-          ? 'bg-[var(--sp-accent)] text-white font-medium'
+          ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)] font-medium'
           : 'text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)] hover:bg-[var(--sp-surface-muted)]'"
         @click="marketSelectedCategory = cat.key"
       >

@@ -925,3 +925,40 @@ textarea.ui-input {
   }
 }
 
+/* 原生选择框统一样式（保留 <select> 语义与测试选择器兼容） */
+.ui-select {
+  width: 100%;
+  background-color: var(--sp-surface-muted);
+  border: 1px solid var(--sp-border);
+  border-radius: var(--sp-radius);
+  color: var(--sp-text);
+  padding: 0.45rem 2rem 0.45rem 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.35;
+  outline: none;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%235B6B73' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.625rem center;
+  background-size: 0.9rem;
+  cursor: pointer;
+  transition: border-color 0.15s var(--sp-ease), background-color 0.15s var(--sp-ease), box-shadow 0.15s var(--sp-ease);
+}
+.dark .ui-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239FB1B5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+.ui-select:hover:not(:disabled):not(:focus) {
+  border-color: var(--sp-border-strong);
+}
+.ui-select:focus {
+  background-color: var(--sp-surface);
+  border-color: var(--sp-accent);
+  box-shadow: 0 0 0 3px var(--sp-accent-soft);
+}
+.ui-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+

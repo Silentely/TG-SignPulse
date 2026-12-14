@@ -14,7 +14,9 @@ const emit = defineEmits<{ (e: 'update:modelValue', val: string): void }>()
 
 const isOpen = ref(false)
 const pickerRef = ref<HTMLElement | null>(null)
+const panelRef = ref<HTMLElement | null>(null)
 const triggerRef = ref<HTMLElement | null>(null)
+const panelStyle = ref<Record<string, string>>({})
 
 const viewYear = ref(new Date().getFullYear())
 const viewMonth = ref(new Date().getMonth())
@@ -32,6 +34,40 @@ const todayDateStr = () => {
   return dateStrOf(t.getFullYear(), t.getMonth(), t.getDate())
 }
 
+const updatePanelPosition = () => {
+  if (!triggerRef.value || !isOpen.value) return
+  const rect = triggerRef.value.getBoundingClientRect()
+  if (
+    rect.height > 0 &&
+    (rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth)
+  ) {
+    isOpen.value = false
+    return
+  }
+  const panelW = 272
+  const panelH = 310
+  const margin = 8
+  const left = Math.max(margin, Math.min(rect.right - panelW, window.innerWidth - panelW - margin))
+  const spaceBelow = window.innerHeight - rect.bottom
+  const spaceAbove = rect.top
+
+  if (spaceBelow < panelH && spaceAbove > spaceBelow) {
+    panelStyle.value = {
+      position: 'fixed',
+      left: `${left}px`,
+      bottom: `${window.innerHeight - rect.top + 6}px`,
+      zIndex: '180',
+    }
+  } else {
+    panelStyle.value = {
+      position: 'fixed',
+      left: `${left}px`,
+      top: `${rect.bottom + 6}px`,
+      zIndex: '180',
+    }
+  }
+}
+
 const toggle = () => {
   isOpen.value = !isOpen.value
   if (isOpen.value) {
@@ -44,9 +80,11 @@ const toggle = () => {
     const today = todayDateStr()
     const inView = today.startsWith(`${viewYear.value}-${pad2(viewMonth.value + 1)}-`)
     gridCursor.value = props.modelValue || (inView ? today : dateStrOf(viewYear.value, viewMonth.value, 1))
-    // 打开后焦点进网格，键盘用户立即可用方向键选日期
+    // 打开后计算浮层坐标，并把焦点进网格，键盘用户立即可用方向键选日期
     nextTick(() => {
-      if (isOpen.value) document.getElementById(dayCellId(gridCursor.value))?.focus()
+      if (!isOpen.value) return
+      updatePanelPosition()
+      document.getElementById(dayCellId(gridCursor.value))?.focus()
     })
   }
 }
@@ -66,6 +104,13 @@ const moveGridCursor = (deltaDays: number) => {
 }
 
 const onDayKeydown = (e: KeyboardEvent) => {
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    e.stopPropagation()
+    isOpen.value = false
+    triggerRef.value?.focus()
+    return
+  }
   const moves: Record<string, number> = {
     ArrowLeft: -1,
     ArrowRight: 1,
@@ -79,9 +124,10 @@ const onDayKeydown = (e: KeyboardEvent) => {
 }
 
 const handleClickOutside = (e: MouseEvent) => {
-  if (pickerRef.value && !pickerRef.value.contains(e.target as Node)) {
-    isOpen.value = false
-  }
+  const target = e.target as Node
+  if (pickerRef.value?.contains(target)) return
+  if (panelRef.value?.contains(target)) return
+  isOpen.value = false
 }
 
 // Esc 收起面板并归还焦点给触发按钮，与 Modal 的焦点归还约定一致
@@ -90,16 +136,25 @@ useEscClose(isOpen, () => {
   triggerRef.value?.focus()
 })
 
-watch(isOpen, (open) => {
+watch(isOpen, async (open) => {
   if (open) {
     document.addEventListener('click', handleClickOutside)
+    await nextTick()
+    if (!isOpen.value) return
+    updatePanelPosition()
+    window.addEventListener('scroll', updatePanelPosition, true)
+    window.addEventListener('resize', updatePanelPosition)
   } else {
     document.removeEventListener('click', handleClickOutside)
+    window.removeEventListener('scroll', updatePanelPosition, true)
+    window.removeEventListener('resize', updatePanelPosition)
   }
 })
 
 onUnmounted(() => {
   document.removeEventListener('click', handleClickOutside)
+  window.removeEventListener('scroll', updatePanelPosition, true)
+  window.removeEventListener('resize', updatePanelPosition)
 })
 
 // 周起点：2026-08-02（UTC）为周日，作为 getDay()=0 的稳定基准生成星期缩写
@@ -231,69 +286,74 @@ const displayValue = computed(() => {
       </button>
     </div>
 
-    <Transition name="dropdown">
-      <div
-        v-if="isOpen"
-        class="absolute z-[60] mt-1.5 ui-card !bg-[var(--sp-surface-elevated)] !rounded-[var(--sp-radius-md)] shadow-[var(--sp-shadow-md)] p-3 w-[272px] right-0"
-        role="dialog"
-        :aria-label="monthLabel"
-      >
-        <div class="flex items-center justify-between mb-2.5">
-          <button type="button" class="ui-icon-btn !w-7 !h-7 cursor-pointer" :aria-label="t('datePicker.prevMonth')" @click="prevMonth">
-            <ChevronLeft class="w-4 h-4" />
-          </button>
-          <span class="text-xs font-medium text-[var(--sp-text)] tracking-wide">{{ monthLabel }}</span>
-          <button type="button" class="ui-icon-btn !w-7 !h-7 cursor-pointer" :aria-label="t('datePicker.nextMonth')" @click="nextMonth">
-            <ChevronRight class="w-4 h-4" />
-          </button>
-        </div>
+    <Teleport to="body">
+      <Transition name="dropdown">
+        <div
+          v-if="isOpen"
+          ref="panelRef"
+          :style="panelStyle"
+          class="ui-card !bg-[var(--sp-surface-elevated)] !rounded-[var(--sp-radius-md)] shadow-[var(--sp-shadow-md)] p-3 w-[272px]"
+          role="dialog"
+          :aria-label="monthLabel"
+          @keydown.esc.stop="isOpen = false; triggerRef?.focus()"
+        >
+          <div class="flex items-center justify-between mb-2.5">
+            <button type="button" class="ui-icon-btn !w-7 !h-7 cursor-pointer" :aria-label="t('datePicker.prevMonth')" @click="prevMonth">
+              <ChevronLeft class="w-4 h-4" />
+            </button>
+            <span class="text-xs font-medium text-[var(--sp-text)] tracking-wide">{{ monthLabel }}</span>
+            <button type="button" class="ui-icon-btn !w-7 !h-7 cursor-pointer" :aria-label="t('datePicker.nextMonth')" @click="nextMonth">
+              <ChevronRight class="w-4 h-4" />
+            </button>
+          </div>
 
-        <div class="grid grid-cols-7 gap-0.5 mb-1">
-          <div v-for="wd in weekDays" :key="wd" class="text-center text-[10px] text-[var(--sp-text-muted)] font-medium py-1">{{ wd }}</div>
-        </div>
+          <div class="grid grid-cols-7 gap-0.5 mb-1">
+            <div v-for="wd in weekDays" :key="wd" class="text-center text-[10px] text-[var(--sp-text-muted)] font-medium py-1">{{ wd }}</div>
+          </div>
 
-        <div class="grid grid-cols-7 gap-0.5">
-          <button
-            v-for="(item, idx) in days"
-            :id="item.day ? dayCellId(item.date) : undefined"
-            :key="idx"
-            type="button"
-            :disabled="!item.day"
-            :tabindex="item.date === gridCursor ? 0 : -1"
-            :aria-selected="item.day ? item.isSelected : undefined"
-            :aria-current="item.isToday ? 'date' : undefined"
-            :aria-label="item.day
-              ? t('datePicker.dayLabel', {
-                  year: viewYear,
-                  month: viewMonth + 1,
-                  day: item.day,
-                })
-              : undefined"
-            class="h-8 w-8 mx-auto flex items-center justify-center text-xs rounded-[var(--sp-radius-sm)] transition-colors cursor-pointer"
-            :class="[
-              !item.day ? 'invisible' : '',
-              item.isSelected ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)] font-medium shadow-xs' : '',
-              item.isToday && !item.isSelected ? 'border border-[var(--sp-accent)] text-[var(--sp-accent-text)] bg-[var(--sp-accent-soft)] font-medium' : '',
-              !item.isSelected && !item.isToday && item.day ? 'text-[var(--sp-text-secondary)] hover:bg-[var(--sp-surface-muted)] hover:text-[var(--sp-text)]' : '',
-            ]"
-            @click="selectDate(item.date)"
-            @keydown="onDayKeydown"
-          >
-            {{ item.day || '' }}
-          </button>
-        </div>
+          <div class="grid grid-cols-7 gap-0.5">
+            <button
+              v-for="(item, idx) in days"
+              :id="item.day ? dayCellId(item.date) : undefined"
+              :key="idx"
+              type="button"
+              :disabled="!item.day"
+              :tabindex="item.date === gridCursor ? 0 : -1"
+              :aria-selected="item.day ? item.isSelected : undefined"
+              :aria-current="item.isToday ? 'date' : undefined"
+              :aria-label="item.day
+                ? t('datePicker.dayLabel', {
+                    year: viewYear,
+                    month: viewMonth + 1,
+                    day: item.day,
+                  })
+                : undefined"
+              class="h-8 w-8 mx-auto flex items-center justify-center text-xs rounded-[var(--sp-radius-sm)] transition-colors cursor-pointer"
+              :class="[
+                !item.day ? 'invisible' : '',
+                item.isSelected ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)] font-medium shadow-xs' : '',
+                item.isToday && !item.isSelected ? 'border border-[var(--sp-accent)] text-[var(--sp-accent-text)] bg-[var(--sp-accent-soft)] font-medium' : '',
+                !item.isSelected && !item.isToday && item.day ? 'text-[var(--sp-text-secondary)] hover:bg-[var(--sp-surface-muted)] hover:text-[var(--sp-text)]' : '',
+              ]"
+              @click="selectDate(item.date)"
+              @keydown="onDayKeydown"
+            >
+              {{ item.day || '' }}
+            </button>
+          </div>
 
-        <div class="mt-2.5 pt-2 border-t border-[var(--sp-border-subtle)] flex justify-end">
-          <button
-            type="button"
-            class="text-[11px] text-[var(--sp-accent-text)] hover:underline cursor-pointer font-medium"
-            @click="goToday"
-          >
-            {{ t('datePicker.today') }}
-          </button>
+          <div class="mt-2.5 pt-2 border-t border-[var(--sp-border-subtle)] flex justify-end">
+            <button
+              type="button"
+              class="text-[11px] text-[var(--sp-accent-text)] hover:underline cursor-pointer font-medium"
+              @click="goToday"
+            >
+              {{ t('datePicker.today') }}
+            </button>
+          </div>
         </div>
-      </div>
-    </Transition>
+      </Transition>
+    </Teleport>
   </div>
 </template>
 

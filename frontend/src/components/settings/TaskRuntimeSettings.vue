@@ -5,6 +5,7 @@
  */
 import { Settings2 } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
+import CustomSelect from '../CustomSelect.vue'
 import SettingsFieldHint from './SettingsFieldHint.vue'
 import {
   parseNumberInputValue,
@@ -33,10 +34,6 @@ type NumberKey = 'execTimeout' | 'accountCooldown' | 'flowRetry' | 'historyMaxAg
 
 const onNumberInput = (key: NumberKey, e: Event) => {
   update(key, parseNumberInputValue((e.target as HTMLInputElement).value) as never)
-}
-
-const onReasoningChange = (e: Event) => {
-  update('aiVisionReasoningEffort', (e.target as HTMLSelectElement).value)
 }
 </script>
 
@@ -85,13 +82,19 @@ const onReasoningChange = (e: Event) => {
       </div>
       <div class="space-y-1 sm:col-span-2">
         <label class="text-[10px] text-[var(--sp-text-muted)]" for="ai-aivisionreasoning">{{ t('settings.aiVisionReasoningEffort') }}</label>
-        <select id="ai-aivisionreasoning" class="ui-input" :value="modelValue.aiVisionReasoningEffort" @change="onReasoningChange" >
-          <option value="">{{ t('settings.aiVisionReasoningEffortDefault') }}</option>
-          <option value="low">low</option>
-          <option value="medium">medium</option>
-          <option value="high">high</option>
-          <option value="none">{{ t('settings.aiVisionReasoningEffortNone') }}</option>
-        </select>
+        <CustomSelect
+          id="ai-aivisionreasoning"
+          :model-value="modelValue.aiVisionReasoningEffort || ''"
+          :aria-label="t('settings.aiVisionReasoningEffort')"
+          :options="[
+            { label: t('settings.aiVisionReasoningEffortDefault'), value: '' },
+            { label: 'low', value: 'low' },
+            { label: 'medium', value: 'medium' },
+            { label: 'high', value: 'high' },
+            { label: t('settings.aiVisionReasoningEffortNone'), value: 'none' },
+          ]"
+          @update:model-value="(val) => update('aiVisionReasoningEffort', String(val))"
+        />
         <SettingsFieldHint :text="t('settings.aiVisionReasoningEffortHint')" />
       </div>
     </div>

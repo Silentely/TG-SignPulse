@@ -118,7 +118,7 @@ const loadRunbookDiagnosis = async () => {
                   : 'border-[var(--sp-border)] text-[var(--sp-text-muted)] bg-[var(--sp-surface-subtle)]'
           "
           :title="t('dashboard.jevStatusTooltip')"
-          @click="router.push({ name: 'settings' })"
+          @click="router.push({ name: 'settings', query: { section: 'jev' } })"
         >
           <ShieldAlert
             v-if="jevStatus.enabled && (jevStatus.breakerState === 'open' || jevStatus.breakerState === 'half_open')"

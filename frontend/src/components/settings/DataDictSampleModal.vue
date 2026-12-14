@@ -43,29 +43,25 @@ const selectMode = (nextMode: 'random' | 'round_robin') => {
     </template>
 
     <div class="space-y-4">
-      <div class="flex items-center gap-4 text-xs">
-        <label class="flex items-center gap-1.5 cursor-pointer">
-          <input
-            :checked="mode === 'random'"
-            type="radio"
-            name="data-dict-sample-mode"
-            value="random"
-            class="accent-[var(--sp-accent)]"
-            @change="selectMode('random')"
-          >
-          <span>{{ t('settings.dataDictSampleRandom') }}</span>
-        </label>
-        <label class="flex items-center gap-1.5 cursor-pointer">
-          <input
-            :checked="mode === 'round_robin'"
-            type="radio"
-            name="data-dict-sample-mode"
-            value="round_robin"
-            class="accent-[var(--sp-accent)]"
-            @change="selectMode('round_robin')"
-          >
-          <span>{{ t('settings.dataDictSampleRoundRobin') }}</span>
-        </label>
+      <div class="ui-segment" role="group" :aria-label="t('settings.dataDictSample')">
+        <button
+          type="button"
+          class="ui-segment-btn cursor-pointer"
+          :class="mode === 'random' ? 'ui-segment-btn-active' : ''"
+          :aria-pressed="mode === 'random'"
+          @click="selectMode('random')"
+        >
+          {{ t('settings.dataDictSampleRandom') }}
+        </button>
+        <button
+          type="button"
+          class="ui-segment-btn cursor-pointer"
+          :class="mode === 'round_robin' ? 'ui-segment-btn-active' : ''"
+          :aria-pressed="mode === 'round_robin'"
+          @click="selectMode('round_robin')"
+        >
+          {{ t('settings.dataDictSampleRoundRobin') }}
+        </button>
       </div>
 
       <div class="p-3.5 rounded-[var(--sp-radius-lg)] bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)] min-h-[4rem] flex flex-col justify-center">

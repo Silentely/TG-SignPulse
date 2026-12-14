@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { defineAsyncComponent, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import GeneralSettings from '../components/settings/GeneralSettings.vue'
 import TelegramApiSettings from '../components/settings/TelegramApiSettings.vue'
 import TaskRuntimeSettings from '../components/settings/TaskRuntimeSettings.vue'
@@ -39,6 +40,8 @@ const {
   revealSecrets,
   isDirty,
   dirtyLabels,
+  dirtySectionItems,
+  discardAllChanges,
   setJevDirty,
   registerJevSave,
   appVersion,
@@ -79,6 +82,90 @@ const {
   reload: reloadData,
 } = useSettingsPage()
 
+// 兼容单测未挂载 vue-router 场景
+let route: ReturnType<typeof useRoute> | null = null
+let router: ReturnType<typeof useRouter> | null = null
+try {
+  route = useRoute()
+  router = useRouter()
+} catch {
+  route = null
+  router = null
+}
+
+type SettingsGroup = 'all' | 'general' | 'ai' | 'notify' | 'data' | 'system'
+const activeGroup = ref<SettingsGroup>('all')
+const highlightedSection = ref('')
+let highlightTimer: ReturnType<typeof setTimeout> | null = null
+
+const groupTabs = computed<Array<{ id: SettingsGroup; label: string }>>(() => [
+  { id: 'all', label: t('settings.groupAll') },
+  { id: 'general', label: t('settings.groupGeneral') },
+  { id: 'ai', label: t('settings.groupAi') },
+  { id: 'notify', label: t('settings.groupNotify') },
+  { id: 'data', label: t('settings.groupData') },
+  { id: 'system', label: t('settings.groupSystem') },
+])
+
+const showGroup = (group: Exclude<SettingsGroup, 'all'>) =>
+  activeGroup.value === 'all' || activeGroup.value === group
+
+const showTopGrid = computed(
+  () =>
+    activeGroup.value === 'all' ||
+    activeGroup.value === 'general' ||
+    activeGroup.value === 'ai' ||
+    activeGroup.value === 'notify' ||
+    activeGroup.value === 'data',
+)
+
+const scrollToSection = async (sectionKey: string) => {
+  const normalized = sectionKey.trim().toLowerCase()
+  if (!normalized) return
+  if (activeGroup.value !== 'all') {
+    activeGroup.value = 'all'
+  }
+  await nextTick()
+  const el = document.getElementById(`settings-section-${normalized}`)
+  if (el) {
+    el.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    highlightedSection.value = normalized
+    if (highlightTimer) clearTimeout(highlightTimer)
+    highlightTimer = setTimeout(() => {
+      highlightedSection.value = ''
+      highlightTimer = null
+    }, 2200)
+  }
+}
+
+const applySectionQuery = () => {
+  const raw = route?.query?.section
+  const section = typeof raw === 'string' ? raw.trim() : ''
+  if (!section || pageLoading.value) return
+  void scrollToSection(section)
+  if (router && route) {
+    const nextQuery = { ...route.query }
+    delete nextQuery.section
+    void router.replace({ query: nextQuery })
+  }
+}
+
+onMounted(() => {
+  applySectionQuery()
+})
+
+watch(
+  () => [route?.query?.section, pageLoading.value] as const,
+  () => applySectionQuery(),
+)
+
+onUnmounted(() => {
+  if (highlightTimer) {
+    clearTimeout(highlightTimer)
+    highlightTimer = null
+  }
+})
+
 const jevSettingsRef = ref<{ save?: () => Promise<boolean> } | null>(null)
 
 watch(
@@ -89,30 +176,81 @@ watch(
   },
   { immediate: true },
 )
+
+const dirtyChips = computed<Array<{ section: string; label: string }>>(() => {
+  if (dirtySectionItems?.value?.length) return dirtySectionItems.value
+  return (dirtyLabels.value || []).map((label) => ({ section: '', label }))
+})
 </script>
 
 <template>
   <div class="max-w-7xl mx-auto pb-10">
+    <!-- 顶部粘性分组导航栏 -->
+    <div
+      v-if="!pageLoading && !loadFailed"
+      class="sticky top-14 z-10 -mx-1 px-1 py-2 mb-4 bg-[var(--sp-bg)]/90 backdrop-blur-md border-b border-[var(--sp-border-subtle)]"
+    >
+      <nav class="flex items-center gap-1.5 overflow-x-auto custom-scrollbar" :aria-label="t('nav.settings')">
+        <button
+          v-for="tab in groupTabs"
+          :key="tab.id"
+          type="button"
+          class="px-3 py-1.5 rounded-[var(--sp-radius)] text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border"
+          :aria-pressed="activeGroup === tab.id"
+          :class="
+            activeGroup === tab.id
+              ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)] border-[var(--sp-accent)]'
+              : 'bg-[var(--sp-surface)] text-[var(--sp-text-secondary)] border-[var(--sp-border)] hover:border-[var(--sp-border-strong)] hover:text-[var(--sp-text)]'
+          "
+          @click="activeGroup = tab.id"
+        >
+          {{ tab.label }}
+        </button>
+      </nav>
+    </div>
+
     <div
       v-if="isDirty && !pageLoading"
-      class="sticky top-[3.75rem] z-20 mb-4 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs border border-[var(--sp-warning)]/40 bg-[var(--sp-warning-soft)] rounded-[var(--sp-radius)] backdrop-blur-md text-[var(--sp-text)] shadow-[var(--sp-shadow-sm)]"
+      class="sticky top-[6.5rem] z-20 mb-4 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs border border-[var(--sp-warning)]/40 bg-[var(--sp-warning-soft)] rounded-[var(--sp-radius)] backdrop-blur-md text-[var(--sp-text)] shadow-[var(--sp-shadow-sm)]"
       role="status"
     >
-      <div class="min-w-0">
+      <div class="min-w-0 flex-1">
         <div class="font-medium text-[var(--sp-warning-text)]">{{ t('settings.unsavedBanner') }}</div>
-        <div v-if="dirtyLabels.length" class="mt-0.5 text-[10px] text-[var(--sp-text-secondary)]">
-          {{ t('settings.dirtySections') }}: {{ dirtyLabels.join(' · ') }}
+        <div v-if="dirtyChips.length" class="mt-1 flex items-center gap-1.5 flex-wrap">
+          <span class="text-[10px] text-[var(--sp-text-secondary)]">{{ t('settings.dirtySections') }}:</span>
+          <button
+            v-for="chip in dirtyChips"
+            :key="`${chip.section}-${chip.label}`"
+            type="button"
+            class="px-1.5 py-0.5 rounded-[var(--sp-radius-sm)] text-[10px] font-medium bg-[var(--sp-surface)]/80 border border-[var(--sp-warning)]/35 text-[var(--sp-text)] hover:border-[var(--sp-accent)] cursor-pointer"
+            :title="chip.section ? t('settings.dirtyJumpHint') : undefined"
+            @click="chip.section && scrollToSection(chip.section)"
+          >
+            {{ chip.label }}
+          </button>
         </div>
       </div>
-      <button
-        type="button"
-        class="ui-btn-primary !px-3 !py-1.5 !text-xs shrink-0 cursor-pointer"
-        :disabled="saveAllLoading || loading || botLoading || advancedLoading || tgLoading || aiLoading || aiRuntimeLoading"
-        @click="saveAllSettings"
-      >
-        {{ saveAllLoading ? t('common.saving') : t('settings.saveAll') }}
-      </button>
+      <div class="flex items-center gap-2 shrink-0">
+        <button
+          v-if="discardAllChanges"
+          type="button"
+          class="ui-btn-secondary !px-3 !py-1.5 !text-xs cursor-pointer"
+          :disabled="saveAllLoading || loading || botLoading || advancedLoading || tgLoading || aiLoading || aiRuntimeLoading"
+          @click="discardAllChanges()"
+        >
+          {{ t('settings.discardAllChanges') }}
+        </button>
+        <button
+          type="button"
+          class="ui-btn-primary !px-3 !py-1.5 !text-xs cursor-pointer"
+          :disabled="saveAllLoading || loading || botLoading || advancedLoading || tgLoading || aiLoading || aiRuntimeLoading"
+          @click="saveAllSettings"
+        >
+          {{ saveAllLoading ? t('common.saving') : t('settings.saveAll') }}
+        </button>
+      </div>
     </div>
+
     <div v-if="pageLoading" class="grid grid-cols-1 lg:grid-cols-2 gap-6" aria-busy="true">
       <div v-for="i in 4" :key="i" class="ui-card p-6 space-y-4">
         <div class="ui-skeleton h-5 w-32" />
@@ -127,101 +265,180 @@ watch(
       <PageRetry @retry="reloadData" />
     </div>
     <div v-else class="space-y-6">
-
       <!-- 配置卡片双列平衡布局 -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+      <div
+        v-if="showTopGrid"
+        class="grid grid-cols-1 gap-6 items-start"
+        :class="activeGroup === 'all' ? 'lg:grid-cols-2' : ''"
+      >
         <!-- 左列配置卡片：通用设置 + Telegram API + 数据管理 -->
-        <div class="flex flex-col gap-6">
-          <GeneralSettings
-            v-model="settings"
-            :timezone-options="timezoneOptions"
-            :loading="loading"
-            :keepalive-loading="keepaliveLoading"
-            :proxy-set="proxySet"
-            @save="saveSettings"
-            @run-keepalive="runKeepaliveNow"
-          />
-          <TelegramApiSettings
-            v-model="tgConfig"
-            :reveal="{ tgApiHash: revealSecrets.tgApiHash }"
-            :has-api-hash="tgHasApiHash"
-            :api-hash-masked="tgApiHashMasked"
-            :loading="tgLoading"
-            @save="saveTgConfig"
-            @reset="resetTgConfig"
-            @toggle-reveal="toggleReveal"
-          />
-          <DataManagementSettings
-            v-model="settings"
-            :webdav-password-set="webdavPasswordSet"
-            :backup-status="backupStatus"
-            :remote-files="remoteWebdavFiles"
-            :remote-download-name="remoteDownloadName"
-            :data-loading="dataLoading"
-            :backup-loading="backupLoading"
-            :webdav-test-loading="webdavTestLoading"
-            :webdav-list-loading="webdavListLoading"
-            :advanced-loading="advancedLoading"
-            @export-json="handleExport"
-            @import-json="handleImportFile"
-            @backup-export="(opts) => handleBackupExport('webdav', opts)"
-            @backup-download="(opts) => handleDirectDownloadBackup(opts)"
-            @archive-import="(payload) => handleArchiveImport(payload.file, payload.password)"
-            @webdav-test="handleWebdavTest"
-            @webdav-list="handleListRemoteBackups"
-            @webdav-download="handleDownloadRemoteBackup"
-            @save-advanced="saveAdvancedSettings"
-          />
+        <div
+          v-if="showGroup('general') || showGroup('data')"
+          class="flex flex-col gap-6"
+        >
+          <div
+            v-if="showGroup('general')"
+            id="settings-section-general"
+            class="scroll-mt-32 rounded-[var(--sp-radius-card)] transition-shadow"
+            :class="highlightedSection === 'general' ? 'ring-2 ring-[var(--sp-accent)]' : ''"
+          >
+            <GeneralSettings
+              v-model="settings"
+              :timezone-options="timezoneOptions"
+              :loading="loading"
+              :keepalive-loading="keepaliveLoading"
+              :proxy-set="proxySet"
+              @save="saveSettings"
+              @run-keepalive="runKeepaliveNow"
+            />
+          </div>
+          <div
+            v-if="showGroup('general')"
+            id="settings-section-tg"
+            class="scroll-mt-32 rounded-[var(--sp-radius-card)] transition-shadow"
+            :class="highlightedSection === 'tg' ? 'ring-2 ring-[var(--sp-accent)]' : ''"
+          >
+            <TelegramApiSettings
+              v-model="tgConfig"
+              :reveal="{ tgApiHash: revealSecrets.tgApiHash }"
+              :has-api-hash="tgHasApiHash"
+              :api-hash-masked="tgApiHashMasked"
+              :loading="tgLoading"
+              @save="saveTgConfig"
+              @reset="resetTgConfig"
+              @toggle-reveal="toggleReveal"
+            />
+          </div>
+          <div
+            v-if="showGroup('data')"
+            id="settings-section-data"
+            class="scroll-mt-32 rounded-[var(--sp-radius-card)] transition-shadow"
+            :class="highlightedSection === 'data' ? 'ring-2 ring-[var(--sp-accent)]' : ''"
+          >
+            <DataManagementSettings
+              v-model="settings"
+              :webdav-password-set="webdavPasswordSet"
+              :backup-status="backupStatus"
+              :remote-files="remoteWebdavFiles"
+              :remote-download-name="remoteDownloadName"
+              :data-loading="dataLoading"
+              :backup-loading="backupLoading"
+              :webdav-test-loading="webdavTestLoading"
+              :webdav-list-loading="webdavListLoading"
+              :advanced-loading="advancedLoading"
+              @export-json="handleExport"
+              @import-json="handleImportFile"
+              @backup-export="(opts) => handleBackupExport('webdav', opts)"
+              @backup-download="(opts) => handleDirectDownloadBackup(opts)"
+              @archive-import="(payload) => handleArchiveImport(payload.file, payload.password)"
+              @webdav-test="handleWebdavTest"
+              @webdav-list="handleListRemoteBackups"
+              @webdav-download="handleDownloadRemoteBackup"
+              @save-advanced="saveAdvancedSettings"
+            />
+          </div>
         </div>
 
         <!-- 右列配置卡片：AI 配置 + JEV 语义接口 + Bot 通知 + 任务执行策略 -->
-        <div class="flex flex-col gap-6">
-          <AiSettings
-            v-model:ai-model-value="aiConfig"
-            :reveal="{ aiKey: revealSecrets.aiKey }"
-            :ai-loading="aiLoading"
-            :key-decrypt-failed="aiKeyDecryptFailed"
-            @save-ai="saveAiConfig"
-            @test-ai="testAi"
-            @toggle-reveal="toggleReveal"
-          />
-          <JevSettings
-            ref="jevSettingsRef"
-            @update:dirty="setJevDirty?.($event)"
-          />
-          <BotNotifySettings
-            v-model="settings"
-            :bot-token-set="botTokenSet"
-            :reveal="{ botToken: revealSecrets.botToken }"
-            :bot-loading="botLoading"
-            :bot-test-loading="botTestLoading"
-            @save="saveBotSettings"
-            @test="testBot"
-            @toggle-reveal="toggleReveal"
-          />
-          <TaskRuntimeSettings
-            v-model="settings"
-            :loading="aiRuntimeLoading"
-            @save="saveAiRuntime"
-          />
+        <div
+          v-if="showGroup('ai') || showGroup('notify')"
+          class="flex flex-col gap-6"
+        >
+          <div
+            v-if="showGroup('ai')"
+            id="settings-section-ai"
+            class="scroll-mt-32 rounded-[var(--sp-radius-card)] transition-shadow"
+            :class="highlightedSection === 'ai' ? 'ring-2 ring-[var(--sp-accent)]' : ''"
+          >
+            <AiSettings
+              v-model:ai-model-value="aiConfig"
+              :reveal="{ aiKey: revealSecrets.aiKey }"
+              :ai-loading="aiLoading"
+              :key-decrypt-failed="aiKeyDecryptFailed"
+              @save-ai="saveAiConfig"
+              @test-ai="testAi"
+              @toggle-reveal="toggleReveal"
+            />
+          </div>
+          <div
+            v-if="showGroup('ai')"
+            id="settings-section-jev"
+            class="scroll-mt-32 rounded-[var(--sp-radius-card)] transition-shadow"
+            :class="highlightedSection === 'jev' ? 'ring-2 ring-[var(--sp-accent)]' : ''"
+          >
+            <JevSettings
+              ref="jevSettingsRef"
+              @update:dirty="setJevDirty?.($event)"
+            />
+          </div>
+          <div
+            v-if="showGroup('notify')"
+            id="settings-section-notify"
+            class="scroll-mt-32 rounded-[var(--sp-radius-card)] transition-shadow"
+            :class="highlightedSection === 'notify' ? 'ring-2 ring-[var(--sp-accent)]' : ''"
+          >
+            <BotNotifySettings
+              v-model="settings"
+              :bot-token-set="botTokenSet"
+              :reveal="{ botToken: revealSecrets.botToken }"
+              :bot-loading="botLoading"
+              :bot-test-loading="botTestLoading"
+              @save="saveBotSettings"
+              @test="testBot"
+              @toggle-reveal="toggleReveal"
+            />
+          </div>
+          <div
+            v-if="showGroup('ai')"
+            id="settings-section-runtime"
+            class="scroll-mt-32 rounded-[var(--sp-radius-card)] transition-shadow"
+            :class="highlightedSection === 'runtime' ? 'ring-2 ring-[var(--sp-accent)]' : ''"
+          >
+            <TaskRuntimeSettings
+              v-model="settings"
+              :loading="aiRuntimeLoading"
+              @save="saveAiRuntime"
+            />
+          </div>
         </div>
       </div>
 
-      <!-- 素材数据字典（底部通栏，双栏展示使用概览与我的字典） -->
-      <DataDictSettings />
+      <!-- 素材数据字典（底部通栏） -->
+      <div
+        v-if="showGroup('data')"
+        id="settings-section-dict"
+        class="scroll-mt-32 rounded-[var(--sp-radius-card)] transition-shadow"
+        :class="highlightedSection === 'dict' ? 'ring-2 ring-[var(--sp-accent)]' : ''"
+      >
+        <DataDictSettings />
+      </div>
 
-      <RuntimeDiagnosticsSettings :runtime-status="runtimeStatus" />
+      <div
+        v-if="showGroup('system')"
+        id="settings-section-diagnostics"
+        class="scroll-mt-32 rounded-[var(--sp-radius-card)] transition-shadow"
+        :class="highlightedSection === 'diagnostics' ? 'ring-2 ring-[var(--sp-accent)]' : ''"
+      >
+        <RuntimeDiagnosticsSettings :runtime-status="runtimeStatus" />
+      </div>
 
       <!-- 关于与系统信息卡片（底部通栏） -->
-      <AboutSettings
-        :app-version="appVersion"
-        :version-loading="versionLoading"
-        :check-loading="checkLoading"
-        :version-banner="versionBanner"
-        :runtime-status="runtimeStatus"
-        :memory-stats="memoryStats"
-        @check-update="handleCheckUpdate(true)"
-      />
+      <div
+        v-if="showGroup('system')"
+        id="settings-section-about"
+        class="scroll-mt-32 rounded-[var(--sp-radius-card)] transition-shadow"
+        :class="highlightedSection === 'about' ? 'ring-2 ring-[var(--sp-accent)]' : ''"
+      >
+        <AboutSettings
+          :app-version="appVersion"
+          :version-loading="versionLoading"
+          :check-loading="checkLoading"
+          :version-banner="versionBanner"
+          :runtime-status="runtimeStatus"
+          :memory-stats="memoryStats"
+          @check-update="handleCheckUpdate(true)"
+        />
+      </div>
     </div>
   </div>
 </template>

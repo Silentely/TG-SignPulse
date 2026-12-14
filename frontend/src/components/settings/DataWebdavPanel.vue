@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
+import CustomSelect from '../CustomSelect.vue'
 import type { SettingsFormState } from '../../lib/settings-form'
 import type { BackupStatus, RemoteBackupFile } from '../../lib/api'
 
@@ -46,11 +47,6 @@ const update = <K extends keyof SettingsFormState>(key: K, value: SettingsFormSt
 
 const onStringInput = (key: keyof SettingsFormState, e: Event) => {
   update(key, (e.target as HTMLInputElement).value as never)
-}
-
-const onArchiveFormatChange = (e: Event) => {
-  const value = (e.target as HTMLSelectElement).value as 'auto' | 'tar.gz' | 'spbak'
-  emit('update:archiveFormat', value)
 }
 
 const onArchivePasswordInput = (e: Event) => {
@@ -333,18 +329,20 @@ const applyWebdavPreset = (preset: WebdavPreset) => {
     <!-- 立即创建备份主按钮 -->
     <div class="pt-4 border-t border-[var(--sp-border)] space-y-3">
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <label class="block">
-          <span class="text-xs font-medium text-[var(--sp-text-secondary)]">{{ t('settings.archiveFormatLabel') }}</span>
-          <select
-            :value="archiveFormat"
-            class="ui-input mt-1 w-full"
-            @change="onArchiveFormatChange"
-          >
-            <option value="auto">{{ t('settings.archiveFormatAuto') }}</option>
-            <option value="tar.gz">{{ t('settings.archiveFormatTarGz') }}</option>
-            <option value="spbak">{{ t('settings.archiveFormatSpbak') }}</option>
-          </select>
-        </label>
+        <div class="space-y-1">
+          <label for="webdav-archive-format" class="block text-xs font-medium text-[var(--sp-text-secondary)]">{{ t('settings.archiveFormatLabel') }}</label>
+          <CustomSelect
+            id="webdav-archive-format"
+            :model-value="archiveFormat"
+            :aria-label="t('settings.archiveFormatLabel')"
+            :options="[
+              { label: t('settings.archiveFormatAuto'), value: 'auto' },
+              { label: t('settings.archiveFormatTarGz'), value: 'tar.gz' },
+              { label: t('settings.archiveFormatSpbak'), value: 'spbak' },
+            ]"
+            @update:model-value="(val) => emit('update:archiveFormat', String(val) as 'auto' | 'tar.gz' | 'spbak')"
+          />
+        </div>
         <label class="block">
           <span class="text-xs font-medium text-[var(--sp-text-secondary)]">{{ t('settings.archivePasswordLabel') }}</span>
           <input

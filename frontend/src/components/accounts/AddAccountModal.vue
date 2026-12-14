@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { Phone, QrCode, FileDown } from '@lucide/vue'
+import { computed, nextTick, ref, toRef, watch } from 'vue'
+import { ChevronDown, ChevronRight, Phone, QrCode, FileDown } from '@lucide/vue'
 import Modal from '../Modal.vue'
 import AccountApiCredentials from './AccountApiCredentials.vue'
 import AddAccountCodeStep from './AddAccountCodeStep.vue'
@@ -14,6 +14,7 @@ import {
 import { getAuthToken } from '../../lib/api/core'
 import { useI18n } from '../../composables/useI18n'
 import { useToast } from '../../composables/useToast'
+import { useFormDirtyGuard } from '../../composables/useFormDirtyGuard'
 import { devLog } from '../../lib/devLog'
 
 const { t } = useI18n()
@@ -60,6 +61,10 @@ const form = ref({
 
 const loading = ref(false)
 const error = ref('')
+const activeAuthSession = ref(false)
+const showMoreOptions = ref(false)
+const requires2FA = ref(false)
+const twoFaInputRef = ref<HTMLInputElement | null>(null)
 
 /** 高级设置（账号级 API 凭据）组件引用：提交前展开并展示校验错误 */
 const apiCredentialsRef = ref<InstanceType<typeof AccountApiCredentials> | null>(null)
@@ -86,7 +91,6 @@ const ensureApiCredentialsValid = (): boolean => {
     canKeepExistingHash: canKeepExistingHash.value,
   })
   if (check.valid) return true
-  // 错误文案由面板内联展示：避免用户补齐后顶部仍残留过期提示
   apiCredentialsRef.value?.expand()
   return false
 }
@@ -96,7 +100,6 @@ const apiCredentialPayload = (): { api_id?: string; api_hash?: string } => {
   const apiId = form.value.api_id.trim()
   const apiHash = form.value.api_hash.trim()
   if (!apiId && !apiHash) return {}
-  // 重登沿用已保存凭据：两项都不下发，避免只传 api_id 触发成对校验
   if (canKeepExistingHash.value && !apiHash) return {}
   return { api_id: apiId || undefined, api_hash: apiHash || undefined }
 }
@@ -116,6 +119,9 @@ const reset = () => {
   }
   error.value = ''
   loading.value = false
+  activeAuthSession.value = false
+  showMoreOptions.value = false
+  requires2FA.value = false
 }
 
 watch(
@@ -130,16 +136,43 @@ watch(
   },
 )
 
-// 切换登录方式时保留共享字段（账号名、备注、密码、代理、TData 密码、API 凭据），仅清除错误与加载状态
+// 切换登录方式时保留共享字段，仅清除错误、加载状态与待验证状态
 watch(loginMethod, () => {
   if (!props.isOpen) return
   error.value = ''
   loading.value = false
+  activeAuthSession.value = false
+  requires2FA.value = false
 })
 
-const handleClose = () => {
-  reset()
-  emit('close')
+// 仅当存在进行中的验证码/扫码/已选导入文件会话时触发防丢拦截（不影响纯查看/重登取消）
+const { requestClose } = useFormDirtyGuard({
+  isDirty: activeAuthSession,
+  active: toRef(props, 'isOpen'),
+  guardBeforeUnload: false,
+  guardRouteLeave: false,
+  getPrompt: () => ({
+    title: t('common.discardChanges'),
+    message: t('addAccount.discardConfirm'),
+    confirmText: t('common.discardChanges'),
+    cancelText: t('common.cancel'),
+    danger: true,
+  }),
+})
+
+const handleRequestClose = () => {
+  if (loading.value) return
+  void requestClose(() => {
+    reset()
+    emit('close')
+  })
+}
+
+const handleRequirePassword = async () => {
+  requires2FA.value = true
+  showMoreOptions.value = true
+  await nextTick()
+  twoFaInputRef.value?.focus()
 }
 
 /** 登录成功后保存备注：失败仅告警，不阻断登录流程 */
@@ -154,14 +187,25 @@ const saveRemarkIfPresent = async (token: string) => {
 
 const finishWithToast = async (token: string, toastKey: 'addAccount.loginSuccess' | 'addAccount.importSuccess') => {
   await saveRemarkIfPresent(token)
+  activeAuthSession.value = false
   loading.value = false
   toast.success(t(toastKey))
+  reset()
   emit('success')
-  handleClose()
+  emit('close')
 }
 
 const handleLoginSuccess = (token: string) => finishWithToast(token, 'addAccount.loginSuccess')
 const handleImportSuccess = (token: string) => finishWithToast(token, 'addAccount.importSuccess')
+
+const primaryCtaLabel = computed(() => {
+  if (loading.value) return t('common.processing')
+  if (loginMethod.value === 'qr') {
+    if (!qrStepRef.value?.hasQrSession) return t('addAccount.getQr')
+    return t('addAccount.confirmSave')
+  }
+  return t('addAccount.confirmSave')
+})
 
 const handleSave = async () => {
   const token = getAuthToken()
@@ -185,16 +229,19 @@ const handleSave = async () => {
 <template>
   <Modal
     :isOpen="isOpen"
-    @close="handleClose"
     :title="loginMethod === 'code' ? t('addAccount.codeTitle') : loginMethod === 'qr' ? t('addAccount.qrTitle') : t('addAccount.importTitle')"
+    size="md"
+    :busy="loading"
+    :close-on-backdrop="!loading && !activeAuthSession"
+    @close="handleRequestClose"
+    @shortcut-submit="handleSave"
   >
     <div class="space-y-4 pb-2">
-      <!-- 登录方式分段切换：普通开关按钮组（aria-pressed），
-           不用 tablist/tab 角色——tabs 语义承诺方向键漫游与 tabpanel 关联，本组件未实现 -->
+      <!-- 登录方式分段切换 -->
       <div class="ui-segment !grid-cols-3" role="group" :aria-label="t('addAccount.loginMethod')">
         <button
           type="button"
-          class="ui-segment-btn"
+          class="ui-segment-btn cursor-pointer"
           :class="loginMethod === 'code' ? 'ui-segment-btn-active' : ''"
           :aria-pressed="loginMethod === 'code'"
           @click="loginMethod = 'code'"
@@ -204,7 +251,7 @@ const handleSave = async () => {
         </button>
         <button
           type="button"
-          class="ui-segment-btn"
+          class="ui-segment-btn cursor-pointer"
           :class="loginMethod === 'qr' ? 'ui-segment-btn-active' : ''"
           :aria-pressed="loginMethod === 'qr'"
           @click="loginMethod = 'qr'"
@@ -214,7 +261,7 @@ const handleSave = async () => {
         </button>
         <button
           type="button"
-          class="ui-segment-btn"
+          class="ui-segment-btn cursor-pointer"
           :class="loginMethod === 'import' ? 'ui-segment-btn-active' : ''"
           :aria-pressed="loginMethod === 'import'"
           @click="loginMethod = 'import'"
@@ -228,7 +275,7 @@ const handleSave = async () => {
         {{ error }}
       </div>
 
-      <!-- Common Fields -->
+      <!-- 核心字段：账号名 + 对应登录方式主体 -->
       <div class="space-y-1.5">
         <label class="ui-label" for="add-account-name">
           {{ t('addAccount.accountName') }} <span class="text-[var(--sp-danger-text)]">*</span>
@@ -243,18 +290,6 @@ const handleSave = async () => {
         >
       </div>
 
-      <div class="space-y-1.5">
-        <label class="ui-label" for="add-account-remark">{{ t('addAccount.remark') }}</label>
-        <input
-          id="add-account-remark"
-          v-model="form.remark"
-          type="text"
-          :placeholder="t('addAccount.remarkPlaceholder')"
-          class="ui-input"
-        >
-      </div>
-
-      <!-- Code specific fields -->
       <AddAccountCodeStep
         v-if="loginMethod === 'code'"
         ref="codeStepRef"
@@ -267,9 +302,26 @@ const handleSave = async () => {
         :on-login-success="handleLoginSuccess"
         @update:loading="loading = $event"
         @update:error="error = $event"
+        @update:active-session="activeAuthSession = $event"
+        @require-password="handleRequirePassword"
       />
 
-      <!-- Import specific fields -->
+      <AddAccountQrStep
+        v-if="loginMethod === 'qr'"
+        ref="qrStepRef"
+        :account-name="form.account_name"
+        :password="form.password"
+        :proxy="form.proxy"
+        :loading="loading"
+        :ensure-api-credentials-valid="ensureApiCredentialsValid"
+        :get-api-credential-payload="apiCredentialPayload"
+        :on-login-success="handleLoginSuccess"
+        @update:loading="loading = $event"
+        @update:error="error = $event"
+        @update:active-session="activeAuthSession = $event"
+        @require-password="handleRequirePassword"
+      />
+
       <AddAccountImportStep
         v-if="loginMethod === 'import'"
         ref="importStepRef"
@@ -283,13 +335,15 @@ const handleSave = async () => {
         @update:tdata-password="form.tdata_password = $event"
         @update:loading="loading = $event"
         @update:error="error = $event"
+        @update:active-session="activeAuthSession = $event"
       />
 
-      <!-- Cloud Password (only for Code & QR) -->
-      <div v-if="loginMethod !== 'import'" class="space-y-1.5">
+      <!-- 按需出现的两步验证输入框（触发 SESSION_PASSWORD_NEEDED 时自动展开并聚焦） -->
+      <div v-if="loginMethod !== 'import' && (requires2FA || form.password)" class="space-y-1.5">
         <label class="ui-label" for="add-account-2fa">{{ t('addAccount.cloudPassword') }}</label>
         <input
           id="add-account-2fa"
+          ref="twoFaInputRef"
           v-model="form.password"
           type="password"
           autocomplete="new-password"
@@ -298,19 +352,54 @@ const handleSave = async () => {
         >
       </div>
 
-      <!-- Proxy for ALL -->
-      <div class="space-y-1.5">
-        <label class="ui-label" for="add-account-proxy">{{ t('addAccount.proxy') }}</label>
-        <input
-          id="add-account-proxy"
-          v-model="form.proxy"
-          type="text"
-          :placeholder="t('addAccount.proxyPlaceholder')"
-          class="ui-input"
+      <!-- 折叠更多次要选项（备注 / 代理 / 未触发时的 2FA 密码） -->
+      <div class="border border-[var(--sp-border)] rounded-[var(--sp-radius)] bg-[var(--sp-surface-subtle)]">
+        <button
+          type="button"
+          class="w-full px-3 py-2 flex items-center justify-between text-xs font-medium text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)] cursor-pointer"
+          :aria-expanded="showMoreOptions"
+          @click="showMoreOptions = !showMoreOptions"
         >
+          <span>{{ t('addAccount.moreOptions') }}</span>
+          <ChevronDown v-if="showMoreOptions" class="w-3.5 h-3.5 text-[var(--sp-text-muted)]" />
+          <ChevronRight v-else class="w-3.5 h-3.5 text-[var(--sp-text-muted)]" />
+        </button>
+        <div v-if="showMoreOptions" class="px-3 pb-3 pt-1 space-y-3 border-t border-[var(--sp-border-subtle)]">
+          <div class="space-y-1.5">
+            <label class="ui-label" for="add-account-remark">{{ t('addAccount.remark') }}</label>
+            <input
+              id="add-account-remark"
+              v-model="form.remark"
+              type="text"
+              :placeholder="t('addAccount.remarkPlaceholder')"
+              class="ui-input"
+            >
+          </div>
+          <div v-if="loginMethod !== 'import' && !requires2FA && !form.password" class="space-y-1.5">
+            <label class="ui-label" for="add-account-2fa-opt">{{ t('addAccount.cloudPassword') }}</label>
+            <input
+              id="add-account-2fa-opt"
+              v-model="form.password"
+              type="password"
+              autocomplete="new-password"
+              :placeholder="t('addAccount.cloudPasswordPlaceholder')"
+              class="ui-input"
+            >
+          </div>
+          <div class="space-y-1.5">
+            <label class="ui-label" for="add-account-proxy">{{ t('addAccount.proxy') }}</label>
+            <input
+              id="add-account-proxy"
+              v-model="form.proxy"
+              type="text"
+              :placeholder="t('addAccount.proxyPlaceholder')"
+              class="ui-input"
+            >
+          </div>
+        </div>
       </div>
 
-      <!-- 账号级 API 凭据：默认收起，成对填写或均留空 -->
+      <!-- 账号级 API 凭据：保持直达入口（重登测试与用户高级设置共用） -->
       <AccountApiCredentials
         ref="apiCredentialsRef"
         v-model:api-id="form.api_id"
@@ -321,28 +410,14 @@ const handleSave = async () => {
         :api-hash-masked="initialApiHashMasked"
         :keep-api-id="savedApiId"
       />
-
-      <!-- QR specific block -->
-      <AddAccountQrStep
-        v-if="loginMethod === 'qr'"
-        ref="qrStepRef"
-        :account-name="form.account_name"
-        :password="form.password"
-        :proxy="form.proxy"
-        :loading="loading"
-        :ensure-api-credentials-valid="ensureApiCredentialsValid"
-        :get-api-credential-payload="apiCredentialPayload"
-        :on-login-success="handleLoginSuccess"
-        @update:loading="loading = $event"
-        @update:error="error = $event"
-      />
     </div>
 
     <template #footer>
       <div class="w-full flex justify-end gap-2.5">
         <button
           type="button"
-          @click="handleClose"
+          :disabled="loading"
+          @click="handleRequestClose"
           class="ui-btn-secondary !px-5 !py-2 cursor-pointer"
         >
           {{ t('common.cancel') }}
@@ -351,9 +426,10 @@ const handleSave = async () => {
           type="button"
           @click="handleSave"
           :disabled="loading"
-          class="ui-btn-primary !px-5 !py-2 cursor-pointer"
+          class="ui-btn-primary !px-5 !py-2 cursor-pointer inline-flex items-center gap-1.5"
         >
-          {{ loading ? t('common.processing') : t('addAccount.confirmSave') }}
+          <span v-if="loading" class="ui-spinner !w-3.5 !h-3.5 !border-2" aria-hidden="true" />
+          {{ primaryCtaLabel }}
         </button>
       </div>
     </template>

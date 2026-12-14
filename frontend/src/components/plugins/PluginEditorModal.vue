@@ -19,6 +19,7 @@ import {
   Sparkles,
 } from '@lucide/vue'
 import Modal from '../Modal.vue'
+import PluginWorkspaceTabs from './PluginWorkspaceTabs.vue'
 import PythonCodeEditor, { type PythonCodeEditorExpose } from './PythonCodeEditor.vue'
 import { useI18n } from '../../composables/useI18n'
 import { usePluginsCenterContext } from '../../composables/usePluginsCenter'
@@ -83,9 +84,18 @@ const setSourceEditorRef = (el: unknown) => {
   <Modal
     :title="`${t('settings.pluginsSourceTitle')}: ${currentSourcePlugin?.name ?? ''}`"
     :is-open="isSourceModalOpen"
-    :max-width-class="isEditorFullscreen ? '!max-w-none !w-[98vw] !h-[94vh] !max-h-[94vh] !flex !flex-col' : 'max-w-3xl'"
+    :size="isEditorFullscreen ? 'full' : '2xl'"
+    :busy="savingSource"
+    :close-on-backdrop="!savingSource && !isEditingSource"
     @close="handleCloseSourceModal"
   >
+    <template #subheader>
+      <PluginWorkspaceTabs
+        v-if="currentSourcePlugin?.name"
+        active="editor"
+        :plugin-name="currentSourcePlugin.name"
+      />
+    </template>
     <template #header-extra>
       <div class="flex items-center gap-1.5 ml-2">
         <button

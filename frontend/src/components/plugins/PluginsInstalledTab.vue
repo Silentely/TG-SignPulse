@@ -128,7 +128,7 @@ const {
         <select
           v-model="sortBy"
           aria-label="排序方式"
-          class="ui-input !h-8 !text-xs !px-2.5 !py-0 !w-36 shrink-0"
+          class="ui-select !h-8 !text-xs !pl-2.5 !pr-8 !py-0 !w-36 shrink-0"
         >
           <option value="default">{{ t('settings.pluginsSortDefault') }}</option>
           <option value="runs">{{ t('settings.pluginsSortRuns') }}</option>
@@ -205,9 +205,9 @@ const {
             :class="filterType === 'issue' ? 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)] border-[var(--sp-danger)]/50' : 'text-[var(--sp-danger-text)] bg-[var(--sp-danger-soft)] border-[var(--sp-danger)]/30 hover:border-[var(--sp-danger)]/60'"
             @click="filterType = filterType === 'issue' ? 'all' : 'issue'"
           >
-            <span>⚠️</span>
+            <AlertTriangle class="w-3.5 h-3.5 shrink-0" />
             <span>{{ t('settings.pluginsFilterTabIssue') }}</span>
-            <span class="px-1 py-0.2 rounded-full text-[10px] bg-[var(--sp-danger)] text-white font-bold leading-tight">
+            <span class="px-1 py-0.2 rounded-full text-[10px] bg-[var(--sp-danger)] text-[var(--sp-accent-fg)] font-bold leading-tight">
               {{ issuePluginsCount }}
             </span>
           </button>
@@ -252,7 +252,7 @@ const {
           type="button"
           class="px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-all border"
           :class="filterCategory === cat.key
-            ? 'bg-[var(--sp-accent)] text-white border-[var(--sp-accent)] font-semibold'
+            ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)] border-[var(--sp-accent)] font-semibold'
             : 'bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] border-transparent hover:border-[var(--sp-border-strong)]'"
           @click="filterCategory = cat.key"
         >

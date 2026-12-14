@@ -9,6 +9,7 @@ import { getAuthToken } from '../lib/api/core'
 import { useLatestResponseGuard } from '../lib/latest-response'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
+import { useSearchShortcut } from '../composables/useSearchShortcut'
 import { useAccountsStore } from '../stores/accounts'
 import { useAccountBatchCheck } from '../composables/useAccountBatchCheck'
 import type { AccountUiItem } from '../lib/types'
@@ -77,7 +78,10 @@ const deviceAccountName = ref('')
 const showOfficialMessagesModal = ref(false)
 const officialMessagesAccountName = ref('')
 const searchQuery = ref('')
+const searchInputRef = ref<HTMLInputElement | null>(null)
 const loadError = ref(false)
+
+useSearchShortcut(searchInputRef)
 
 const filteredAccounts = computed(() =>
   filterAccountsByQuery(accounts.value, searchQuery.value),
@@ -155,7 +159,7 @@ onMounted(async () => {
   void resumeActiveBatchJob()
 })
 
-watch(() => route.query.account, () => applyAccountQuery())
+watch(() => [route.query.account, route.query.action] as const, () => applyAccountQuery())
 
 onUnmounted(() => {
   disposed = true
@@ -166,13 +170,18 @@ onUnmounted(() => {
 
 const changePlan = ref<AccountChangePlan | null>(null)
 const changeLoading = ref(false)
+const deletingPreviewName = ref('')
 const changeError = ref('')
 const handleDelete = async (name: string) => {
+  if (deletingPreviewName.value) return
+  deletingPreviewName.value = name
   try {
     changeError.value = ''
     changePlan.value = await previewAccountChange(getAuthToken(), name, 'delete')
   } catch (e: unknown) {
     notifyApiError(e, 'accounts.deleteFailed')
+  } finally {
+    deletingPreviewName.value = ''
   }
 }
 const closeImpactModal = () => {
@@ -218,19 +227,41 @@ const openEdit = (acc: AccountUiItem) => {
   showEditModal.value = true
 }
 
-/** 仪表盘健康卡深链：定位到指定账号并直接打开编辑弹窗（内含重新登录入口） */
+/** 仪表盘/命令面板深链：定位到指定账号编辑框，或直接打开添加账号弹窗 */
 const applyAccountQuery = () => {
   if (loadError.value) return
+  const action = typeof route.query.action === 'string' ? route.query.action.trim() : ''
   const q = route.query.account
   const name = typeof q === 'string' ? q.trim() : ''
-  if (!name) return
-  // 一次性深链：消费掉 query，避免之后每次回到账号页都重新弹出编辑框
+  if (!name && action !== 'add') return
+
   const restQuery = { ...route.query }
   delete restQuery.account
+  delete restQuery.action
   void router.replace({ query: restQuery })
+
+  if (action === 'add') {
+    openAddModal('code')
+    return
+  }
   searchQuery.value = name
   const target = accounts.value.find((item) => item.name === name)
   if (target) openEdit(target)
+}
+
+const isAccountUnhealthy = (acc: AccountUiItem) =>
+  acc.status === 'error' || Boolean(acc.raw?.needs_relogin)
+
+const startReloginFromCard = (acc: AccountUiItem) => {
+  handleRelogin({
+    name: acc.name,
+    apiId: acc.raw?.api_id != null ? String(acc.raw.api_id) : '',
+    apiHash: '',
+  })
+  // 若未通过 EditAccountModal 离场触发，直接在下一帧打开重登弹窗
+  if (pendingReloginName.value) {
+    onEditModalClosed()
+  }
 }
 
 const openDevices = (name: string) => {
@@ -347,6 +378,7 @@ const goTasks = (name: string) => {
         <div class="relative flex-1 min-w-0 max-w-md">
           <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--sp-text-muted)] pointer-events-none" />
           <input
+            ref="searchInputRef"
             v-model="searchQuery"
             type="search"
             class="ui-input !pl-8 !h-9 !text-xs"
@@ -422,7 +454,7 @@ const goTasks = (name: string) => {
           </button>
           <button
             type="button"
-            class="ui-btn-primary !px-3 !py-2 !text-xs inline-flex items-center gap-1 cursor-pointer"
+            class="ui-btn-secondary !px-3 !py-2 !text-xs inline-flex items-center gap-1 cursor-pointer"
             :disabled="batchChecking"
             :title="batchChecking ? t('accounts.batchChecking') : undefined"
             @click="handleBatchCheck"
@@ -430,6 +462,14 @@ const goTasks = (name: string) => {
             <span v-if="batchChecking" class="ui-spinner !w-3.5 !h-3.5 !border-2" />
             <CheckCircle2 v-else class="w-3.5 h-3.5" />
             {{ batchChecking ? t('accounts.batchChecking') : t('accounts.batchCheck') }}
+          </button>
+          <button
+            type="button"
+            class="ui-btn-primary hidden sm:inline-flex !px-3 !py-2 !text-xs items-center gap-1 cursor-pointer"
+            @click="openAddModal('code')"
+          >
+            <Plus class="w-3.5 h-3.5" />
+            {{ t('accounts.addAccount') }}
           </button>
         </div>
       </div>
@@ -492,44 +532,66 @@ const goTasks = (name: string) => {
         </div>
       </div>
 
-      <!-- Actions：竖排布局保留，语义走 ui-row-action -->
-      <div class="mt-auto pt-3 border-t border-[var(--sp-border)] grid grid-cols-7 gap-0.5">
-        <button type="button" class="ui-row-action ui-row-action--stack" :disabled="batchChecking || isCheckingAccount(acc.name)" :title="t('accounts.checkStatus')" @click="handleCheck(acc.name)">
-          <span v-if="isCheckingAccount(acc.name)" class="ui-spinner !w-3.5 !h-3.5 !border-2" />
-          <Play v-else class="w-3.5 h-3.5" />
-          <span>{{ t('accounts.check') }}</span>
-        </button>
-        <button type="button" class="ui-row-action ui-row-action--stack" :title="t('accounts.viewTasks')" @click="goTasks(acc.name)">
-          <Zap class="w-3.5 h-3.5" />
-          <span>{{ t('accounts.tasks') }}</span>
-        </button>
-        <button type="button" class="ui-row-action ui-row-action--stack" :title="t('accounts.viewLogs')" @click="goLogs(acc.name)">
-          <FileText class="w-3.5 h-3.5" />
-          <span>{{ t('accounts.logs') }}</span>
-        </button>
-        <button type="button" class="ui-row-action ui-row-action--stack" :title="t('accounts.devices')" @click="openDevices(acc.name)">
-          <MonitorSmartphone class="w-3.5 h-3.5" />
-          <span>{{ t('accounts.devicesShort') }}</span>
-        </button>
-        <button type="button" class="ui-row-action ui-row-action--stack" :title="t('accounts.officialMessages')" @click="openOfficialMessages(acc.name)">
-          <MessageCircle class="w-3.5 h-3.5" />
-          <span>{{ t('accounts.officialMessagesShort') }}</span>
-        </button>
-        <button type="button" class="ui-row-action ui-row-action--stack" :title="t('accounts.edit')" @click="openEdit(acc)">
-          <Edit2 class="w-3.5 h-3.5" />
-          <span>{{ t('accounts.editBtn') }}</span>
-        </button>
-        <button type="button" class="ui-row-action ui-row-action--stack ui-row-action--danger" :title="t('accounts.deleteBtn')" @click="handleDelete(acc.name)">
-          <Trash2 class="w-3.5 h-3.5" />
-          <span>{{ t('accounts.deleteBtn') }}</span>
-        </button>
+      <!-- 会话异常直达重登提示 -->
+      <button
+        v-if="isAccountUnhealthy(acc)"
+        type="button"
+        class="mb-3 w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[var(--sp-radius)] border border-[var(--sp-danger)]/30 bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)] text-xs font-medium hover:bg-[var(--sp-danger)]/15 transition-colors cursor-pointer"
+        @click="startReloginFromCard(acc)"
+      >
+        <span class="truncate">{{ acc.message || t('accounts.reloginNeededHint') }}</span>
+        <span class="shrink-0 font-semibold underline">{{ t('accounts.reloginNow') }}</span>
+      </button>
+
+      <!-- Actions：分两行规整排布，保留全部 7 项高频操作零折叠直达 -->
+      <div class="mt-auto pt-3 border-t border-[var(--sp-border)] space-y-1">
+        <div class="grid grid-cols-4 gap-1">
+          <button type="button" class="ui-row-action ui-row-action--stack" :disabled="batchChecking || isCheckingAccount(acc.name)" :title="t('accounts.checkStatus')" @click="handleCheck(acc.name)">
+            <span v-if="isCheckingAccount(acc.name)" class="ui-spinner !w-3.5 !h-3.5 !border-2" />
+            <Play v-else class="w-3.5 h-3.5" />
+            <span>{{ t('accounts.check') }}</span>
+          </button>
+          <button type="button" class="ui-row-action ui-row-action--stack" :title="t('accounts.viewTasks')" @click="goTasks(acc.name)">
+            <Zap class="w-3.5 h-3.5" />
+            <span>{{ t('accounts.tasks') }}</span>
+          </button>
+          <button type="button" class="ui-row-action ui-row-action--stack" :title="t('accounts.viewLogs')" @click="goLogs(acc.name)">
+            <FileText class="w-3.5 h-3.5" />
+            <span>{{ t('accounts.logs') }}</span>
+          </button>
+          <button type="button" class="ui-row-action ui-row-action--stack" :title="t('accounts.edit')" @click="openEdit(acc)">
+            <Edit2 class="w-3.5 h-3.5" />
+            <span>{{ t('accounts.editBtn') }}</span>
+          </button>
+        </div>
+        <div class="grid grid-cols-3 gap-1 pt-1 border-t border-[var(--sp-border-subtle)]">
+          <button type="button" class="ui-row-action ui-row-action--stack" :title="t('accounts.devices')" @click="openDevices(acc.name)">
+            <MonitorSmartphone class="w-3.5 h-3.5" />
+            <span>{{ t('accounts.devicesShort') }}</span>
+          </button>
+          <button type="button" class="ui-row-action ui-row-action--stack" :title="t('accounts.officialMessages')" @click="openOfficialMessages(acc.name)">
+            <MessageCircle class="w-3.5 h-3.5" />
+            <span>{{ t('accounts.officialMessagesShort') }}</span>
+          </button>
+          <button
+            type="button"
+            class="ui-row-action ui-row-action--stack ui-row-action--danger"
+            :disabled="deletingPreviewName === acc.name"
+            :title="t('accounts.deleteBtn')"
+            @click="handleDelete(acc.name)"
+          >
+            <span v-if="deletingPreviewName === acc.name" class="ui-spinner !w-3.5 !h-3.5 !border-2" />
+            <Trash2 v-else class="w-3.5 h-3.5" />
+            <span>{{ t('accounts.deleteBtn') }}</span>
+          </button>
+        </div>
       </div>
     </div>
     </div>
     </div>
 
-    <!-- FAB for Adding Account -->
-    <div class="fixed ui-safe-fab z-40 flex flex-col items-end gap-2">
+    <!-- FAB for Adding Account (Mobile) -->
+    <div class="fixed ui-safe-fab z-40 flex flex-col items-end gap-2 sm:hidden">
       <button 
         type="button"
         class="ui-fab cursor-pointer"

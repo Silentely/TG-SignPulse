@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Copy, Database, RefreshCw, Trash2 } from '@lucide/vue'
 import Modal from '../Modal.vue'
+import PluginWorkspaceTabs from './PluginWorkspaceTabs.vue'
 import { useI18n } from '../../composables/useI18n'
 import { usePluginsCenterContext } from '../../composables/usePluginsCenter'
 
@@ -24,10 +25,19 @@ const {
   <Modal
     :is-open="isStorageModalOpen"
     :title="t('settings.pluginsStorageTitle', { name: currentStoragePlugin?.name || '' })"
-    max-width-class="max-w-3xl"
+    variant="drawer"
+    size="xl"
     @close="isStorageModalOpen = false"
   >
-    <div class="space-y-3.5 text-xs max-h-[70vh] overflow-y-auto pr-1">
+    <template #subheader>
+      <PluginWorkspaceTabs
+        v-if="currentStoragePlugin?.name"
+        active="storage"
+        :plugin-name="currentStoragePlugin.name"
+      />
+    </template>
+
+    <div class="space-y-3.5 text-xs">
       <!-- 头部统计与操作 -->
       <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--sp-border)] flex-wrap">
         <div class="flex items-center gap-2 text-[11px] font-mono">
@@ -67,7 +77,7 @@ const {
           type="button"
           class="px-2 py-0.5 rounded text-[11px] font-mono transition-colors"
           :class="selectedStorageNamespace === 'all'
-            ? 'bg-[var(--sp-accent)] text-white font-semibold'
+            ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)] font-semibold'
             : 'bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)]'"
           @click="selectedStorageNamespace = 'all'"
         >
@@ -79,7 +89,7 @@ const {
           type="button"
           class="px-2 py-0.5 rounded text-[11px] font-mono transition-colors inline-flex items-center gap-1"
           :class="selectedStorageNamespace === ns.namespace
-            ? 'bg-[var(--sp-accent)] text-white font-semibold'
+            ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)] font-semibold'
             : 'bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)]'"
           @click="selectedStorageNamespace = ns.namespace"
         >
@@ -158,5 +168,15 @@ const {
         </div>
       </div>
     </div>
+
+    <template #footer>
+      <button
+        type="button"
+        class="ui-btn-secondary !px-3.5 !py-1.5 !text-xs cursor-pointer"
+        @click="isStorageModalOpen = false"
+      >
+        {{ t('common.close') }}
+      </button>
+    </template>
   </Modal>
 </template>
