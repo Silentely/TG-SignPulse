@@ -44,6 +44,7 @@ vi.mock('../lib/api', () => api)
 
 import { useTaskListActions } from '../composables/useTaskListActions'
 import { useAuthStore } from '../stores/auth'
+import { mapSignTaskToListFields, withModeIcon } from '../lib/task-list-map'
 
 describe('useTaskListActions', () => {
   beforeEach(() => {
@@ -109,6 +110,30 @@ describe('useTaskListActions', () => {
     expect(selectedTaskIds.value.size).toBe(0)
     expect(loadTasks).toHaveBeenCalled()
   })
+
+  it.each(['enable', 'disable', 'delete', 'run'] as const)(
+    'sends only the selected account when batching %s for same-named tasks',
+    async (action) => {
+      const labels = {
+        noTarget: '', listenMode: '', notExecuted: '', continuousRunning: '',
+        paused: '', success: '', failed: '', chatFallbackPrefix: '',
+      }
+      const tasks = ['acc1', 'acc2'].map((account) => {
+        const task = makeTaskUi({ raw: { account_name: account, account_names: [account] } })
+        return withModeIcon(mapSignTaskToListFields(task.raw, labels), task.modeIcon)
+      })
+      const { actions, selectedTaskIds } = setup(tasks)
+      selectedTaskIds.value = new Set([tasks[1].id])
+      api.batchSignTasks.mockResolvedValue({ success_count: 1, fail_count: 0, results: [] })
+
+      await actions.runBatch(action)
+
+      expect(api.batchSignTasks).toHaveBeenCalledWith(
+        'tok', [{ name: tasks[1].name, account_name: 'acc2' }], action,
+      )
+      expect(tasks[0].id).not.toBe(tasks[1].id)
+    },
+  )
 
   it('runBatch delete aborts when confirm rejected', async () => {
     confirmMock.confirm.mockResolvedValueOnce(false)

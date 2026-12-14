@@ -124,8 +124,11 @@ export function mapSignTaskToListFields(
     lastRunStr = `${task.last_run.success ? labels.success : labels.failed}-${formatShortDateTime(task.last_run.time, true)}`
   }
 
+  const groupId = task.task_group_id?.trim()
   return {
-    id: task.name,
+    id: groupId
+      ? JSON.stringify(['group', groupId])
+      : JSON.stringify(['account', resolveTaskAccountName(task), task.name]),
     name: task.name,
     scheduleMode,
     targetStr,
