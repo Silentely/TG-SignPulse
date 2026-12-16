@@ -277,8 +277,12 @@ class DurableExecutionController:
             return True
         try:
             intents = self._intent_sink()
+            checkpoints = self._checkpoint_sink()
             for scope_id in self._scope_run_ids():
                 if intents.list_uncertain_for_run(scope_id):
+                    return True
+                latest = checkpoints.load_latest(scope_id)
+                if latest is not None and latest.business_status == "unknown":
                     return True
         except Exception:  # noqa: BLE001
             # 扫描失败不掩盖已记录的异常分类。
@@ -317,9 +321,23 @@ class DurableExecutionController:
                 error_message=str(result.get("error") or "timeout"),
             )
             return BusinessResult.FAILED
+        target_categories = {
+            target.get("failure_category")
+            for target in result.get("targets") or []
+            if isinstance(target, dict)
+        }
+        join_failure = next(
+            (
+                code
+                for code in ("join_chat_needs_manual", "join_chat_pending_approval")
+                if code in target_categories
+            ),
+            None,
+        )
         self._transition(
             ExecutionStatus.FAILED,
             business_status=BusinessResult.FAILED,
+            failure_code=join_failure,
             error_message=str(result.get("error") or "sign task failed"),
         )
         return BusinessResult.FAILED

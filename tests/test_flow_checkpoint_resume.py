@@ -281,7 +281,7 @@ async def test_failed_node_checkpoint_records_terminal_fail_and_blocks_resume():
 
 
 def test_graph_has_nested_execution_detects_subflow_and_parallel():
-    """含嵌套执行节点的图回退非持久执行，避免子图检查点污染顶层作用域。"""
+    """含嵌套执行节点的图需要保护并行分支的持久 Intent 写入。"""
     from tg_signer.core.flow_checkpoint_adapter import graph_has_nested_execution
     from tg_signer.core.flow_models import ParallelNode, SubflowNode
 

@@ -80,6 +80,7 @@ class ScopedFlowContext:
         self.last_output: str = ""
         self.topic_last_outputs: Dict[tuple[int, int], str] = {}
         self.operation_receipts: list[OperationReceipt] = []
+        self.checkpoint_owner_node_id: str | None = None
         self.last_received_text: str = ""
         self.target_messages: list[TargetMessage] = []
 

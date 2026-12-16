@@ -1210,3 +1210,51 @@ async def test_retry_helper_edges(factory):
     )
     assert res["status"] == "success"
     assert executed == ["n2", "n3"]
+
+
+@pytest.mark.asyncio
+async def test_parallel_child_intents_share_top_checkpoint_without_id_collision(
+    factory,
+):
+    from tg_signer.core.flow_models import ParallelNode
+
+    child = ExecutionGraph(
+        entry_node_id="action", nodes={"action": ActionNode(id="action")}
+    )
+    graph = ExecutionGraph(
+        entry_node_id="parent",
+        nodes={
+            "parent": ParallelNode(id="parent", branches=[child, child]),
+        },
+    )
+    ctrl = DurableExecutionController(_job("parallel_unique"), session_factory=factory)
+    assert ctrl.prepare() == "run"
+    binding = ctrl.binding()
+    scope_id = binding.scope_run_id(7, None)
+
+    async def executor(node, ctx):
+        mark_operation_attempted()
+        await asyncio.sleep(0)
+        return StepOutcome(node_id=node.id, status=NodeStatus.SUCCESS)
+
+    result = await run_pulseflow_with_checkpoints(
+        PulseFlowEngine(),
+        graph,
+        ScopedFlowContext(),
+        executor,
+        run_id=scope_id,
+        sink=binding.checkpoint_sink,
+        intent_sink=binding.intent_sink,
+    )
+
+    assert result["status"] == "success"
+    intents = binding.intent_sink.list_for_run(scope_id)
+    assert len({intent.operation_id for intent in intents}) == 2
+    assert all(
+        intent.node_id == "parent" and intent.state == OperationAttemptState.CONFIRMED
+        for intent in intents
+    )
+    checkpoint = binding.checkpoint_sink.load_latest(scope_id)
+    assert checkpoint.step_index == 1
+    assert checkpoint.completed_node_ids == ["parent"]
+    assert ctrl.conclude({"success": True}) == BusinessResult.CONFIRMED

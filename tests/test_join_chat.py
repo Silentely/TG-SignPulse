@@ -471,3 +471,174 @@ async def test_kurigram_session_debug_hides_join_requests(caplog, monkeypatch):
     assert "ImportChatInvite" not in caplog.text
     assert "JoinChannel" not in caplog.text
     assert "updates.GetState" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["subflow", "parallel"])
+@pytest.mark.parametrize(
+    "state", [OperationAttemptState.ATTEMPTED, OperationAttemptState.UNKNOWN]
+)
+async def test_composite_join_unconfirmed_receipt_stops_parent(kind, state):
+    from tg_signer.core.flow_models import NodeStatus, StepOutcome
+
+    child = {
+        "entry_node_id": "join",
+        "nodes": {
+            "join": {"action_type": "JOIN_CHAT", "params": {"chat": "@group_name"}}
+        },
+    }
+    parent = (
+        {"node_type": "subflow", "subflow_graph": child}
+        if kind == "subflow"
+        else {"node_type": "parallel", "mode": "all", "branches": [child]}
+    )
+    graph = ExecutionGraph.compile(
+        {
+            "entry_node_id": "parent",
+            "nodes": {
+                "parent": {
+                    **parent,
+                    "next_node_id": "COMPLETE",
+                    "on_failure_node_id": "COMPLETE",
+                },
+            },
+        }
+    )
+    ctx = ScopedFlowContext()
+
+    async def executor(node, scope):
+        receipt = scope.begin_operation("join:1", node.id, 1, "telegram")
+        receipt.state = state
+        return StepOutcome(node_id=node.id, status=NodeStatus.SUCCESS)
+
+    result = await PulseFlowEngine().run(graph, ctx, executor)
+    assert result["status"] == "failed"
+    assert result["business_status"] == "unknown"
+    assert result["non_retryable"] is True
+    assert ctx.step_outcomes["parent"].status == NodeStatus.FAILED
+    assert len(result["operation_receipts"]) == 1
+    assert result["operation_receipts"][0]["operation_id"].startswith("parent.")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "response", "expected_status"),
+    [
+        ("parallel", ConnectionError("RPC result lost"), "unknown"),
+        ("parallel", errors.InviteRequestSent(), "PENDING_APPROVAL"),
+        ("subflow", errors.InviteRequestSent(), "PENDING_APPROVAL"),
+    ],
+)
+async def test_composite_join_durable_preserves_unknown_or_pending(
+    tmp_path, monkeypatch, kind, response, expected_status
+):
+    from backend.infrastructure.persistence import UnitOfWork
+    from backend.infrastructure.queue import ClaimedJob, TriggerSource
+    from backend.services.durable_execution import DurableExecutionController
+    from tg_signer.core.flow_durable import BusinessResult, ExecutionStatus
+    from tg_signer.core.flow_durable_binding import (
+        reset_durable_binding,
+        set_durable_binding,
+    )
+    from tg_signer.core.signer_config import SignerConfigMixin
+    from tg_signer.core.signer_matchers import SignerMatchersMixin
+    from tg_signer.core.signer_runner import SignerRunnerMixin
+
+    class TaskRunner(Runner, SignerRunnerMixin, SignerConfigMixin, SignerMatchersMixin):
+        task_name = "daily"
+        _skip_peer_warmup = True
+
+    db = create_engine(f"sqlite:///{tmp_path / 'composite.db'}")
+    Base.metadata.create_all(db)
+    factory = sessionmaker(bind=db)
+    job = ClaimedJob(
+        job_id="job",
+        run_id="composite",
+        account_name="test",
+        task_name="daily",
+        trigger_source=TriggerSource.SCHEDULED,
+        fencing_token=1,
+        attempt=1,
+        max_attempts=3,
+        payload={},
+    )
+    ctrl = DurableExecutionController(job, session_factory=factory)
+    assert ctrl.prepare() == "run"
+    binding = ctrl.binding()
+    runner = TaskRunner(tmp_path, response)
+    runner.context = runner.ensure_ctx()
+    monkeypatch.delenv("PULSEFLOW_ENGINE_OVERRIDE", raising=False)
+    monkeypatch.setenv("SIGN_TASK_FLOW_RETRY_ATTEMPTS", "3")
+    child = {
+        "entry_node_id": "join",
+        "nodes": {
+            "join": {"action_type": "JOIN_CHAT", "params": {"chat": "@group_name"}}
+        },
+    }
+    other = {
+        "entry_node_id": "join",
+        "nodes": {"join": {"node_type": "delay", "delay_seconds": 0}},
+    }
+    parent = (
+        {"node_type": "subflow", "subflow_graph": child}
+        if kind == "subflow"
+        else {"node_type": "parallel", "mode": "all", "branches": [child, other]}
+    )
+    chat = SignChatV3(
+        chat_id=-1001234567,
+        flow_graph={
+            "entry_node_id": "parent",
+            "nodes": {
+                "parent": {
+                    **parent,
+                    "next_node_id": "COMPLETE",
+                    "on_failure_node_id": "COMPLETE",
+                },
+            },
+        },
+    )
+
+    token = set_durable_binding(binding)
+    try:
+        task = SimpleNamespace(chats=[chat])
+        targets = await runner._run_config_chats(task)
+        if expected_status == "PENDING_APPROVAL":
+            recovered = await runner._run_config_chats(task)
+            assert recovered[0]["failure_category"] == "join_chat_pending_approval"
+    finally:
+        reset_durable_binding(token)
+
+    runner.app.join_chat.assert_awaited_once()
+    scope = binding.scope_run_id(chat.chat_id, chat.message_thread_id)
+    checkpoint = binding.checkpoint_sink.load_latest(scope)
+    assert checkpoint.completed_node_ids == ["parent"]
+    parent_result = checkpoint.node_results["parent"]
+    assert parent_result["status"] == "failed"
+    assert targets[0]["retry_safe"] is False
+    if expected_status == "unknown":
+        assert parent_result["business_status"] == "unknown"
+        assert checkpoint.business_status == "unknown"
+        assert targets[0]["business_status"] == "unknown"
+        assert binding.intent_sink.list_uncertain_for_run(scope)[0].node_id == "parent"
+        assert (
+            ctrl.conclude({"success": False, "targets": targets})
+            == BusinessResult.NEEDS_REVIEW
+        )
+        expected_execution = ExecutionStatus.UNCERTAIN
+    else:
+        assert parent_result["join_status"] == expected_status
+        assert targets[0]["failure_category"] == "join_chat_pending_approval"
+        assert (
+            ctrl.conclude({"success": False, "targets": targets})
+            == BusinessResult.FAILED
+        )
+        expected_execution = ExecutionStatus.FAILED
+
+    with UnitOfWork(factory) as uow:
+        row = uow.executions.get_by_run_id(job.run_id)
+        assert row.execution_status == expected_execution.value
+        assert row.failure_code == (
+            "uncertain_side_effect"
+            if expected_status == "unknown"
+            else "join_chat_pending_approval"
+        )

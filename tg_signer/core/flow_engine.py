@@ -8,6 +8,7 @@ import logging
 import re
 import time
 from collections import OrderedDict
+from dataclasses import replace
 from typing import Any, Awaitable, Callable, Dict, Optional, Pattern, Tuple
 
 from tg_signer.core.flow_context import ScopedFlowContext
@@ -36,6 +37,7 @@ from tg_signer.core.flow_models import (
 )
 from tg_signer.core.operation_receipts import (
     OperationAttemptState,
+    OperationReceipt,
     UnknownOperationResult,
 )
 from tg_signer.core.timeout_defaults import (
@@ -59,6 +61,65 @@ from tg_signer.semantic.action_policy import (
 )
 
 logger = logging.getLogger("tg_signer.flow_engine")
+
+
+def _merge_child_receipts(
+    ctx: ScopedFlowContext, child: ScopedFlowContext, node_id: str, prefix: str
+) -> list[OperationReceipt]:
+    receipts = [
+        replace(
+            receipt,
+            operation_id=f"{prefix}.{receipt.operation_id}",
+            node_id=f"{node_id}:{receipt.node_id}",
+        )
+        for receipt in child.operation_receipts
+    ]
+    ctx.operation_receipts.extend(receipts)
+    return receipts
+
+
+def _blocked_composite_outcome(
+    node_id: str, child_results: list[dict[str, Any]], receipts: list[OperationReceipt]
+) -> StepOutcome | None:
+    if any(
+        result.get("business_status") == "unknown" for result in child_results
+    ) or any(
+        receipt.state
+        in {OperationAttemptState.ATTEMPTED, OperationAttemptState.UNKNOWN}
+        for receipt in receipts
+    ):
+        error = UnknownOperationResult(f"节点 {node_id} 的子图包含结果不确定的外部操作")
+        return StepOutcome(
+            node_id=node_id,
+            status=NodeStatus.FAILED,
+            signal=FlowSignal.HALT_FAIL,
+            error=error,
+            output_text=str(error),
+            updates_last_output=False,
+            details={"business_status": "unknown"},
+        )
+
+    from tg_signer.core.join_chat import JoinChatError, JoinChatResult, JoinChatStatus
+
+    for status, message in (
+        (JoinChatStatus.NEEDS_MANUAL, "子图的加群动作需要人工验证"),
+        (JoinChatStatus.PENDING_APPROVAL, "子图的加群动作正在等待管理员审批"),
+    ):
+        if any(
+            result.get("failure_code") == f"join_chat_{status.value.lower()}"
+            for result in child_results
+        ):
+            error = JoinChatError(JoinChatResult(status, message))
+            return StepOutcome(
+                node_id=node_id,
+                status=NodeStatus.FAILED,
+                signal=FlowSignal.HALT_FAIL,
+                error=error,
+                output_text=str(error),
+                updates_last_output=False,
+                details={"join_status": status.value, "business_status": "failed"},
+            )
+    return None
 
 
 def normalize_text_for_matching(text: str) -> str:
@@ -609,7 +670,11 @@ class PulseFlowEngine:
         }
         receipts = getattr(ctx, "operation_receipts", [])
         unknown_operation = any(
-            r.state == OperationAttemptState.UNKNOWN for r in receipts
+            r.state in {OperationAttemptState.ATTEMPTED, OperationAttemptState.UNKNOWN}
+            for r in receipts
+        ) or any(
+            outcome.details.get("business_status") == "unknown"
+            for outcome in ctx.step_outcomes.values()
         )
         res["business_status"] = (
             "unknown"
@@ -625,9 +690,13 @@ class PulseFlowEngine:
                 else ("not_evaluated" if is_success else "failed")
             )
         )
-        if is_success and any(
-            so.details.get("business_status") == "partial"
-            for so in ctx.step_outcomes.values()
+        if (
+            is_success
+            and not unknown_operation
+            and any(
+                so.details.get("business_status") == "partial"
+                for so in ctx.step_outcomes.values()
+            )
         ):
             res["business_status"] = "partial"
         res["operation_receipts"] = [
@@ -774,6 +843,7 @@ class PulseFlowEngine:
             system=copy.deepcopy(ctx.system),
             account=copy.deepcopy(ctx.account),
         )
+        sub_ctx.checkpoint_owner_node_id = ctx.checkpoint_owner_node_id or node.id
         sub_ctx.vars = copy.deepcopy(ctx.vars)
         sub_ctx.last_output = ctx.last_output
 
@@ -792,11 +862,11 @@ class PulseFlowEngine:
                 on_step_start=on_step_start,
                 on_step_finish=on_step_finish,
             )
-        except asyncio.CancelledError:
-            for receipt in sub_ctx.operation_receipts:
-                receipt.operation_id = f"{node.id}.{receipt.operation_id}"
-                ctx.operation_receipts.append(receipt)
-            raise
+        finally:
+            sub_receipts = _merge_child_receipts(ctx, sub_ctx, node.id, node.id)
+        blocked = _blocked_composite_outcome(node.id, [sub_res], sub_receipts)
+        if blocked is not None:
+            return blocked
         is_sub_ok = sub_res.get("status") == "success"
 
         extracted = {}
@@ -821,6 +891,7 @@ class PulseFlowEngine:
             output_text=f"Subflow finished with status: {sub_res.get('status')}",
             extracted_vars=extracted,
             updates_last_output=True,
+            details={"business_status": sub_res.get("business_status")},
         )
 
     async def _run_parallel_node(
@@ -861,6 +932,9 @@ class PulseFlowEngine:
                 system=copy.deepcopy(ctx.system),
                 account=copy.deepcopy(ctx.account),
             )
+            branch_ctx.checkpoint_owner_node_id = (
+                ctx.checkpoint_owner_node_id or node.id
+            )
             branch_ctx.vars = copy.deepcopy(ctx.vars)
             branch_ctx.last_output = ctx.last_output
             branch_contexts[index] = branch_ctx
@@ -895,11 +969,9 @@ class PulseFlowEngine:
         except asyncio.CancelledError:
             # 外层节点超时时，正常汇总尚未执行。已结束的分支也可能留下未知回执。
             for index, branch_ctx in branch_contexts.items():
-                for receipt in branch_ctx.operation_receipts:
-                    receipt.operation_id = (
-                        f"{node.id}.branch{index}.{receipt.operation_id}"
-                    )
-                    ctx.operation_receipts.append(receipt)
+                _merge_child_receipts(
+                    ctx, branch_ctx, node.id, f"{node.id}.branch{index}"
+                )
             raise
 
         merged_vars: Dict[str, Any] = {}
@@ -908,7 +980,7 @@ class PulseFlowEngine:
         failed_count = 0
 
         for r in results:
-            if isinstance(r, Exception):
+            if isinstance(r, BaseException):
                 failed_count += 1
                 continue
             branch_res, branch_ctx = r
@@ -947,25 +1019,25 @@ class PulseFlowEngine:
         if conflicts and policy == "fail":
             is_overall_success = False
             merged_vars = {}
-        if is_overall_success and node.join_strategy == "merge":
-            ctx.vars.update(merged_vars)
-
         branch_details = []
-        branch_unknown = False
+        child_results = []
+        receipts_before = len(ctx.operation_receipts)
         for index, result in enumerate(results):
-            if isinstance(result, Exception):
+            branch_ctx = branch_contexts.get(index)
+            branch_receipts = (
+                _merge_child_receipts(
+                    ctx, branch_ctx, node.id, f"{node.id}.branch{index}"
+                )
+                if branch_ctx is not None
+                else []
+            )
+            if isinstance(result, BaseException):
                 branch_details.append(
                     {"branch_index": index, "status": "failed", "error": str(result)}
                 )
                 continue
-            branch_res, _branch_ctx = result
-            branch_receipts = list(_branch_ctx.operation_receipts)
-            branch_unknown = branch_unknown or any(
-                receipt.state.value == "unknown" for receipt in branch_receipts
-            )
-            for receipt in branch_receipts:
-                receipt.operation_id = f"{node.id}.branch{index}.{receipt.operation_id}"
-                ctx.operation_receipts.append(receipt)
+            branch_res, _ = result
+            child_results.append(branch_res)
             branch_details.append(
                 {
                     "branch_index": index,
@@ -990,6 +1062,15 @@ class PulseFlowEngine:
                 }
             )
 
+        blocked = _blocked_composite_outcome(
+            node.id, child_results, ctx.operation_receipts[receipts_before:]
+        )
+        if blocked is not None:
+            blocked.details["branches"] = branch_details
+            return blocked
+        if is_overall_success and node.join_strategy == "merge":
+            ctx.vars.update(merged_vars)
+
         return StepOutcome(
             node_id=node.id,
             status=NodeStatus.SUCCESS if is_overall_success else NodeStatus.FAILED,
@@ -1003,13 +1084,9 @@ class PulseFlowEngine:
                 "branches": branch_details,
                 "execution_status": "completed",
                 "business_status": (
-                    "unknown"
-                    if branch_unknown
-                    else (
-                        "partial"
-                        if failed_count and succeeded_count
-                        else ("failed" if failed_count else "confirmed")
-                    )
+                    "partial"
+                    if failed_count and succeeded_count
+                    else ("failed" if failed_count else "confirmed")
                 ),
                 "variable_conflicts": conflicts,
             },

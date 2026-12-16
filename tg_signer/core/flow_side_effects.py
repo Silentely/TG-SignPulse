@@ -17,6 +17,7 @@ import asyncio
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Protocol
+from uuid import uuid4
 
 from tg_signer.core.flow_context import ScopedFlowContext
 from tg_signer.core.flow_durable import ExecutionStatus
@@ -267,16 +268,22 @@ def wrap_executor_with_side_effect_guard(
             )
 
         attempt = 1 + sum(r.node_id == node.id for r in ctx.operation_receipts)
-        op_id = f"{run_id}:{node.id}:{attempt}"
+        owner_node_id = ctx.checkpoint_owner_node_id or node.id
+        # 子图局部节点 ID 可重复。持久记录绑定到顶层提交节点，供恢复时校验。
+        op_id = (
+            f"{run_id}:{uuid4().hex}"
+            if ctx.checkpoint_owner_node_id is not None
+            else f"{run_id}:{node.id}:{attempt}"
+        )
 
         # Stage 1 & 2: Operation Planned -> Intent persisted (not_started)
         intent_sink.record_planned(
             operation_id=op_id,
             run_id=run_id,
-            node_id=node.id,
+            node_id=owner_node_id,
             attempt=attempt,
             kind=kind,
-            evidence={"node_type": type(node).__name__},
+            evidence={"node_type": type(node).__name__, "action_node_id": node.id},
         )
         receipt = ctx.begin_operation(op_id, node.id, attempt, kind)
 

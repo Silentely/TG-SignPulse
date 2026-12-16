@@ -6,6 +6,7 @@ Evolves the existing ``PulseFlowEngine`` via its ``on_step_finish`` hook and
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import inspect
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Protocol
@@ -23,7 +24,9 @@ from tg_signer.core.flow_models import (
     BaseFlowNode,
     ExecutionGraph,
     NodeStatus,
+    ParallelNode,
     StepOutcome,
+    SubflowNode,
     WaitEventNode,
 )
 from tg_signer.core.flow_side_effects import (
@@ -44,34 +47,10 @@ class NonRecoverableCheckpointError(RuntimeError):
 
 
 def graph_has_nested_execution(graph: ExecutionGraph) -> bool:
-    """图是否包含子流程/并行分支等“嵌套执行”节点。
-
-    嵌套子图会复用同一 ``on_step_finish`` 与运行作用域写检查点，内部节点会
-    混入顶层的 ``next_node_id``；顶层恢复无法区分内部节点，可能误判整次运行
-    成功（跳过后续节点）或从顶层图找不到节点而失败。持久恢复支持子图命名
-    空间之前，这类图回退到非持久引擎执行，保持改造前的行为。
-    """
-    from tg_signer.core.flow_models import ParallelNode, SubflowNode
-
-    seen: set[int] = set()
-
-    def _walk(candidate: ExecutionGraph) -> bool:
-        marker = id(candidate)
-        if marker in seen:
-            return False
-        seen.add(marker)
-        for node in candidate.nodes.values():
-            if isinstance(node, (SubflowNode, ParallelNode)):
-                return True
-            sub_graph = getattr(node, "subflow_graph", None)
-            if isinstance(sub_graph, ExecutionGraph) and _walk(sub_graph):
-                return True
-            for branch in getattr(node, "branches", ()) or ():
-                if isinstance(branch, ExecutionGraph) and _walk(branch):
-                    return True
-        return False
-
-    return _walk(graph)
+    """检测子流程或并行节点，以便在写入持久 Intent 时串行化动作。"""
+    return any(
+        isinstance(node, (SubflowNode, ParallelNode)) for node in graph.nodes.values()
+    )
 
 
 class CheckpointSink(Protocol):
@@ -136,8 +115,20 @@ def _derive_business_status(
     ``not_evaluated``，会把已确认的等待节点或 partial 结果误降级。
     """
     states = {str(r.get("state") or "") for r in receipts if isinstance(r, dict)}
-    if OperationAttemptState.UNKNOWN.value in states:
+    if states & {
+        OperationAttemptState.ATTEMPTED.value,
+        OperationAttemptState.UNKNOWN.value,
+    } or any(
+        isinstance(result, dict) and result.get("business_status") == "unknown"
+        for result in node_results.values()
+    ):
         return "unknown"
+    if any(
+        isinstance(result, dict)
+        and result.get("join_status") in {"PENDING_APPROVAL", "NEEDS_MANUAL"}
+        for result in node_results.values()
+    ):
+        return "failed"
     if any(
         isinstance(result, dict) and result.get("business_status") == "partial"
         for result in node_results.values()
@@ -193,7 +184,7 @@ async def run_pulseflow_with_checkpoints(
                 StepOutcome.from_dict({"node_id": action_id, **previous})
             )
 
-    effective_executor = (
+    guarded_executor = (
         wrap_executor_with_side_effect_guard(
             executor,
             run_id=run_id,
@@ -204,10 +195,34 @@ async def run_pulseflow_with_checkpoints(
         else executor
     )
 
+    execution_lock = (
+        asyncio.Lock()
+        if intent_sink is not None and graph_has_nested_execution(graph)
+        else None
+    )
+
+    async def _execute(node: BaseFlowNode, context: ScopedFlowContext) -> StepOutcome:
+        if execution_lock is None:
+            return await guarded_executor(node, context)
+        # 同一运行作用域里的并行分支不能把另一个分支正在执行的 Intent 当作崩溃残留。
+        async with execution_lock:
+            return await guarded_executor(node, context)
+
+    async def _notify_finish(
+        node: BaseFlowNode, outcome: StepOutcome, context: ScopedFlowContext
+    ) -> None:
+        if on_step_finish is not None:
+            res = on_step_finish(node, outcome, context)
+            if inspect.isawaitable(res):
+                await res
+
     async def _wrapped_finish(
         node: BaseFlowNode, outcome: StepOutcome, context: ScopedFlowContext
     ) -> None:
         nonlocal step_counter
+        if context is not ctx:
+            await _notify_finish(node, outcome, context)
+            return
         step_counter += 1
         if node.id not in completed_ids:
             completed_ids.append(node.id)
@@ -257,15 +272,12 @@ async def run_pulseflow_with_checkpoints(
         )
         sink.save(cp)
 
-        if on_step_finish is not None:
-            res = on_step_finish(node, outcome, context)
-            if inspect.isawaitable(res):
-                await res
+        await _notify_finish(node, outcome, context)
 
     return await engine.run(
         graph,
         ctx,
-        effective_executor,
+        _execute,
         event_bus=event_bus,
         on_step_start=on_step_start,
         on_step_finish=_wrapped_finish,
@@ -338,6 +350,11 @@ def assess_run_start_safety(
                 )
     else:
         latest = checkpoint_sink.load_latest(run_id)
+    if latest is not None and latest.business_status == "unknown":
+        raise UncertainSideEffectError(
+            f"Run '{run_id}' has a checkpoint with an unknown external operation result",
+            policy=policy,
+        )
     return latest
 
 
