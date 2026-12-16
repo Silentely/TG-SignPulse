@@ -11,6 +11,7 @@ All SDK monkey patches are isolated here with explicit justification:
 3. ``Session.START_TIMEOUT = 5``:
    Preserves handshake tolerance on slow proxies.
 4. Session logger filter suppresses outgoing join payloads with invite credentials.
+5. Known join approval errors are translated without relying on SDK diagnostics files.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from tg_signer.compat import BaseClient, Session, patch_kurigram_compat, raw
+from tg_signer.compat import BaseClient, Session, errors, patch_kurigram_compat, raw
 from tg_signer.utils import read_positive_float_env, read_positive_int_env
 
 logger = logging.getLogger("tg-signer")
@@ -35,6 +36,12 @@ _ORIGINAL_SQLITE3_CONNECT = sqlite3.connect
 _ORIGINAL_INVOKE = BaseClient.invoke
 join_chat_before_rpc: ContextVar[Optional[Callable[[], None]]] = ContextVar(
     "join_chat_before_rpc", default=None
+)
+JOIN_APPROVAL_RPC_IDS = frozenset(
+    {
+        "CHAT_JOIN_REQUEST_PENDING",
+        "CHAT_JOIN_PASSWORD_REQUIRED",
+    }
 )
 _GET_CHANNEL_DIFF_SEMAPHORE = asyncio.Semaphore(50)
 
@@ -291,10 +298,52 @@ def _filter_join_rpc_payload(record: logging.LogRecord) -> bool:
     return True
 
 
+def _install_join_approval_rpc_patch() -> None:
+    original = getattr(errors.RPCError, "raise_it", None)
+    if original is None or getattr(
+        original, "_tg_signpulse_join_approval_patched", False
+    ):
+        return
+
+    def raise_it(rpc_error: Any, rpc_type: type) -> None:
+        code = rpc_error.error_code
+        rpc_id = rpc_error.error_message
+        if (
+            abs(code) == 400
+            and rpc_id in JOIN_APPROVAL_RPC_IDS
+            and (
+                rpc_type
+                in (
+                    raw.functions.channels.JoinChannel,
+                    raw.functions.messages.ImportChatInvite,
+                )
+                or (
+                    join_chat_before_rpc.get() is not None
+                    and rpc_type
+                    in (
+                        raw.functions.InvokeWithoutUpdates,
+                        raw.functions.InvokeWithTakeout,
+                    )
+                )
+            )
+        ):
+            # Kurigram 对未收录 ID 先写诊断文件，写入失败会吞掉服务端结果。
+            raise errors.BadRequest(
+                value=f"[{abs(code)} {rpc_id}]",
+                rpc_name=rpc_type.QUALNAME,
+                is_signed=code < 0,
+            )
+        original(rpc_error, rpc_type)
+
+    raise_it._tg_signpulse_join_approval_patched = True
+    errors.RPCError.raise_it = staticmethod(raise_it)
+
+
 def install_all_kurigram_patches() -> None:
     """Install all vetted Kurigram compatibility patches idempotently."""
     patch_kurigram_compat()
     install_storage_open_patch()
+    _install_join_approval_rpc_patch()
     Session.START_TIMEOUT = 5
     logging.getLogger(Session.__module__).addFilter(_filter_join_rpc_payload)
     if not getattr(BaseClient.invoke, "_tg_signpulse_invoke_patched", False):

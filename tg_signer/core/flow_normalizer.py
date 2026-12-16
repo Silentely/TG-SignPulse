@@ -726,7 +726,7 @@ class GraphNormalizer:
 
         elif ntype == FlowNodeType.DELAY:
             return DelayNode(
-                seconds=float(getattr(step, "delay_seconds", 1.0) or 1.0),
+                seconds=step.delay_seconds,
                 **common_kwargs,
             )
 

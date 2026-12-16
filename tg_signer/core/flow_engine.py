@@ -79,7 +79,11 @@ def _merge_child_receipts(
 
 
 def _blocked_composite_outcome(
-    node_id: str, child_results: list[dict[str, Any]], receipts: list[OperationReceipt]
+    node_id: str,
+    child_results: list[dict[str, Any]],
+    receipts: list[OperationReceipt],
+    *,
+    retrying: bool = False,
 ) -> StepOutcome | None:
     if any(
         result.get("business_status") == "unknown" for result in child_results
@@ -124,6 +128,26 @@ def _blocked_composite_outcome(
                 updates_last_output=False,
                 details={"join_status": status.value, "business_status": "failed"},
             )
+    if retrying and any(
+        receipt.state == OperationAttemptState.CONFIRMED
+        and receipt.evidence.get("join_status") == JoinChatStatus.JOINED.value
+        for receipt in receipts
+    ):
+        result = JoinChatResult(
+            JoinChatStatus.FAILED, "加群已确认，节点未完成，已停止自动重试"
+        )
+        return StepOutcome(
+            node_id=node_id,
+            status=NodeStatus.FAILED,
+            signal=FlowSignal.HALT_FAIL,
+            error=JoinChatError(result),
+            output_text=result.text,
+            updates_last_output=False,
+            details={
+                "join_status": JoinChatStatus.JOINED.value,
+                "business_status": "failed",
+            },
+        )
     return None
 
 
@@ -509,11 +533,18 @@ class PulseFlowEngine:
                         }
                     ]
                     is_timeout = isinstance(error, (asyncio.TimeoutError, TimeoutError))
-                    if is_timeout and not unconfirmed and new_receipts:
-                        # 并行取消路径已汇入各分支回执，已知审批结果也能阻止重入。
-                        blocked = _blocked_composite_outcome(node.id, [], new_receipts)
+                    if (
+                        new_receipts
+                        and not unconfirmed
+                        and not isinstance(error, UnknownOperationResult)
+                    ):
+                        # 回执随并行取消汇入，已确认加入或已知需审批也阻止节点重入。
+                        blocked = _blocked_composite_outcome(
+                            node.id, [], new_receipts, retrying=True
+                        )
                         if blocked is not None:
-                            blocked.status = NodeStatus.TIMEOUT
+                            if is_timeout:
+                                blocked.status = NodeStatus.TIMEOUT
                             outcome = blocked
                             break
                     if unconfirmed:

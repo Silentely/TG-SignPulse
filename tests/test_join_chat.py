@@ -756,8 +756,9 @@ async def test_parallel_join_blocked_result_survives_parent_timeout(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("delay_first", [False, True])
 async def test_private_invite_at_subflow_entry_precedes_chat_peer_resolution(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, delay_first
 ):
     from tg_signer.core.signer_config import SignerConfigMixin
     from tg_signer.core.signer_matchers import SignerMatchersMixin
@@ -771,6 +772,13 @@ async def test_private_invite_at_subflow_entry_precedes_chat_peer_resolution(
     runner.context = runner.ensure_ctx()
     runner._resolve_chat_peer = AsyncMock(side_effect=errors.PeerIdInvalid())
     child, _ = make_flow()
+    if delay_first:
+        child.flow_graph["entry_node_id"] = "delay"
+        child.flow_graph["nodes"]["delay"] = {
+            "node_type": "delay",
+            "seconds": 0,
+            "next_node_id": "join",
+        }
     chat = SignChatV3(
         chat_id=-1001234567,
         flow_graph={
@@ -844,3 +852,144 @@ async def test_private_numeric_join_without_resolvable_peer_needs_manual(tmp_pat
     assert all(
         r.state == OperationAttemptState.NOT_STARTED for r in ctx.operation_receipts
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("durable", [False, True])
+async def test_parallel_confirmed_join_is_not_replayed_after_parent_timeout(
+    tmp_path, monkeypatch, durable
+):
+    from tg_signer.core.flow_checkpoint_adapter import retry_pulseflow_from_failed_node
+    from tg_signer.core.flow_models import ActionNode, NodeStatus, ParallelNode
+
+    monkeypatch.setattr("tg_signer.core.join_chat.MIN_JOIN_INTERVAL_SECONDS", 0)
+    runner = Runner(tmp_path, None)
+    runner.app.join_chat.side_effect = [types.ChatJoinResultSuccess(chat=None)] * 3
+    chat, branch = make_flow()
+    slow = ExecutionGraph(entry_node_id="slow", nodes={"slow": ActionNode(id="slow")})
+    parent = ParallelNode(
+        id="parent",
+        branches=[branch, slow],
+        timeout_seconds=0.5,
+        on_failure_node_id="COMPLETE",
+    )
+    parent.retry_policy.max_attempts = 3
+    parent.retry_policy.backoff_seconds = 0
+    graph = ExecutionGraph(entry_node_id=parent.id, nodes={parent.id: parent})
+    ctx = ScopedFlowContext()
+    telegram = TelegramNodeExecutor(runner, chat, graph)
+
+    async def execute(node, scope):
+        if node.id == "slow":
+            await asyncio.Event().wait()
+        return await telegram(node, scope)
+
+    engine = PulseFlowEngine()
+    if durable:
+        db = create_engine(f"sqlite:///{tmp_path / 'joined-timeout.db'}")
+        Base.metadata.create_all(db)
+        factory = sessionmaker(bind=db)
+        intents = DbOperationIntentSink(factory)
+        checkpoints = DbCheckpointSink(factory)
+        result = await run_pulseflow_with_checkpoints(
+            engine,
+            graph,
+            ctx,
+            execute,
+            run_id="joined-timeout",
+            sink=checkpoints,
+            intent_sink=intents,
+        )
+        recovered = await retry_pulseflow_from_failed_node(
+            engine,
+            graph,
+            ScopedFlowContext(),
+            execute,
+            run_id="joined-timeout",
+            sink=checkpoints,
+            intent_sink=intents,
+        )
+        assert recovered["failure_code"] == "join_chat_failed"
+        assert recovered["non_retryable"] is True
+    else:
+        result = await engine.run(graph, ctx, execute)
+
+    runner.app.join_chat.assert_awaited_once()
+    assert result["status"] == "failed"
+    assert result["non_retryable"] is True
+    assert ctx.step_outcomes["parent"].status == NodeStatus.TIMEOUT
+    assert any(
+        receipt.state == OperationAttemptState.CONFIRMED
+        and receipt.evidence.get("join_status") == "JOINED"
+        for receipt in ctx.operation_receipts
+    )
+
+
+@pytest.mark.parametrize(
+    "rpc_id", ["CHAT_JOIN_REQUEST_PENDING", "CHAT_JOIN_PASSWORD_REQUIRED"]
+)
+def test_join_approval_survives_unwritable_kurigram_diagnostics(
+    tmp_path, monkeypatch, rpc_id
+):
+    from pyrogram import raw
+
+    from tg_signer.core.join_chat import JoinChatStatus, _classify_join_error
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "unknown_errors.txt").mkdir()
+    with pytest.raises(errors.RPCError) as caught:
+        errors.RPCError.raise_it(
+            raw.types.RpcError(error_code=400, error_message=rpc_id),
+            raw.functions.messages.ImportChatInvite,
+        )
+    assert _classify_join_error(caught.value).status == JoinChatStatus.PENDING_APPROVAL
+
+
+@pytest.mark.asyncio
+async def test_manual_join_before_rpc_is_durable_and_recovers_without_checkpoint(
+    tmp_path,
+):
+    from pyrogram import Client
+
+    from tg_signer.core.flow_checkpoint_adapter import retry_pulseflow_from_failed_node
+
+    db = create_engine(f"sqlite:///{tmp_path / 'manual-before-rpc.db'}")
+    Base.metadata.create_all(db)
+    factory = sessionmaker(bind=db)
+    intents = DbOperationIntentSink(factory)
+    runner = Runner(tmp_path, None)
+    client = Client("private_join_durable", api_id=1, api_hash="test", in_memory=True)
+    client.resolve_peer = AsyncMock(side_effect=errors.PeerIdInvalid())
+    client.invoke = AsyncMock()
+    runner.app = client
+    chat, graph = make_flow(chat=-1001234567)
+    executor = TelegramNodeExecutor(runner, chat, graph)
+    await run_pulseflow_with_checkpoints(
+        PulseFlowEngine(),
+        graph,
+        ScopedFlowContext(),
+        executor,
+        run_id="manual",
+        sink=DbCheckpointSink(factory),
+        intent_sink=intents,
+    )
+
+    (record,) = intents.list_for_run("manual")
+    assert record.state == OperationAttemptState.NOT_STARTED
+    assert record.evidence["join_status"] == "NEEDS_MANUAL"
+    assert intents.list_uncertain_for_run("manual") == []
+    # An independent empty checkpoint sink models a stop after saving the Intent evidence.
+    from tg_signer.core.flow_checkpoint_adapter import InMemoryCheckpointSink
+
+    result = await retry_pulseflow_from_failed_node(
+        PulseFlowEngine(),
+        graph,
+        ScopedFlowContext(),
+        executor,
+        run_id="manual",
+        sink=InMemoryCheckpointSink(),
+        intent_sink=intents,
+    )
+    assert result["failure_code"] == "join_chat_needs_manual"
+    client.resolve_peer.assert_awaited_once()
+    client.invoke.assert_not_awaited()

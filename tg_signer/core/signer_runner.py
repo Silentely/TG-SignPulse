@@ -265,7 +265,12 @@ class SignerRunnerMixin:
 
     @staticmethod
     def _starts_with_join_chat(chat: SignChatV3) -> bool:
-        from tg_signer.core.flow_models import ExecutionGraph, ParallelNode, SubflowNode
+        from tg_signer.core.flow_models import (
+            DelayNode,
+            ExecutionGraph,
+            ParallelNode,
+            SubflowNode,
+        )
 
         def is_join(kind) -> bool:
             return kind == SupportAction.JOIN_CHAT or str(kind).upper() in {
@@ -274,7 +279,16 @@ class SignerRunnerMixin:
             }
 
         def entry_starts_with_join(graph: ExecutionGraph) -> bool:
-            entry = graph.nodes.get(graph.resume_from_node_id or graph.entry_node_id)
+            entry_id = graph.resume_from_node_id or graph.entry_node_id
+            seen = set()
+            while (
+                isinstance(entry := graph.nodes.get(entry_id), DelayNode)
+                and entry.seconds <= 0
+            ):
+                if entry_id in seen:
+                    return False
+                seen.add(entry_id)
+                entry_id = entry.next_node_id
             if isinstance(entry, SubflowNode) and entry.subflow_graph is not None:
                 return entry_starts_with_join(entry.subflow_graph)
             if isinstance(entry, ParallelNode):

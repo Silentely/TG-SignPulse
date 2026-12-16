@@ -277,14 +277,15 @@ def wrap_executor_with_side_effect_guard(
         )
 
         # Stage 1 & 2: Operation Planned -> Intent persisted (not_started)
-        intent_sink.record_planned(
-            operation_id=op_id,
-            run_id=run_id,
-            node_id=owner_node_id,
-            attempt=attempt,
-            kind=kind,
-            evidence={"node_type": type(node).__name__, "action_node_id": node.id},
-        )
+        intent_fields = {
+            "operation_id": op_id,
+            "run_id": run_id,
+            "node_id": owner_node_id,
+            "attempt": attempt,
+            "kind": kind,
+        }
+        planned_evidence = {"node_type": type(node).__name__, "action_node_id": node.id}
+        intent_sink.record_planned(**intent_fields, evidence=planned_evidence)
         receipt = ctx.begin_operation(op_id, node.id, attempt, kind)
 
         def _on_attempted(active_receipt: OperationReceipt) -> None:
@@ -376,6 +377,11 @@ def wrap_executor_with_side_effect_guard(
                     ctx.mark_operation_confirmed(
                         op_id, {"node_id": node.id, "remote_id": remote_id, **evidence}
                     )
+            elif outcome.details.get("join_status") == "NEEDS_MANUAL":
+                # 无可用 peer 等预检结论也需要跨重启保留，回执仍表示未发送 RPC。
+                evidence = {**planned_evidence, "join_status": "NEEDS_MANUAL"}
+                intent_sink.record_planned(**intent_fields, evidence=evidence)
+                receipt.evidence.update(evidence)
             return outcome
         except asyncio.CancelledError:
             if receipt.state != OperationAttemptState.NOT_STARTED:

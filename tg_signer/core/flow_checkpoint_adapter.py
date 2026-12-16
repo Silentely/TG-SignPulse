@@ -127,7 +127,14 @@ def _derive_business_status(
         return "unknown"
     if any(
         isinstance(result, dict)
-        and result.get("join_status") in {"PENDING_APPROVAL", "NEEDS_MANUAL"}
+        and (
+            result.get("join_status") in {"PENDING_APPROVAL", "NEEDS_MANUAL"}
+            or (
+                result.get("join_status") == "JOINED"
+                and result.get("status")
+                in {NodeStatus.FAILED.value, NodeStatus.TIMEOUT.value}
+            )
+        )
         for result in node_results.values()
     ):
         return "failed"
@@ -289,7 +296,7 @@ async def run_pulseflow_with_checkpoints(
 def _recover_join_stop(
     run_id: str,
     latest: Optional[DurableCheckpoint],
-    confirmed: list[OperationIntentRecord],
+    receipts: list[OperationIntentRecord],
 ) -> Optional[DurableCheckpoint]:
     # 可能在分支回执已提交、顶层节点尚未提交时停机。先前的审批结果足以终止运行，
     # 无需重进组合节点。其他已确认副作用继续走原有的保守恢复规则。
@@ -298,7 +305,7 @@ def _recover_join_stop(
         ("PENDING_APPROVAL", "已记录加群待管理员审批"),
     ):
         record = next(
-            (r for r in confirmed if r.evidence.get("join_status") == status), None
+            (r for r in receipts if r.evidence.get("join_status") == status), None
         )
         if record is None:
             continue
@@ -373,16 +380,27 @@ def assess_run_start_safety(
             policy=policy,
         )
     if intent_sink is not None and (latest is None or latest.next_node_id):
-        confirmed = [
+        receipts = [
             record
             for record in intent_sink.list_for_run(run_id)
+            if (latest is None or record.node_id == latest.next_node_id)
+            and (
+                record.state == OperationAttemptState.CONFIRMED
+                or (
+                    record.state == OperationAttemptState.NOT_STARTED
+                    and record.evidence.get("join_status") == "NEEDS_MANUAL"
+                )
+            )
+        ]
+        join_stop = _recover_join_stop(run_id, latest, receipts)
+        if join_stop is not None:
+            return join_stop
+        confirmed = [
+            record
+            for record in receipts
             if record.state == OperationAttemptState.CONFIRMED
-            and (latest is None or record.node_id == latest.next_node_id)
         ]
         if confirmed:
-            join_stop = _recover_join_stop(run_id, latest, confirmed)
-            if join_stop is not None:
-                return join_stop
             if latest is None:
                 reason = (
                     f"Run '{run_id}' has confirmed external operation(s) without a "
@@ -512,7 +530,11 @@ async def retry_pulseflow_from_failed_node(
         return {
             "status": "failed",
             "error": last_result.get("error"),
-            "failure_code": f"join_chat_{join_status.lower()}",
+            "failure_code": (
+                "join_chat_failed"
+                if join_status == "JOINED"
+                else f"join_chat_{join_status.lower()}"
+            ),
             "business_status": "failed",
             "non_retryable": True,
             "operation_receipts": latest.operation_receipts,

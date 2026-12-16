@@ -18,7 +18,7 @@ from tg_signer.core.client import get_client_lock
 from tg_signer.core.flow_durable_binding import get_durable_binding
 from tg_signer.core.gateway.rate_limit import FloodWaitActiveError
 from tg_signer.core.gateway.runtime import get_gateway_runtime
-from tg_signer.core.kurigram_compat import join_chat_before_rpc
+from tg_signer.core.kurigram_compat import JOIN_APPROVAL_RPC_IDS, join_chat_before_rpc
 from tg_signer.core.operation_receipts import (
     ReplaySideEffectBlockedError,
     UnknownOperationResult,
@@ -141,11 +141,7 @@ def _classify_join_error(exc: Exception) -> JoinChatResult | None:
     else:
         raw_id = ""
     name = type(exc).__name__.upper().replace("_", "")
-    pending_ids = {
-        "INVITE_REQUEST_SENT",
-        "CHAT_JOIN_REQUEST_PENDING",
-        "CHAT_JOIN_PASSWORD_REQUIRED",
-    }
+    pending_ids = JOIN_APPROVAL_RPC_IDS | {"INVITE_REQUEST_SENT"}
     if isinstance(exc, errors.RPCError) and (
         rpc_id in pending_ids or raw_id in pending_ids
     ):
