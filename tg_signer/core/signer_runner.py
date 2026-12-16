@@ -53,6 +53,34 @@ def _copy_action_with(action, **kwargs):
     return action
 
 
+def _is_join_chat_kind(kind) -> bool:
+    return kind == SupportAction.JOIN_CHAT or str(kind).upper() in {
+        "JOIN_CHAT",
+        str(SupportAction.JOIN_CHAT.value),
+    }
+
+
+def _chat_contains_join_chat(chat: SignChatV3) -> bool:
+    """经典引擎回退前检查 actions/steps 是否包含加群动作。"""
+    for action in getattr(chat, "actions", None) or []:
+        kind = (
+            action.get("action")
+            if isinstance(action, dict)
+            else getattr(action, "action", None)
+        )
+        if _is_join_chat_kind(kind):
+            return True
+    for step in getattr(chat, "steps", None) or []:
+        kind = (
+            step.get("action_type")
+            if isinstance(step, dict)
+            else getattr(step, "action_type", None)
+        )
+        if _is_join_chat_kind(kind):
+            return True
+    return False
+
+
 class _CutoverNodeExecutor(TelegramNodeExecutor):
     def __init__(self, *args, executed_path=None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -272,12 +300,6 @@ class SignerRunnerMixin:
             SubflowNode,
         )
 
-        def is_join(kind) -> bool:
-            return kind == SupportAction.JOIN_CHAT or str(kind).upper() in {
-                "JOIN_CHAT",
-                str(SupportAction.JOIN_CHAT.value),
-            }
-
         def entry_starts_with_join(graph: ExecutionGraph) -> bool:
             entry_id = graph.resume_from_node_id or graph.entry_node_id
             seen = set()
@@ -291,7 +313,7 @@ class SignerRunnerMixin:
                 return entry_starts_with_join(entry.subflow_graph)
             if isinstance(entry, ParallelNode):
                 return any(entry_starts_with_join(branch) for branch in entry.branches)
-            return is_join(getattr(entry, "action_type", None))
+            return _is_join_chat_kind(getattr(entry, "action_type", None))
 
         if getattr(chat, "flow_graph", None) or getattr(chat, "steps", None):
             try:
@@ -301,7 +323,7 @@ class SignerRunnerMixin:
                 return False
             return entry_starts_with_join(graph)
         actions = getattr(chat, "actions", None)
-        return bool(actions and is_join(getattr(actions[0], "action", None)))
+        return bool(actions and _is_join_chat_kind(getattr(actions[0], "action", None)))
 
     async def sign_a_chat(
         self,
@@ -373,6 +395,21 @@ class SignerRunnerMixin:
             logger.error(err_msg)
             self.log(err_msg, level="ERROR")
             raise RuntimeError(err_msg)
+        if _chat_contains_join_chat(chat):
+            from tg_signer.core.join_chat import (
+                JoinChatError,
+                JoinChatResult,
+                JoinChatStatus,
+            )
+
+            err_msg = (
+                f"任务 (chat_id={chat.chat_id}) 配置了加群动作，"
+                "加群仅支持 PulseFlow 引擎，"
+                "请移除 PULSEFLOW_ENGINE_OVERRIDE 环境变量后重试"
+            )
+            logger.error(err_msg)
+            self.log(err_msg, level="ERROR")
+            raise JoinChatError(JoinChatResult(JoinChatStatus.FAILED, err_msg))
         if getattr(chat, "steps", None) is not None:
             # 与旧版 actions 流程保持一致：任务级 retry_count 控制整个工作流重试次数。
             max_workflow_attempts = max(

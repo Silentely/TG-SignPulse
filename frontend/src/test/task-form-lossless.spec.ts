@@ -342,3 +342,25 @@ it('blocks invalid JOIN_CHAT drafts and saves the corrected action without chang
   expect(updated.chats?.[1]).toEqual(joinTask.chats[1])
   wrapper.unmount()
 })
+
+it('validates JOIN_CHAT in non-active targets before switching to listener mode', async () => {
+  const joinTask = {
+    ...original,
+    chats: [
+      { chat_id: 1, name: 'one', action_interval: 1, actions: [{ action: 1, text: '/checkin' }] },
+      { chat_id: 2, name: 'two', action_interval: 1, actions: [{ action: 10, chat: '@group_name' }] },
+    ],
+  } as unknown as SignTask
+  const wrapper = mount(TaskForm, {
+    props: { initialTask: joinTask, lockTaskName: true },
+    global: { stubs: { CustomSelect: true, MultiSelect: true, TaskFormTargetSection: true, TaskFormListenSection: true, TaskFormActionsSection: true } },
+  })
+  await flushPromises()
+  expect(wrapper.vm.validateForSubmit()).toBe(true)
+
+  wrapper.findComponent({ name: 'TaskFormBasicSection' }).vm.$emit('update:scheduleMode', 'listen')
+  await flushPromises()
+  expect(wrapper.vm.validateForSubmit()).toBe(false)
+  expect(wrapper.vm.validationSection).toBe('task-section-flow')
+  wrapper.unmount()
+})

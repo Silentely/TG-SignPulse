@@ -98,6 +98,12 @@ const DOC_PAGES = [
     changefreq: "monthly",
   },
   {
+    route: "/reference/join-chat",
+    file: "reference/join-chat.md",
+    priority: "0.6",
+    changefreq: "monthly",
+  },
+  {
     route: "/reference/development",
     file: "reference/development.md",
     priority: "0.6",

@@ -28,9 +28,12 @@ from tg_signer.core.signer_actions import SignerActionsMixin
     [
         ("@group_name", "@group_name"),
         (-1001234567, -1001234567),
-        ("-1001234567", -1001234567),
+        ("  -1001234567  ", -1001234567),
         ("t.me/group_name", "@group_name"),
+        ("https://t.me/group_name", "@group_name"),
         ("t.me/+invite-token", "https://t.me/+invite-token"),
+        ("t.me/joinchat/invite-token", "https://t.me/joinchat/invite-token"),
+        ("{{target}}", "{{target}}"),
     ],
 )
 def test_join_chat_target(value, expected):
@@ -38,7 +41,16 @@ def test_join_chat_target(value, expected):
 
 
 @pytest.mark.parametrize(
-    "value", [True, 10, "t.me/+", "t.me/group/10", "fake.test/+abc"]
+    "value",
+    [
+        True,
+        10,
+        -(2**63) - 1,
+        "t.me/+",
+        "t.me/group/10",
+        "fake.test/+abc",
+        {"chat": "@group_name"},
+    ],
 )
 def test_join_chat_rejects_invalid_target(value):
     with pytest.raises(ValueError, match="加群目标"):
@@ -261,6 +273,43 @@ async def test_join_chat_flood_wait_isolates_accounts_and_limits_retries(
 
 
 @pytest.mark.asyncio
+async def test_join_chat_slowmode_wait_uses_shared_flood_backoff(tmp_path, monkeypatch):
+    from tg_signer.core import join_chat as joins
+    from tg_signer.core.gateway.rate_limit import RateLimitManager
+    from tg_signer.core.gateway.runtime import GatewayRuntime
+
+    monotonic = 0
+    sleeps = []
+
+    async def sleep(seconds):
+        nonlocal monotonic
+        sleeps.append(seconds)
+        monotonic += seconds
+
+    monkeypatch.setattr(joins, "MIN_JOIN_INTERVAL_SECONDS", 0)
+    monkeypatch.setattr(joins, "time", lambda: 300_000 + monotonic)
+    monkeypatch.setenv("SIGN_TASK_FLOW_RETRY_ATTEMPTS", "2")
+    runtime = GatewayRuntime(
+        rate_limiter=RateLimitManager(clock=lambda: monotonic, sleep_fn=sleep)
+    )
+    monkeypatch.setattr(joins, "get_gateway_runtime", lambda: runtime)
+    runner = Runner(tmp_path, None)
+    runner.app.join_chat.side_effect = [
+        errors.SlowmodeWait(2),
+        types.ChatJoinResultSuccess(chat=None),
+    ]
+    chat, graph = make_flow()
+
+    result = await PulseFlowEngine().run(
+        graph, ScopedFlowContext(), TelegramNodeExecutor(runner, chat, graph)
+    )
+
+    assert result["status"] == "success"
+    assert sleeps == [2]
+    assert runner.app.join_chat.await_count == 2
+
+
+@pytest.mark.asyncio
 async def test_join_chat_attempted_intent_prevents_resend(tmp_path, monkeypatch):
     from tg_signer.core.flow_checkpoint_adapter import assess_run_start_safety
     from tg_signer.core.flow_side_effects import UncertainSideEffectError
@@ -369,6 +418,44 @@ async def test_join_chat_runner_reports_pending_without_retry(
     assert targets[0]["retry_safe"] is False
     runner._resolve_chat_peer.assert_not_called()
     runner.app.join_chat.assert_awaited_once_with("@group_name")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "workflow",
+    [
+        {"actions": [{"action": 10, "chat": "@group_name"}]},
+        {
+            "initial_step_id": "join",
+            "steps": [
+                {
+                    "step_id": "join",
+                    "action_type": "JOIN_CHAT",
+                    "config": {"chat": "@group_name"},
+                }
+            ],
+        },
+    ],
+)
+async def test_join_chat_rejects_classic_engine_override(tmp_path, workflow):
+    from tg_signer.core.join_chat import JoinChatError
+    from tg_signer.core.signer_config import SignerConfigMixin
+    from tg_signer.core.signer_matchers import SignerMatchersMixin
+    from tg_signer.core.signer_runner import SignerRunnerMixin
+
+    class TaskRunner(Runner, SignerRunnerMixin, SignerConfigMixin, SignerMatchersMixin):
+        pass
+
+    runner = TaskRunner(tmp_path, None)
+    runner.context = runner.ensure_ctx()
+    chat = SignChatV3(chat_id=-1001234567, **workflow)
+
+    with pytest.raises(JoinChatError) as caught:
+        await runner._run_classic_chat(chat)
+
+    assert caught.value.failure_code == "join_chat_failed"
+    assert "PulseFlow" in str(caught.value)
+    runner.app.join_chat.assert_not_called()
 
 
 @pytest.mark.asyncio

@@ -212,10 +212,10 @@ docker run -d -p 8080:8080 -v ./data:/data ghcr.io/<owner>/tg-signpulse:latest
 |------|------|
 | `SignConfigV3` | chats + sign_at + random_seconds |
 | `SignChatV3` | actions 列表 + message_thread_id |
-| `SignAction` + 8 子类 | 由 `SupportAction` / `action` 字段区分 |
+| `SignAction` + 9 子类 | 由 `SupportAction` / `action` 字段区分 |
 | `MonitorConfig` / `MatchConfig` | 关键词监控与匹配（exact/contains/regex/all） |
 
-**8 种动作**：发送文本、发送骰子、按文本点键盘、按图片选选项、计算题回复、图片识别回复、计算后点按钮、关键词监听通知。
+**9 种动作**：发送文本、发送骰子、按文本点键盘、按图片选选项、计算题回复、图片识别回复、计算后点按钮、关键词监听通知、加入群组或频道（`JOIN_CHAT`，仅 PulseFlow 定时任务）。
 
 ### 前端结构要点
 

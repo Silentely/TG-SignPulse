@@ -241,8 +241,9 @@ async def execute_join_chat(runner, action: JoinChatAction) -> JoinChatResult:
             result = await runner.app.join_chat(target)
         except JoinChatError as exc:
             return exc.result
-        except (errors.FloodWait, errors.FloodPremiumWait) as exc:
+        except errors.Flood as exc:
             # 服务端明确拒绝本次请求，只有这类写入失败才允许网关退避后重试。
+            # 使用 420 基类覆盖 SlowmodeWait / FloodTestPhoneWait 等变体。
             seconds = max(1, exc.value) if isinstance(exc.value, int) else 1
             try:
                 await asyncio.to_thread(

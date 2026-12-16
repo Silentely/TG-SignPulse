@@ -11,7 +11,7 @@
 ## 模块职责
 
 - 封装 Telegram Client 生命周期（引用计数、重连、FloodWait）
-- 签到配置模型（V1→V3 迁移）与 8 类动作执行
+- 签到配置模型（V1→V3 迁移）与 9 类动作执行
 - CLI：`tg-signer` 入口（Click）签到 / 监控
 - AI 工具（OpenAI 兼容：OCR、计算、识图选按钮等）
 - 通知：Server酱等
@@ -105,7 +105,7 @@ tg_signer/
 ## 配置模型要点
 
 - **版本链**：`SignConfigV1` → `V2` → `V3`；`BaseJSONConfig.load()` 自动迁移
-- **SupportAction（8）**：SEND_TEXT、SEND_DICE、CLICK_KEYBOARD_BY_TEXT、CHOOSE_OPTION_BY_IMAGE、REPLY_BY_CALCULATION_PROBLEM、REPLY_BY_IMAGE_RECOGNITION、CLICK_BUTTON_BY_CALCULATION_PROBLEM、KEYWORD_NOTIFY
+- **SupportAction（9）**：SEND_TEXT、SEND_DICE、CLICK_KEYBOARD_BY_TEXT、CHOOSE_OPTION_BY_IMAGE、REPLY_BY_CALCULATION_PROBLEM、REPLY_BY_IMAGE_RECOGNITION、CLICK_BUTTON_BY_CALCULATION_PROBLEM、KEYWORD_NOTIFY、JOIN_CHAT（加群，仅 PulseFlow 定时任务；审计与风险见 `docs/reference/join-chat.md`）
 - **MonitorConfig / MatchConfig**：chat/user/text 过滤与推送字段
 - 生产依赖 **pydantic v1**（`pydantic>=1.10.26,<2`），代码保留 v2 兼容分支
 
@@ -127,7 +127,8 @@ tg_signer/
 
 - 队列 Worker 通过 ContextVar 注入 `DurableRunBinding`；`_run_pulseflow_chat` 检测到账号/任务匹配的绑定时走 `run_pulseflow_with_checkpoints`（每步检查点 + 外部副作用 Intent/Receipt），否则调用 `engine.run`。
 - 崩溃恢复按聊天作用域（`{run_id}:chat:{id}[:thread:{id}]`）恢复变量、上一步输出与业务状态；仅当失败节点未产生任何外部操作时才定点重跑。
-- 限制：含 `SubflowNode` / `ParallelNode` 的图暂回退非持久执行——子图节点会复用顶层检查点作用域，在支持子图命名空间前避免恢复误判。
+- 子流程 / 并行分支：持久执行时子图局部节点 ID 会绑定到顶层提交节点，写 Intent 通过同一把锁串行化，避免并行分支把对方的在途操作误判为崩溃残留；分支回执会归并到父节点供恢复校验。
+- 加群动作：`JOIN_CHAT` 仅支持 PulseFlow；经典引擎回退会直接报错。执行前按账号在 SQLite 预留每日配额与最小间隔，结果按 JOINED / PENDING_APPROVAL / NEEDS_MANUAL / FAILED 四态持久化，等待态与不确定态不会自动重发。
 
 ## 对外接口（库视角）
 

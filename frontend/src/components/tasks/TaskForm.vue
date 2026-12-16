@@ -398,8 +398,13 @@ const validateForSubmit = (): boolean => {
 
   const currentActions = scheduleMode.value === 'scheduled' || listener.pushChannel === 'continue'
     ? actions.value : []
+  // 编辑多目标任务时，未切到前台的会话也要校验：否则其他会话遗留的加群动作
+  // 可能在切换为监听模式后继续落盘。新增目标会话会复用当前动作列表，一并校验。
   const editedActions = editingExisting.value
-    ? targetChats.value.flatMap(({ id }) => parseableRawActions(flowDrafts.get(id)) ?? [])
+    ? [
+        ...targetChats.value.flatMap(({ id }) => parseableRawActions(flowDrafts.get(id) ?? originalTargets.get(id)) ?? []),
+        ...currentActions,
+      ]
     : currentActions
   for (const action of editedActions) {
     if (action.type !== 'join_chat') continue
