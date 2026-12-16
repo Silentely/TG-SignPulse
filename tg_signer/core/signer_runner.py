@@ -265,26 +265,31 @@ class SignerRunnerMixin:
 
     @staticmethod
     def _starts_with_join_chat(chat: SignChatV3) -> bool:
-        if getattr(chat, "flow_graph", None):
-            graph = chat.flow_graph
-            entry = (graph.get("nodes") or {}).get(graph.get("entry_node_id")) or {}
-            kind = entry.get("action_type")
-        elif getattr(chat, "steps", None):
-            kind = next(
-                (
-                    step.action_type
-                    for step in chat.steps
-                    if step.step_id == chat.initial_step_id
-                ),
-                None,
-            )
-        else:
-            actions = getattr(chat, "actions", None)
-            kind = getattr(actions[0], "action", None) if actions else None
-        return kind == SupportAction.JOIN_CHAT or str(kind).upper() in {
-            "JOIN_CHAT",
-            str(SupportAction.JOIN_CHAT.value),
-        }
+        from tg_signer.core.flow_models import ExecutionGraph, ParallelNode, SubflowNode
+
+        def is_join(kind) -> bool:
+            return kind == SupportAction.JOIN_CHAT or str(kind).upper() in {
+                "JOIN_CHAT",
+                str(SupportAction.JOIN_CHAT.value),
+            }
+
+        def entry_starts_with_join(graph: ExecutionGraph) -> bool:
+            entry = graph.nodes.get(graph.resume_from_node_id or graph.entry_node_id)
+            if isinstance(entry, SubflowNode) and entry.subflow_graph is not None:
+                return entry_starts_with_join(entry.subflow_graph)
+            if isinstance(entry, ParallelNode):
+                return any(entry_starts_with_join(branch) for branch in entry.branches)
+            return is_join(getattr(entry, "action_type", None))
+
+        if getattr(chat, "flow_graph", None) or getattr(chat, "steps", None):
+            try:
+                graph = ExecutionGraph.compile(chat)
+            except ValueError:
+                # 预热不替代正式编译，也不因一个会话的无效配置阻断其余会话。
+                return False
+            return entry_starts_with_join(graph)
+        actions = getattr(chat, "actions", None)
+        return bool(actions and is_join(getattr(actions[0], "action", None)))
 
     async def sign_a_chat(
         self,

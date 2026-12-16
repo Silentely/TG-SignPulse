@@ -354,15 +354,16 @@ def wrap_executor_with_side_effect_guard(
                         },
                     )
                 else:
+                    evidence = {
+                        "status": getattr(outcome.status, "value", str(outcome.status))
+                    }
+                    if join_status := outcome.details.get("join_status"):
+                        evidence["join_status"] = join_status
                     try:
                         intent_sink.mark_confirmed(
                             op_id,
                             remote_id=remote_id,
-                            evidence={
-                                "status": getattr(
-                                    outcome.status, "value", str(outcome.status)
-                                )
-                            },
+                            evidence=evidence,
                         )
                     except Exception as persist_err:
                         receipt.state = OperationAttemptState.UNKNOWN
@@ -373,7 +374,7 @@ def wrap_executor_with_side_effect_guard(
                             policy=policy,
                         ) from persist_err
                     ctx.mark_operation_confirmed(
-                        op_id, {"node_id": node.id, "remote_id": remote_id}
+                        op_id, {"node_id": node.id, "remote_id": remote_id, **evidence}
                     )
             return outcome
         except asyncio.CancelledError:

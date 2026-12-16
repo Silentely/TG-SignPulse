@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import inspect
+from dataclasses import replace
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Protocol
 
 from tg_signer.core.flow_context import ScopedFlowContext
@@ -30,6 +31,7 @@ from tg_signer.core.flow_models import (
     WaitEventNode,
 )
 from tg_signer.core.flow_side_effects import (
+    OperationIntentRecord,
     OperationIntentSink,
     UncertainSideEffectError,
     UncertainSideEffectPolicy,
@@ -284,18 +286,57 @@ async def run_pulseflow_with_checkpoints(
     )
 
 
-def _confirmed_operations(
-    intent_sink: OperationIntentSink, run_id: str, *, node_id: Optional[str] = None
-) -> List[str]:
-    """返回已确认但可能未提交到检查点的外部操作 ID。"""
-    confirmed: List[str] = []
-    for record in intent_sink.list_for_run(run_id):
-        if record.state != OperationAttemptState.CONFIRMED:
+def _recover_join_stop(
+    run_id: str,
+    latest: Optional[DurableCheckpoint],
+    confirmed: list[OperationIntentRecord],
+) -> Optional[DurableCheckpoint]:
+    # 可能在分支回执已提交、顶层节点尚未提交时停机。先前的审批结果足以终止运行，
+    # 无需重进组合节点。其他已确认副作用继续走原有的保守恢复规则。
+    for status, message in (
+        ("NEEDS_MANUAL", "已记录加群需人工验证"),
+        ("PENDING_APPROVAL", "已记录加群待管理员审批"),
+    ):
+        record = next(
+            (r for r in confirmed if r.evidence.get("join_status") == status), None
+        )
+        if record is None:
             continue
-        if node_id is not None and record.node_id != node_id:
-            continue
-        confirmed.append(record.operation_id)
-    return confirmed
+        checkpoint = latest or DurableCheckpoint(
+            run_id=run_id, step_index=0, current_node_id=record.node_id
+        )
+        return replace(
+            checkpoint,
+            step_index=checkpoint.step_index + 1,
+            current_node_id=record.node_id,
+            next_node_id=TERMINAL_FAIL_ID,
+            completed_node_ids=list(
+                dict.fromkeys([*checkpoint.completed_node_ids, record.node_id])
+            ),
+            node_results={
+                **checkpoint.node_results,
+                record.node_id: {
+                    "status": NodeStatus.FAILED.value,
+                    "join_status": status,
+                    "error": f"{status}：{message}",
+                    "next_node_id": TERMINAL_FAIL_ID,
+                },
+            },
+            operation_receipts=[
+                *checkpoint.operation_receipts,
+                {
+                    "operation_id": record.operation_id,
+                    "node_id": record.node_id,
+                    "attempt": record.attempt,
+                    "kind": record.kind,
+                    "state": record.state.value,
+                    "remote_id": record.remote_id,
+                    "evidence": record.evidence,
+                },
+            ],
+            business_status="failed",
+        )
+    return None
 
 
 def assess_run_start_safety(
@@ -317,7 +358,6 @@ def assess_run_start_safety(
        - 已有检查点时，若“下一个待执行节点”已存在确认回执，说明该节点可能
          已在崩溃前执行，同样禁止盲目重发。
     """
-    latest: Optional[DurableCheckpoint] = None
     if intent_sink is not None:
         safety = inspect_run_side_effect_safety(run_id, intent_sink, policy=policy)
         if not safety.safe_to_resume:
@@ -326,35 +366,39 @@ def assess_run_start_safety(
                 operation_ids=list(safety.uncertain_operation_ids),
                 policy=policy,
             )
-        latest = checkpoint_sink.load_latest(run_id)
-        if latest is None:
-            confirmed = _confirmed_operations(intent_sink, run_id)
-            if confirmed:
-                raise UncertainSideEffectError(
-                    f"Run '{run_id}' has confirmed external operation(s) without a "
-                    "committed checkpoint; restart from the beginning is unsafe",
-                    operation_ids=confirmed,
-                    policy=policy,
-                )
-        elif latest.next_node_id:
-            confirmed_next = _confirmed_operations(
-                intent_sink, run_id, node_id=latest.next_node_id
-            )
-            if confirmed_next:
-                raise UncertainSideEffectError(
-                    f"Next node '{latest.next_node_id}' of run '{run_id}' already has "
-                    "confirmed external operation(s) without a committed checkpoint; "
-                    "automatic resend is blocked",
-                    operation_ids=confirmed_next,
-                    policy=policy,
-                )
-    else:
-        latest = checkpoint_sink.load_latest(run_id)
+    latest = checkpoint_sink.load_latest(run_id)
     if latest is not None and latest.business_status == "unknown":
         raise UncertainSideEffectError(
             f"Run '{run_id}' has a checkpoint with an unknown external operation result",
             policy=policy,
         )
+    if intent_sink is not None and (latest is None or latest.next_node_id):
+        confirmed = [
+            record
+            for record in intent_sink.list_for_run(run_id)
+            if record.state == OperationAttemptState.CONFIRMED
+            and (latest is None or record.node_id == latest.next_node_id)
+        ]
+        if confirmed:
+            join_stop = _recover_join_stop(run_id, latest, confirmed)
+            if join_stop is not None:
+                return join_stop
+            if latest is None:
+                reason = (
+                    f"Run '{run_id}' has confirmed external operation(s) without a "
+                    "committed checkpoint; restart from the beginning is unsafe"
+                )
+            else:
+                reason = (
+                    f"Next node '{latest.next_node_id}' of run '{run_id}' already has "
+                    "confirmed external operation(s) without a committed checkpoint; "
+                    "automatic resend is blocked"
+                )
+            raise UncertainSideEffectError(
+                reason,
+                operation_ids=[record.operation_id for record in confirmed],
+                policy=policy,
+            )
     return latest
 
 

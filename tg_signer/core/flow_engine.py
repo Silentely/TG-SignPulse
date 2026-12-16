@@ -108,6 +108,11 @@ def _blocked_composite_outcome(
         if any(
             result.get("failure_code") == f"join_chat_{status.value.lower()}"
             for result in child_results
+        ) or any(
+            receipt.evidence.get("join_status") == status.value
+            and receipt.state
+            in {OperationAttemptState.CONFIRMED, OperationAttemptState.NOT_STARTED}
+            for receipt in receipts
         ):
             error = JoinChatError(JoinChatResult(status, message))
             return StepOutcome(
@@ -493,9 +498,10 @@ class PulseFlowEngine:
 
                     # wait_for 会先取消并等待执行器退出，再抛 TimeoutError。此时
                     # ATTEMPTED/UNKNOWN 回执比旧上下文标志更接近实际发送状态。
+                    new_receipts = ctx.operation_receipts[receipts_before:]
                     unconfirmed = [
                         receipt
-                        for receipt in ctx.operation_receipts[receipts_before:]
+                        for receipt in new_receipts
                         if receipt.state
                         in {
                             OperationAttemptState.ATTEMPTED,
@@ -503,6 +509,13 @@ class PulseFlowEngine:
                         }
                     ]
                     is_timeout = isinstance(error, (asyncio.TimeoutError, TimeoutError))
+                    if is_timeout and not unconfirmed and new_receipts:
+                        # 并行取消路径已汇入各分支回执，已知审批结果也能阻止重入。
+                        blocked = _blocked_composite_outcome(node.id, [], new_receipts)
+                        if blocked is not None:
+                            blocked.status = NodeStatus.TIMEOUT
+                            outcome = blocked
+                            break
                     if unconfirmed:
                         for receipt in unconfirmed:
                             receipt.state = OperationAttemptState.UNKNOWN
@@ -967,7 +980,7 @@ class PulseFlowEngine:
         try:
             results = await asyncio.gather(*branch_coros, return_exceptions=True)
         except asyncio.CancelledError:
-            # 外层节点超时时，正常汇总尚未执行。已结束的分支也可能留下未知回执。
+            # 取消时也保留分支回执，包括已确认的审批或人工验证结果。
             for index, branch_ctx in branch_contexts.items():
                 _merge_child_receipts(
                     ctx, branch_ctx, node.id, f"{node.id}.branch{index}"

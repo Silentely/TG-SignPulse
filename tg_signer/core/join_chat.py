@@ -2,6 +2,7 @@
 
 import asyncio
 import math
+import re
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
@@ -130,12 +131,29 @@ def _classify_join_error(exc: Exception) -> JoinChatResult | None:
     if isinstance(exc, errors.InviteRequestSent):
         return _PENDING
     # Kurigram 的大类异常可能携带尚未收录的新 RPC ID。只检查标识，结果不回显原文。
-    rpc_id = str(getattr(exc, "ID", "") or getattr(exc, "value", "")).upper()
+    rpc_id = str(getattr(exc, "ID", "") or "").upper()
+    value = getattr(exc, "value", None)
+    raw_id = getattr(value, "error_message", value)
+    if isinstance(raw_id, str):
+        # Kurigram 的 RPCError.raise_it 用 "[400 RPC_ID]" 包装未收录的错误。
+        wrapped = re.fullmatch(r"\[-?\d+ ([A-Z][A-Z0-9_]*)\]", raw_id.upper())
+        raw_id = wrapped.group(1) if wrapped else raw_id.upper()
+    else:
+        raw_id = ""
     name = type(exc).__name__.upper().replace("_", "")
-    if rpc_id in {"CHAT_JOIN_REQUEST_PENDING", "CHAT_JOIN_PASSWORD_REQUIRED"}:
+    pending_ids = {
+        "INVITE_REQUEST_SENT",
+        "CHAT_JOIN_REQUEST_PENDING",
+        "CHAT_JOIN_PASSWORD_REQUIRED",
+    }
+    if isinstance(exc, errors.RPCError) and (
+        rpc_id in pending_ids or raw_id in pending_ids
+    ):
         return _PENDING
     if isinstance(exc, (errors.SessionPasswordNeeded, errors.UserBotRequired)) or any(
-        marker in rpc_id.replace("_", "") or marker in name
+        marker in rpc_id.replace("_", "")
+        or marker in raw_id.replace("_", "")
+        or marker in name
         for marker in ("CAPTCHA", "GUARDBOT", "BOTREQUIRED", "VERIFICATIONREQUIRED")
     ):
         return _MANUAL
@@ -216,8 +234,16 @@ async def execute_join_chat(runner, action: JoinChatAction) -> JoinChatResult:
                 if isinstance(exc, TimeoutError):
                     raise TimeoutError("解析加群目标超时") from None
                 raise ConnectionError("解析加群目标时网络连接失败") from None
-            if not attempted and isinstance(exc, ValueError):
-                return _FAILED
+            if not attempted:
+                if isinstance(target, int) and isinstance(
+                    exc, (errors.PeerIdInvalid, ValueError)
+                ):
+                    return JoinChatResult(
+                        JoinChatStatus.NEEDS_MANUAL,
+                        "当前账号尚无法解析群组 ID，请提供可用邀请链接或在 Telegram 客户端处理",
+                    )
+                if isinstance(exc, ValueError):
+                    return _FAILED
             known_result = _classify_join_error(exc)
             if known_result is not None:
                 return known_result

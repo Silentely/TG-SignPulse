@@ -211,9 +211,11 @@ class TelegramNodeExecutor:
             token = current_operation.set(receipt)
             try:
                 result = await self._call_unlocked(node, context)
+                if join_status := result.details.get("join_status"):
+                    receipt.evidence["join_status"] = join_status
                 if receipt.state == OperationAttemptState.ATTEMPTED:
                     context.mark_operation_confirmed(
-                        receipt.operation_id, {"node_id": node.id}
+                        receipt.operation_id, {"node_id": node.id, **receipt.evidence}
                     )
                 return result
             except asyncio.CancelledError:
