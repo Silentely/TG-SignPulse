@@ -7,6 +7,7 @@ from tg_signer.config import (
     ChooseOptionByImageAction,
     ClickButtonByCalculationProblemAction,
     ClickKeyboardByTextAction,
+    JoinChatAction,
     KeywordNotifyAction,
     PluginAction,
     ReplyByCalculationProblemAction,
@@ -725,7 +726,7 @@ class GraphNormalizer:
 
         elif ntype == FlowNodeType.DELAY:
             return DelayNode(
-                seconds=float(getattr(step, "delay_seconds", 1.0) or 1.0),
+                seconds=step.delay_seconds,
                 **common_kwargs,
             )
 
@@ -814,6 +815,13 @@ class GraphNormalizer:
         elif isinstance(act, ReplyByImageRecognitionAction):
             action_type = "REPLY_BY_IMAGE_RECOGNITION"
             params["ai_prompt"] = act.ai_prompt
+        elif isinstance(act, JoinChatAction):
+            action_type = "JOIN_CHAT"
+            params["chat"] = act.chat
+            if act.daily_limit is not None:
+                params["daily_limit"] = act.daily_limit
+            if act.min_interval_seconds is not None:
+                params["min_interval_seconds"] = act.min_interval_seconds
         elif isinstance(act, KeywordNotifyAction):
             action_type = "KEYWORD_NOTIFY"
             params["keywords"] = act.keywords

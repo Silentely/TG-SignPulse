@@ -114,6 +114,7 @@ export type TaskActionType =
   | 'vision_send'
   | 'calc_click'
   | 'bot_cmd'
+  | 'join_chat'
   | 'delay'
   | 'custom_plugin';
 
@@ -123,6 +124,8 @@ export interface TaskActionItem {
   value: string;
   aiPrompt: string;
   commandPrefix?: string;
+  dailyLimit?: number;
+  minIntervalSeconds?: number;
   plugin_name?: string;
   params?: Record<string, unknown>;
   mode?: 'reactive' | 'active';
@@ -151,6 +154,9 @@ export interface RawTaskAction {
   ai_prompt?: string;
   bot_username?: string;
   command_prefix?: string;
+  chat?: string | number;
+  daily_limit?: number;
+  min_interval_seconds?: number;
   keywords?: string[];
   match_mode?: string;
   push_channel?: string;
@@ -191,6 +197,9 @@ export interface BuiltAction {
   ai_prompt?: string;
   bot_username?: string;
   command_prefix?: string;
+  chat?: string | number;
+  daily_limit?: number;
+  min_interval_seconds?: number;
   keywords?: string[];
   match_mode?: string;
   push_channel?: string;

@@ -8,6 +8,7 @@ import logging
 import re
 import time
 from collections import OrderedDict
+from dataclasses import replace
 from typing import Any, Awaitable, Callable, Dict, Optional, Pattern, Tuple
 
 from tg_signer.core.flow_context import ScopedFlowContext
@@ -34,6 +35,11 @@ from tg_signer.core.flow_models import (
     WaitEventNode,
     redact_sensitive_value,
 )
+from tg_signer.core.operation_receipts import (
+    OperationAttemptState,
+    OperationReceipt,
+    UnknownOperationResult,
+)
 from tg_signer.core.timeout_defaults import (
     DEFAULT_ACTION_TIMEOUT_SECONDS,
     DEFAULT_FLOW_NODE_TIMEOUT_SECONDS,
@@ -55,6 +61,94 @@ from tg_signer.semantic.action_policy import (
 )
 
 logger = logging.getLogger("tg_signer.flow_engine")
+
+
+def _merge_child_receipts(
+    ctx: ScopedFlowContext, child: ScopedFlowContext, node_id: str, prefix: str
+) -> list[OperationReceipt]:
+    receipts = [
+        replace(
+            receipt,
+            operation_id=f"{prefix}.{receipt.operation_id}",
+            node_id=f"{node_id}:{receipt.node_id}",
+        )
+        for receipt in child.operation_receipts
+    ]
+    ctx.operation_receipts.extend(receipts)
+    return receipts
+
+
+def _blocked_composite_outcome(
+    node_id: str,
+    child_results: list[dict[str, Any]],
+    receipts: list[OperationReceipt],
+    *,
+    retrying: bool = False,
+) -> StepOutcome | None:
+    if any(
+        result.get("business_status") == "unknown" for result in child_results
+    ) or any(
+        receipt.state
+        in {OperationAttemptState.ATTEMPTED, OperationAttemptState.UNKNOWN}
+        for receipt in receipts
+    ):
+        error = UnknownOperationResult(f"节点 {node_id} 的子图包含结果不确定的外部操作")
+        return StepOutcome(
+            node_id=node_id,
+            status=NodeStatus.FAILED,
+            signal=FlowSignal.HALT_FAIL,
+            error=error,
+            output_text=str(error),
+            updates_last_output=False,
+            details={"business_status": "unknown"},
+        )
+
+    from tg_signer.core.join_chat import JoinChatError, JoinChatResult, JoinChatStatus
+
+    for status, message in (
+        (JoinChatStatus.NEEDS_MANUAL, "子图的加群动作需要人工验证"),
+        (JoinChatStatus.PENDING_APPROVAL, "子图的加群动作正在等待管理员审批"),
+    ):
+        if any(
+            result.get("failure_code") == f"join_chat_{status.value.lower()}"
+            for result in child_results
+        ) or any(
+            receipt.evidence.get("join_status") == status.value
+            and receipt.state
+            in {OperationAttemptState.CONFIRMED, OperationAttemptState.NOT_STARTED}
+            for receipt in receipts
+        ):
+            error = JoinChatError(JoinChatResult(status, message))
+            return StepOutcome(
+                node_id=node_id,
+                status=NodeStatus.FAILED,
+                signal=FlowSignal.HALT_FAIL,
+                error=error,
+                output_text=str(error),
+                updates_last_output=False,
+                details={"join_status": status.value, "business_status": "failed"},
+            )
+    if retrying and any(
+        receipt.state == OperationAttemptState.CONFIRMED
+        and receipt.evidence.get("join_status") == JoinChatStatus.JOINED.value
+        for receipt in receipts
+    ):
+        result = JoinChatResult(
+            JoinChatStatus.FAILED, "加群已确认，节点未完成，已停止自动重试"
+        )
+        return StepOutcome(
+            node_id=node_id,
+            status=NodeStatus.FAILED,
+            signal=FlowSignal.HALT_FAIL,
+            error=JoinChatError(result),
+            output_text=result.text,
+            updates_last_output=False,
+            details={
+                "join_status": JoinChatStatus.JOINED.value,
+                "business_status": "failed",
+            },
+        )
+    return None
 
 
 def normalize_text_for_matching(text: str) -> str:
@@ -375,6 +469,8 @@ class PulseFlowEngine:
                 while attempt < node.retry_policy.max_attempts:
                     attempt += 1
                     step_start = time.perf_counter()
+                    receipts_before = len(ctx.operation_receipts)
+                    error: Exception | None = None
                     try:
                         timeout_sec = (
                             float(node.timeout_seconds)
@@ -418,16 +514,47 @@ class PulseFlowEngine:
                             timeout=wait_for_timeout,
                         )
 
+                    except Exception as exc:
+                        error = exc
+                    else:
                         if outcome.signal != FlowSignal.RETRY_NODE:
                             break
-                        if attempt < node.retry_policy.max_attempts:
-                            await self._sleep_before_retry(node, attempt)
-                    except Exception as exc:
-                        step_dur = round((time.perf_counter() - step_start) * 1000, 2)
-                        is_timeout = isinstance(
-                            exc, (asyncio.TimeoutError, TimeoutError)
+
+                    # wait_for 会先取消并等待执行器退出，再抛 TimeoutError。此时
+                    # ATTEMPTED/UNKNOWN 回执比旧上下文标志更接近实际发送状态。
+                    new_receipts = ctx.operation_receipts[receipts_before:]
+                    unconfirmed = [
+                        receipt
+                        for receipt in new_receipts
+                        if receipt.state
+                        in {
+                            OperationAttemptState.ATTEMPTED,
+                            OperationAttemptState.UNKNOWN,
+                        }
+                    ]
+                    is_timeout = isinstance(error, (asyncio.TimeoutError, TimeoutError))
+                    if (
+                        new_receipts
+                        and not unconfirmed
+                        and not isinstance(error, UnknownOperationResult)
+                    ):
+                        # 回执随并行取消汇入，已确认加入或已知需审批也阻止节点重入。
+                        blocked = _blocked_composite_outcome(
+                            node.id, [], new_receipts, retrying=True
                         )
-                        exc_name = type(exc).__name__
+                        if blocked is not None:
+                            if is_timeout:
+                                blocked.status = NodeStatus.TIMEOUT
+                            outcome = blocked
+                            break
+                    if unconfirmed:
+                        for receipt in unconfirmed:
+                            receipt.state = OperationAttemptState.UNKNOWN
+                        if not isinstance(error, UnknownOperationResult):
+                            error = UnknownOperationResult(
+                                f"节点 {node.id} 的外部操作结果不确定，已停止自动重试"
+                            )
+                    if error is not None:
                         allowed = node.retry_policy.retry_on_exceptions
                         has_side_effect = (
                             getattr(ctx, "pulseflow_side_effect_started", False)
@@ -439,11 +566,12 @@ class PulseFlowEngine:
                             )
                         )
                         if (
-                            getattr(exc, "non_retryable", False)
+                            getattr(error, "non_retryable", False)
                             or has_side_effect
+                            or attempt >= node.retry_policy.max_attempts
                             or (
                                 allowed
-                                and exc_name not in allowed
+                                and type(error).__name__ not in allowed
                                 and not (is_timeout and "TimeoutError" in allowed)
                             )
                         ):
@@ -452,29 +580,17 @@ class PulseFlowEngine:
                                 status=NodeStatus.TIMEOUT
                                 if is_timeout
                                 else NodeStatus.FAILED,
-                                error=exc,
-                                output_text=str(exc)
+                                error=error,
+                                output_text=str(error)
                                 or (
                                     "TimeoutError" if is_timeout else "Execution error"
                                 ),
-                                duration_ms=step_dur,
-                            )
-                            break
-
-                        if attempt >= node.retry_policy.max_attempts:
-                            outcome = StepOutcome(
-                                node_id=node.id,
-                                status=NodeStatus.TIMEOUT
-                                if is_timeout
-                                else NodeStatus.FAILED,
-                                error=exc,
-                                output_text=str(exc)
-                                or (
-                                    "TimeoutError" if is_timeout else "Execution error"
+                                duration_ms=round(
+                                    (time.perf_counter() - step_start) * 1000, 2
                                 ),
-                                duration_ms=step_dur,
                             )
                             break
+                    if attempt < node.retry_policy.max_attempts:
                         await self._sleep_before_retry(node, attempt)
 
                 # RETRY_NODE 耗尽安全防护
@@ -518,7 +634,7 @@ class PulseFlowEngine:
                             last_failure_code = "semantic_stop_requested"
                         is_controlled = True
 
-                if is_controlled:
+                if is_controlled and outcome.signal != FlowSignal.HALT_FAIL:
                     current_id = TERMINAL_FAIL_ID
                     last_failure_error = (
                         outcome.output_text
@@ -533,7 +649,8 @@ class PulseFlowEngine:
                 elif outcome.status in {NodeStatus.FAILED, NodeStatus.TIMEOUT}:
                     consecutive_failures += 1
                     if (
-                        graph.consecutive_failure_limit is not None
+                        outcome.signal != FlowSignal.HALT_FAIL
+                        and graph.consecutive_failure_limit is not None
                         and consecutive_failures >= graph.consecutive_failure_limit
                     ):
                         logger.error(
@@ -595,11 +712,13 @@ class PulseFlowEngine:
             "trace": self._build_trace(executed_path, ctx),
             "metrics": self._calculate_metrics(executed_path, ctx, total_duration),
         }
-        from tg_signer.core.operation_receipts import OperationAttemptState
-
         receipts = getattr(ctx, "operation_receipts", [])
         unknown_operation = any(
-            r.state == OperationAttemptState.UNKNOWN for r in receipts
+            r.state in {OperationAttemptState.ATTEMPTED, OperationAttemptState.UNKNOWN}
+            for r in receipts
+        ) or any(
+            outcome.details.get("business_status") == "unknown"
+            for outcome in ctx.step_outcomes.values()
         )
         res["business_status"] = (
             "unknown"
@@ -615,9 +734,13 @@ class PulseFlowEngine:
                 else ("not_evaluated" if is_success else "failed")
             )
         )
-        if is_success and any(
-            so.details.get("business_status") == "partial"
-            for so in ctx.step_outcomes.values()
+        if (
+            is_success
+            and not unknown_operation
+            and any(
+                so.details.get("business_status") == "partial"
+                for so in ctx.step_outcomes.values()
+            )
         ):
             res["business_status"] = "partial"
         res["operation_receipts"] = [
@@ -764,6 +887,7 @@ class PulseFlowEngine:
             system=copy.deepcopy(ctx.system),
             account=copy.deepcopy(ctx.account),
         )
+        sub_ctx.checkpoint_owner_node_id = ctx.checkpoint_owner_node_id or node.id
         sub_ctx.vars = copy.deepcopy(ctx.vars)
         sub_ctx.last_output = ctx.last_output
 
@@ -773,14 +897,20 @@ class PulseFlowEngine:
                 if ctx.has_var(src_k):
                     sub_ctx.set_var(target_k, ctx.get_var(src_k))
 
-        sub_res = await self.run(
-            node.subflow_graph,
-            sub_ctx,
-            executor,
-            event_bus=bus,
-            on_step_start=on_step_start,
-            on_step_finish=on_step_finish,
-        )
+        try:
+            sub_res = await self.run(
+                node.subflow_graph,
+                sub_ctx,
+                executor,
+                event_bus=bus,
+                on_step_start=on_step_start,
+                on_step_finish=on_step_finish,
+            )
+        finally:
+            sub_receipts = _merge_child_receipts(ctx, sub_ctx, node.id, node.id)
+        blocked = _blocked_composite_outcome(node.id, [sub_res], sub_receipts)
+        if blocked is not None:
+            return blocked
         is_sub_ok = sub_res.get("status") == "success"
 
         extracted = {}
@@ -805,6 +935,7 @@ class PulseFlowEngine:
             output_text=f"Subflow finished with status: {sub_res.get('status')}",
             extracted_vars=extracted,
             updates_last_output=True,
+            details={"business_status": sub_res.get("business_status")},
         )
 
     async def _run_parallel_node(
@@ -835,15 +966,22 @@ class PulseFlowEngine:
             else None
         )
 
+        branch_contexts: dict[int, ScopedFlowContext] = {}
+
         async def _run_single_branch(
+            index: int,
             branch_graph: ExecutionGraph,
         ) -> tuple[Dict[str, Any], ScopedFlowContext]:
             branch_ctx = ScopedFlowContext(
                 system=copy.deepcopy(ctx.system),
                 account=copy.deepcopy(ctx.account),
             )
+            branch_ctx.checkpoint_owner_node_id = (
+                ctx.checkpoint_owner_node_id or node.id
+            )
             branch_ctx.vars = copy.deepcopy(ctx.vars)
             branch_ctx.last_output = ctx.last_output
+            branch_contexts[index] = branch_ctx
 
             if sem is not None:
                 async with sem:
@@ -866,8 +1004,19 @@ class PulseFlowEngine:
                 )
             return res, branch_ctx
 
-        branch_coros = [_run_single_branch(bg) for bg in node.branches]
-        results = await asyncio.gather(*branch_coros, return_exceptions=True)
+        branch_coros = [
+            _run_single_branch(index, branch)
+            for index, branch in enumerate(node.branches)
+        ]
+        try:
+            results = await asyncio.gather(*branch_coros, return_exceptions=True)
+        except asyncio.CancelledError:
+            # 取消时也保留分支回执，包括已确认的审批或人工验证结果。
+            for index, branch_ctx in branch_contexts.items():
+                _merge_child_receipts(
+                    ctx, branch_ctx, node.id, f"{node.id}.branch{index}"
+                )
+            raise
 
         merged_vars: Dict[str, Any] = {}
         written_values: Dict[str, list[Any]] = {}
@@ -875,7 +1024,7 @@ class PulseFlowEngine:
         failed_count = 0
 
         for r in results:
-            if isinstance(r, Exception):
+            if isinstance(r, BaseException):
                 failed_count += 1
                 continue
             branch_res, branch_ctx = r
@@ -914,25 +1063,25 @@ class PulseFlowEngine:
         if conflicts and policy == "fail":
             is_overall_success = False
             merged_vars = {}
-        if is_overall_success and node.join_strategy == "merge":
-            ctx.vars.update(merged_vars)
-
         branch_details = []
-        branch_unknown = False
+        child_results = []
+        receipts_before = len(ctx.operation_receipts)
         for index, result in enumerate(results):
-            if isinstance(result, Exception):
+            branch_ctx = branch_contexts.get(index)
+            branch_receipts = (
+                _merge_child_receipts(
+                    ctx, branch_ctx, node.id, f"{node.id}.branch{index}"
+                )
+                if branch_ctx is not None
+                else []
+            )
+            if isinstance(result, BaseException):
                 branch_details.append(
                     {"branch_index": index, "status": "failed", "error": str(result)}
                 )
                 continue
-            branch_res, _branch_ctx = result
-            branch_receipts = list(_branch_ctx.operation_receipts)
-            branch_unknown = branch_unknown or any(
-                receipt.state.value == "unknown" for receipt in branch_receipts
-            )
-            for receipt in branch_receipts:
-                receipt.operation_id = f"{node.id}.branch{index}.{receipt.operation_id}"
-                ctx.operation_receipts.append(receipt)
+            branch_res, _ = result
+            child_results.append(branch_res)
             branch_details.append(
                 {
                     "branch_index": index,
@@ -957,6 +1106,15 @@ class PulseFlowEngine:
                 }
             )
 
+        blocked = _blocked_composite_outcome(
+            node.id, child_results, ctx.operation_receipts[receipts_before:]
+        )
+        if blocked is not None:
+            blocked.details["branches"] = branch_details
+            return blocked
+        if is_overall_success and node.join_strategy == "merge":
+            ctx.vars.update(merged_vars)
+
         return StepOutcome(
             node_id=node.id,
             status=NodeStatus.SUCCESS if is_overall_success else NodeStatus.FAILED,
@@ -970,13 +1128,9 @@ class PulseFlowEngine:
                 "branches": branch_details,
                 "execution_status": "completed",
                 "business_status": (
-                    "unknown"
-                    if branch_unknown
-                    else (
-                        "partial"
-                        if failed_count and succeeded_count
-                        else ("failed" if failed_count else "confirmed")
-                    )
+                    "partial"
+                    if failed_count and succeeded_count
+                    else ("failed" if failed_count else "confirmed")
                 ),
                 "variable_conflicts": conflicts,
             },
@@ -1441,6 +1595,26 @@ class PulseFlowEngine:
                     )
                     clean_reply = text
                     if retry_count < max_retries:
+                        retry_entry_node_id = node.metadata.get("retry_entry_node_id")
+                        action_node = (
+                            graph.nodes.get(node.action_node_id)
+                            if graph and node.action_node_id
+                            else None
+                        ) or ctx.system.get("last_action_node")
+                        receipts = ctx.operation_receipts
+                        if not retry_entry_node_id:
+                            receipts = [
+                                receipt
+                                for receipt in receipts
+                                if receipt.node_id == getattr(action_node, "id", None)
+                            ]
+                        if receipts:
+                            blocked = _blocked_composite_outcome(
+                                node.id, [], receipts, retrying=True
+                            )
+                            if blocked is not None:
+                                ctx.system.pop(retry_count_key, None)
+                                return blocked
                         remaining_retries = max_retries - (retry_count + 1)
                         _log_msg(
                             f"[{now_utc}] 收到机器人回复命中重试关键词「{matched_kw}」：{clean_reply}。"
@@ -1453,7 +1627,6 @@ class PulseFlowEngine:
                         await asyncio.sleep(retry_interval)
                         retry_count += 1
                         ctx.system[retry_count_key] = retry_count
-                        retry_entry_node_id = node.metadata.get("retry_entry_node_id")
                         if retry_entry_node_id:
                             _log_msg(
                                 f"[{now_utc}] 从流程入口 [{retry_entry_node_id}] 重新执行签到流程",
@@ -1473,11 +1646,6 @@ class PulseFlowEngine:
                                     "retry_flow_restart": True,
                                 },
                             )
-                        action_node = (
-                            graph.nodes.get(node.action_node_id)
-                            if (graph and node.action_node_id)
-                            else None
-                        ) or ctx.system.get("last_action_node")
                         if action_node is None or executor is None:
                             return StepOutcome(
                                 node_id=node.id,

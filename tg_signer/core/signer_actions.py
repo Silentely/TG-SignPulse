@@ -30,6 +30,7 @@ from tg_signer.config import (
     ChooseOptionByImageAction,
     ClickButtonByCalculationProblemAction,
     ClickKeyboardByTextAction,
+    JoinChatAction,
     KeywordNotifyAction,
     PluginAction,
     ReplyByCalculationProblemAction,
@@ -1229,6 +1230,10 @@ class SignerActionsMixin:
         *,
         next_action: Optional[ActionT] = None,
     ):
+        if isinstance(action, JoinChatAction):
+            from tg_signer.core.join_chat import execute_join_chat
+
+            return await execute_join_chat(self, action)
         context = getattr(self, "context", None)
         if context is not None:
             context.last_callback_answer = None

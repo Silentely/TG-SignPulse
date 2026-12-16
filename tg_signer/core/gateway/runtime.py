@@ -193,6 +193,7 @@ class GatewayBinding:
         allow_retry: bool = True,
         on_retry: Optional[Callable[[], Awaitable[None]]] = None,
         max_attempts: Optional[int] = None,
+        inline_flood_wait_cap_seconds: Optional[float] = None,
     ) -> T:
         if self.actor.is_write_held():
             # 外层已持有写锁：直接执行，避免 ActorReentrancyError 造成原本可用的
@@ -203,6 +204,7 @@ class GatewayBinding:
             allow_retry=allow_retry,
             on_retry=on_retry,
             max_attempts=max_attempts,
+            inline_flood_wait_cap_seconds=inline_flood_wait_cap_seconds,
         )
 
     async def execute_write_raw(self, fn: Callable[[], Awaitable[T]]) -> T:

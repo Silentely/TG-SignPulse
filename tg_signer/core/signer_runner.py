@@ -31,6 +31,7 @@ from tg_signer.config import (
     PluginAction,
     SendTextAction,
     SignChatV3,
+    SupportAction,
 )
 from tg_signer.context_vars import task_retry_count_var
 from tg_signer.core.client import Client, get_now
@@ -241,6 +242,8 @@ class SignerRunnerMixin:
         （例如频道缺 `-100` 前缀），handler 的 filters.chat 需要拿到修正后的 id。
         """
         for chat in chats:
+            if self._starts_with_join_chat(chat):
+                continue
             resolution = await self._resolve_chat_peer(chat)
             if resolution is None:
                 continue
@@ -260,6 +263,46 @@ class SignerRunnerMixin:
                     level="WARNING",
                 )
 
+    @staticmethod
+    def _starts_with_join_chat(chat: SignChatV3) -> bool:
+        from tg_signer.core.flow_models import (
+            DelayNode,
+            ExecutionGraph,
+            ParallelNode,
+            SubflowNode,
+        )
+
+        def is_join(kind) -> bool:
+            return kind == SupportAction.JOIN_CHAT or str(kind).upper() in {
+                "JOIN_CHAT",
+                str(SupportAction.JOIN_CHAT.value),
+            }
+
+        def entry_starts_with_join(graph: ExecutionGraph) -> bool:
+            entry_id = graph.resume_from_node_id or graph.entry_node_id
+            seen = set()
+            # 延时节点不访问聊天，后继 JOIN 仍可负责建立 peer。
+            while isinstance(entry := graph.nodes.get(entry_id), DelayNode):
+                if entry_id in seen:
+                    return False
+                seen.add(entry_id)
+                entry_id = entry.next_node_id
+            if isinstance(entry, SubflowNode) and entry.subflow_graph is not None:
+                return entry_starts_with_join(entry.subflow_graph)
+            if isinstance(entry, ParallelNode):
+                return any(entry_starts_with_join(branch) for branch in entry.branches)
+            return is_join(getattr(entry, "action_type", None))
+
+        if getattr(chat, "flow_graph", None) or getattr(chat, "steps", None):
+            try:
+                graph = ExecutionGraph.compile(chat)
+            except ValueError:
+                # 预热不替代正式编译，也不因一个会话的无效配置阻断其余会话。
+                return False
+            return entry_starts_with_join(graph)
+        actions = getattr(chat, "actions", None)
+        return bool(actions and is_join(getattr(actions[0], "action", None)))
+
     async def sign_a_chat(
         self,
         chat: SignChatV3,
@@ -268,6 +311,7 @@ class SignerRunnerMixin:
             hasattr(self, "app")
             and self.app is not None
             and not getattr(self, "_skip_peer_warmup", False)
+            and not self._starts_with_join_chat(chat)
         ):
             resolution = await self._resolve_chat_peer(chat, raise_on_error=True)
             if resolution is not None:
@@ -747,11 +791,12 @@ class SignerRunnerMixin:
                     execution_status="aborted" if is_account_err else "failed",
                     business_status="failed"
                     if is_account_err
+                    or str(getattr(exc, "failure_code", "")).startswith("join_chat_")
                     else ("unknown" if unknown else "failed"),
                     failure_category="account_unavailable"
                     if is_account_err
                     else (getattr(exc, "failure_code", None) or "target_failed"),
-                    retry_safe=False if is_account_err else not unknown,
+                    retry_safe=not (is_account_err or unknown),
                     error=str(exc),
                     stop_reason=stop_reason if is_account_err else None,
                 )
@@ -1625,20 +1670,6 @@ class SignerRunnerMixin:
                         durable_binding = candidate
                 except Exception:
                     durable_binding = None
-                if durable_binding is not None:
-                    from tg_signer.core.flow_checkpoint_adapter import (
-                        graph_has_nested_execution,
-                    )
-
-                    if graph_has_nested_execution(graph):
-                        # 子流程/并行分支复用同一检查点作用域，内部节点会污染
-                        # 顶层 ``next_node_id``，导致恢复误判成功或失败；在支持
-                        # 子图命名空间前回退非持久执行，保持原有语义。
-                        self.log(
-                            "PulseFlow 含子流程/并行节点，本图暂不启用持久检查点，回退非持久执行",
-                            level="WARNING",
-                        )
-                        durable_binding = None
                 try:
                     if durable_binding is not None:
                         flow_res = await self._run_durable_pulseflow(
@@ -1764,6 +1795,8 @@ class SignerRunnerMixin:
                         )
                         if is_non_retryable:
                             last_error.non_retryable = True
+                    if str(failure_code).startswith("join_chat_"):
+                        last_error.failure_code = failure_code
                     if failure_cat:
                         last_error.failure_category = failure_cat
 

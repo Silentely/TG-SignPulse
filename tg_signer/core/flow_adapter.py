@@ -16,6 +16,7 @@ from typing import Any, Optional
 from tg_signer.config import (
     ACTION_MODEL_MAP,
     ClickKeyboardByTextAction,
+    JoinChatAction,
     PluginAction,
     SendTextAction,
     SignChatV3,
@@ -26,9 +27,11 @@ from tg_signer.core.flow_context import ScopedFlowContext
 from tg_signer.core.flow_models import (
     BaseFlowNode,
     ExecutionGraph,
+    FlowSignal,
     NodeStatus,
     StepOutcome,
 )
+from tg_signer.core.join_chat import JoinChatError, JoinChatResult, JoinChatStatus
 from tg_signer.core.template import (
     render_template,
     render_template_recursive,
@@ -120,6 +123,8 @@ class TelegramNodeExecutor:
                 support_act = SupportAction.CLICK_KEYBOARD_BY_TEXT
             elif act_type_str in ("custom_plugin", "plugin", "99"):
                 support_act = SupportAction.CUSTOM_PLUGIN
+            elif act_type_str in ("join_chat", str(SupportAction.JOIN_CHAT.value)):
+                support_act = SupportAction.JOIN_CHAT
 
         params = dict(getattr(node, "params", {}) or {})
         if isinstance(raw_act, dict):
@@ -142,7 +147,10 @@ class TelegramNodeExecutor:
                 node.metadata["raw_action"] = inst
                 return inst
             except Exception:
-                pass
+                if support_act == SupportAction.JOIN_CHAT:
+                    raise JoinChatError(
+                        JoinChatResult(JoinChatStatus.FAILED, "加群目标配置无效")
+                    ) from None
 
         return raw_act or params
 
@@ -203,9 +211,11 @@ class TelegramNodeExecutor:
             token = current_operation.set(receipt)
             try:
                 result = await self._call_unlocked(node, context)
+                if join_status := result.details.get("join_status"):
+                    receipt.evidence["join_status"] = join_status
                 if receipt.state == OperationAttemptState.ATTEMPTED:
                     context.mark_operation_confirmed(
-                        receipt.operation_id, {"node_id": node.id}
+                        receipt.operation_id, {"node_id": node.id, **receipt.evidence}
                     )
                 return result
             except asyncio.CancelledError:
@@ -289,6 +299,10 @@ class TelegramNodeExecutor:
             rendered_text = render_template(raw_act.text, tmpl_ctx)
             if rendered_text != raw_act.text:
                 exec_action = _copy_action_with(raw_act, text=rendered_text)
+        elif isinstance(raw_act, JoinChatAction) and isinstance(raw_act.chat, str):
+            exec_action = _copy_action_with(
+                raw_act, chat=render_template(raw_act.chat, tmpl_ctx)
+            )
         elif isinstance(raw_act, PluginAction):
             rendered_params = render_template_recursive(raw_act.params, tmpl_ctx)
             exec_action = _copy_action_with(raw_act, params=rendered_params)
@@ -402,6 +416,18 @@ class TelegramNodeExecutor:
                 step_timeout=step_timeout,
                 next_action=next_action,
             )
+            if isinstance(res, JoinChatResult):
+                joined = res.status == JoinChatStatus.JOINED
+                self._log(res.text, level="INFO" if joined else "WARNING")
+                return StepOutcome(
+                    node_id=node.id,
+                    status=NodeStatus.SUCCESS if joined else NodeStatus.FAILED,
+                    signal=FlowSignal.PROCEED if joined else FlowSignal.HALT_FAIL,
+                    error=None if joined else JoinChatError(res),
+                    output_text=res.text,
+                    updates_last_output=joined,
+                    details={"join_status": res.status.value},
+                )
             already_satisfied = (
                 runner_context is not None
                 and getattr(runner_context, "_action_already_satisfied", False) is True
@@ -475,6 +501,8 @@ class TelegramNodeExecutor:
                 callback_answer=self.compat.get_last_callback_answer(),
             )
         except Exception as exc:
+            if isinstance(exec_action, JoinChatAction):
+                raise
             from tg_signer.core.operation_receipts import (
                 OperationAttemptState,
                 current_operation,

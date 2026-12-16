@@ -238,3 +238,32 @@ describe('TaskFormActionsSection.vue 动作区插件调试集成', () => {
     expect(action.reply_retry_keywords).toEqual(['重试', '稍后再试'])
   })
 })
+
+it('selects and configures JOIN_CHAT with localized fields and bounded safeguards', async () => {
+  vi.spyOn(pluginsApi, 'getPlugins').mockResolvedValueOnce([])
+  const action: TaskActionItem = reactive({ id: 1, type: 'send_text', value: '签到', aiPrompt: '' })
+  const wrapper = mount(TaskFormActionsSection, {
+    props: { actions: [action], stepNum: '2' },
+    global: { plugins: [i18n], stubs: { Teleport: true } },
+  })
+
+  await wrapper.get('button[aria-haspopup="listbox"]').trigger('click')
+  await wrapper.findAll('[role="option"]').find(option => option.text() === '加入群组或频道')!.trigger('click')
+  const target = wrapper.get('input[aria-label="加群目标"]')
+  expect((target.element as HTMLInputElement).value).toBe('')
+  await target.setValue('t.me/+example')
+  await wrapper.get('input[aria-label="每日请求上限"]').setValue('3')
+  await wrapper.get('input[aria-label="最短间隔（秒）"]').setValue('12')
+  expect(actionsToFlowSteps(buildActions([action]))[0]).toMatchObject({
+    action_type: 'JOIN_CHAT',
+    params: { chat: 't.me/+example', daily_limit: 3, min_interval_seconds: 12 },
+  })
+  await wrapper.get('input[aria-label="每日请求上限"]').setValue('6')
+  expect(wrapper.get('input[aria-label="每日请求上限"]').attributes('aria-invalid')).toBe('true')
+  expect(wrapper.text()).toContain('每日请求上限须为 1 至 5 的整数')
+
+  await wrapper.setProps({ allowJoinChat: false })
+  await wrapper.get('button[aria-haspopup="listbox"]').trigger('click')
+  expect(wrapper.findAll('[role="option"]').find(option => option.text() === '加入群组或频道')!.attributes()).toHaveProperty('disabled')
+  wrapper.unmount()
+})

@@ -25,6 +25,7 @@ from tg_signer.config import (
     ChooseOptionByImageAction,
     ClickButtonByCalculationProblemAction,
     ClickKeyboardByTextAction,
+    JoinChatAction,
     KeywordNotifyAction,
     PluginAction,
     ReplyByCalculationProblemAction,
@@ -137,6 +138,8 @@ class SignerMatchersMixin:
             return "识图后发送文本"
         if isinstance(action, ClickButtonByCalculationProblemAction):
             return "计算答案后点击按钮"
+        if isinstance(action, JoinChatAction):
+            return action.action.desc
         if isinstance(action, KeywordNotifyAction):
             keywords = ", ".join(
                 self._normalize_log_text(keyword, 24) for keyword in action.keywords[:3]

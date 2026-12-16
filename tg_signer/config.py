@@ -181,7 +181,8 @@ class SupportAction(int, Enum):
     REPLY_BY_IMAGE_RECOGNITION = 6  # AI image recognition then send text
     CLICK_BUTTON_BY_CALCULATION_PROBLEM = 7  # AI calculation then click button
     KEYWORD_NOTIFY = 8  # Listen for keywords
-    CUSTOM_PLUGIN = 99  # 自定义插件动作（10-98 预留给未来官方通用动作）
+    JOIN_CHAT = 10
+    CUSTOM_PLUGIN = 99  # 自定义插件动作（11-98 预留给未来官方通用动作）
 
     @property
     def desc(self):
@@ -194,6 +195,7 @@ class SupportAction(int, Enum):
             SupportAction.REPLY_BY_IMAGE_RECOGNITION: "AI image recognition then send text",
             SupportAction.CLICK_BUTTON_BY_CALCULATION_PROBLEM: "AI calculation then click button",
             SupportAction.KEYWORD_NOTIFY: "关键词监听",
+            SupportAction.JOIN_CHAT: "加入群组或频道",
             SupportAction.CUSTOM_PLUGIN: "自定义插件",
         }[self]
 
@@ -227,6 +229,59 @@ class SignAction(BaseModel):
             if is_unsafe_keyword_regex(v):
                 raise ValueError(f"正则表达式存在灾难性回溯风险(ReDoS): '{v}'")
         return v
+
+
+def normalize_join_chat_target(value: object) -> Union[str, int]:
+    if isinstance(value, str):
+        value = value.strip()
+        if re.fullmatch(r"-100[0-9]{1,16}", value):
+            value = int(value)
+        elif re.fullmatch(r"@[A-Za-z][A-Za-z0-9_]{0,31}", value):
+            return value
+        else:
+            link = re.fullmatch(
+                r"(?:https?://)?t\.me/(\+[A-Za-z0-9_-]+|joinchat/[A-Za-z0-9_-]+|[A-Za-z][A-Za-z0-9_]{0,31})/?",
+                value,
+                flags=re.IGNORECASE,
+            )
+            if link:
+                target = link.group(1)
+                if target.startswith("+") or "/" in target:
+                    return "https://t.me/" + target
+                return "@" + target
+    if (
+        type(value) is int
+        and -(2**63) <= value < -100
+        and str(value).startswith("-100")
+    ):
+        return value
+    raise ValueError("加群目标必须为 @用户名、-100 群组 ID 或有效格式的 t.me 链接")
+
+
+JOIN_CHAT_DAILY_LIMIT = 5
+JOIN_CHAT_MIN_INTERVAL_SECONDS = 1
+JOIN_CHAT_MAX_INTERVAL_SECONDS = 60
+
+
+class JoinChatAction(SignAction):
+    action: Literal[SupportAction.JOIN_CHAT] = SupportAction.JOIN_CHAT
+    chat: Union[int, str] = Field(repr=False)
+    daily_limit: Optional[int] = Field(None, ge=1, le=JOIN_CHAT_DAILY_LIMIT)
+    min_interval_seconds: Optional[int] = Field(
+        None, ge=JOIN_CHAT_MIN_INTERVAL_SECONDS, le=JOIN_CHAT_MAX_INTERVAL_SECONDS
+    )
+
+    @validator("daily_limit", "min_interval_seconds", pre=True)
+    def _validate_guardrail_integer(cls, value):
+        if value is not None and type(value) is not int:
+            raise ValueError("加群护栏必须为整数")
+        return value
+
+    @validator("chat", pre=True)
+    def _validate_chat(cls, value):
+        if isinstance(value, str) and ("{{" in value or "{dict:" in value):
+            return value
+        return normalize_join_chat_target(value)
 
 
 class SendTextAction(SignAction):
@@ -341,6 +396,7 @@ ActionT: TypeAlias = Union[
     ReplyByImageRecognitionAction,
     ClickButtonByCalculationProblemAction,
     KeywordNotifyAction,
+    JoinChatAction,
     PluginAction,
 ]
 
@@ -620,6 +676,7 @@ ACTION_MODEL_MAP: Dict[SupportAction, Type[SignAction]] = {
     SupportAction.REPLY_BY_IMAGE_RECOGNITION: ReplyByImageRecognitionAction,
     SupportAction.CLICK_BUTTON_BY_CALCULATION_PROBLEM: ClickButtonByCalculationProblemAction,
     SupportAction.KEYWORD_NOTIFY: KeywordNotifyAction,
+    SupportAction.JOIN_CHAT: JoinChatAction,
     SupportAction.CUSTOM_PLUGIN: PluginAction,
 }
 

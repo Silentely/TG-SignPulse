@@ -22,10 +22,28 @@ const ACTION_TYPE_MAP: Record<number, TaskActionType> = {
   6: 'vision_send',
   7: 'calc_click',
   9: 'bot_cmd',
+  10: 'join_chat',
   99: 'custom_plugin',
 }
 
 const DEFAULT_CMD_PREFIX = '/start'
+
+export const JOIN_CHAT_DAILY_LIMIT = 5
+export const JOIN_CHAT_MAX_INTERVAL_SECONDS = 60
+
+export function joinChatValidation(action: TaskActionItem) {
+  const target = action.value.trim()
+  const validTarget = /^(?:@[a-z][a-z0-9_]{0,31}|(?:https?:\/\/)?t\.me\/(?:\+[a-z0-9_-]+|joinchat\/[a-z0-9_-]+|[a-z][a-z0-9_]{0,31})\/?)$/i.test(target)
+    || (/^-100[0-9]{1,16}$/.test(target) && BigInt(target) >= -(2n ** 63n))
+    || target.includes('{{') || target.includes('{dict:')
+  const validLimit = (value: number | undefined, max: number) =>
+    value === undefined || (Number.isInteger(value) && value >= 1 && value <= max)
+  return {
+    target: !validTarget,
+    dailyLimit: !validLimit(action.dailyLimit, JOIN_CHAT_DAILY_LIMIT),
+    interval: !validLimit(action.minIntervalSeconds, JOIN_CHAT_MAX_INTERVAL_SECONDS),
+  }
+}
 
 const PREVIOUS_REPLY_SUCCESS_PATTERNS = [
   "签到成功",
@@ -140,6 +158,11 @@ export function parseSingleAction(raw: RawTaskAction): TaskActionItem[] {
     case 'send_dice':
       item.value = raw.dice || ''
       break
+    case 'join_chat':
+      item.value = String(raw.chat ?? '')
+      if (raw.daily_limit != null) item.dailyLimit = raw.daily_limit
+      if (raw.min_interval_seconds != null) item.minIntervalSeconds = raw.min_interval_seconds
+      break
     case 'bot_cmd':
       item.value = raw.bot_username || ''
       item.commandPrefix = raw.command_prefix || DEFAULT_CMD_PREFIX
@@ -249,6 +272,12 @@ export function buildSingleAction(
       result.action = 9
       result.bot_username = (action.value || '').trim().replace(/^@/, '')
       result.command_prefix = (action.commandPrefix || DEFAULT_CMD_PREFIX).trim()
+      break
+    case 'join_chat':
+      result.action = 10
+      result.chat = action.value.trim()
+      if (action.dailyLimit !== undefined) result.daily_limit = action.dailyLimit
+      if (action.minIntervalSeconds !== undefined) result.min_interval_seconds = action.minIntervalSeconds
       break
     case 'custom_plugin': {
       result.action = 99
@@ -373,6 +402,7 @@ export function actionsToFlowSteps(actions: BuiltAction[]): FlowStep[] {
         6: 'REPLY_BY_IMAGE_RECOGNITION',
         7: 'CLICK_BUTTON_BY_CALCULATION_PROBLEM',
         9: 'TRIGGER_BOT_COMMAND',
+        10: 'JOIN_CHAT',
         99: 'CUSTOM_PLUGIN',
       }
       const actTypeName = actionTypeMap[act.action] || 'SEND_TEXT'
@@ -382,6 +412,9 @@ export function actionsToFlowSteps(actions: BuiltAction[]): FlowStep[] {
       if (act.ai_prompt !== undefined) params.ai_prompt = act.ai_prompt
       if (act.bot_username !== undefined) params.bot_username = act.bot_username
       if (act.command_prefix !== undefined) params.command_prefix = act.command_prefix
+      if (act.chat !== undefined) params.chat = act.chat
+      if (act.daily_limit !== undefined) params.daily_limit = act.daily_limit
+      if (act.min_interval_seconds !== undefined) params.min_interval_seconds = act.min_interval_seconds
       if (act.plugin_name !== undefined) params.plugin_name = act.plugin_name
       if (act.params !== undefined) params.params = act.params
       if (act.mode !== undefined) params.mode = act.mode
@@ -452,7 +485,7 @@ export function parseStepsToActions(steps: FlowStep[]): TaskActionItem[] | null 
       items.push({
         id: nextActionId(),
         type: 'delay',
-        value: String(step.delay_seconds || step.seconds || 1),
+        value: String(step.delay_seconds ?? step.seconds ?? 1),
         aiPrompt: '',
       })
       i++
@@ -460,7 +493,7 @@ export function parseStepsToActions(steps: FlowStep[]): TaskActionItem[] | null 
     }
     if (ntype === 'action') {
       const actType = step.action_type || step.action || 1
-      const params = step.params || step.config || {}
+      const params = { ...step.config, ...step.params }
       let actionNum = 1
       if (typeof actType === 'string') {
         const at = actType.toUpperCase()
@@ -472,6 +505,7 @@ export function parseStepsToActions(steps: FlowStep[]): TaskActionItem[] | null 
         else if (at === 'REPLY_BY_IMAGE_RECOGNITION' || at === '6') actionNum = 6
         else if (at === 'CLICK_BUTTON_BY_CALCULATION_PROBLEM' || at === '7') actionNum = 7
         else if (at === 'TRIGGER_BOT_COMMAND' || at === '9') actionNum = 9
+        else if (at === 'JOIN_CHAT' || at === '10') actionNum = 10
         else if (at === 'CUSTOM_PLUGIN' || at === '99') actionNum = 99
       } else if (typeof actType === 'number') {
         actionNum = actType
@@ -483,6 +517,9 @@ export function parseStepsToActions(steps: FlowStep[]): TaskActionItem[] | null 
         ai_prompt: params.ai_prompt,
         bot_username: params.bot_username,
         command_prefix: params.command_prefix,
+        chat: params.chat,
+        daily_limit: params.daily_limit,
+        min_interval_seconds: params.min_interval_seconds,
         plugin_name: params.plugin_name,
         params: params.params,
         mode: params.mode,

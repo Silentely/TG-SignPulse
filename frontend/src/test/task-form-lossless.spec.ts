@@ -315,3 +315,30 @@ describe('lossless task updates', () => {
     wrapper.unmount()
   })
 })
+
+it('blocks invalid JOIN_CHAT drafts and saves the corrected action without changing other targets', async () => {
+  const joinTask = {
+    ...original,
+    chats: [
+      { chat_id: 1, name: 'one', actions: [{ action: 10, chat: '@group_name' }] },
+      original.chats[1]!,
+    ],
+  } as SignTask
+  const wrapper = mount(TaskForm, {
+    props: { initialTask: joinTask, lockTaskName: true },
+    global: { stubs: { CustomSelect: true, MultiSelect: true, TaskFormTargetSection: true, TaskFormListenSection: true, TaskFormActionsSection: true } },
+  })
+  await flushPromises()
+  const actions = wrapper.getComponent({ name: 'TaskFormActionsSection' }).props('actions') as { value: string, dailyLimit?: number }[]
+  actions[0]!.value = 'https://elsewhere.test/private'
+  expect(wrapper.vm.validateForSubmit()).toBe(false)
+  actions[0]!.value = 't.me/+example'
+  actions[0]!.dailyLimit = 6
+  expect(wrapper.vm.validateForSubmit()).toBe(false)
+  actions[0]!.dailyLimit = 2
+  expect(wrapper.vm.validateForSubmit()).toBe(true)
+  const updated = wrapper.vm.buildUpdatePatch()
+  expect(updated.chats?.[0]?.actions).toEqual([{ action: 10, chat: 't.me/+example', daily_limit: 2 }])
+  expect(updated.chats?.[1]).toEqual(joinTask.chats[1])
+  wrapper.unmount()
+})

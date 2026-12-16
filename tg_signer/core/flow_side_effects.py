@@ -17,6 +17,7 @@ import asyncio
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Protocol
+from uuid import uuid4
 
 from tg_signer.core.flow_context import ScopedFlowContext
 from tg_signer.core.flow_durable import ExecutionStatus
@@ -267,17 +268,24 @@ def wrap_executor_with_side_effect_guard(
             )
 
         attempt = 1 + sum(r.node_id == node.id for r in ctx.operation_receipts)
-        op_id = f"{run_id}:{node.id}:{attempt}"
+        owner_node_id = ctx.checkpoint_owner_node_id or node.id
+        # 子图局部节点 ID 可重复。持久记录绑定到顶层提交节点，供恢复时校验。
+        op_id = (
+            f"{run_id}:{uuid4().hex}"
+            if ctx.checkpoint_owner_node_id is not None
+            else f"{run_id}:{node.id}:{attempt}"
+        )
 
         # Stage 1 & 2: Operation Planned -> Intent persisted (not_started)
-        intent_sink.record_planned(
-            operation_id=op_id,
-            run_id=run_id,
-            node_id=node.id,
-            attempt=attempt,
-            kind=kind,
-            evidence={"node_type": type(node).__name__},
-        )
+        intent_fields = {
+            "operation_id": op_id,
+            "run_id": run_id,
+            "node_id": owner_node_id,
+            "attempt": attempt,
+            "kind": kind,
+        }
+        planned_evidence = {"node_type": type(node).__name__, "action_node_id": node.id}
+        intent_sink.record_planned(**intent_fields, evidence=planned_evidence)
         receipt = ctx.begin_operation(op_id, node.id, attempt, kind)
 
         def _on_attempted(active_receipt: OperationReceipt) -> None:
@@ -347,15 +355,16 @@ def wrap_executor_with_side_effect_guard(
                         },
                     )
                 else:
+                    evidence = {
+                        "status": getattr(outcome.status, "value", str(outcome.status))
+                    }
+                    if join_status := outcome.details.get("join_status"):
+                        evidence["join_status"] = join_status
                     try:
                         intent_sink.mark_confirmed(
                             op_id,
                             remote_id=remote_id,
-                            evidence={
-                                "status": getattr(
-                                    outcome.status, "value", str(outcome.status)
-                                )
-                            },
+                            evidence=evidence,
                         )
                     except Exception as persist_err:
                         receipt.state = OperationAttemptState.UNKNOWN
@@ -366,8 +375,13 @@ def wrap_executor_with_side_effect_guard(
                             policy=policy,
                         ) from persist_err
                     ctx.mark_operation_confirmed(
-                        op_id, {"node_id": node.id, "remote_id": remote_id}
+                        op_id, {"node_id": node.id, "remote_id": remote_id, **evidence}
                     )
+            elif outcome.details.get("join_status") == "NEEDS_MANUAL":
+                # 无可用 peer 等预检结论也需要跨重启保留，回执仍表示未发送 RPC。
+                evidence = {**planned_evidence, "join_status": "NEEDS_MANUAL"}
+                intent_sink.record_planned(**intent_fields, evidence=evidence)
+                receipt.evidence.update(evidence)
             return outcome
         except asyncio.CancelledError:
             if receipt.state != OperationAttemptState.NOT_STARTED:

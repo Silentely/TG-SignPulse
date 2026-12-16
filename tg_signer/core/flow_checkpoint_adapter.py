@@ -6,8 +6,10 @@ Evolves the existing ``PulseFlowEngine`` via its ``on_step_finish`` hook and
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import inspect
+from dataclasses import replace
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Protocol
 
 from tg_signer.core.flow_context import ScopedFlowContext
@@ -23,10 +25,13 @@ from tg_signer.core.flow_models import (
     BaseFlowNode,
     ExecutionGraph,
     NodeStatus,
+    ParallelNode,
     StepOutcome,
+    SubflowNode,
     WaitEventNode,
 )
 from tg_signer.core.flow_side_effects import (
+    OperationIntentRecord,
     OperationIntentSink,
     UncertainSideEffectError,
     UncertainSideEffectPolicy,
@@ -44,34 +49,10 @@ class NonRecoverableCheckpointError(RuntimeError):
 
 
 def graph_has_nested_execution(graph: ExecutionGraph) -> bool:
-    """图是否包含子流程/并行分支等“嵌套执行”节点。
-
-    嵌套子图会复用同一 ``on_step_finish`` 与运行作用域写检查点，内部节点会
-    混入顶层的 ``next_node_id``；顶层恢复无法区分内部节点，可能误判整次运行
-    成功（跳过后续节点）或从顶层图找不到节点而失败。持久恢复支持子图命名
-    空间之前，这类图回退到非持久引擎执行，保持改造前的行为。
-    """
-    from tg_signer.core.flow_models import ParallelNode, SubflowNode
-
-    seen: set[int] = set()
-
-    def _walk(candidate: ExecutionGraph) -> bool:
-        marker = id(candidate)
-        if marker in seen:
-            return False
-        seen.add(marker)
-        for node in candidate.nodes.values():
-            if isinstance(node, (SubflowNode, ParallelNode)):
-                return True
-            sub_graph = getattr(node, "subflow_graph", None)
-            if isinstance(sub_graph, ExecutionGraph) and _walk(sub_graph):
-                return True
-            for branch in getattr(node, "branches", ()) or ():
-                if isinstance(branch, ExecutionGraph) and _walk(branch):
-                    return True
-        return False
-
-    return _walk(graph)
+    """检测子流程或并行节点，以便在写入持久 Intent 时串行化动作。"""
+    return any(
+        isinstance(node, (SubflowNode, ParallelNode)) for node in graph.nodes.values()
+    )
 
 
 class CheckpointSink(Protocol):
@@ -136,8 +117,27 @@ def _derive_business_status(
     ``not_evaluated``，会把已确认的等待节点或 partial 结果误降级。
     """
     states = {str(r.get("state") or "") for r in receipts if isinstance(r, dict)}
-    if OperationAttemptState.UNKNOWN.value in states:
+    if states & {
+        OperationAttemptState.ATTEMPTED.value,
+        OperationAttemptState.UNKNOWN.value,
+    } or any(
+        isinstance(result, dict) and result.get("business_status") == "unknown"
+        for result in node_results.values()
+    ):
         return "unknown"
+    if any(
+        isinstance(result, dict)
+        and (
+            result.get("join_status") in {"PENDING_APPROVAL", "NEEDS_MANUAL"}
+            or (
+                result.get("join_status") == "JOINED"
+                and result.get("status")
+                in {NodeStatus.FAILED.value, NodeStatus.TIMEOUT.value}
+            )
+        )
+        for result in node_results.values()
+    ):
+        return "failed"
     if any(
         isinstance(result, dict) and result.get("business_status") == "partial"
         for result in node_results.values()
@@ -193,7 +193,7 @@ async def run_pulseflow_with_checkpoints(
                 StepOutcome.from_dict({"node_id": action_id, **previous})
             )
 
-    effective_executor = (
+    guarded_executor = (
         wrap_executor_with_side_effect_guard(
             executor,
             run_id=run_id,
@@ -204,10 +204,34 @@ async def run_pulseflow_with_checkpoints(
         else executor
     )
 
+    execution_lock = (
+        asyncio.Lock()
+        if intent_sink is not None and graph_has_nested_execution(graph)
+        else None
+    )
+
+    async def _execute(node: BaseFlowNode, context: ScopedFlowContext) -> StepOutcome:
+        if execution_lock is None:
+            return await guarded_executor(node, context)
+        # 同一运行作用域里的并行分支不能把另一个分支正在执行的 Intent 当作崩溃残留。
+        async with execution_lock:
+            return await guarded_executor(node, context)
+
+    async def _notify_finish(
+        node: BaseFlowNode, outcome: StepOutcome, context: ScopedFlowContext
+    ) -> None:
+        if on_step_finish is not None:
+            res = on_step_finish(node, outcome, context)
+            if inspect.isawaitable(res):
+                await res
+
     async def _wrapped_finish(
         node: BaseFlowNode, outcome: StepOutcome, context: ScopedFlowContext
     ) -> None:
         nonlocal step_counter
+        if context is not ctx:
+            await _notify_finish(node, outcome, context)
+            return
         step_counter += 1
         if node.id not in completed_ids:
             completed_ids.append(node.id)
@@ -221,6 +245,8 @@ async def run_pulseflow_with_checkpoints(
             "next_node_id": next_target,
         }
         details = getattr(outcome, "details", None)
+        if isinstance(details, dict) and details.get("join_status"):
+            node_result_entry["join_status"] = details["join_status"]
         if isinstance(details, dict) and details.get("business_status"):
             node_result_entry["business_status"] = str(details["business_status"])
         if isinstance(node, WaitEventNode) and status_value == "success":
@@ -255,33 +281,69 @@ async def run_pulseflow_with_checkpoints(
         )
         sink.save(cp)
 
-        if on_step_finish is not None:
-            res = on_step_finish(node, outcome, context)
-            if inspect.isawaitable(res):
-                await res
+        await _notify_finish(node, outcome, context)
 
     return await engine.run(
         graph,
         ctx,
-        effective_executor,
+        _execute,
         event_bus=event_bus,
         on_step_start=on_step_start,
         on_step_finish=_wrapped_finish,
     )
 
 
-def _confirmed_operations(
-    intent_sink: OperationIntentSink, run_id: str, *, node_id: Optional[str] = None
-) -> List[str]:
-    """返回已确认但可能未提交到检查点的外部操作 ID。"""
-    confirmed: List[str] = []
-    for record in intent_sink.list_for_run(run_id):
-        if record.state != OperationAttemptState.CONFIRMED:
+def _recover_join_stop(
+    run_id: str,
+    latest: Optional[DurableCheckpoint],
+    receipts: list[OperationIntentRecord],
+) -> Optional[DurableCheckpoint]:
+    # 可能在分支回执已提交、顶层节点尚未提交时停机。先前的审批结果足以终止运行，
+    # 无需重进组合节点。其他已确认副作用继续走原有的保守恢复规则。
+    for status, message in (
+        ("NEEDS_MANUAL", "已记录加群需人工验证"),
+        ("PENDING_APPROVAL", "已记录加群待管理员审批"),
+    ):
+        record = next(
+            (r for r in receipts if r.evidence.get("join_status") == status), None
+        )
+        if record is None:
             continue
-        if node_id is not None and record.node_id != node_id:
-            continue
-        confirmed.append(record.operation_id)
-    return confirmed
+        checkpoint = latest or DurableCheckpoint(
+            run_id=run_id, step_index=0, current_node_id=record.node_id
+        )
+        return replace(
+            checkpoint,
+            step_index=checkpoint.step_index + 1,
+            current_node_id=record.node_id,
+            next_node_id=TERMINAL_FAIL_ID,
+            completed_node_ids=list(
+                dict.fromkeys([*checkpoint.completed_node_ids, record.node_id])
+            ),
+            node_results={
+                **checkpoint.node_results,
+                record.node_id: {
+                    "status": NodeStatus.FAILED.value,
+                    "join_status": status,
+                    "error": f"{status}：{message}",
+                    "next_node_id": TERMINAL_FAIL_ID,
+                },
+            },
+            operation_receipts=[
+                *checkpoint.operation_receipts,
+                {
+                    "operation_id": record.operation_id,
+                    "node_id": record.node_id,
+                    "attempt": record.attempt,
+                    "kind": record.kind,
+                    "state": record.state.value,
+                    "remote_id": record.remote_id,
+                    "evidence": record.evidence,
+                },
+            ],
+            business_status="failed",
+        )
+    return None
 
 
 def assess_run_start_safety(
@@ -303,7 +365,6 @@ def assess_run_start_safety(
        - 已有检查点时，若“下一个待执行节点”已存在确认回执，说明该节点可能
          已在崩溃前执行，同样禁止盲目重发。
     """
-    latest: Optional[DurableCheckpoint] = None
     if intent_sink is not None:
         safety = inspect_run_side_effect_safety(run_id, intent_sink, policy=policy)
         if not safety.safe_to_resume:
@@ -312,30 +373,50 @@ def assess_run_start_safety(
                 operation_ids=list(safety.uncertain_operation_ids),
                 policy=policy,
             )
-        latest = checkpoint_sink.load_latest(run_id)
-        if latest is None:
-            confirmed = _confirmed_operations(intent_sink, run_id)
-            if confirmed:
-                raise UncertainSideEffectError(
-                    f"Run '{run_id}' has confirmed external operation(s) without a "
-                    "committed checkpoint; restart from the beginning is unsafe",
-                    operation_ids=confirmed,
-                    policy=policy,
+    latest = checkpoint_sink.load_latest(run_id)
+    if latest is not None and latest.business_status == "unknown":
+        raise UncertainSideEffectError(
+            f"Run '{run_id}' has a checkpoint with an unknown external operation result",
+            policy=policy,
+        )
+    if intent_sink is not None and (latest is None or latest.next_node_id):
+        receipts = [
+            record
+            for record in intent_sink.list_for_run(run_id)
+            if (latest is None or record.node_id == latest.next_node_id)
+            and (
+                record.state == OperationAttemptState.CONFIRMED
+                or (
+                    record.state == OperationAttemptState.NOT_STARTED
+                    and record.evidence.get("join_status") == "NEEDS_MANUAL"
                 )
-        elif latest.next_node_id:
-            confirmed_next = _confirmed_operations(
-                intent_sink, run_id, node_id=latest.next_node_id
             )
-            if confirmed_next:
-                raise UncertainSideEffectError(
+        ]
+        join_stop = _recover_join_stop(run_id, latest, receipts)
+        if join_stop is not None:
+            return join_stop
+        confirmed = [
+            record
+            for record in receipts
+            if record.state == OperationAttemptState.CONFIRMED
+        ]
+        if confirmed:
+            if latest is None:
+                reason = (
+                    f"Run '{run_id}' has confirmed external operation(s) without a "
+                    "committed checkpoint; restart from the beginning is unsafe"
+                )
+            else:
+                reason = (
                     f"Next node '{latest.next_node_id}' of run '{run_id}' already has "
                     "confirmed external operation(s) without a committed checkpoint; "
-                    "automatic resend is blocked",
-                    operation_ids=confirmed_next,
-                    policy=policy,
+                    "automatic resend is blocked"
                 )
-    else:
-        latest = checkpoint_sink.load_latest(run_id)
+            raise UncertainSideEffectError(
+                reason,
+                operation_ids=[record.operation_id for record in confirmed],
+                policy=policy,
+            )
     return latest
 
 
@@ -443,6 +524,21 @@ async def retry_pulseflow_from_failed_node(
             intent_sink=intent_sink,
             uncertain_policy=uncertain_policy,
         )
+
+    last_result = latest.node_results.get(latest.current_node_id) or {}
+    if join_status := last_result.get("join_status"):
+        return {
+            "status": "failed",
+            "error": last_result.get("error"),
+            "failure_code": (
+                "join_chat_failed"
+                if join_status == "JOINED"
+                else f"join_chat_{join_status.lower()}"
+            ),
+            "business_status": "failed",
+            "non_retryable": True,
+            "operation_receipts": latest.operation_receipts,
+        }
 
     if intent_sink is not None:
         side_effect_records = [

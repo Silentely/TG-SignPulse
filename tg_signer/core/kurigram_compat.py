@@ -10,6 +10,8 @@ All SDK monkey patches are isolated here with explicit justification:
    failure.
 3. ``Session.START_TIMEOUT = 5``:
    Preserves handshake tolerance on slow proxies.
+4. Session logger filter suppresses outgoing join payloads with invite credentials.
+5. Known join approval errors are translated without relying on SDK diagnostics files.
 """
 
 from __future__ import annotations
@@ -20,10 +22,11 @@ import inspect
 import logging
 import random
 import sqlite3
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, Awaitable, Callable, Optional
 
-from tg_signer.compat import BaseClient, Session, patch_kurigram_compat, raw
+from tg_signer.compat import BaseClient, Session, errors, patch_kurigram_compat, raw
 from tg_signer.utils import read_positive_float_env, read_positive_int_env
 
 logger = logging.getLogger("tg-signer")
@@ -31,6 +34,15 @@ logger = logging.getLogger("tg-signer")
 _STORAGE_CLASS_CANDIDATES = (("pyrogram.storage.sqlite_storage", "SQLiteStorage"),)
 _ORIGINAL_SQLITE3_CONNECT = sqlite3.connect
 _ORIGINAL_INVOKE = BaseClient.invoke
+join_chat_before_rpc: ContextVar[Optional[Callable[[], Awaitable[None]]]] = ContextVar(
+    "join_chat_before_rpc", default=None
+)
+JOIN_APPROVAL_RPC_IDS = frozenset(
+    {
+        "CHAT_JOIN_REQUEST_PENDING",
+        "CHAT_JOIN_PASSWORD_REQUIRED",
+    }
+)
 _GET_CHANNEL_DIFF_SEMAPHORE = asyncio.Semaphore(50)
 
 
@@ -157,6 +169,14 @@ async def patched_invoke(
       exception so callers/monitors can detect sync gaps.
     """
     delegate = invoke_fn or _ORIGINAL_INVOKE
+    before_join = join_chat_before_rpc.get()
+    if before_join is not None and isinstance(
+        query,
+        (raw.functions.channels.JoinChannel, raw.functions.messages.ImportChatInvite),
+    ):
+        await before_join()
+        # Kurigram 2.2.26 的 retries 是总尝试次数，1 表示只发一次。
+        kwargs.update(retries=1, sleep_threshold=0, retry_delay=0)
     if isinstance(
         query,
         (
@@ -254,11 +274,84 @@ async def patched_invoke(
     return await delegate(self, query, *args, **kwargs)
 
 
+def _filter_join_rpc_payload(record: logging.LogRecord) -> bool:
+    if (
+        record.levelno != logging.DEBUG
+        or record.msg != "Sent: %s"
+        or not isinstance(record.args, tuple)
+        or len(record.args) != 1
+    ):
+        return True
+    # Session.send logs the raw envelope before encryption. Unwrap MTProto
+    # modifiers such as InvokeWithoutUpdates and InvokeWithTakeout.
+    query = getattr(record.args[0], "body", None)
+    while query is not None:
+        if isinstance(
+            query,
+            (
+                raw.functions.channels.JoinChannel,
+                raw.functions.messages.ImportChatInvite,
+            ),
+        ):
+            return False
+        query = getattr(query, "query", None)
+    return True
+
+
+def _install_join_approval_rpc_patch() -> None:
+    original = getattr(errors.RPCError, "raise_it", None)
+    if original is None or getattr(
+        original, "_tg_signpulse_join_approval_patched", False
+    ):
+        return
+
+    def raise_it(rpc_error: Any, rpc_type: type) -> None:
+        join_rpc = rpc_type in (
+            raw.functions.channels.JoinChannel,
+            raw.functions.messages.ImportChatInvite,
+        ) or (
+            join_chat_before_rpc.get() is not None
+            and rpc_type
+            in (
+                raw.functions.InvokeWithoutUpdates,
+                raw.functions.InvokeWithTakeout,
+            )
+        )
+        if not join_rpc:
+            original(rpc_error, rpc_type)
+            return
+
+        code = rpc_error.error_code
+        rpc_id = rpc_error.error_message
+        if abs(code) != 400 or rpc_id not in JOIN_APPROVAL_RPC_IDS:
+            try:
+                original(rpc_error, rpc_type)
+                return
+            except OSError:
+                # 上游未知 ID 的诊断写入失败时，从已收到的 TL 错误还原异常。
+                pass
+        category = {
+            400: errors.BadRequest,
+            401: errors.Unauthorized,
+            403: errors.Forbidden,
+        }.get(abs(code), errors.RPCError)
+        raise category(
+            value=f"[{abs(code)} {rpc_id}]",
+            rpc_name=rpc_type.QUALNAME,
+            is_signed=code < 0,
+        ) from None
+
+    raise_it._tg_signpulse_join_approval_patched = True
+    errors.RPCError.raise_it = staticmethod(raise_it)
+
+
 def install_all_kurigram_patches() -> None:
     """Install all vetted Kurigram compatibility patches idempotently."""
     patch_kurigram_compat()
     install_storage_open_patch()
+    _install_join_approval_rpc_patch()
     Session.START_TIMEOUT = 5
+    logging.getLogger(Session.__module__).addFilter(_filter_join_rpc_payload)
     if not getattr(BaseClient.invoke, "_tg_signpulse_invoke_patched", False):
         patched_invoke._tg_signpulse_invoke_patched = True  # type: ignore[attr-defined]
         BaseClient.invoke = patched_invoke
