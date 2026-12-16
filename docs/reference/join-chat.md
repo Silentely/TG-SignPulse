@@ -33,6 +33,44 @@
 
 护栏只会被收紧，不会被动作配置放宽：最终每日上限取 `min(daily_limit, 5)`，最终间隔取 `max(min_interval_seconds, 1)`。
 
+### 从机器人的回复读取加群目标
+
+在定时任务的 `flow_graph` 中配置「发送文本 → 等待事件 → 提取链接 → 加入群组 / 频道」。以下 YAML 示例在同一个流程里支持正文中的链接、带文字的超链接和内联 URL 按钮。将 `456` 换成回复机器人的 Telegram 用户 ID，`/join` 换成发给该机器人的命令。
+
+```yaml
+flow_graph:
+  entry_node_id: send
+  nodes:
+    send:
+      action_type: SEND_TEXT
+      params:
+        text: /join
+      next_node_id: reply
+    reply:
+      node_type: wait_event
+      event_type: ANY
+      metadata:
+        sender_id: 456
+      next_node_id: extract
+    extract:
+      node_type: extractor
+      source_field: prev.links
+      regex: '(?i)^((?:https?://)?t\.me/(?:\+[A-Za-z0-9_-]+|joinchat/[A-Za-z0-9_-]+|[A-Za-z][A-Za-z0-9_]{0,31})/?)$'
+      export_vars:
+        "1": join_target
+      metadata:
+        required: true
+      next_node_id: join
+    join:
+      action_type: JOIN_CHAT
+      params:
+        chat: '{{ vars.join_target }}'
+```
+
+- `prev.links` 读取紧邻的等待节点捕获到的链接。提取器按 URL 按钮、文字超链接、正文可见链接的顺序逐条匹配，使用首条完整匹配的链接。没有匹配时，`required: true` 让提取步骤明确失败。隔了其他步骤时可用 `steps.reply.links`，其中 `reply` 是等待节点 ID。
+- 已知按钮位置时，可以用 `source_field: prev.buttons.0.url` 提取，或直接把 JOIN_CHAT 的 `chat` 设为 `{{ steps.reply.buttons[0].url }}`。按钮按从上到下、从左到右排序，从 0 开始，普通回调按钮也占位。按钮字段为 `text` 和 `url`，回调数据和小程序地址不进入流程作用域。
+- JOIN_CHAT 在运行时校验解析后的目标，非法地址会失败。URL 按钮只提供链接，真正的加群请求由 JOIN_CHAT 发出。私有邀请链接在执行日志和步骤追踪中脱敏，运行时值会保存在检查点中供中断后续跑。
+
 ## 3. 结果分类（四态，必须显式返回，不得把"不确定"冒充成功）
 
 1. **已加入（JOINED）** —— 已是成员或 join 成功。

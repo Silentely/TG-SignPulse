@@ -173,6 +173,7 @@ async def run_pulseflow_with_checkpoints(
     initial_completed: Optional[List[str]] = None,
     initial_step_index: int = 0,
     initial_node_results: Optional[Dict[str, Any]] = None,
+    initial_previous_node_id: Optional[str] = None,
     intent_sink: Optional[OperationIntentSink] = None,
     uncertain_policy: UncertainSideEffectPolicy = UncertainSideEffectPolicy.TERMINATE_UNCERTAIN,
 ) -> Dict[str, Any]:
@@ -181,6 +182,15 @@ async def run_pulseflow_with_checkpoints(
     node_results: Dict[str, Any] = dict(initial_node_results or {})
     step_counter = int(initial_step_index)
     resume_node = graph.nodes.get(graph.resume_from_node_id or "")
+    for node_id in completed_ids:
+        saved = node_results.get(node_id) or {}
+        if "reply_fields" in saved:
+            restored = StepOutcome.from_dict(
+                {"node_id": node_id, **saved, "details": saved["reply_fields"]}
+            )
+            ctx.step_outcomes.setdefault(node_id, restored)
+            if node_id == initial_previous_node_id and not ctx.step_history:
+                ctx.step_history.append(restored)
     if isinstance(resume_node, WaitEventNode) and resume_node.action_node_id:
         action_id = resume_node.action_node_id
         previous = node_results.get(action_id) or {}
@@ -251,6 +261,9 @@ async def run_pulseflow_with_checkpoints(
             node_result_entry["business_status"] = str(details["business_status"])
         if isinstance(node, WaitEventNode) and status_value == "success":
             node_result_entry["wait_confirmed"] = True
+            if outcome.reply_fields:
+                node_result_entry["reply_fields"] = outcome.reply_fields
+                node_result_entry["step_index"] = step_counter
         successor = graph.nodes.get(next_target)
         if (
             outcome.callback_answer
@@ -474,6 +487,7 @@ async def resume_pulseflow_from_checkpoint(
         initial_completed=latest.completed_node_ids,
         initial_step_index=latest.step_index,
         initial_node_results=latest.node_results,
+        initial_previous_node_id=latest.current_node_id,
         intent_sink=intent_sink,
         uncertain_policy=uncertain_policy,
     )
@@ -572,6 +586,14 @@ async def retry_pulseflow_from_failed_node(
         for node_id, result in latest.node_results.items()
         if node_id != latest.current_node_id
     }
+    previous_reply_id = next(
+        (
+            node_id
+            for node_id, result in previous_node_results.items()
+            if result.get("step_index") == latest.step_index - 1
+        ),
+        None,
+    )
     return await run_pulseflow_with_checkpoints(
         engine,
         resumed_graph,
@@ -585,6 +607,7 @@ async def retry_pulseflow_from_failed_node(
         # 复用失败节点的步号：重试结果覆盖旧失败检查点，避免留下陈旧记录。
         initial_step_index=max(0, latest.step_index - 1),
         initial_node_results=previous_node_results,
+        initial_previous_node_id=previous_reply_id,
         intent_sink=intent_sink,
         uncertain_policy=uncertain_policy,
     )

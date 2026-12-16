@@ -301,7 +301,10 @@ class TelegramNodeExecutor:
                 exec_action = _copy_action_with(raw_act, text=rendered_text)
         elif isinstance(raw_act, JoinChatAction) and isinstance(raw_act.chat, str):
             exec_action = _copy_action_with(
-                raw_act, chat=render_template(raw_act.chat, tmpl_ctx)
+                raw_act,
+                chat=render_template(
+                    raw_act.chat, tmpl_ctx, expand_inserted_macros=False
+                ),
             )
         elif isinstance(raw_act, PluginAction):
             rendered_params = render_template_recursive(raw_act.params, tmpl_ctx)

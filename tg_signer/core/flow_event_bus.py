@@ -13,6 +13,31 @@ from weakref import WeakKeyDictionary
 logger = logging.getLogger("tg_signer.flow_event_bus")
 
 
+def snapshot_inline_buttons(message: Any) -> tuple:
+    keyboard = getattr(getattr(message, "reply_markup", None), "inline_keyboard", None)
+    return tuple(
+        tuple(
+            (
+                str(getattr(button, "text", None) or ""),
+                str(getattr(button, "callback_data", None) or ""),
+                str(getattr(button, "url", None) or ""),
+                str(getattr(button, "web_app", None) or ""),
+            )
+            for button in row
+        )
+        for row in keyboard or ()
+    )
+
+
+def snapshot_text_links(message: Any) -> tuple[str, ...]:
+    return tuple(
+        url
+        for attr in ("entities", "caption_entities")
+        for entity in getattr(message, attr, None) or ()
+        if isinstance(url := getattr(entity, "url", None), str) and url
+    )
+
+
 @dataclass(frozen=True)
 class EventDeliveryStats:
     dropped_events: int = 0
@@ -34,6 +59,7 @@ class TelegramMessageEvent:
     is_outgoing: bool = False
     button_snapshot: tuple[Any, ...] = ()
     message_revision: str = ""
+    text_links: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         """Identify each visible revision, including edits to an inline keyboard."""
@@ -46,6 +72,7 @@ class TelegramMessageEvent:
                 "event_type": self.event_type,
                 "text": self.text,
                 "buttons": self.button_snapshot,
+                **({"text_links": self.text_links} if self.text_links else {}),
             },
             ensure_ascii=False,
             sort_keys=True,

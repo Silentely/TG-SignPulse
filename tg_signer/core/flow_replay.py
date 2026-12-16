@@ -142,6 +142,7 @@ class PulseFlowReplayEngine:
                 occurred_at=now + idx * 0.001,
                 is_outgoing=msg.is_outgoing,
                 button_snapshot=msg.button_snapshot,
+                text_links=msg.text_links,
             )
             await event_bus.publish(fresh_ev)
 

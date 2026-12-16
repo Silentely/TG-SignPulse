@@ -259,16 +259,20 @@ class ScopedFlowContext:
             }
             if so.extracted_vars:
                 step_obj.update(so.extracted_vars)
+            step_obj.update(so.reply_fields)
             steps_dict[so.node_id] = step_obj
             steps_dict[str(idx)] = step_obj
 
+        prev = {"output": curr_output, "buttons": [], "links": []}
+        if self.step_history:
+            prev.update(self.step_history[-1].reply_fields)
         scope = {
             "system": self.system,
             "account": self.account,
             "vars": self.vars,
             "steps": steps_dict,
             "step": steps_dict,
-            "prev": {"output": curr_output},
+            "prev": prev,
             "last_output": curr_output,
             "last_received_text": getattr(self, "last_received_text", ""),
         }

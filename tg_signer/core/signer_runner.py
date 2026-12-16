@@ -1446,28 +1446,14 @@ class SignerRunnerMixin:
             try:
                 import time
 
-                from tg_signer.core.flow_event_bus import TelegramMessageEvent
+                from tg_signer.core.flow_event_bus import (
+                    TelegramMessageEvent,
+                    snapshot_inline_buttons,
+                    snapshot_text_links,
+                )
 
                 ev_type = "EDITED_MESSAGE" if is_edit else "NEW_MESSAGE"
                 is_outgoing = bool(getattr(message, "outgoing", False))
-                keyboard = (
-                    getattr(
-                        getattr(message, "reply_markup", None), "inline_keyboard", None
-                    )
-                    or []
-                )
-                buttons = tuple(
-                    tuple(
-                        (
-                            getattr(button, "text", "") or "",
-                            str(getattr(button, "callback_data", None) or ""),
-                            str(getattr(button, "url", None) or ""),
-                            str(getattr(button, "web_app", None) or ""),
-                        )
-                        for button in row
-                    )
-                    for row in keyboard
-                )
                 ev = TelegramMessageEvent(
                     is_outgoing=is_outgoing,
                     event_id=f"msg_{message.chat.id}_{message.id}_{'edit' if is_edit else 'new'}",
@@ -1478,7 +1464,8 @@ class SignerRunnerMixin:
                     event_type=ev_type,
                     text=str(msg_text),
                     occurred_at=time.time(),
-                    button_snapshot=buttons,
+                    button_snapshot=snapshot_inline_buttons(message),
+                    text_links=snapshot_text_links(message),
                 )
                 SignerRunnerMixin._track_event_publish(
                     self, bus.publish(ev, include_legacy_scope=has_unthreaded_chat)

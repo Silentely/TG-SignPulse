@@ -8,6 +8,13 @@ from __future__ import annotations
 import re
 from typing import Any
 
+_TELEGRAM_INVITE = re.compile(r"(t\.me/(?:\+|joinchat/))[A-Za-z0-9_-]+", re.IGNORECASE)
+
+
+def redact_telegram_invites(text: str) -> str:
+    return _TELEGRAM_INVITE.sub(r"\1[REDACTED]", text)
+
+
 # 敏感字段模式：匹配 API key、session string、token 等
 _SECRET_PATTERNS = [
     # OpenAI / 通用 sk-* API key
@@ -44,7 +51,7 @@ def safe_text_preview(text: Any, max_chars: int = 120) -> str:
     """
     if text is None:
         return ""
-    s = str(text)
+    s = redact_telegram_invites(str(text))
     # 去除控制字符（保留换行和空格）
     s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", s)
     # 折叠空白

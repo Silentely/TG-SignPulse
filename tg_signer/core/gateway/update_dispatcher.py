@@ -19,7 +19,12 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from tg_signer.compat import EditedMessageHandler, MessageHandler, filters
-from tg_signer.core.flow_event_bus import TelegramEventBus, TelegramMessageEvent
+from tg_signer.core.flow_event_bus import (
+    TelegramEventBus,
+    TelegramMessageEvent,
+    snapshot_inline_buttons,
+    snapshot_text_links,
+)
 from tg_signer.runtime.events import (
     DeliveryGap,
     DropPolicy,
@@ -74,6 +79,8 @@ class UpdateEvent:
     metadata: Dict[str, Any] = field(default_factory=dict)
     event_id: str = ""
     revision: str = ""
+    inline_buttons: tuple[Any, ...] = field(default=(), repr=False)
+    text_links: tuple[str, ...] = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
         if self.event_type in (
@@ -89,7 +96,8 @@ class UpdateEvent:
                 "sender_id": self.sender_id,
                 "event_type": self.event_type.value,
                 "text": self.text,
-                "buttons": self.button_snapshot,
+                "buttons": self.inline_buttons or self.button_snapshot,
+                **({"text_links": self.text_links} if self.text_links else {}),
             }
             rev = hashlib.sha256(
                 json.dumps(
@@ -156,7 +164,8 @@ class UpdateEvent:
             text=self.text,
             occurred_at=self.occurred_at,
             is_outgoing=self.is_outgoing,
-            button_snapshot=self.button_snapshot,
+            button_snapshot=self.inline_buttons or self.button_snapshot,
+            text_links=self.text_links,
         )
 
 
@@ -205,6 +214,8 @@ def update_event_from_message(
         is_outgoing=bool(getattr(message, "outgoing", False)),
         occurred_at=time.time(),
         button_snapshot=_extract_button_snapshot(message),
+        inline_buttons=snapshot_inline_buttons(message),
+        text_links=snapshot_text_links(message),
         raw_message=message,
     )
 

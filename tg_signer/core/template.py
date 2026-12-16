@@ -52,6 +52,9 @@ _TEMPLATE_PATTERN = re.compile(r"\{\{\s*(.*?)\s*\}\}")
 
 # 匹配 {dict:name} 或 {dict:name:round_robin}
 _DICT_MACRO_PATTERN = re.compile(r"\{dict:([a-zA-Z0-9_-]+)(?::(random|round_robin))?\}")
+_TEMPLATE_OR_MACRO_PATTERN = re.compile(
+    rf"{_TEMPLATE_PATTERN.pattern}|{_DICT_MACRO_PATTERN.pattern}"
+)
 
 
 def _render_dict_macros(template_str: str) -> str:
@@ -522,6 +525,8 @@ def _build_default_template_context(
 def render_template(
     template_str: str,
     context: Optional[Dict[str, Any]] = None,
+    *,
+    expand_inserted_macros: bool = True,
 ) -> str:
     """对字符串中的 {{ expression }} 以及 {dict:...} 宏进行安全渲染。
 
@@ -531,23 +536,35 @@ def render_template(
     if not isinstance(template_str, str):
         return template_str
 
+    if not expand_inserted_macros:
+        evaluator = _SafeEvaluator(_build_default_template_context(context))
+
+        def _replace_original(match: re.Match) -> str:
+            if match.group(1) is None:
+                return _render_dict_macros(match.group(0))
+            return _render_expression(match, evaluator)
+
+        return _TEMPLATE_OR_MACRO_PATTERN.sub(_replace_original, template_str)
+
     result_str = template_str
     if "{{" in result_str:
         full_context = _build_default_template_context(context)
         evaluator = _SafeEvaluator(full_context)
 
-        def _replace_match(match: re.Match) -> str:
-            raw_expr = match.group(1).strip()
-            try:
-                val = evaluator.evaluate(raw_expr)
-                return "" if val is None else str(val)
-            except Exception:
-                return match.group(0)
-
-        result_str = _TEMPLATE_PATTERN.sub(_replace_match, result_str)
+        result_str = _TEMPLATE_PATTERN.sub(
+            lambda match: _render_expression(match, evaluator), result_str
+        )
 
     result_str = _render_dict_macros(result_str)
     return result_str
+
+
+def _render_expression(match: re.Match, evaluator: _SafeEvaluator) -> str:
+    try:
+        val = evaluator.evaluate(match.group(1))
+        return "" if val is None else str(val)
+    except Exception:
+        return match.group(0)
 
 
 def render_template_recursive(

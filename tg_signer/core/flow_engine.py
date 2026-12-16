@@ -44,7 +44,7 @@ from tg_signer.core.timeout_defaults import (
     DEFAULT_ACTION_TIMEOUT_SECONDS,
     DEFAULT_FLOW_NODE_TIMEOUT_SECONDS,
 )
-from tg_signer.log_utils import safe_text_preview
+from tg_signer.log_utils import redact_telegram_invites, safe_text_preview
 from tg_signer.reply_settings import BotTerminalFailure, is_daily_terminal_failure
 from tg_signer.runtime import get_runtime_context
 from tg_signer.runtime.diagnostics import (
@@ -61,6 +61,14 @@ from tg_signer.semantic.action_policy import (
 )
 
 logger = logging.getLogger("tg_signer.flow_engine")
+
+_REPLY_LINK_PATTERN = re.compile(
+    r"""(?<![A-Za-z0-9_.:/@-])(?:https?://|t\.me/)[^\s<>"'，。！？、；]+""",
+    re.IGNORECASE,
+)
+_REPLY_SOURCE_PATTERN = re.compile(
+    r"^(?:prev|steps?\.[^.]+)\.(?:buttons|links)(?:\.|$)"
+)
 
 
 def _merge_child_receipts(
@@ -199,7 +207,7 @@ def _redact_trace_text(value: str) -> str:
     return re.sub(
         r"(?i)\b(token|password|secret|api[_-]?key|session|credential)\b\s*[:=]\s*([^\s,;]+)",
         lambda m: f"{m.group(1)}=***",
-        str(value),
+        redact_telegram_invites(str(value)),
     )
 
 
@@ -857,7 +865,9 @@ class PulseFlowEngine:
                         "error": _redact_trace_text(str(so.error))
                         if so.error
                         else None,
-                        "details": so.details,
+                        "details": so.public_details()
+                        if redact_sensitive
+                        else so.details,
                     }
                 )
         return trace
@@ -1139,17 +1149,29 @@ class PulseFlowEngine:
     def _run_extractor_node(
         self, node: ExtractorNode, ctx: ScopedFlowContext
     ) -> StepOutcome:
-        src_text = ""
-        if node.source_field:
-            raw_src = ctx._resolve_path(ctx.build_scope_dict(), node.source_field)
-            src_text = str(raw_src or "") if raw_src is not None else ""
-        if not src_text:
+        raw_src = ctx.get(node.source_field) if node.source_field else None
+        reply_source = bool(_REPLY_SOURCE_PATTERN.match(node.source_field or ""))
+        url_list = reply_source and isinstance(raw_src, list)
+        src_text = "" if url_list else str(raw_src or "")
+        if not src_text and not reply_source:
             src_text = ctx.last_output or ""
 
         extracted = {}
         matched = False
-        if node.regex and src_text:
-            match = self._compile_regex(node.regex).search(src_text)
+        if node.regex and (src_text or (url_list and raw_src)):
+            pattern = self._compile_regex(node.regex)
+            if reply_source:
+                candidates = raw_src if url_list else [raw_src]
+                match = next(
+                    (
+                        m
+                        for item in candidates
+                        if isinstance(item, str) and (m := pattern.fullmatch(item))
+                    ),
+                    None,
+                )
+            else:
+                match = pattern.search(src_text) if src_text else None
             if match:
                 matched = True
                 group_dict = match.groupdict()
@@ -1258,6 +1280,7 @@ class PulseFlowEngine:
         graph: Optional[ExecutionGraph] = None,
     ) -> StepOutcome:
         def _log_msg(msg: str, level: str = "INFO") -> None:
+            msg = redact_telegram_invites(msg)
             log_fn = ctx.system.get("log")
             if callable(log_fn):
                 try:
@@ -1358,7 +1381,7 @@ class PulseFlowEngine:
 
         unmatched_replies: list[str] = []
 
-        def _record_success_event(ev: Any, t: str) -> None:
+        def _record_success_event(ev: Any, t: str, details: dict) -> None:
             ctx.last_received_text = t
             ctx.target_messages.append(
                 TargetMessage(
@@ -1371,11 +1394,30 @@ class PulseFlowEngine:
                     source="event",
                 )
             )
+            buttons = [
+                {"text": button[0], "url": button[2]}
+                for row in getattr(ev, "button_snapshot", ())
+                if isinstance(row, (tuple, list))
+                for button in row
+                if isinstance(button, (tuple, list))
+                and len(button) == 4
+                and isinstance(button[0], str)
+                and isinstance(button[2], str)
+            ]
+            links = [button["url"] for button in buttons if button["url"]]
+            links.extend(getattr(ev, "text_links", ()))
+            links.extend(
+                match.group().rstrip(".,!)]}，。")
+                for match in _REPLY_LINK_PATTERN.finditer(t)
+            )
+            details.update(buttons=buttons, links=list(dict.fromkeys(links)))
 
         def _handle_timeout() -> StepOutcome:
             rules_disp = f"，当前设定规则: {success_rules}" if success_rules else ""
             if unmatched_replies:
-                last_sample = unmatched_replies[-1].strip()[:150]
+                last_sample = redact_telegram_invites(unmatched_replies[-1]).strip()[
+                    :150
+                ]
                 out_msg = (
                     f"等待机器人回复确认超时（{int(timeout)} 秒）。"
                     f"期间收到机器人回复（共 {len(unmatched_replies)} 条，但未匹配设定的成功规则{rules_disp}）：\n「{last_sample}」"
@@ -1733,7 +1775,7 @@ class PulseFlowEngine:
                             _log_msg("机器人已确认签到成功")
                             _log_msg(f"步骤 [{node.id}] 执行完成（成功）")
                             ctx.system.pop(retry_count_key, None)
-                            _record_success_event(event, text)
+                            _record_success_event(event, text, details)
                             return StepOutcome(
                                 node_id=node.id,
                                 status=NodeStatus.SUCCESS,
@@ -1839,7 +1881,7 @@ class PulseFlowEngine:
                                     f"步骤 [{node.id}] 语义辅助判断确认签到成功: {decision.selected}",
                                     level="INFO",
                                 )
-                                _record_success_event(event, text)
+                                _record_success_event(event, text, details)
                                 return StepOutcome(
                                     node_id=node.id,
                                     status=NodeStatus.SUCCESS,
@@ -1882,20 +1924,20 @@ class PulseFlowEngine:
                                 f"[JEV 回复] 调用异常，继续等待：{safe_text_preview(sem_err, 160)}",
                                 level="WARNING",
                             )
-                    preview = " ".join(text.strip().split())[:100]
+                    preview = " ".join(redact_telegram_invites(text).split())[:100]
                     _log_msg(
                         f"收到机器人回复（但未匹配成功规则）：{preview}",
                         level="WARNING",
                     )
                     logger.debug(
-                        f"WaitEventNode {node.id} 收到不匹配消息，继续等待: {text[:60]}"
+                        f"WaitEventNode {node.id} 收到不匹配消息，继续等待: {preview[:60]}"
                     )
                     continue
 
                 # 9. 两者皆空时的原有行为：任意消息即成功
                 _log_msg(f"收到机器人回复：\n{text}")
                 _log_msg(f"步骤 [{node.id}] 执行完成（成功）")
-                _record_success_event(event, text)
+                _record_success_event(event, text, details)
                 return StepOutcome(
                     node_id=node.id,
                     status=NodeStatus.SUCCESS,

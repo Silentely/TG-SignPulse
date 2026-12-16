@@ -1,6 +1,7 @@
 import asyncio
+import logging
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from pyrogram import errors, types
@@ -1231,3 +1232,232 @@ async def test_join_chat_applies_configured_guardrails(tmp_path, monkeypatch):
     monkeypatch.setattr("tg_signer.core.join_chat.time", lambda: 100_020)
     assert "每日 2 次" in (await run())["error"]
     assert runner.app.join_chat.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source", "source_field", "target", "resume", "expected"),
+    [
+        (
+            "text",
+            "prev.links",
+            "https://t.me/+reply-invite",
+            False,
+            "https://t.me/+reply-invite",
+        ),
+        ("text", "prev.output", "t.me/public_group", False, "@public_group"),
+        (
+            "button",
+            "prev.links",
+            "https://t.me/joinchat/button-invite",
+            True,
+            "https://t.me/joinchat/button-invite",
+        ),
+        (
+            "button",
+            "prev.buttons.1.url",
+            "https://t.me/public_group",
+            False,
+            "@public_group",
+        ),
+        (
+            "entity",
+            "prev.links",
+            "https://t.me/+hidden-invite",
+            False,
+            "https://t.me/+hidden-invite",
+        ),
+        ("button", None, "https://example.test/https://t.me/+fake", False, None),
+        ("button", None, "https://t.me/+bad?extra=1", False, None),
+        (
+            "button",
+            None,
+            "https://t.me/+direct-invite",
+            False,
+            "https://t.me/+direct-invite",
+        ),
+        ("button", "prev.links", "https://t.me.evil.test/+fake", False, None),
+        (
+            "button",
+            "prev.buttons.1.url",
+            "https://example.test/https://t.me/+fake",
+            False,
+            None,
+        ),
+        ("button", "prev.buttons.9.url", "https://t.me/public_group", False, None),
+        ("button", None, "{dict:join_target}", False, None),
+        ("button", None, "{{ vars.fallback }}", False, None),
+    ],
+)
+async def test_join_chat_uses_reply_links(
+    tmp_path, caplog, monkeypatch, source, source_field, target, resume, expected
+):
+    from tg_signer.config import SendTextAction
+    from tg_signer.core.flow_checkpoint_adapter import resume_pulseflow_from_checkpoint
+    from tg_signer.core.flow_event_bus import TelegramEventBus
+    from tg_signer.core.gateway.update_dispatcher import update_event_from_message
+    from tg_signer.core.signer_runner import SignerRunnerMixin
+
+    caplog.set_level("INFO")
+    target_template = (
+        "{{ vars.join_target }}" if source_field else "{{ prev.buttons[1].url }}"
+    )
+    nodes = {
+        "send": {
+            "action_type": "SEND_TEXT",
+            "params": {"text": "/join"},
+            "next_node_id": "reply",
+        },
+        "reply": {
+            "node_type": "wait_event",
+            "metadata": {"sender_id": 456},
+            "success_patterns": ["请加入"],
+            "next_node_id": "extract" if source_field else "join",
+        },
+        "join": {"action_type": "JOIN_CHAT", "params": {"chat": target_template}},
+    }
+    if source_field:
+        nodes["extract"] = {
+            "node_type": "extractor",
+            "source_field": source_field,
+            "regex": r"(?<!\S)((?:https?://)?t\.me/(?:\+[\w-]+|joinchat/[\w-]+|[A-Za-z][A-Za-z0-9_]{0,31})/?)(?!\S)"
+            if source_field == "prev.output"
+            else r"(?i)((?:https?://)?t\.me/(?:\+[\w-]+|joinchat/[\w-]+|[A-Za-z][A-Za-z0-9_]{0,31})/?)",
+            "export_vars": {"1": "join_target"},
+            "metadata": {"required": True},
+            "next_node_id": "join",
+        }
+    chat = SignChatV3(
+        chat_id=123,
+        action_interval=0,
+        flow_graph={"entry_node_id": "send", "nodes": nodes},
+    )
+    graph = ExecutionGraph.compile(chat)
+    runner = Runner(tmp_path, types.ChatJoinResultSuccess(chat=None))
+    runner.log = lambda msg, **kwargs: logging.getLogger(__name__).info(msg)
+    bus = TelegramEventBus()
+    runner._event_bus = bus
+    runner.context.sign_chats = {123: [chat]}
+    runner.context.chat_messages = {}
+    resolver = Mock(return_value="@unexpected")
+    monkeypatch.setattr("tg_signer.core.template._DATA_DICT_RESOLVER", resolver)
+
+    async def send_text(chat_id, text, *_args, **_kwargs):
+        assert (chat_id, text) == (123, "/join")
+        markup = None
+        if source == "button":
+            markup = SimpleNamespace(
+                inline_keyboard=[
+                    [SimpleNamespace(text="上一步", callback_data="private-callback")],
+                    [
+                        SimpleNamespace(text="加入", url=target),
+                        SimpleNamespace(text="网站", url="https://example.test/help"),
+                    ],
+                ]
+            )
+        message = SimpleNamespace(
+            chat=SimpleNamespace(id=123),
+            from_user=SimpleNamespace(id=456),
+            id=2,
+            text=f"请加入 {target}" if source == "text" else "请加入",
+            reply_markup=markup,
+        )
+        if source == "entity":
+            message.text = None
+            message.caption = "请加入"
+            message.caption_entities = [SimpleNamespace(url=target)]
+            await SignerRunnerMixin._on_message(runner, None, message)
+            await SignerRunnerMixin._drain_event_publish_tasks(runner)
+        else:
+            await bus.publish(
+                update_event_from_message("test", message).to_telegram_message_event()
+            )
+        return SimpleNamespace(id=1)
+
+    async def wait_for(chat, action, **kwargs):
+        if isinstance(action, SendTextAction):
+            return await runner.app.send_message(chat.chat_id, action.text)
+        return await SignerActionsMixin.wait_for(runner, chat, action, **kwargs)
+
+    runner.app.send_message = AsyncMock(side_effect=send_text)
+    runner.app.request_callback_answer = AsyncMock()
+    runner.wait_for = wait_for
+    db = create_engine(f"sqlite:///{tmp_path / 'reply.db'}")
+    Base.metadata.create_all(db)
+    factory = sessionmaker(bind=db)
+    ctx = ScopedFlowContext(system={"chat_id": 123, "log": runner.log})
+    ctx.set_var("fallback", "@unexpected")
+    checkpoints = DbCheckpointSink(factory)
+    intents = DbOperationIntentSink(factory)
+    engine = PulseFlowEngine()
+
+    async def on_step_finish(node, outcome, scope):
+        if node.id == "reply" and resume:
+            raise asyncio.CancelledError
+
+    options = {"run_id": "reply-join", "sink": checkpoints, "intent_sink": intents}
+    run = run_pulseflow_with_checkpoints(
+        engine,
+        graph,
+        ctx,
+        TelegramNodeExecutor(runner, chat, graph),
+        event_bus=bus,
+        on_step_finish=on_step_finish,
+        **options,
+    )
+    if resume:
+        with pytest.raises(asyncio.CancelledError):
+            await run
+        resumed_ctx = ScopedFlowContext(system={"chat_id": 123})
+        result = await resume_pulseflow_from_checkpoint(
+            engine,
+            graph,
+            resumed_ctx,
+            TelegramNodeExecutor(runner, chat, graph),
+            **options,
+        )
+        assert resumed_ctx.render("{{ steps.reply.buttons[1].url }}") == target
+    else:
+        result = await run
+
+    runner.app.send_message.assert_awaited_once()
+    runner.app.request_callback_answer.assert_not_called()
+    resolver.assert_not_called()
+    assert "private-callback" not in str(ctx.to_dict())
+    if source == "button":
+        assert ctx.get("steps.reply.buttons.1.url") == target
+        assert ctx.get("steps.reply.buttons.1.text") == "加入"
+        if not target.startswith("{dict:"):
+            assert ctx.render("{{ steps.reply.buttons[1].url }}") == target
+        reply_trace = next(row for row in result["trace"] if row["node_id"] == "reply")
+        assert target not in str(reply_trace)
+    if "invite" in target:
+        assert target not in caplog.text
+        assert target not in str(result["trace"])
+    if expected is None:
+        assert result["status"] == "failed"
+        runner.app.join_chat.assert_not_called()
+        if source_field is None:
+            assert result["failure_code"] == "join_chat_failed"
+    else:
+        assert result["status"] == "success", result
+        runner.app.join_chat.assert_awaited_once_with(expected)
+        assert (
+            checkpoints.load_latest("reply-join").node_results["join"]["join_status"]
+            == "JOINED"
+        )
+    db.dispose()
+
+
+@pytest.mark.asyncio
+async def test_clicking_url_button_does_not_join_chat(tmp_path):
+    runner = Runner(tmp_path, types.ChatJoinResultSuccess(chat=None))
+    runner.request_callback_answer = AsyncMock()
+    url = "https://t.me/+invite-only"
+    message = SimpleNamespace(click=AsyncMock(return_value=url))
+
+    await runner._click_inline_button(message, SimpleNamespace(text="加入", url=url))
+
+    message.click.assert_awaited_once_with("加入")
+    runner.request_callback_answer.assert_not_called()
+    runner.app.join_chat.assert_not_called()

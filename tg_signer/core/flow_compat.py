@@ -346,7 +346,8 @@ class FlowCompatibilityBridge:
             # step 是 legacy 别名，数据源仍然只有 scoped steps。
             "step": step_aliases,
             "prev_output": flow_context.last_output or "",
-            "prev": {"output": flow_context.last_output or ""},
+            "prev": scope_dict.get("prev")
+            or {"output": flow_context.last_output or ""},
             "last_message": last_received,
         }
         user_ctx = result.setdefault("user", {})

@@ -9,6 +9,7 @@ from typing import Any, Dict, Iterator, List, Literal, Optional, Union
 from pydantic import BaseModel, Field, root_validator, validator
 
 from tg_signer.core.timeout_defaults import DEFAULT_ACTION_TIMEOUT_SECONDS
+from tg_signer.log_utils import redact_telegram_invites
 
 TERMINAL_COMPLETE_ID = "_TERMINAL_COMPLETE"
 TERMINAL_FAIL_ID = "_TERMINAL_FAIL"
@@ -48,7 +49,13 @@ def redact_sensitive_value(val: Any) -> Any:
             k: (
                 redact_sensitive_value(v)
                 if any(p in str(k).lower() for p in SENSITIVE_KEY_PATTERNS)
-                else (redact_sensitive_value(v) if isinstance(v, (dict, list)) else v)
+                else (
+                    redact_telegram_invites(v)
+                    if isinstance(v, str)
+                    else redact_sensitive_value(v)
+                    if isinstance(v, (dict, list))
+                    else v
+                )
             )
             for k, v in val.items()
         }
@@ -232,6 +239,24 @@ class StepOutcome:
     details: Dict[str, Any] = field(default_factory=dict)
     callback_answer: str = ""
 
+    @property
+    def reply_fields(self) -> Dict[str, Any]:
+        return {
+            key: self.details[key]
+            for key in ("buttons", "links")
+            if key in self.details
+        }
+
+    def public_details(self) -> Dict[str, Any]:
+        details = {
+            key: value
+            for key, value in self.details.items()
+            if key not in ("buttons", "links")
+        }
+        if isinstance(details.get("last_reply"), str):
+            details["last_reply"] = redact_telegram_invites(details["last_reply"])
+        return details
+
     def to_dict(self, redact_sensitive: bool = False) -> Dict[str, Any]:
         """序列化步骤执行结果，支持敏感数据可选脱敏"""
         extracted = (
@@ -242,7 +267,11 @@ class StepOutcome:
         data = {
             "node_id": self.node_id,
             "status": self.status.value,
-            "output_text": self.output_text,
+            "output_text": (
+                redact_telegram_invites(self.output_text)
+                if redact_sensitive
+                else self.output_text
+            ),
             "extracted_vars": extracted,
             "matched_terminal": self.matched_terminal,
             "signal": self.signal.value,
@@ -250,7 +279,9 @@ class StepOutcome:
             "error": str(self.error) if self.error else None,
             "duration_ms": self.duration_ms,
             "updates_last_output": self.updates_last_output,
-            "details": dict(self.details),
+            "details": self.public_details()
+            if redact_sensitive
+            else dict(self.details),
         }
         if self.callback_answer:
             data["callback_answer"] = (
