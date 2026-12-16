@@ -1099,3 +1099,46 @@ async def test_pulseflow_cutover_and_classic_emergency_override(monkeypatch):
         await signer.sign_a_chat(malformed_chat)
 
     assert any("[EMERGENCY_OVERRIDE]" in str(log) for log in critical_logs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("node_type", [SubflowNode, ParallelNode])
+async def test_parent_timeout_cannot_retry_attempted_child_operation(node_type):
+    from tg_signer.core.operation_receipts import (
+        current_operation,
+        mark_operation_attempted,
+    )
+
+    branch = ExecutionGraph(entry_node_id="send", nodes={"send": ActionNode(id="send")})
+    children = (
+        {"branches": [branch]}
+        if node_type is ParallelNode
+        else {"subflow_graph": branch}
+    )
+    top = node_type(
+        id="parent",
+        timeout_seconds=0.2,
+        retry_policy=RetryPolicy(max_attempts=3, backoff_seconds=0),
+        on_failure_node_id=TERMINAL_COMPLETE_ID,
+        **children,
+    )
+    graph = ExecutionGraph(entry_node_id="parent", nodes={"parent": top})
+    ctx = ScopedFlowContext()
+
+    async def send(node, scope):
+        receipt = scope.begin_operation(node.id, node.id, 1, "telegram")
+        token = current_operation.set(receipt)
+        try:
+            mark_operation_attempted()
+            await asyncio.Event().wait()
+        finally:
+            current_operation.reset(token)
+
+    executor = AsyncMock(side_effect=send)
+    result = await PulseFlowEngine().run(graph, ctx, executor)
+
+    executor.assert_awaited_once()
+    assert result["status"] == "failed"
+    assert result["business_status"] == "unknown"
+    assert result["failure_code"] == "operation_unknown"
+    assert ctx.step_outcomes["parent"].status == NodeStatus.TIMEOUT

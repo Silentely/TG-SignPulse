@@ -10,6 +10,7 @@ All SDK monkey patches are isolated here with explicit justification:
    failure.
 3. ``Session.START_TIMEOUT = 5``:
    Preserves handshake tolerance on slow proxies.
+4. Session logger filter suppresses outgoing join payloads with invite credentials.
 """
 
 from __future__ import annotations
@@ -266,11 +267,36 @@ async def patched_invoke(
     return await delegate(self, query, *args, **kwargs)
 
 
+def _filter_join_rpc_payload(record: logging.LogRecord) -> bool:
+    if (
+        record.levelno != logging.DEBUG
+        or record.msg != "Sent: %s"
+        or not isinstance(record.args, tuple)
+        or len(record.args) != 1
+    ):
+        return True
+    # Session.send logs the raw envelope before encryption. Unwrap MTProto
+    # modifiers such as InvokeWithoutUpdates and InvokeWithTakeout.
+    query = getattr(record.args[0], "body", None)
+    while query is not None:
+        if isinstance(
+            query,
+            (
+                raw.functions.channels.JoinChannel,
+                raw.functions.messages.ImportChatInvite,
+            ),
+        ):
+            return False
+        query = getattr(query, "query", None)
+    return True
+
+
 def install_all_kurigram_patches() -> None:
     """Install all vetted Kurigram compatibility patches idempotently."""
     patch_kurigram_compat()
     install_storage_open_patch()
     Session.START_TIMEOUT = 5
+    logging.getLogger(Session.__module__).addFilter(_filter_join_rpc_payload)
     if not getattr(BaseClient.invoke, "_tg_signpulse_invoke_patched", False):
         patched_invoke._tg_signpulse_invoke_patched = True  # type: ignore[attr-defined]
         BaseClient.invoke = patched_invoke

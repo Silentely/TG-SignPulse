@@ -369,3 +369,105 @@ async def test_join_chat_runner_reports_pending_without_retry(
     assert targets[0]["retry_safe"] is False
     runner._resolve_chat_peer.assert_not_called()
     runner.app.join_chat.assert_awaited_once_with("@group_name")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("durable", [False, True])
+async def test_join_chat_node_timeout_after_attempt_never_retries(
+    tmp_path, monkeypatch, durable
+):
+    from tg_signer.core.operation_receipts import current_operation
+
+    monkeypatch.setattr("tg_signer.core.join_chat.MIN_JOIN_INTERVAL_SECONDS", 0)
+    runner = Runner(tmp_path, None)
+
+    async def no_response(_target):
+        assert current_operation.get().state == OperationAttemptState.ATTEMPTED
+        await asyncio.Event().wait()
+
+    runner.app.join_chat.side_effect = no_response
+    chat, graph = make_flow()
+    node = graph.nodes["join"]
+    node.timeout_seconds = 0.5
+    node.retry_policy.max_attempts = 3
+    node.retry_policy.backoff_seconds = 0
+    ctx = ScopedFlowContext()
+    executor = AsyncMock(wraps=TelegramNodeExecutor(runner, chat, graph).__call__)
+    engine = PulseFlowEngine()
+    if durable:
+        db = create_engine(f"sqlite:///{tmp_path / 'timeout.db'}")
+        Base.metadata.create_all(db)
+        factory = sessionmaker(bind=db)
+        intent_sink = DbOperationIntentSink(factory)
+        result = await run_pulseflow_with_checkpoints(
+            engine,
+            graph,
+            ctx,
+            executor,
+            run_id="timeout",
+            sink=DbCheckpointSink(factory),
+            intent_sink=intent_sink,
+        )
+        assert (
+            intent_sink.list_for_run("timeout")[0].state
+            == OperationAttemptState.UNKNOWN
+        )
+    else:
+        result = await engine.run(graph, ctx, executor)
+
+    executor.assert_awaited_once()
+    runner.app.join_chat.assert_awaited_once()
+    assert ctx.step_outcomes["join"].status.value == "timeout"
+    assert result["status"] == "failed"
+    assert result["business_status"] == "unknown"
+    assert result["failure_code"] == "operation_unknown"
+    assert result["non_retryable"] is True
+
+
+@pytest.mark.asyncio
+async def test_kurigram_session_debug_hides_join_requests(caplog, monkeypatch):
+    import logging
+
+    from pyrogram import raw
+    from pyrogram.raw.core import Message
+    from pyrogram.session import Session
+
+    from tg_signer.core.kurigram_compat import install_all_kurigram_patches
+
+    install_all_kurigram_patches()
+    install_all_kurigram_patches()
+    caplog.set_level(logging.DEBUG, logger=Session.__module__)
+    loop = asyncio.get_running_loop()
+    session = SimpleNamespace(
+        msg_factory=SimpleNamespace(
+            create=AsyncMock(side_effect=lambda body: Message(body, 1, 0, 0))
+        ),
+        client=SimpleNamespace(loop=loop),
+        connection=SimpleNamespace(
+            protocol=SimpleNamespace(crypto_executor=None), send=AsyncMock()
+        ),
+        salt=0,
+        session_id=b"",
+        auth_key=b"",
+        auth_key_id=b"",
+    )
+    monkeypatch.setattr("pyrogram.session.session.mtproto.pack", lambda *_: b"packet")
+    invite = raw.functions.messages.ImportChatInvite(hash="private-invite-test-secret")
+    channel = raw.functions.channels.JoinChannel(
+        channel=raw.types.InputChannel(channel_id=123, access_hash=987654321)
+    )
+    queries = [
+        invite,
+        raw.functions.InvokeWithoutUpdates(query=invite),
+        raw.functions.InvokeWithTakeout(takeout_id=1, query=channel),
+        raw.functions.updates.GetState(),
+    ]
+    for query in queries:
+        await Session.send(session, query, wait_response=False)
+
+    assert session.connection.send.await_count == len(queries)
+    assert "private-invite-test-secret" not in caplog.text
+    assert "987654321" not in caplog.text
+    assert "ImportChatInvite" not in caplog.text
+    assert "JoinChannel" not in caplog.text
+    assert "updates.GetState" in caplog.text

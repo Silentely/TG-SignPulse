@@ -34,6 +34,10 @@ from tg_signer.core.flow_models import (
     WaitEventNode,
     redact_sensitive_value,
 )
+from tg_signer.core.operation_receipts import (
+    OperationAttemptState,
+    UnknownOperationResult,
+)
 from tg_signer.core.timeout_defaults import (
     DEFAULT_ACTION_TIMEOUT_SECONDS,
     DEFAULT_FLOW_NODE_TIMEOUT_SECONDS,
@@ -375,6 +379,8 @@ class PulseFlowEngine:
                 while attempt < node.retry_policy.max_attempts:
                     attempt += 1
                     step_start = time.perf_counter()
+                    receipts_before = len(ctx.operation_receipts)
+                    error: Exception | None = None
                     try:
                         timeout_sec = (
                             float(node.timeout_seconds)
@@ -418,16 +424,32 @@ class PulseFlowEngine:
                             timeout=wait_for_timeout,
                         )
 
+                    except Exception as exc:
+                        error = exc
+                    else:
                         if outcome.signal != FlowSignal.RETRY_NODE:
                             break
-                        if attempt < node.retry_policy.max_attempts:
-                            await self._sleep_before_retry(node, attempt)
-                    except Exception as exc:
-                        step_dur = round((time.perf_counter() - step_start) * 1000, 2)
-                        is_timeout = isinstance(
-                            exc, (asyncio.TimeoutError, TimeoutError)
-                        )
-                        exc_name = type(exc).__name__
+
+                    # wait_for 会先取消并等待执行器退出，再抛 TimeoutError。此时
+                    # ATTEMPTED/UNKNOWN 回执比旧上下文标志更接近实际发送状态。
+                    unconfirmed = [
+                        receipt
+                        for receipt in ctx.operation_receipts[receipts_before:]
+                        if receipt.state
+                        in {
+                            OperationAttemptState.ATTEMPTED,
+                            OperationAttemptState.UNKNOWN,
+                        }
+                    ]
+                    is_timeout = isinstance(error, (asyncio.TimeoutError, TimeoutError))
+                    if unconfirmed:
+                        for receipt in unconfirmed:
+                            receipt.state = OperationAttemptState.UNKNOWN
+                        if not isinstance(error, UnknownOperationResult):
+                            error = UnknownOperationResult(
+                                f"节点 {node.id} 的外部操作结果不确定，已停止自动重试"
+                            )
+                    if error is not None:
                         allowed = node.retry_policy.retry_on_exceptions
                         has_side_effect = (
                             getattr(ctx, "pulseflow_side_effect_started", False)
@@ -439,11 +461,12 @@ class PulseFlowEngine:
                             )
                         )
                         if (
-                            getattr(exc, "non_retryable", False)
+                            getattr(error, "non_retryable", False)
                             or has_side_effect
+                            or attempt >= node.retry_policy.max_attempts
                             or (
                                 allowed
-                                and exc_name not in allowed
+                                and type(error).__name__ not in allowed
                                 and not (is_timeout and "TimeoutError" in allowed)
                             )
                         ):
@@ -452,29 +475,17 @@ class PulseFlowEngine:
                                 status=NodeStatus.TIMEOUT
                                 if is_timeout
                                 else NodeStatus.FAILED,
-                                error=exc,
-                                output_text=str(exc)
+                                error=error,
+                                output_text=str(error)
                                 or (
                                     "TimeoutError" if is_timeout else "Execution error"
                                 ),
-                                duration_ms=step_dur,
-                            )
-                            break
-
-                        if attempt >= node.retry_policy.max_attempts:
-                            outcome = StepOutcome(
-                                node_id=node.id,
-                                status=NodeStatus.TIMEOUT
-                                if is_timeout
-                                else NodeStatus.FAILED,
-                                error=exc,
-                                output_text=str(exc)
-                                or (
-                                    "TimeoutError" if is_timeout else "Execution error"
+                                duration_ms=round(
+                                    (time.perf_counter() - step_start) * 1000, 2
                                 ),
-                                duration_ms=step_dur,
                             )
                             break
+                    if attempt < node.retry_policy.max_attempts:
                         await self._sleep_before_retry(node, attempt)
 
                 # RETRY_NODE 耗尽安全防护
@@ -596,8 +607,6 @@ class PulseFlowEngine:
             "trace": self._build_trace(executed_path, ctx),
             "metrics": self._calculate_metrics(executed_path, ctx, total_duration),
         }
-        from tg_signer.core.operation_receipts import OperationAttemptState
-
         receipts = getattr(ctx, "operation_receipts", [])
         unknown_operation = any(
             r.state == OperationAttemptState.UNKNOWN for r in receipts
@@ -774,14 +783,20 @@ class PulseFlowEngine:
                 if ctx.has_var(src_k):
                     sub_ctx.set_var(target_k, ctx.get_var(src_k))
 
-        sub_res = await self.run(
-            node.subflow_graph,
-            sub_ctx,
-            executor,
-            event_bus=bus,
-            on_step_start=on_step_start,
-            on_step_finish=on_step_finish,
-        )
+        try:
+            sub_res = await self.run(
+                node.subflow_graph,
+                sub_ctx,
+                executor,
+                event_bus=bus,
+                on_step_start=on_step_start,
+                on_step_finish=on_step_finish,
+            )
+        except asyncio.CancelledError:
+            for receipt in sub_ctx.operation_receipts:
+                receipt.operation_id = f"{node.id}.{receipt.operation_id}"
+                ctx.operation_receipts.append(receipt)
+            raise
         is_sub_ok = sub_res.get("status") == "success"
 
         extracted = {}
@@ -836,7 +851,10 @@ class PulseFlowEngine:
             else None
         )
 
+        branch_contexts: dict[int, ScopedFlowContext] = {}
+
         async def _run_single_branch(
+            index: int,
             branch_graph: ExecutionGraph,
         ) -> tuple[Dict[str, Any], ScopedFlowContext]:
             branch_ctx = ScopedFlowContext(
@@ -845,6 +863,7 @@ class PulseFlowEngine:
             )
             branch_ctx.vars = copy.deepcopy(ctx.vars)
             branch_ctx.last_output = ctx.last_output
+            branch_contexts[index] = branch_ctx
 
             if sem is not None:
                 async with sem:
@@ -867,8 +886,21 @@ class PulseFlowEngine:
                 )
             return res, branch_ctx
 
-        branch_coros = [_run_single_branch(bg) for bg in node.branches]
-        results = await asyncio.gather(*branch_coros, return_exceptions=True)
+        branch_coros = [
+            _run_single_branch(index, branch)
+            for index, branch in enumerate(node.branches)
+        ]
+        try:
+            results = await asyncio.gather(*branch_coros, return_exceptions=True)
+        except asyncio.CancelledError:
+            # 外层节点超时时，正常汇总尚未执行。已结束的分支也可能留下未知回执。
+            for index, branch_ctx in branch_contexts.items():
+                for receipt in branch_ctx.operation_receipts:
+                    receipt.operation_id = (
+                        f"{node.id}.branch{index}.{receipt.operation_id}"
+                    )
+                    ctx.operation_receipts.append(receipt)
+            raise
 
         merged_vars: Dict[str, Any] = {}
         written_values: Dict[str, list[Any]] = {}
