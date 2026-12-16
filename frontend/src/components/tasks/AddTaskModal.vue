@@ -141,7 +141,7 @@ const handleSave = async () => {
 
   // 字段级校验（任务名非法字符等）
   if (taskFormRef.value?.validateForSubmit && !taskFormRef.value.validateForSubmit()) {
-    scrollToSection('task-section-basic')
+    scrollToSection(taskFormRef.value?.validationSection ?? 'task-section-basic')
     return
   }
   const built = taskFormRef.value?.buildPayload?.() as CreateSignTaskRequest | undefined

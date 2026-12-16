@@ -84,7 +84,7 @@ const handleSave = async () => {
   const token = getAuthToken()
   if (!token || !props.task) return
   if (!taskFormRef.value?.validateForSubmit()) {
-    scrollToSection('task-section-basic')
+    scrollToSection(taskFormRef.value?.validationSection ?? 'task-section-basic')
     return
   }
 

@@ -61,7 +61,7 @@ export const toListenerPayloadFields = (listener: ListenerFormState) => ({
   listenerActiveTimeEnd: listener.activeTimeEnd,
 })
 
-export const parseableRawActions = (raw: SignTaskChat | undefined): TaskActionItem[] | null => {
+export const parseableRawActions = (raw: Pick<SignTaskChat, 'actions' | 'steps'> | undefined): TaskActionItem[] | null => {
   if (!raw) return null
   if (Array.isArray(raw.actions) && raw.actions.length > 0) {
     const la = (raw.actions as RawTaskAction[]).find((a) => a.action === 8)
@@ -247,6 +247,7 @@ const reorderAction = (from: number, to: number) => {
     :actions="actions"
     :step-num="scheduleMode === 'listen' ? '04' : '03'"
     :allow-custom-plugin="true"
+    :allow-join-chat="scheduleMode !== 'listen'"
     :adaptive-schedule-enabled="adaptive.enabled"
     :adaptive-schedule-padding-seconds="adaptive.paddingSeconds"
     :adaptive-schedule-patterns="adaptive.patterns"

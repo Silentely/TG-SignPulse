@@ -18,12 +18,14 @@ const props = withDefaults(
     stepNum: string
     /** 是否允许选用自定义插件（默认为 true）。 */
     allowCustomPlugin?: boolean
+    allowJoinChat?: boolean
     adaptiveScheduleEnabled?: boolean
     adaptiveSchedulePaddingSeconds?: number
     adaptiveSchedulePatterns?: string[]
   }>(),
   {
     allowCustomPlugin: true,
+    allowJoinChat: true,
   },
 )
 
@@ -115,6 +117,7 @@ const onDrop = (targetIdx: number) => {
         :index="idx"
         :total="actions.length"
         :allow-custom-plugin="props.allowCustomPlugin"
+        :allow-join-chat="props.allowJoinChat"
         :available-plugins="availablePlugins"
         :plugin-info="getPluginInfo(action.value)"
         :is-dragged="draggedIdx === idx"

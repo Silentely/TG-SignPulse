@@ -40,6 +40,9 @@ export interface FlowActionParams {
   ai_prompt?: string
   bot_username?: string
   command_prefix?: string
+  chat?: string | number
+  daily_limit?: number
+  min_interval_seconds?: number
   plugin_name?: string
   params?: Record<string, unknown>
   mode?: 'reactive' | 'active'

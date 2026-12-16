@@ -20,7 +20,7 @@ import { useToast } from '../../composables/useToast'
 import type { TaskActionItem } from '../../lib/types'
 import { getErrorCode, getLocalizedErrorMessage } from '../../lib/types'
 import { notifyApiError } from '../../lib/notify'
-import { nextActionId } from '../../lib/task-form-utils'
+import { JOIN_CHAT_DAILY_LIMIT, JOIN_CHAT_MAX_INTERVAL_SECONDS, joinChatValidation, nextActionId } from '../../lib/task-form-utils'
 import { buildTaskFormPayload, buildTaskMetadataPatch, buildTargetFlowPatch, taskTargetKey } from '../../lib/task-form-payload'
 import { buildScheduleCron, parseTaskSchedule } from '../../lib/task-schedule'
 import { devLog } from '../../lib/devLog'
@@ -391,9 +391,31 @@ const buildUpdatePatch = (): UpdateSignTaskRequest => {
   }
   return patch
 }
+const validationSection = ref('task-section-basic')
 const validateForSubmit = (): boolean => {
-  if (!draftReady.value) return false
-  return basicSectionRef.value ? basicSectionRef.value.validate() : true
+  validationSection.value = 'task-section-basic'
+  if (!draftReady.value || (basicSectionRef.value && !basicSectionRef.value.validate())) return false
+
+  const currentActions = scheduleMode.value === 'scheduled' || listener.pushChannel === 'continue'
+    ? actions.value : []
+  const editedActions = editingExisting.value
+    ? targetChats.value.flatMap(({ id }) => parseableRawActions(flowDrafts.get(id)) ?? [])
+    : currentActions
+  for (const action of editedActions) {
+    if (action.type !== 'join_chat') continue
+    const errors = joinChatValidation(action)
+    let message = ''
+    if (scheduleMode.value === 'listen') message = t('taskForm.joinChatListenerUnavailable')
+    else if (errors.target) message = t('taskForm.joinChatTargetInvalid')
+    else if (errors.dailyLimit) message = t('taskForm.joinChatDailyLimitInvalid', { max: JOIN_CHAT_DAILY_LIMIT })
+    else if (errors.interval) message = t('taskForm.joinChatMinIntervalInvalid', { max: JOIN_CHAT_MAX_INTERVAL_SECONDS })
+    if (message) {
+      validationSection.value = 'task-section-flow'
+      toast.error(message)
+      return false
+    }
+  }
+  return true
 }
 
 const baselineSnapshot = ref<string | null>(null)
@@ -412,7 +434,7 @@ const isDirty = computed(() => baselineSnapshot.value !== null && currentSnapsho
 const markClean = () => { baselineSnapshot.value = currentSnapshot.value }
 watch(isDirty, (val) => { emit('dirty-change', val) }, { immediate: true })
 
-defineExpose({ buildPayload, buildMetadataPatch, buildFlowPatch, buildUpdatePatch, createMode, validateForSubmit, isDirty, markClean })
+defineExpose({ buildPayload, buildMetadataPatch, buildFlowPatch, buildUpdatePatch, createMode, validateForSubmit, validationSection, isDirty, markClean })
 onMounted(() => { loadAccounts() })
 </script>
 

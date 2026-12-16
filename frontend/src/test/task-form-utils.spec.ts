@@ -487,3 +487,23 @@ it('includes daily attendance in new and saved default reply rules', () => {
   expect(parseActions([{ ...action, reply_success_patterns: previousDefaults }])[0].reply_success_patterns)
     .toContain('每日成功出勤')
 })
+
+describe('JOIN_CHAT form payload', () => {
+  it.each(['JOIN_CHAT', '10', 10])('round-trips JOIN_CHAT action type %s with target and limits', (actionType) => {
+    const params = { chat: '-1001234567890123456', daily_limit: 3, min_interval_seconds: 9 }
+    const [form] = parseStepsToActions([{ step_id: 'join', node_type: 'action', action_type: actionType, params }])!
+    expect(form).toMatchObject({
+      type: 'join_chat', value: params.chat, dailyLimit: 3, minIntervalSeconds: 9,
+    })
+    expect(buildActions([form])).toEqual([{ action: 10, ...params }])
+    expect(actionsToFlowSteps(buildActions([form]))[0]).toMatchObject({
+      action_type: 'JOIN_CHAT', params,
+    })
+  })
+
+  it('hydrates legacy numeric JOIN_CHAT targets without adding omitted safeguards', () => {
+    const [form] = parseActions([{ action: 10, chat: -1001234567 }])
+    expect(form).toMatchObject({ type: 'join_chat', value: '-1001234567' })
+    expect(buildActions([form])).toEqual([{ action: 10, chat: '-1001234567' }])
+  })
+})
