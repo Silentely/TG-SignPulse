@@ -173,6 +173,7 @@ export default defineConfig({
           { text: "运维手册", link: "/reference/ops" },
           { text: "系统架构", link: "/reference/architecture" },
           { text: "设备管理", link: "/reference/device-management" },
+          { text: "加群动作与风险", link: "/reference/join-chat" },
           { text: "开发规范", link: "/reference/development" },
         ],
       },
