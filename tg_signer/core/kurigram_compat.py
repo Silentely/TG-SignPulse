@@ -24,7 +24,7 @@ import random
 import sqlite3
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, Awaitable, Callable, Optional
 
 from tg_signer.compat import BaseClient, Session, errors, patch_kurigram_compat, raw
 from tg_signer.utils import read_positive_float_env, read_positive_int_env
@@ -34,7 +34,7 @@ logger = logging.getLogger("tg-signer")
 _STORAGE_CLASS_CANDIDATES = (("pyrogram.storage.sqlite_storage", "SQLiteStorage"),)
 _ORIGINAL_SQLITE3_CONNECT = sqlite3.connect
 _ORIGINAL_INVOKE = BaseClient.invoke
-join_chat_before_rpc: ContextVar[Optional[Callable[[], None]]] = ContextVar(
+join_chat_before_rpc: ContextVar[Optional[Callable[[], Awaitable[None]]]] = ContextVar(
     "join_chat_before_rpc", default=None
 )
 JOIN_APPROVAL_RPC_IDS = frozenset(
@@ -174,7 +174,7 @@ async def patched_invoke(
         query,
         (raw.functions.channels.JoinChannel, raw.functions.messages.ImportChatInvite),
     ):
-        before_join()
+        await before_join()
         # Kurigram 2.2.26 的 retries 是总尝试次数，1 表示只发一次。
         kwargs.update(retries=1, sleep_threshold=0, retry_delay=0)
     if isinstance(
@@ -306,34 +306,40 @@ def _install_join_approval_rpc_patch() -> None:
         return
 
     def raise_it(rpc_error: Any, rpc_type: type) -> None:
+        join_rpc = rpc_type in (
+            raw.functions.channels.JoinChannel,
+            raw.functions.messages.ImportChatInvite,
+        ) or (
+            join_chat_before_rpc.get() is not None
+            and rpc_type
+            in (
+                raw.functions.InvokeWithoutUpdates,
+                raw.functions.InvokeWithTakeout,
+            )
+        )
+        if not join_rpc:
+            original(rpc_error, rpc_type)
+            return
+
         code = rpc_error.error_code
         rpc_id = rpc_error.error_message
-        if (
-            abs(code) == 400
-            and rpc_id in JOIN_APPROVAL_RPC_IDS
-            and (
-                rpc_type
-                in (
-                    raw.functions.channels.JoinChannel,
-                    raw.functions.messages.ImportChatInvite,
-                )
-                or (
-                    join_chat_before_rpc.get() is not None
-                    and rpc_type
-                    in (
-                        raw.functions.InvokeWithoutUpdates,
-                        raw.functions.InvokeWithTakeout,
-                    )
-                )
-            )
-        ):
-            # Kurigram 对未收录 ID 先写诊断文件，写入失败会吞掉服务端结果。
-            raise errors.BadRequest(
-                value=f"[{abs(code)} {rpc_id}]",
-                rpc_name=rpc_type.QUALNAME,
-                is_signed=code < 0,
-            )
-        original(rpc_error, rpc_type)
+        if abs(code) != 400 or rpc_id not in JOIN_APPROVAL_RPC_IDS:
+            try:
+                original(rpc_error, rpc_type)
+                return
+            except OSError:
+                # 上游未知 ID 的诊断写入失败时，从已收到的 TL 错误还原异常。
+                pass
+        category = {
+            400: errors.BadRequest,
+            401: errors.Unauthorized,
+            403: errors.Forbidden,
+        }.get(abs(code), errors.RPCError)
+        raise category(
+            value=f"[{abs(code)} {rpc_id}]",
+            rpc_name=rpc_type.QUALNAME,
+            is_signed=code < 0,
+        ) from None
 
     raise_it._tg_signpulse_join_approval_patched = True
     errors.RPCError.raise_it = staticmethod(raise_it)

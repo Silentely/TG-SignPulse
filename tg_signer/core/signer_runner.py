@@ -281,10 +281,8 @@ class SignerRunnerMixin:
         def entry_starts_with_join(graph: ExecutionGraph) -> bool:
             entry_id = graph.resume_from_node_id or graph.entry_node_id
             seen = set()
-            while (
-                isinstance(entry := graph.nodes.get(entry_id), DelayNode)
-                and entry.seconds <= 0
-            ):
+            # 延时节点不访问聊天，后继 JOIN 仍可负责建立 peer。
+            while isinstance(entry := graph.nodes.get(entry_id), DelayNode):
                 if entry_id in seen:
                     return False
                 seen.add(entry_id)

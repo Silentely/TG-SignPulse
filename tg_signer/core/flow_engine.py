@@ -1595,6 +1595,26 @@ class PulseFlowEngine:
                     )
                     clean_reply = text
                     if retry_count < max_retries:
+                        retry_entry_node_id = node.metadata.get("retry_entry_node_id")
+                        action_node = (
+                            graph.nodes.get(node.action_node_id)
+                            if graph and node.action_node_id
+                            else None
+                        ) or ctx.system.get("last_action_node")
+                        receipts = ctx.operation_receipts
+                        if not retry_entry_node_id:
+                            receipts = [
+                                receipt
+                                for receipt in receipts
+                                if receipt.node_id == getattr(action_node, "id", None)
+                            ]
+                        if receipts:
+                            blocked = _blocked_composite_outcome(
+                                node.id, [], receipts, retrying=True
+                            )
+                            if blocked is not None:
+                                ctx.system.pop(retry_count_key, None)
+                                return blocked
                         remaining_retries = max_retries - (retry_count + 1)
                         _log_msg(
                             f"[{now_utc}] 收到机器人回复命中重试关键词「{matched_kw}」：{clean_reply}。"
@@ -1607,7 +1627,6 @@ class PulseFlowEngine:
                         await asyncio.sleep(retry_interval)
                         retry_count += 1
                         ctx.system[retry_count_key] = retry_count
-                        retry_entry_node_id = node.metadata.get("retry_entry_node_id")
                         if retry_entry_node_id:
                             _log_msg(
                                 f"[{now_utc}] 从流程入口 [{retry_entry_node_id}] 重新执行签到流程",
@@ -1627,11 +1646,6 @@ class PulseFlowEngine:
                                     "retry_flow_restart": True,
                                 },
                             )
-                        action_node = (
-                            graph.nodes.get(node.action_node_id)
-                            if (graph and node.action_node_id)
-                            else None
-                        ) or ctx.system.get("last_action_node")
                         if action_node is None or executor is None:
                             return StepOutcome(
                                 node_id=node.id,

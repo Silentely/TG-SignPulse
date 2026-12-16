@@ -818,6 +818,10 @@ class GraphNormalizer:
         elif isinstance(act, JoinChatAction):
             action_type = "JOIN_CHAT"
             params["chat"] = act.chat
+            if act.daily_limit is not None:
+                params["daily_limit"] = act.daily_limit
+            if act.min_interval_seconds is not None:
+                params["min_interval_seconds"] = act.min_interval_seconds
         elif isinstance(act, KeywordNotifyAction):
             action_type = "KEYWORD_NOTIFY"
             params["keywords"] = act.keywords

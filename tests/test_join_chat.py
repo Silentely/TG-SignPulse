@@ -756,9 +756,9 @@ async def test_parallel_join_blocked_result_survives_parent_timeout(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("delay_first", [False, True])
+@pytest.mark.parametrize("entry_delay", [None, 0, 1])
 async def test_private_invite_at_subflow_entry_precedes_chat_peer_resolution(
-    tmp_path, monkeypatch, delay_first
+    tmp_path, monkeypatch, entry_delay
 ):
     from tg_signer.core.signer_config import SignerConfigMixin
     from tg_signer.core.signer_matchers import SignerMatchersMixin
@@ -772,11 +772,11 @@ async def test_private_invite_at_subflow_entry_precedes_chat_peer_resolution(
     runner.context = runner.ensure_ctx()
     runner._resolve_chat_peer = AsyncMock(side_effect=errors.PeerIdInvalid())
     child, _ = make_flow()
-    if delay_first:
+    if entry_delay is not None:
         child.flow_graph["entry_node_id"] = "delay"
         child.flow_graph["nodes"]["delay"] = {
             "node_type": "delay",
-            "seconds": 0,
+            "seconds": entry_delay,
             "next_node_id": "join",
         }
     chat = SignChatV3(
@@ -926,14 +926,19 @@ async def test_parallel_confirmed_join_is_not_replayed_after_parent_timeout(
 
 
 @pytest.mark.parametrize(
-    "rpc_id", ["CHAT_JOIN_REQUEST_PENDING", "CHAT_JOIN_PASSWORD_REQUIRED"]
+    ("rpc_id", "expected"),
+    [
+        ("CHAT_JOIN_REQUEST_PENDING", "PENDING_APPROVAL"),
+        ("CHAT_JOIN_PASSWORD_REQUIRED", "PENDING_APPROVAL"),
+        ("CAPTCHA_REQUIRED", "NEEDS_MANUAL"),
+    ],
 )
-def test_join_approval_survives_unwritable_kurigram_diagnostics(
-    tmp_path, monkeypatch, rpc_id
+def test_join_rpc_classification_survives_unwritable_kurigram_diagnostics(
+    tmp_path, monkeypatch, rpc_id, expected
 ):
     from pyrogram import raw
 
-    from tg_signer.core.join_chat import JoinChatStatus, _classify_join_error
+    from tg_signer.core.join_chat import _classify_join_error
 
     monkeypatch.chdir(tmp_path)
     (tmp_path / "unknown_errors.txt").mkdir()
@@ -942,7 +947,7 @@ def test_join_approval_survives_unwritable_kurigram_diagnostics(
             raw.types.RpcError(error_code=400, error_message=rpc_id),
             raw.functions.messages.ImportChatInvite,
         )
-    assert _classify_join_error(caught.value).status == JoinChatStatus.PENDING_APPROVAL
+    assert _classify_join_error(caught.value).status.value == expected
 
 
 @pytest.mark.asyncio
@@ -993,3 +998,149 @@ async def test_manual_join_before_rpc_is_durable_and_recovers_without_checkpoint
     assert result["failure_code"] == "join_chat_needs_manual"
     client.resolve_peer.assert_awaited_once()
     client.invoke.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_join_peer_timeout_does_not_spend_quota_before_rpc(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    from pyrogram import Client, raw
+
+    monkeypatch.setenv("SIGN_TASK_FLOW_RETRY_ATTEMPTS", "3")
+    monkeypatch.setattr("tg_signer.core.join_chat.MIN_JOIN_INTERVAL_SECONDS", 30)
+    runner = Runner(tmp_path, None)
+    client = Client("join_peer_retry", api_id=1, api_hash="test", in_memory=True)
+    client.is_connected = True
+    client.resolve_peer = AsyncMock(
+        side_effect=[
+            TimeoutError(),
+            raw.types.InputPeerChannel(channel_id=123, access_hash=456),
+        ]
+    )
+    client.session = SimpleNamespace(
+        invoke=AsyncMock(side_effect=errors.UserAlreadyParticipant())
+    )
+    runner.app = client
+    chat, graph = make_flow(chat="@group_name")
+    ctx = ScopedFlowContext()
+
+    result = await PulseFlowEngine().run(
+        graph, ctx, TelegramNodeExecutor(runner, chat, graph)
+    )
+
+    assert result["status"] == "success"
+    assert client.resolve_peer.await_count == 2
+    client.session.invoke.assert_awaited_once()
+    with closing(sqlite3.connect(tmp_path / "join_chat_quota.db")) as db:
+        assert db.execute("SELECT attempts FROM join_quota").fetchone() == (1,)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("restart_flow", [False, True])
+async def test_reply_restart_does_not_send_confirmed_join_again(
+    tmp_path, monkeypatch, restart_flow
+):
+    import time
+
+    from tg_signer.core.flow_event_bus import TelegramEventBus, TelegramMessageEvent
+    from tg_signer.core.flow_models import (
+        ActionNode,
+        NodeStatus,
+        StepOutcome,
+        WaitEventNode,
+    )
+
+    monkeypatch.setattr("tg_signer.core.join_chat.MIN_JOIN_INTERVAL_SECONDS", 0)
+    runner = Runner(tmp_path, errors.UserAlreadyParticipant())
+    runner.app.join_chat.side_effect = [errors.UserAlreadyParticipant()] * 2
+    chat, graph = make_flow()
+    graph.nodes["join"].next_node_id = "send"
+    graph.nodes["send"] = ActionNode(id="send", next_node_id="wait")
+    graph.nodes["wait"] = WaitEventNode(
+        id="wait",
+        timeout_seconds=1,
+        retry_interval=0.001,
+        max_retries=1,
+        retry_keywords=["繁忙"],
+        action_node_id="send" if restart_flow else "join",
+        metadata={
+            "chat_id": chat.chat_id,
+            **({"retry_entry_node_id": "join"} if restart_flow else {}),
+        },
+    )
+    telegram = TelegramNodeExecutor(runner, chat, graph)
+    bus = TelegramEventBus()
+    send_count = 0
+
+    async def execute(node, ctx):
+        nonlocal send_count
+        if node.id == "join":
+            return await telegram(node, ctx)
+        send_count += 1
+        ctx.system["last_sent_message_id"] = send_count * 10
+
+        async def publish_reply(index):
+            await asyncio.sleep(0.01)
+            await bus.publish(
+                TelegramMessageEvent(
+                    event_id=str(index),
+                    chat_id=chat.chat_id,
+                    message_thread_id=None,
+                    message_id=index * 10 + 1,
+                    sender_id=1,
+                    event_type="NEW_MESSAGE",
+                    text="繁忙" if index == 1 else "签到成功",
+                    occurred_at=time.time(),
+                )
+            )
+
+        asyncio.create_task(publish_reply(send_count))
+        return StepOutcome(node_id=node.id, status=NodeStatus.SUCCESS)
+
+    result = await PulseFlowEngine(event_bus=bus).run(
+        graph, ScopedFlowContext(), execute
+    )
+
+    runner.app.join_chat.assert_awaited_once()
+    assert result["status"] == "failed"
+    assert result["non_retryable"] is True
+    assert send_count == 1
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"daily_limit": 0},
+        {"daily_limit": 6},
+        {"daily_limit": 2.5},
+        {"min_interval_seconds": 0},
+        {"min_interval_seconds": 61},
+        {"min_interval_seconds": True},
+    ],
+)
+def test_join_chat_guardrails_cannot_relax_account_limits(params):
+    with pytest.raises(ValueError):
+        JoinChatAction(chat="@group_name", **params)
+
+
+@pytest.mark.asyncio
+async def test_join_chat_applies_configured_guardrails(tmp_path, monkeypatch):
+    runner = Runner(tmp_path, None)
+    runner.app.join_chat.side_effect = [errors.UserAlreadyParticipant()] * 3
+    monkeypatch.setattr("tg_signer.core.join_chat.time", lambda: 100_000)
+    chat, graph = make_flow(daily_limit=2, min_interval_seconds=10)
+
+    async def run():
+        return await PulseFlowEngine().run(
+            graph, ScopedFlowContext(), TelegramNodeExecutor(runner, chat, graph)
+        )
+
+    assert (await run())["status"] == "success"
+    monkeypatch.setattr("tg_signer.core.join_chat.time", lambda: 100_005)
+    assert "过于频繁" in (await run())["error"]
+    monkeypatch.setattr("tg_signer.core.join_chat.time", lambda: 100_010)
+    assert (await run())["status"] == "success"
+    monkeypatch.setattr("tg_signer.core.join_chat.time", lambda: 100_020)
+    assert "每日 2 次" in (await run())["error"]
+    assert runner.app.join_chat.await_count == 2

@@ -258,9 +258,24 @@ def normalize_join_chat_target(value: object) -> Union[str, int]:
     raise ValueError("加群目标必须为 @用户名、-100 群组 ID 或有效格式的 t.me 链接")
 
 
+JOIN_CHAT_DAILY_LIMIT = 5
+JOIN_CHAT_MIN_INTERVAL_SECONDS = 1
+JOIN_CHAT_MAX_INTERVAL_SECONDS = 60
+
+
 class JoinChatAction(SignAction):
     action: Literal[SupportAction.JOIN_CHAT] = SupportAction.JOIN_CHAT
     chat: Union[int, str] = Field(repr=False)
+    daily_limit: Optional[int] = Field(None, ge=1, le=JOIN_CHAT_DAILY_LIMIT)
+    min_interval_seconds: Optional[int] = Field(
+        None, ge=JOIN_CHAT_MIN_INTERVAL_SECONDS, le=JOIN_CHAT_MAX_INTERVAL_SECONDS
+    )
+
+    @validator("daily_limit", "min_interval_seconds", pre=True)
+    def _validate_guardrail_integer(cls, value):
+        if value is not None and type(value) is not int:
+            raise ValueError("加群护栏必须为整数")
+        return value
 
     @validator("chat", pre=True)
     def _validate_chat(cls, value):
