@@ -137,6 +137,7 @@ class RateLimitManager:
         allow_retry: bool = True,
         on_retry: Optional[Callable[[], Awaitable[None]]] = None,
         max_attempts: Optional[int] = None,
+        inline_flood_wait_cap_seconds: Optional[float] = None,
     ) -> T:
         """Execute an operation under per-account cooldown & bounded single-layer retry.
 
@@ -149,6 +150,9 @@ class RateLimitManager:
         if max_attempts is not None:
             attempts = min(attempts, max(1, int(max_attempts)))
         max_attempts = attempts
+        flood_wait_cap = budget.inline_flood_wait_cap_seconds
+        if inline_flood_wait_cap_seconds is not None:
+            flood_wait_cap = min(flood_wait_cap, inline_flood_wait_cap_seconds)
         acct_stats = self._stats.setdefault(
             account_name, {"flood_waits": 0, "retries": 0, "rejected_cooldown": 0}
         )
@@ -166,7 +170,7 @@ class RateLimitManager:
                     if (
                         allow_retry
                         and attempt < max_attempts
-                        and wait_sec <= budget.inline_flood_wait_cap_seconds
+                        and wait_sec <= flood_wait_cap
                     ):
                         acct_stats["retries"] += 1
                         logger.warning(
@@ -181,7 +185,7 @@ class RateLimitManager:
                         self.clear_cooldown(account_name)
                         continue
                     logger.warning(
-                        "账号 %s 触发长时 FloodWait (%ss)，进入冷却并交由上层失败分类",
+                        "账号 %s 触发 FloodWait (%ss)，进入冷却并交由上层失败分类",
                         account_name,
                         int(wait_sec),
                     )

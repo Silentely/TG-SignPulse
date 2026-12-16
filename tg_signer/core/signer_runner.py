@@ -31,6 +31,7 @@ from tg_signer.config import (
     PluginAction,
     SendTextAction,
     SignChatV3,
+    SupportAction,
 )
 from tg_signer.context_vars import task_retry_count_var
 from tg_signer.core.client import Client, get_now
@@ -241,6 +242,8 @@ class SignerRunnerMixin:
         （例如频道缺 `-100` 前缀），handler 的 filters.chat 需要拿到修正后的 id。
         """
         for chat in chats:
+            if self._starts_with_join_chat(chat):
+                continue
             resolution = await self._resolve_chat_peer(chat)
             if resolution is None:
                 continue
@@ -260,6 +263,29 @@ class SignerRunnerMixin:
                     level="WARNING",
                 )
 
+    @staticmethod
+    def _starts_with_join_chat(chat: SignChatV3) -> bool:
+        if getattr(chat, "flow_graph", None):
+            graph = chat.flow_graph
+            entry = (graph.get("nodes") or {}).get(graph.get("entry_node_id")) or {}
+            kind = entry.get("action_type")
+        elif getattr(chat, "steps", None):
+            kind = next(
+                (
+                    step.action_type
+                    for step in chat.steps
+                    if step.step_id == chat.initial_step_id
+                ),
+                None,
+            )
+        else:
+            actions = getattr(chat, "actions", None)
+            kind = getattr(actions[0], "action", None) if actions else None
+        return kind == SupportAction.JOIN_CHAT or str(kind).upper() in {
+            "JOIN_CHAT",
+            str(SupportAction.JOIN_CHAT.value),
+        }
+
     async def sign_a_chat(
         self,
         chat: SignChatV3,
@@ -268,6 +294,7 @@ class SignerRunnerMixin:
             hasattr(self, "app")
             and self.app is not None
             and not getattr(self, "_skip_peer_warmup", False)
+            and not self._starts_with_join_chat(chat)
         ):
             resolution = await self._resolve_chat_peer(chat, raise_on_error=True)
             if resolution is not None:
@@ -747,11 +774,12 @@ class SignerRunnerMixin:
                     execution_status="aborted" if is_account_err else "failed",
                     business_status="failed"
                     if is_account_err
+                    or str(getattr(exc, "failure_code", "")).startswith("join_chat_")
                     else ("unknown" if unknown else "failed"),
                     failure_category="account_unavailable"
                     if is_account_err
                     else (getattr(exc, "failure_code", None) or "target_failed"),
-                    retry_safe=False if is_account_err else not unknown,
+                    retry_safe=not (is_account_err or unknown),
                     error=str(exc),
                     stop_reason=stop_reason if is_account_err else None,
                 )
@@ -1764,6 +1792,8 @@ class SignerRunnerMixin:
                         )
                         if is_non_retryable:
                             last_error.non_retryable = True
+                    if str(failure_code).startswith("join_chat_"):
+                        last_error.failure_code = failure_code
                     if failure_cat:
                         last_error.failure_category = failure_cat
 

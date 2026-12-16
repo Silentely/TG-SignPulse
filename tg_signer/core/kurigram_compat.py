@@ -20,6 +20,7 @@ import inspect
 import logging
 import random
 import sqlite3
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
@@ -31,6 +32,9 @@ logger = logging.getLogger("tg-signer")
 _STORAGE_CLASS_CANDIDATES = (("pyrogram.storage.sqlite_storage", "SQLiteStorage"),)
 _ORIGINAL_SQLITE3_CONNECT = sqlite3.connect
 _ORIGINAL_INVOKE = BaseClient.invoke
+join_chat_before_rpc: ContextVar[Optional[Callable[[], None]]] = ContextVar(
+    "join_chat_before_rpc", default=None
+)
 _GET_CHANNEL_DIFF_SEMAPHORE = asyncio.Semaphore(50)
 
 
@@ -157,6 +161,14 @@ async def patched_invoke(
       exception so callers/monitors can detect sync gaps.
     """
     delegate = invoke_fn or _ORIGINAL_INVOKE
+    before_join = join_chat_before_rpc.get()
+    if before_join is not None and isinstance(
+        query,
+        (raw.functions.channels.JoinChannel, raw.functions.messages.ImportChatInvite),
+    ):
+        before_join()
+        # Kurigram 2.2.26 的 retries 是总尝试次数，1 表示只发一次。
+        kwargs.update(retries=1, sleep_threshold=0, retry_delay=0)
     if isinstance(
         query,
         (

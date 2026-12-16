@@ -221,6 +221,8 @@ async def run_pulseflow_with_checkpoints(
             "next_node_id": next_target,
         }
         details = getattr(outcome, "details", None)
+        if isinstance(details, dict) and details.get("join_status"):
+            node_result_entry["join_status"] = details["join_status"]
         if isinstance(details, dict) and details.get("business_status"):
             node_result_entry["business_status"] = str(details["business_status"])
         if isinstance(node, WaitEventNode) and status_value == "success":
@@ -443,6 +445,17 @@ async def retry_pulseflow_from_failed_node(
             intent_sink=intent_sink,
             uncertain_policy=uncertain_policy,
         )
+
+    last_result = latest.node_results.get(latest.current_node_id) or {}
+    if join_status := last_result.get("join_status"):
+        return {
+            "status": "failed",
+            "error": last_result.get("error"),
+            "failure_code": f"join_chat_{join_status.lower()}",
+            "business_status": "failed",
+            "non_retryable": True,
+            "operation_receipts": latest.operation_receipts,
+        }
 
     if intent_sink is not None:
         side_effect_records = [

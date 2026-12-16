@@ -518,7 +518,7 @@ class PulseFlowEngine:
                             last_failure_code = "semantic_stop_requested"
                         is_controlled = True
 
-                if is_controlled:
+                if is_controlled and outcome.signal != FlowSignal.HALT_FAIL:
                     current_id = TERMINAL_FAIL_ID
                     last_failure_error = (
                         outcome.output_text
@@ -533,7 +533,8 @@ class PulseFlowEngine:
                 elif outcome.status in {NodeStatus.FAILED, NodeStatus.TIMEOUT}:
                     consecutive_failures += 1
                     if (
-                        graph.consecutive_failure_limit is not None
+                        outcome.signal != FlowSignal.HALT_FAIL
+                        and graph.consecutive_failure_limit is not None
                         and consecutive_failures >= graph.consecutive_failure_limit
                     ):
                         logger.error(

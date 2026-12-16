@@ -22,6 +22,7 @@ from tg_signer.config import (
     ChooseOptionByImageAction,
     ClickButtonByCalculationProblemAction,
     ClickKeyboardByTextAction,
+    JoinChatAction,
     PluginAction,
     ReplyByCalculationProblemAction,
     ReplyByImageRecognitionAction,
@@ -201,9 +202,10 @@ class SignerConfigMixin:
                 if len(actions) == 0 and action not in [
                     SupportAction.SEND_TEXT,
                     SupportAction.SEND_DICE,
+                    SupportAction.JOIN_CHAT,
                 ]:
                     raise ValueError(
-                        f"第一个动作必须为「{SupportAction.SEND_TEXT.desc}」或「{SupportAction.SEND_DICE.desc}」"
+                        "第一个动作必须为发送文本、发送骰子或加入群组或频道"
                     )
                 if action == SupportAction.SEND_TEXT:
                     text = local_input_("输入要发送的文本: ")
@@ -232,6 +234,11 @@ class SignerConfigMixin:
                         "AI will calculate the answer and click the matching button."
                     )
                     actions.append(ClickButtonByCalculationProblemAction())
+                elif action == SupportAction.JOIN_CHAT:
+                    target = local_input_(
+                        "输入加群目标（@用户名、-100 群组 ID 或 t.me 链接）: "
+                    )
+                    actions.append(JoinChatAction(chat=target))
                 elif action == SupportAction.CUSTOM_PLUGIN:
                     plugin_name = local_input_(
                         "输入插件名称 (如 math_solver): "

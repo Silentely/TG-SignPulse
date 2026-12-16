@@ -52,6 +52,7 @@ class ReplayTelegramClientGuard:
             "invoke",
             "get_messages",
             "get_chat_history",
+            "join_chat",
         }
     )
 

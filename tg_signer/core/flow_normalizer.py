@@ -7,6 +7,7 @@ from tg_signer.config import (
     ChooseOptionByImageAction,
     ClickButtonByCalculationProblemAction,
     ClickKeyboardByTextAction,
+    JoinChatAction,
     KeywordNotifyAction,
     PluginAction,
     ReplyByCalculationProblemAction,
@@ -814,6 +815,9 @@ class GraphNormalizer:
         elif isinstance(act, ReplyByImageRecognitionAction):
             action_type = "REPLY_BY_IMAGE_RECOGNITION"
             params["ai_prompt"] = act.ai_prompt
+        elif isinstance(act, JoinChatAction):
+            action_type = "JOIN_CHAT"
+            params["chat"] = act.chat
         elif isinstance(act, KeywordNotifyAction):
             action_type = "KEYWORD_NOTIFY"
             params["keywords"] = act.keywords

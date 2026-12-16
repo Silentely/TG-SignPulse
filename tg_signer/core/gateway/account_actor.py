@@ -303,6 +303,7 @@ class AccountActor:
         allow_retry: bool = False,
         on_retry: Optional[Callable[[], Awaitable[None]]] = None,
         max_attempts: Optional[int] = None,
+        inline_flood_wait_cap_seconds: Optional[float] = None,
     ) -> T:
         """Serialize conflicting write operations for this account without self-deadlock."""
         held = _HELD_WRITE_ACTORS.get()
@@ -329,6 +330,7 @@ class AccountActor:
                     allow_retry=allow_retry,
                     on_retry=on_retry,
                     max_attempts=max_attempts,
+                    inline_flood_wait_cap_seconds=inline_flood_wait_cap_seconds,
                 )
             except Exception as exc:
                 cls_info = self._rate_limiter.classify_error(exc)
