@@ -1339,6 +1339,35 @@ class PulseFlowEngine:
         node_desc = node.name or "等待机器人回复"
         _log_msg(f"步骤 [{node.id}] 开始执行：{node_desc}")
         success_rules = node.success_patterns or node.filter_patterns
+        unmatched_replies: list[str] = []
+
+        def _remember_bot_reply(
+            text: str,
+            *,
+            source: str = "event",
+            message_id: Optional[int] = None,
+            replied_thread_id: Optional[int] = None,
+            received_at: Optional[float] = None,
+        ) -> None:
+            """记录最近一次机器人真实回复，供超时/失败通知回显。"""
+            clean = str(text or "").strip()
+            if not clean:
+                return
+            ctx.last_received_text = clean
+            ctx.target_messages.append(
+                TargetMessage(
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    thread_id=replied_thread_id,
+                    kind="text",
+                    text=clean,
+                    received_at=float(
+                        received_at if received_at is not None else time.time()
+                    ),
+                    source="callback" if source == "callback" else "event",
+                )
+            )
+
         if (
             node.action_node_id
             and node.metadata.get("action_node_id") == node.action_node_id
@@ -1351,42 +1380,121 @@ class PulseFlowEngine:
                 and previous.status == NodeStatus.SUCCESS
                 and callback
                 and not is_daily_terminal_failure(callback)
-                and not matches_retry_keyword(callback, retry_keywords)
-                and not any(
-                    self._compile_regex(pattern).search(callback)
-                    for pattern in node.failure_patterns or []
-                )
             ):
-                for pattern in success_rules or []:
-                    if self._compile_regex(pattern).search(callback):
-                        ctx.system.pop(retry_count_key, None)
-                        ctx.last_received_text = callback
-                        ctx.target_messages.append(
-                            TargetMessage(
-                                chat_id=chat_id,
-                                message_id=None,
-                                thread_id=thread_id,
-                                kind="text",
-                                text=callback,
-                                received_at=time.time(),
-                                source="callback",
+                callback_failure = next(
+                    (
+                        pattern
+                        for pattern in node.failure_patterns or []
+                        if self._compile_regex(pattern).search(callback)
+                    ),
+                    None,
+                )
+                if callback_failure is None:
+                    for pattern in success_rules or []:
+                        if self._compile_regex(pattern).search(callback):
+                            ctx.system.pop(retry_count_key, None)
+                            _remember_bot_reply(callback, source="callback")
+                            _log_msg(f"按钮回调命中成功规则：{pattern}")
+                            _log_msg(f"步骤 [{node.id}] 执行完成（成功）")
+                            return StepOutcome(
+                                node_id=node.id,
+                                status=NodeStatus.SUCCESS,
+                                output_text=callback,
+                                matched_terminal=True,
+                                details={
+                                    "chat_id": chat_id,
+                                    "event_type": "CALLBACK_ANSWER",
+                                },
                             )
+                callback_retry_kw = (
+                    None
+                    if callback_failure is not None
+                    else matches_retry_keyword(callback, retry_keywords)
+                )
+                if callback_retry_kw:
+                    # 回调提示稍后再试：保留回复并按配置重试；没有可重试入口时
+                    # 继续等待后续消息，但把这条回复记下来用于超时诊断。
+                    _remember_bot_reply(callback, source="callback")
+                    ctx.system[f"retry_last_reply:{node.id}"] = callback
+                    retry_entry_node_id = node.metadata.get("retry_entry_node_id")
+                    if retry_count < max_retries and retry_entry_node_id:
+                        _log_msg(
+                            f"按钮回调命中重试关键词「{callback_retry_kw}」：{callback}。"
+                            f"等待 {retry_interval:.1f} 秒后重试（第 {retry_count + 1}/{max_retries} 次重试）",
+                            level="WARNING",
                         )
-                        _log_msg(f"按钮回调命中成功规则：{pattern}")
-                        _log_msg(f"步骤 [{node.id}] 执行完成（成功）")
+                        await asyncio.sleep(retry_interval)
+                        retry_count += 1
+                        ctx.system[retry_count_key] = retry_count
+                        _log_msg(
+                            f"从流程入口 [{retry_entry_node_id}] 重新执行签到流程",
+                            level="WARNING",
+                        )
                         return StepOutcome(
                             node_id=node.id,
                             status=NodeStatus.SUCCESS,
-                            output_text=callback,
-                            matched_terminal=True,
+                            output_text=f"已安排第 {retry_count} 次流程重试",
+                            signal=FlowSignal.BRANCH,
+                            target_node_id=str(retry_entry_node_id),
+                            updates_last_output=False,
                             details={
                                 "chat_id": chat_id,
                                 "event_type": "CALLBACK_ANSWER",
+                                "retry_count": retry_count,
+                                "retry_entry_node_id": retry_entry_node_id,
+                                "retry_flow_restart": True,
                             },
                         )
+                    if retry_count >= max_retries and retry_entry_node_id:
+                        fail_msg = (
+                            f"关键词要求重试，已重试 {retry_count} 次，"
+                            f"最后一次返回：{callback}"
+                        )
+                        _log_msg(
+                            f"步骤 [{node.id}] 执行失败: {fail_msg}",
+                            level="WARNING",
+                        )
+                        return StepOutcome(
+                            node_id=node.id,
+                            status=NodeStatus.FAILED,
+                            output_text=fail_msg,
+                            updates_last_output=True,
+                            details={
+                                "chat_id": chat_id,
+                                "event_type": "CALLBACK_ANSWER",
+                                "failure_category": "retry_exhausted",
+                                "retry_count": retry_count,
+                                "max_retries": max_retries,
+                                "last_reply": callback,
+                            },
+                        )
+                elif callback_failure is not None:
+                    ctx.system.pop(retry_count_key, None)
+                    _remember_bot_reply(callback, source="callback")
+                    _log_msg(f"收到机器人回复：\n{callback}")
+                    _log_msg(f"命中失败规则：\n{callback_failure}", level="WARNING")
+                    _log_msg("机器人明确返回失败结果", level="WARNING")
+                    _log_msg(f"步骤 [{node.id}] 执行失败", level="WARNING")
+                    return StepOutcome(
+                        node_id=node.id,
+                        status=NodeStatus.FAILED,
+                        output_text=callback,
+                        updates_last_output=True,
+                        details={
+                            "chat_id": chat_id,
+                            "event_type": "CALLBACK_ANSWER",
+                            "last_reply": callback,
+                        },
+                    )
+                else:
+                    # 回调有回复但未匹配规则：纳入未匹配列表，避免超时被误报为无回复
+                    _remember_bot_reply(callback, source="callback")
+                    unmatched_replies.append(callback)
+                    _log_msg(
+                        f"收到机器人回复（但未匹配成功规则）：{callback}",
+                        level="WARNING",
+                    )
         _log_msg(f"等待机器人回复确认，超时 {int(timeout)} 秒")
-
-        unmatched_replies: list[str] = []
 
         def _record_success_event(ev: Any, t: str, details: dict) -> None:
             ctx.last_received_text = t
@@ -1421,6 +1529,9 @@ class PulseFlowEngine:
 
         def _handle_timeout() -> StepOutcome:
             rules_disp = f"，当前设定规则: {success_rules}" if success_rules else ""
+            last_retry_reply = str(
+                ctx.system.get(f"retry_last_reply:{node.id}") or ""
+            ).strip()
             if unmatched_replies:
                 last_sample = redact_telegram_invites(unmatched_replies[-1]).strip()[
                     :150
@@ -1438,6 +1549,23 @@ class PulseFlowEngine:
                     "建议在任务配置中调整【确认成功关键词】为匹配实际回复的关键词",
                     level="WARNING",
                 )
+                category = "other"
+            elif last_retry_reply:
+                last_sample = redact_telegram_invites(last_retry_reply).strip()[:150]
+                out_msg = (
+                    f"等待机器人回复确认超时（{int(timeout)} 秒）。"
+                    f"等待期间未收到机器人新的回复消息，此前机器人曾回复（提示稍后重试）：\n「{last_sample}」"
+                )
+                _log_msg(f"等待机器人确认超时（{int(timeout)} 秒）", level="WARNING")
+                _log_msg(
+                    f"等待期间未收到机器人新的回复消息，此前机器人回复：\n「{last_sample}」",
+                    level="WARNING",
+                )
+                _log_msg(
+                    "建议检查重试次数/重试间隔，或等待机器人恢复后再执行",
+                    level="WARNING",
+                )
+                category = "other"
             else:
                 out_msg = f"等待机器人回复确认超时（{int(timeout)} 秒）。等待期间未收到机器人的任何回复消息。"
                 _log_msg(f"等待机器人确认超时（{int(timeout)} 秒）", level="WARNING")
@@ -1445,19 +1573,20 @@ class PulseFlowEngine:
                 _log_msg(
                     "建议检查机器人是否正常在线，或适当提高超时时间", level="WARNING"
                 )
+                last_retry_reply = ""
+                category = "reply_timeout"
 
             _log_msg(f"步骤 [{node.id}] 执行失败", level="WARNING")
             return StepOutcome(
                 node_id=node.id,
                 status=NodeStatus.TIMEOUT,
                 output_text=out_msg,
-                updates_last_output=bool(unmatched_replies),
+                updates_last_output=bool(unmatched_replies or last_retry_reply),
                 details={
                     "chat_id": chat_id,
                     "unmatched_count": len(unmatched_replies),
-                    "failure_category": "other"
-                    if unmatched_replies
-                    else "reply_timeout",
+                    "failure_category": category,
+                    **({"last_reply": last_retry_reply} if last_retry_reply else {}),
                 },
             )
 
@@ -1540,9 +1669,18 @@ class PulseFlowEngine:
                     continue
 
                 # 6. 水位线校验：严格忽略旧消息
-                # 消息 ID 水位线检查
+                # 编辑事件（EDITED_MESSAGE）可能改动早于本次发送的旧消息（如机器人复用
+                # 旧消息卡片），不能按 message_id 水位过滤，否则会把真实回复当作旧消息丢弃。
+                is_edit_event = (
+                    str(getattr(event, "event_type", "") or "").upper()
+                    == "EDITED_MESSAGE"
+                )
+                # 编辑事件仅在有动作时间边界（since_ts）时按发生时间放行；缺失
+                # 时间边界时保持原有 message_id 水位，兼容重放/手动图配置。
+                edit_bypasses_watermark = is_edit_event and since_ts is not None
                 if (
-                    min_msg_id is not None
+                    not edit_bypasses_watermark
+                    and min_msg_id is not None
                     and getattr(event, "message_id", None) is not None
                 ):
                     try:
@@ -1552,11 +1690,13 @@ class PulseFlowEngine:
                         if event.message_id <= min_msg_id:
                             continue
 
-                # 时间戳协同校验：对于 NEW_MESSAGE，发生时间不得早于动作开始时间（留 0.2s 容差），避免误将前置提示当作当前动作回复
+                # 时间戳协同校验：发生时间不得早于动作开始时间（留 0.2s 容差），
+                # 避免误将前置提示当作当前动作回复。
                 if (
                     since_ts is not None
                     and getattr(event, "occurred_at", None) is not None
-                    and getattr(event, "event_type", "").upper() == "NEW_MESSAGE"
+                    and getattr(event, "event_type", "").upper()
+                    in {"NEW_MESSAGE", "EDITED_MESSAGE"}
                 ):
                     if event.occurred_at < (since_ts - 0.2):
                         continue
@@ -1621,6 +1761,12 @@ class PulseFlowEngine:
                 if is_daily_terminal_failure(text):
                     _log_msg(f"机器人明确返回当日不可继续：{text}", level="WARNING")
                     ctx.system.pop(retry_count_key, None)
+                    _remember_bot_reply(
+                        text,
+                        message_id=getattr(event, "message_id", None),
+                        replied_thread_id=getattr(event, "message_thread_id", None),
+                        received_at=getattr(event, "occurred_at", None),
+                    )
                     return StepOutcome(
                         node_id=node.id,
                         status=NodeStatus.FAILED,
@@ -1665,6 +1811,13 @@ class PulseFlowEngine:
                                 ctx.system.pop(retry_count_key, None)
                                 return blocked
                         remaining_retries = max_retries - (retry_count + 1)
+                        _remember_bot_reply(
+                            clean_reply,
+                            message_id=getattr(event, "message_id", None),
+                            replied_thread_id=getattr(event, "message_thread_id", None),
+                            received_at=getattr(event, "occurred_at", None),
+                        )
+                        ctx.system[f"retry_last_reply:{node.id}"] = clean_reply
                         _log_msg(
                             f"[{now_utc}] 收到机器人回复命中重试关键词「{matched_kw}」：{clean_reply}。"
                             f"等待 {retry_interval:.1f} 秒后重试签到指令（第 {retry_count + 1}/{max_retries} 次重试，剩余 {remaining_retries} 次）",
@@ -1743,6 +1896,13 @@ class PulseFlowEngine:
                             f"[{now_utc}] 步骤 [{node.id}] 执行失败: {fail_msg}",
                             level="WARNING",
                         )
+                        _remember_bot_reply(
+                            clean_reply,
+                            message_id=getattr(event, "message_id", None),
+                            replied_thread_id=getattr(event, "message_thread_id", None),
+                            received_at=getattr(event, "occurred_at", None),
+                        )
+                        ctx.system[f"retry_last_reply:{node.id}"] = clean_reply
                         details["failure_category"] = "retry_exhausted"
                         details["retry_count"] = retry_count
                         details["max_retries"] = max_retries
@@ -1765,6 +1925,14 @@ class PulseFlowEngine:
                             _log_msg("机器人明确返回失败结果", level="WARNING")
                             _log_msg(f"步骤 [{node.id}] 执行失败", level="WARNING")
                             ctx.system.pop(retry_count_key, None)
+                            _remember_bot_reply(
+                                text,
+                                message_id=getattr(event, "message_id", None),
+                                replied_thread_id=getattr(
+                                    event, "message_thread_id", None
+                                ),
+                                received_at=getattr(event, "occurred_at", None),
+                            )
                             return StepOutcome(
                                 node_id=node.id,
                                 status=NodeStatus.FAILED,
@@ -1794,6 +1962,12 @@ class PulseFlowEngine:
                     # 未命中任何成功规则，记录到未匹配列表并回显日志
                     _trigger_observe_if_configured("unmatched")
                     unmatched_replies.append(text)
+                    _remember_bot_reply(
+                        text,
+                        message_id=getattr(event, "message_id", None),
+                        replied_thread_id=getattr(event, "message_thread_id", None),
+                        received_at=getattr(event, "occurred_at", None),
+                    )
 
                     # 若配置了 assist 模式，执行语义辅助结果判定
                     sem_res = resolve_action_semantic_policy(

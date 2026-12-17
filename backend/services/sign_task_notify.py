@@ -149,8 +149,20 @@ def is_bot_offline_timeout(
     if failure_category == "retry_exhausted" or "关键词要求重试" in combined:
         return False, None
 
-    # 若期间收到了机器人的回复（虽然未匹配成功关键词），属于规则未匹配，而非未响应离线
-    if "期间收到机器人回复" in combined:
+    # 只要日志中已记录机器人实际回复（未匹配/按钮回调/稍后重试/重试耗尽等），
+    # 就属于收到响应，而非未响应离线。
+    if any(
+        ind in combined
+        for ind in (
+            "期间收到机器人回复",
+            "此前机器人曾回复",
+            "收到机器人回复（",
+            "收到机器人回复：",
+            "收到机器人回复:",
+            "收到机器人回复命中重试关键词",
+            "最后一次返回",
+        )
+    ):
         return False, None
 
     offline_indicators = (
@@ -179,6 +191,46 @@ def is_bot_offline_timeout(
         timeout_sec = m.group(1)
 
     return True, timeout_sec
+
+
+def extract_bot_reply(
+    *,
+    last_target_message: Optional[str] = None,
+    flow_logs: Optional[List[str]] = None,
+    message: str = "",
+) -> str:
+    """从历史回传值、流程日志与错误文案中提取机器人最新回复。
+
+    过滤掉本次任务自己发送的指令，避免把「/checkin」误当成机器人回复。
+    """
+    from backend.utils.task_logs import (
+        extract_last_sent_text,
+        extract_last_target_message,
+    )
+
+    sent_text = extract_last_sent_text(flow_logs).strip() if flow_logs else ""
+    candidates: list[str] = []
+    # 流程日志来自本次运行，优先于上游回传值（后者在超时场景可能是己方指令）
+    if flow_logs:
+        extracted = extract_last_target_message(flow_logs).strip()
+        if extracted:
+            candidates.append(extracted)
+    if last_target_message and str(last_target_message).strip():
+        candidates.append(str(last_target_message).strip())
+    if message:
+        m = re.search(r"最后一次返回[：:]\s*(.+)$", str(message).strip())
+        if m:
+            candidates.append(m.group(1).strip())
+
+    for candidate in candidates:
+        if not candidate:
+            continue
+        if sent_text and candidate == sent_text:
+            continue
+        if candidate in {"关键词要求重试", "等待机器人回复确认超时"}:
+            continue
+        return candidate
+    return ""
 
 
 def clean_flow_logs_for_notification(
@@ -235,6 +287,8 @@ async def dispatch_task_channels(
     task_name: str,
     message: str = "",
     failure_category: Optional[str] = None,
+    bot_reply: str = "",
+    reply_label: str = "目标消息",
 ) -> bool:
     """按任务选择的渠道分发通知。
 
@@ -267,6 +321,8 @@ async def dispatch_task_channels(
                 fields.append(("失败分类", category))
             reason = friendly_error_message(message)[:400]
             fields.append(("错误", reason or "未捕获到错误明细,请查看任务日志"))
+            if bot_reply:
+                fields.append((reply_label, bot_reply[:300]))
         await dispatch_matrix_notification(
             settings, title=title, fields=fields, channel_ids=selected
         )
@@ -295,6 +351,23 @@ async def send_failure_notification(
     try:
         from backend.services.config import get_config_service
 
+        combined_err_context = (message or "") + " " + " ".join((flow_logs or [])[-10:])
+        bot_reply = extract_bot_reply(
+            last_target_message=last_target_message,
+            flow_logs=flow_logs,
+            message=message,
+        )
+        reply_is_timeout_context = (
+            bool(bot_reply)
+            and (
+                failure_category in {"retry_exhausted", "reply_timeout", "timeout"}
+                or "等待机器人" in combined_err_context
+                or "最后一次返回" in combined_err_context
+            )
+            and "未匹配" not in combined_err_context
+        )
+        reply_label = "机器人最新回复" if reply_is_timeout_context else "目标消息"
+
         cfg = get_config_service().get_global_settings()
         if await dispatch_task_channels(
             cfg,
@@ -304,6 +377,8 @@ async def send_failure_notification(
             task_name=task_name,
             message=message,
             failure_category=failure_category,
+            bot_reply=bot_reply,
+            reply_label=reply_label,
         ):
             return
         if not cfg.get("telegram_bot_notify_enabled"):
@@ -330,6 +405,9 @@ async def send_failure_notification(
             flow_logs=flow_logs,
             failure_category=failure_category,
         )
+        if bot_reply:
+            # 已捕获机器人实际回复时不能判为离线/未响应
+            is_offline = False
         if is_offline:
             sec_disp = f"（{timeout_sec} 秒）" if timeout_sec else ""
             fields = [
@@ -369,16 +447,17 @@ async def send_failure_notification(
             ("任务", task_name),
         ]
 
-        # 动态细化失败分类标签
-        combined_err_context = (message or "") + " " + " ".join((flow_logs or [])[-10:])
-        if failure_category == "retry_exhausted":
+        # 动态细化失败分类标签（有机器人实际回复时优先反映真实原因）
+        if failure_category == "retry_exhausted" or (
+            "关键词要求重试" in combined_err_context
+            or "最后一次返回" in combined_err_context
+        ):
             category_label = "关键词重试耗尽"
-        elif failure_category == "reply_timeout":
-            category_label = "等待回复超时"
         elif "未匹配" in combined_err_context:
             category_label = "关键词未匹配"
-        elif "等待机器人" in combined_err_context and (
-            "超时" in combined_err_context or failure_category == "timeout"
+        elif failure_category == "reply_timeout" or (
+            "等待机器人" in combined_err_context
+            and ("超时" in combined_err_context or failure_category == "timeout")
         ):
             category_label = "等待回复超时"
         else:
@@ -401,14 +480,7 @@ async def send_failure_notification(
         error_text = raw_error[:400] + ("..." if len(raw_error) > 400 else "")
         fields.append(("错误", error_text))
 
-        # 提取机器人实际回复内容（展示为目标消息）
-        from backend.utils.task_logs import extract_last_target_message
-
-        bot_reply = (last_target_message or "").strip()
-        if not bot_reply and flow_logs:
-            bot_reply = extract_last_target_message(flow_logs).strip()
-
-        # 错误与目标消息常同源，相同时只展示一处；且避免将发送的消息作为目标消息展示
+        # 错误与机器人回复常同源，相同时只展示一处；且避免将发送的消息作为回复展示
         if (
             bot_reply
             and bot_reply != (message or "").strip()
@@ -418,7 +490,7 @@ async def send_failure_notification(
             target_msg = bot_reply
             if len(target_msg) > 300:
                 target_msg = target_msg[:297] + "..."
-            fields.append(("目标消息", target_msg))
+            fields.append((reply_label, target_msg))
 
         clean_logs, truncated = clean_flow_logs_for_notification(flow_logs)
         log_tail = "\n".join(clean_logs)
@@ -431,8 +503,22 @@ async def send_failure_notification(
                 advice = "机器人已回复但未匹配成功关键词。请参考上方【目标消息】，在任务配置中将【确认成功关键词】修改为机器人回复中的词语（如：出席率 成功 或 成功）"
             else:
                 advice = "机器人已回复但未匹配成功关键词，请查看日志中机器人的实际回复，并在任务配置中调整【确认成功关键词】"
-        elif "等待机器人" in combined_err_context:
-            advice = "等待机器人回复超时（期间未收到任何回复）。请确认目标机器人是否正常在线，或适当提高【回复等待超时】时间"
+        elif category_label == "关键词重试耗尽":
+            if bot_reply:
+                advice = (
+                    "机器人已回复并提示稍后再试，系统已自动重试至上限。请参考上方"
+                    "【机器人最新回复】，适当增加【重试次数上限】/延长【重试间隔】，或在空闲时段执行"
+                )
+            else:
+                advice = FAILURE_CATEGORY_ADVICE.get("retry_exhausted")
+        elif "等待机器人" in combined_err_context or category_label == "等待回复超时":
+            if bot_reply:
+                advice = (
+                    "机器人已回复但任务未确认成功。请参考上方【机器人最新回复】调整"
+                    "【确认成功关键词/失败关键词】，或适当提高【回复等待超时】与【重试次数上限】"
+                )
+            else:
+                advice = "等待机器人回复超时（期间未收到任何回复）。请确认目标机器人是否正常在线，或适当提高【回复等待超时】时间"
         if not advice:
             advice = FAILURE_CATEGORY_ADVICE.get(failure_category or "")
         if advice:

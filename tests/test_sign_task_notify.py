@@ -762,3 +762,78 @@ class TestTargetMessageExcludesSendActions:
         ]
         result = extract_last_target_message(logs)
         assert result == ""
+
+
+class TestBotReplyInFailureNotification:
+    """失败通知回显机器人最新回复，不再把明确回复误判为离线。"""
+
+    @pytest.mark.asyncio()
+    async def test_retry_exhausted_shows_latest_bot_reply(self, notify_env):
+        logs = [
+            "账户「dahao」- 任务「gemini」: 步骤 [step_0] 执行完成（成功）",
+            "账户「dahao」- 任务「gemini」: [2026-12-17 08:00:00 UTC] 收到机器人回复命中重试关键词「再试」：当前签到人数较多，请 10 秒后再试。等待 10.0 秒后重试签到指令（第 1/3 次重试，剩余 2 次）",
+            "账户「dahao」- 任务「gemini」: [2026-12-17 08:00:20 UTC] 步骤 [step_0_wait] 执行失败: 关键词要求重试，已重试 3 次，最后一次返回：当前签到人数较多，请 10 秒后再试。",
+        ]
+        await sign_task_notify.send_failure_notification(
+            account_name="dahao",
+            task_name="gemini",
+            message="关键词要求重试，已重试 3 次，最后一次返回：当前签到人数较多，请 10 秒后再试。",
+            flow_logs=logs,
+            failure_category="retry_exhausted",
+        )
+        text = notify_env.sent[0]["text"]
+        assert "机器人疑似离线" not in text
+        assert "关键词重试耗尽" in text
+        assert "机器人最新回复" in text
+        assert "当前签到人数较多，请 10 秒后再试" in text
+
+    @pytest.mark.asyncio()
+    async def test_timeout_with_bot_reply_not_marked_offline(self, notify_env):
+        logs = [
+            "账户「dahao」- 任务「gemini」: 已发送文本消息到 123456: /sign",
+            "账户「dahao」- 任务「gemini」: 收到机器人回复（但未匹配成功规则）：当前签到人数较多，请 10 秒后再试。",
+            "账户「dahao」- 任务「gemini」: 等待机器人回复确认超时（30 秒）。期间收到机器人回复（共 1 条，但未匹配设定的成功规则，当前设定规则: ['签到成功']）：\n「当前签到人数较多，请 10 秒后再试。」",
+        ]
+        await sign_task_notify.send_failure_notification(
+            account_name="dahao",
+            task_name="gemini",
+            message="PulseFlow 执行失败（工作流节点执行失败）: 等待机器人回复确认超时（30 秒）。期间收到机器人回复（共 1 条，但未匹配设定的成功规则，当前设定规则: ['签到成功']）：\n「当前签到人数较多，请 10 秒后再试。」",
+            flow_logs=logs,
+            failure_category="timeout",
+        )
+        text = notify_env.sent[0]["text"]
+        assert "机器人疑似离线" not in text
+        assert "关键词未匹配" in text
+        assert "当前签到人数较多，请 10 秒后再试" in text
+
+    @pytest.mark.asyncio()
+    async def test_sent_command_not_shown_as_bot_reply(self, notify_env):
+        logs = [
+            "账户「dahao」- 任务「gemini」: 已发送文本消息到 123456: /sign",
+            "账户「dahao」- 任务「gemini」: 等待机器人回复确认超时（30 秒）。等待期间未收到机器人的任何回复消息。",
+        ]
+        await sign_task_notify.send_failure_notification(
+            account_name="dahao",
+            task_name="gemini",
+            message="等待机器人回复确认超时（30 秒）。等待期间未收到机器人的任何回复消息。",
+            last_target_message="/sign",
+            flow_logs=logs,
+            failure_category="timeout",
+        )
+        text = notify_env.sent[0]["text"]
+        assert "机器人疑似离线" in text
+        assert "机器人最新回复" not in text
+        assert "/sign" not in text
+
+    def test_extract_bot_reply_prefers_log_reply_and_skips_sent_command(self):
+        from backend.services.sign_task_notify import extract_bot_reply
+
+        logs = [
+            "账户「dahao」- 任务「t」: 已发送文本消息到 123: /sign",
+            "账户「dahao」- 任务「t」: 收到机器人回复：当前签到人数较多，请 10 秒后再试。",
+        ]
+        assert (
+            extract_bot_reply(last_target_message="/sign", flow_logs=logs)
+            == "当前签到人数较多，请 10 秒后再试。"
+        )
+        assert extract_bot_reply(last_target_message="/sign", flow_logs=[logs[0]]) == ""

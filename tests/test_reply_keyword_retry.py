@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -679,3 +680,82 @@ async def test_normal_run_preserves_non_retryable_failure_category():
         await signer.normal_run(only_once=True, force_rerun=True)
     assert caught.value is failure
     assert caught.value.failure_category == "strong_failure"
+
+
+@pytest.mark.asyncio
+async def test_retry_exhaustion_records_last_bot_reply():
+    """重试耗尽后应保留机器人最后一次真实回复，供失败通知回显。"""
+    bus = TelegramEventBus()
+    ctx = ScopedFlowContext()
+    busy = "当前签到人数较多，请 10 秒后再试。"
+    wait = WaitEventNode(
+        id="wait",
+        success_patterns=["签到成功"],
+        retry_keywords=["再试", "人数较多"],
+        retry_interval=0.001,
+        max_retries=0,
+        timeout_seconds=0.05,
+        metadata={"chat_id": 1},
+        on_failure_node_id="FAIL",
+    )
+    action = ActionNode(id="send", next_node_id="wait")
+
+    async def execute(node, context):
+        await bus.publish(
+            TelegramMessageEvent(
+                event_id="busy_1",
+                chat_id=1,
+                message_thread_id=None,
+                message_id=101,
+                sender_id=1,
+                event_type="NEW_MESSAGE",
+                text=busy,
+                occurred_at=time.time(),
+            )
+        )
+        return StepOutcome(node_id=node.id, status=NodeStatus.SUCCESS)
+
+    result = await PulseFlowEngine(event_bus=bus).run(
+        ExecutionGraph(entry_node_id="send", nodes={"send": action, "wait": wait}),
+        ctx,
+        execute,
+    )
+    assert result["failure_category"] == "retry_exhausted"
+    assert ctx.last_received_text == busy
+    assert result.target_message == busy
+
+
+@pytest.mark.asyncio
+async def test_edited_reply_with_old_message_id_accepted_after_send():
+    """机器人编辑旧消息卡片回复时，编辑事件不应被发送水位线误过滤。"""
+    bus = TelegramEventBus()
+    ctx = ScopedFlowContext()
+    sent_at = time.time()
+    ctx.system["chat_id"] = 1
+    ctx.system["last_sent_message_id"] = 100
+    ctx.system["last_action_finished_at"] = sent_at
+    await bus.publish(
+        TelegramMessageEvent(
+            event_id="edit_old",
+            chat_id=1,
+            message_thread_id=None,
+            message_id=50,
+            sender_id=1,
+            event_type="EDITED_MESSAGE",
+            text="当前签到人数较多，请 10 秒后再试。",
+            occurred_at=sent_at + 0.05,
+        )
+    )
+    wait = WaitEventNode(
+        id="wait",
+        event_type="ANY",
+        success_patterns=["签到成功"],
+        timeout_seconds=0.3,
+        on_failure_node_id="FAIL",
+        metadata={"chat_id": 1},
+    )
+    result = await PulseFlowEngine(event_bus=bus).run(
+        ExecutionGraph(entry_node_id="wait", nodes={"wait": wait}), ctx, AsyncMock()
+    )
+    assert result["status"] == "failed"
+    assert ctx.last_received_text == "当前签到人数较多，请 10 秒后再试。"

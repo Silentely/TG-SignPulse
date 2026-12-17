@@ -4,6 +4,8 @@ import re
 from typing import Iterable
 
 _TIMESTAMP_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}.*? -\s*")
+# 流程引擎日志中的方括号时间戳（如 [2026-12-17 08:00:00 UTC]）
+_BRACKET_TS_PREFIX = re.compile(r"^\[[^\]]*\d{4}-\d{2}-\d{2}[^\]]*\]\s*")
 _LOG_RUNNER_PREFIX = re.compile(r"^账户「.*?」\s*-\s*任务「.*?」\s*[:：]\s*")
 # 标签分隔符：全角与半角冒号都可能是日志前缀的分隔符
 _LABEL_SEPARATOR = re.compile(r"[：:]")
@@ -30,6 +32,8 @@ _REPLY_BOUNDARY_PREFIXES = (
     "本步骤耗时",
     "收到来自「",
     "收到机器人回复",
+    "收到机器人回复命中重试关键词",
+    "按钮回调命中重试关键词",
     "收到回复",
     "Bot回复",
     "机器人回复",
@@ -53,11 +57,13 @@ def normalize_log_line(value: object) -> str:
     text = str(value or "").replace("\x00", "").strip()
     if not text:
         return ""
-    return _TIMESTAMP_PREFIX.sub("", text).strip()
+    text = _TIMESTAMP_PREFIX.sub("", text).strip()
+    return _BRACKET_TS_PREFIX.sub("", text).strip()
 
 
 def _clean_line_prefix(line: str) -> str:
-    return _LOG_RUNNER_PREFIX.sub("", line).strip()
+    cleaned = _LOG_RUNNER_PREFIX.sub("", line).strip()
+    return _BRACKET_TS_PREFIX.sub("", cleaned).strip()
 
 
 def _value_after_label(line: str, label: str = "") -> str:
@@ -135,6 +141,38 @@ def extract_last_target_message(flow_logs: Iterable[object] | None) -> str:
         clean = _clean_line_prefix(line)
         if any(p in clean for p in _SEND_ACTIONS):
             continue
+        if clean.startswith("收到机器人回复命中重试关键词") or clean.startswith(
+            "按钮回调命中重试关键词"
+        ):
+            # 日志格式：收到机器人回复命中重试关键词「…」：<回复>。等待 N 秒后重试…
+            val = _value_after_label(clean)
+            res = _collect_multiline_reply(lines, i, val)
+            res = re.split(
+                r"[。.]*\s*等待\s+\d+(?:\.\d+)?\s*秒后重试", res, maxsplit=1
+            )[0].strip()
+            if res:
+                return res
+        if "期间收到机器人回复" in clean:
+            # 超时汇总中的机器人实际回复：「...」/ 多行正文。
+            # 汇总头里含「当前设定规则: [...]」的冒号，不能直接按第一个冒号切分，
+            # 需先拼出后续行再从「」中提取正文。
+            block_parts = [clean]
+            for j in range(i + 1, len(lines)):
+                nxt = _clean_line_prefix(lines[j])
+                if any(nxt.startswith(p) for p in _REPLY_BOUNDARY_PREFIXES):
+                    break
+                if any(p in nxt for p in _SEND_ACTIONS):
+                    break
+                if nxt:
+                    block_parts.append(nxt)
+            block = "\n".join(block_parts)
+            m = re.search(r"「([\s\S]+?)」", block)
+            if m:
+                return m.group(1).strip()
+            val = _value_after_label(clean)
+            res = _collect_multiline_reply(lines, i, val)
+            if res:
+                return res.strip("「」")
         if (
             clean.startswith("收到回复")
             or clean.startswith("Bot回复")
@@ -142,9 +180,23 @@ def extract_last_target_message(flow_logs: Iterable[object] | None) -> str:
             or clean.startswith("收到机器人回复")
         ):
             val = _value_after_label(clean)
+            for label_prefix in ("（按钮提示）", "(按钮提示)"):
+                if val.startswith(label_prefix):
+                    val = val[len(label_prefix) :].strip()
             res = _collect_multiline_reply(lines, i, val)
             if res:
                 return res
+
+    # Pass 2.5: 「最后一次返回：...」兜底（关键词重试耗尽）
+    for i in range(len(lines) - 1, -1, -1):
+        line = lines[i]
+        clean = _clean_line_prefix(line)
+        if any(p in clean for p in _SEND_ACTIONS):
+            continue
+        if "最后一次返回：" in clean or "最后一次返回:" in clean:
+            val = re.split(r"最后一次返回[：:]", clean, maxsplit=1)[-1].strip()
+            if val:
+                return val
 
     # Pass 3: 收到图片
     for i in range(len(lines) - 1, -1, -1):
@@ -190,6 +242,36 @@ def extract_last_target_message(flow_logs: Iterable[object] | None) -> str:
                 return f"[图片] {val}"
 
     return ""
+
+
+_SENT_TEXT_PATTERNS = (
+    re.compile(r"已发送文本消息到\s+\S+?\s*[:：]\s*(.+)$"),
+    re.compile(r"发送文本消息[：:]\s*(.+)$"),
+)
+
+
+def extract_last_sent_text(flow_logs: Iterable[object] | None) -> str:
+    """提取本次运行最后发送给自己/机器人的文本，用于避免把己方指令误当作机器人回复。"""
+    if not flow_logs:
+        return ""
+    last = ""
+    for raw in flow_logs:
+        normalized = normalize_log_line(raw)
+        if not normalized:
+            continue
+        for line in normalized.splitlines():
+            clean = _clean_line_prefix(line.strip())
+            for pattern in _SENT_TEXT_PATTERNS:
+                match = pattern.search(clean)
+                if not match:
+                    continue
+                text = re.sub(
+                    r"\s+\(thread_id=\d+\)$", "", match.group(1).strip()
+                ).strip()
+                if text:
+                    last = text
+                break
+    return last
 
 
 def resolve_effective_last_target(

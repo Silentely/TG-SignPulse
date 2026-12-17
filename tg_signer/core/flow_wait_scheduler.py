@@ -98,8 +98,11 @@ def matches_wait_boundary(
         event.message_thread_id != wait_condition.message_thread_id
     ):
         return False
+    is_edit = str(event.event_type or "").upper() == "EDITED_MESSAGE"
+    edit_bypasses_watermark = is_edit and wait_condition.since_timestamp is not None
     if (
-        wait_condition.min_message_id is not None
+        not edit_bypasses_watermark
+        and wait_condition.min_message_id is not None
         and event.message_id <= wait_condition.min_message_id
     ):
         return False

@@ -1436,7 +1436,9 @@ class SignerRunnerMixin:
         msg_text = (
             getattr(message, "text", None) or getattr(message, "caption", None) or ""
         )
-        if msg_text:
+        # 自己发出的消息（outgoing）不是机器人回复，不能覆盖 last_received_text
+        is_outgoing_msg = bool(getattr(message, "outgoing", False))
+        if msg_text and not is_outgoing_msg:
             if message_thread_id is None or has_unthreaded_chat:
                 self.context.last_received_text = str(msg_text)
             if message_thread_id is not None:
@@ -1777,12 +1779,20 @@ class SignerRunnerMixin:
                             self.context.topic_last_output[scope_key] = ctx.last_output
                         err_str = str(flow_res.get("error") or "")
                         if (
-                            "等待期间未收到机器人的任何回复消息" not in err_str
-                            and "未收到机器人的任何回复" not in err_str
+                            "等待期间未收到机器人的任何回复消息" in err_str
+                            or "未收到机器人的任何回复" in err_str
                         ):
-                            received_text = ctx.last_output
-                        else:
                             received_text = ""
+                        elif ctx.last_received_text:
+                            # 流程记录了机器人真实回复（含未匹配/按钮回调/稍后重试提示），
+                            # 失败时优先回传给通知，避免只展示超时汇总文本。
+                            received_text = ctx.last_received_text
+                        elif ctx.target_messages:
+                            received_text = str(
+                                getattr(ctx.target_messages[-1], "text", "") or ""
+                            ).strip()
+                        else:
+                            received_text = ctx.last_output
                         if chat.message_thread_id is None:
                             self.context.last_received_text = received_text
                         else:

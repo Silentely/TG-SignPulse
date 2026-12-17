@@ -1248,8 +1248,17 @@ async def _runner_finalize(state: TaskExecutionContext | Dict[str, Any]) -> None
                 and isinstance(signer_last_recv, str)
                 and signer_last_recv.strip()
             ):
-                if not signer_last_recv.startswith("等待机器人回复确认超时"):
-                    _set_ctx(state, "last_reply", signer_last_recv.strip())
+                _recv_text = signer_last_recv.strip()
+                # 尽早出现的「等待机器人回复确认超时」是超时汇总文本，不是机器人回复；
+                # 关键词重试耗尽时该字段保存的是「最后一次返回」的机器人原文，需保留。
+                if (
+                    not _recv_text.startswith("等待机器人回复确认超时")
+                    or _recv_text.startswith("等待机器人回复确认超时")
+                    and "最后一次返回" not in str(state.get("error_raw") or "")
+                    and "最后一次返回" not in str(state.get("error_msg") or "")
+                    and "此前机器人曾回复" not in _recv_text
+                ):
+                    _set_ctx(state, "last_reply", _recv_text)
 
         if state.get("success") and not state.get("skipped_today"):
             await _runner_fetch_target_message(state)
@@ -1259,19 +1268,44 @@ async def _runner_finalize(state: TaskExecutionContext | Dict[str, Any]) -> None
                 + " "
                 + str(state.get("error_msg") or "")
             )
-            is_unresponsive = (
+            # 仅当确实「无任何回复」时跳过；若日志记录了机器人实际回复
+            # （如未匹配/稍后重试/重试耗尽），仍应提取并回传。
+            has_bot_reply = any(
+                ind in combined_err
+                for ind in (
+                    "期间收到机器人回复",
+                    "此前机器人曾回复",
+                    "收到机器人回复",
+                    "最后一次返回",
+                )
+            )
+            is_unresponsive = not has_bot_reply and (
                 "等待期间未收到机器人的任何回复消息" in combined_err
                 or "未收到机器人的任何回复" in combined_err
             )
             if not is_unresponsive:
-                if state.get("last_reply"):
-                    _set_ctx(state, "last_target_message", state.get("last_reply"))
-                else:
-                    from backend.utils.task_logs import extract_last_target_message
+                from backend.utils.task_logs import extract_last_sent_text
 
-                    extracted = extract_last_target_message(final_logs)
-                    if extracted:
-                        _set_ctx(state, "last_target_message", extracted)
+                last_reply_text = str(state.get("last_reply") or "").strip()
+                sent_text = extract_last_sent_text(final_logs).strip()
+                extracted = extract_last_target_message(final_logs).strip()
+                # 日志提取比 last_reply 更贴近本次真实回复（last_reply 可能是
+                # 超时汇总或外层异常文本），优先使用提取结果。
+                chosen = ""
+                for candidate in (extracted, last_reply_text):
+                    if not candidate:
+                        continue
+                    if sent_text and candidate == sent_text:
+                        continue
+                    if candidate in {
+                        "关键词要求重试，已重试 0 次",
+                        "等待机器人回复确认超时",
+                    }:
+                        continue
+                    chosen = candidate
+                    break
+                if chosen:
+                    _set_ctx(state, "last_target_message", chosen)
 
         if not state.get("cancelled") and not state.get("skipped_today"):
             with contextlib.suppress(Exception):
