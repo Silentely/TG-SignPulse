@@ -71,6 +71,59 @@ flow_graph:
 - 已知按钮位置时，可以用 `source_field: prev.buttons.0.url` 提取，或直接把 JOIN_CHAT 的 `chat` 设为 `{{ steps.reply.buttons[0].url }}`。按钮按从上到下、从左到右排序，从 0 开始，普通回调按钮也占位。按钮字段为 `text` 和 `url`，回调数据和小程序地址不进入流程作用域。
 - JOIN_CHAT 在运行时校验解析后的目标，非法地址会失败。URL 按钮只提供链接，真正的加群请求由 JOIN_CHAT 发出。私有邀请链接在执行日志和步骤追踪中脱敏，运行时值会保存在检查点中供中断后续跑。
 
+### 完整示例：自动加群 → 签到
+
+在**任务编辑器**里配置只需两块动作，无需手写 JSON：
+
+1. **动作一：加入群组 / 频道（JOIN_CHAT）**，选择「**从回复链接或按钮加入**」，填写：
+   - **发给机器人的命令**：通常是机器人用来下发加群链接的命令，默认 `/join`；
+   - **机器人用户 ID**（可选）：限定只等这个机器人回复，避免把别的消息误判成链接来源；
+   - **识别范围**：默认「消息链接和按钮」，会依次找 URL 按钮 → 文字超链接 → 正文里直接写的 `t.me` 链接，找到首个受支持的加群链接即加入；找不到时该步骤明确失败、不会错加。
+2. **动作二：发送文本**：填机器人返回链接并完成加群后的签到命令（如 `/checkin`、`签到`）。
+
+编辑器的「配置方法」入口会展开这四步说明并支持一键复制示例，同时醒目提示加群的高滥用风险。前端生成的流程等价于如下 `flow_graph`（含一步后续签到）：
+
+```yaml
+flow_graph:
+  entry_node_id: send
+  nodes:
+    send:
+      action_type: SEND_TEXT
+      params:
+        text: /join                 # 发给机器人要加群链接的命令
+      on_skip_node_id: sign         # 机器人可能已对 /join 跳过，直接进签到
+      next_node_id: reply
+    reply:
+      node_type: wait_event
+      event_type: ANY
+      metadata:
+        sender_id: 456              # 可选：限定机器人
+      next_node_id: extract
+    extract:
+      node_type: extractor
+      source_field: prev.links      # URL 按钮/文字超链接/正文链接
+      regex: '(?i)^((?:https?://)?t\.me/(?:\+[A-Za-z0-9_-]+|joinchat/[A-Za-z0-9_-]+|[A-Za-z][A-Za-z0-9_]{0,31})/?)$'
+      export_vars:
+        "1": join_target
+      metadata:
+        required: true
+      next_node_id: join
+    join:
+      action_type: JOIN_CHAT
+      params:
+        chat: '{{ vars.join_target }}'
+      next_node_id: sign
+    sign:
+      action_type: SEND_TEXT
+      params:
+        text: /checkin              # 加群成功后签到命令
+      next_node_id: COMPLETE
+```
+
+- 加群结果按第 3 节四态返回：`JOINED` 继续签到；`PENDING_APPROVAL`（需管理员审批/口令）、`NEEDS_MANUAL`（含验证码等无法自动完成的验证）、`FAILED`（链接失效/超配额）都会如实停下，**不会**在不确定时盲目继续签到或重发加群请求，避免把未确认的副作用当成成功。
+- 若目标群**只有**加群、不需要后续签到，就只配动作一这一块，`sign` 节点省略即可。
+- 前端做不到的旧版流程（手动 `flow_graph` 实现了任意 JSON 结构）编辑时会按只读摘要保留，不会丢弃；只有前端的「加群卡片」或「自动加群」生成的图才能可视化回填编辑。
+
 ## 3. 结果分类（四态，必须显式返回，不得把"不确定"冒充成功）
 
 1. **已加入（JOINED）** —— 已是成员或 join 成功。
@@ -116,6 +169,8 @@ flow_graph:
 6. **不泄露敏感信息**：日志不打印邀请链接明文凭据 / 群口令等敏感字段；Kurigram 的调试发送日志也会过滤加群请求载荷。
 
 ## 7. 动作用例（示例编排）
+
+最简单、零 JSON 的做法是直接在任务编辑器的「加入群组 / 频道」动作卡片里选「从回复链接或按钮加入」，再串一个签到动作（见上文「完整示例：自动加群 → 签到」）。进阶/需要 AI 衔接时，可这样编排：
 
 ```
 JOIN_CHAT(目标群 @xxx)

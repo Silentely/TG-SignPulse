@@ -198,6 +198,20 @@ describe('buildSingleAction', () => {
     expect(result).toEqual({ action: 9, bot_username: 'mybot', command_prefix: '/go' })
   })
 
+  it('bot_cmd 空白命令前缀不落盘（避免自动加群图回填失败）', () => {
+    const item: TaskActionItem = { id: 1, type: 'bot_cmd', value: 'mybot', aiPrompt: '', commandPrefix: '   ' }
+    const result = buildSingleAction(item)
+    expect(result).toEqual({ action: 9, bot_username: 'mybot' })
+    expect(result).not.toHaveProperty('command_prefix')
+  })
+
+  it('bot_cmd 默认 /start 前缀不落盘（回填后仍为默认，图一致）', () => {
+    const item: TaskActionItem = { id: 1, type: 'bot_cmd', value: 'mybot', aiPrompt: '', commandPrefix: '/start' }
+    const result = buildSingleAction(item)
+    expect(result).toEqual({ action: 9, bot_username: 'mybot' })
+    expect(result).not.toHaveProperty('command_prefix')
+  })
+
   it('delay 返回 null', () => {
     const item: TaskActionItem = { id: 1, type: 'delay', value: '5', aiPrompt: '' }
     expect(buildSingleAction(item)).toBeNull()

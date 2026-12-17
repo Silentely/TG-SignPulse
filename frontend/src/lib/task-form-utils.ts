@@ -268,11 +268,15 @@ export function buildSingleAction(
       result.action = 7
       if (action.aiPrompt) result.ai_prompt = action.aiPrompt
       break
-    case 'bot_cmd':
+    case 'bot_cmd': {
       result.action = 9
       result.bot_username = (action.value || '').trim().replace(/^@/, '')
-      result.command_prefix = (action.commandPrefix || DEFAULT_CMD_PREFIX).trim()
+      const cmdPrefix = (action.commandPrefix ?? '').trim()
+      // 空/空白的命令前缀，以及等于后端默认值 /start 的前缀，都不落盘；
+      // 保证自动加群图（bot_cmd 未设前缀或设默认前缀）能原样回填，不会退化成只读摘要。
+      if (cmdPrefix && cmdPrefix !== DEFAULT_CMD_PREFIX) result.command_prefix = cmdPrefix
       break
+    }
     case 'join_chat':
       result.action = 10
       result.chat = action.value.trim()
