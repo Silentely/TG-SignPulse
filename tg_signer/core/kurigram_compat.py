@@ -10,7 +10,7 @@ All SDK monkey patches are isolated here with explicit justification:
    failure.
 3. ``Session.START_TIMEOUT = 5``:
    Preserves handshake tolerance on slow proxies.
-4. Session logger filter suppresses outgoing join payloads with invite credentials.
+4. Session logger filter suppresses sensitive join and cleanup RPC payloads.
 5. Known join approval errors are translated without relying on SDK diagnostics files.
 """
 
@@ -22,9 +22,14 @@ import inspect
 import logging
 import random
 import sqlite3
+from collections import OrderedDict
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from threading import Lock
 from typing import Any, Awaitable, Callable, Optional
+
+from pyrogram.raw.core import Message, MsgContainer
 
 from tg_signer.compat import BaseClient, Session, errors, patch_kurigram_compat, raw
 from tg_signer.utils import read_positive_float_env, read_positive_int_env
@@ -34,6 +39,7 @@ logger = logging.getLogger("tg-signer")
 _STORAGE_CLASS_CANDIDATES = (("pyrogram.storage.sqlite_storage", "SQLiteStorage"),)
 _ORIGINAL_SQLITE3_CONNECT = sqlite3.connect
 _ORIGINAL_INVOKE = BaseClient.invoke
+_CLEANUP_RPC_ACTIVE = ContextVar("cleanup_rpc_scope", default=False)
 join_chat_before_rpc: ContextVar[Optional[Callable[[], Awaitable[None]]]] = ContextVar(
     "join_chat_before_rpc", default=None
 )
@@ -152,6 +158,16 @@ def _extract_flood_wait_seconds(exc: BaseException) -> Optional[float]:
     return None
 
 
+@contextmanager
+def cleanup_rpc_scope():
+    """Expose dialog FloodWait and protect peer resolution payloads during cleanup."""
+    token = _CLEANUP_RPC_ACTIVE.set(True)
+    try:
+        yield
+    finally:
+        _CLEANUP_RPC_ACTIVE.reset(token)
+
+
 async def patched_invoke(
     self: Any,
     query: Any,
@@ -169,6 +185,11 @@ async def patched_invoke(
       exception so callers/monitors can detect sync gaps.
     """
     delegate = invoke_fn or _ORIGINAL_INVOKE
+    if _CLEANUP_RPC_ACTIVE.get() and isinstance(
+        query, raw.functions.messages.GetDialogs
+    ):
+        # Kurigram 2.2.26 hardcodes sleep_threshold=60 in get_dialogs().
+        kwargs["sleep_threshold"] = 0
     before_join = join_chat_before_rpc.get()
     if before_join is not None and isinstance(
         query,
@@ -274,25 +295,65 @@ async def patched_invoke(
     return await delegate(self, query, *args, **kwargs)
 
 
-def _filter_join_rpc_payload(record: logging.LogRecord) -> bool:
+_SENSITIVE_REQUESTS = (
+    raw.functions.channels.JoinChannel,
+    raw.functions.messages.ImportChatInvite,
+    raw.functions.messages.GetDialogs,
+    raw.functions.contacts.Block,
+    raw.functions.channels.LeaveChannel,
+    raw.functions.messages.DeleteChatUser,
+)
+_CLEANUP_PEER_REQUESTS = (
+    raw.functions.channels.GetChannels,
+    raw.functions.messages.GetChats,
+    raw.functions.users.GetUsers,
+)
+# Responses are logged by a separate SDK task. Correlate by MTProto request ID,
+# with a bounded history so unanswered requests and retries cannot grow it.
+_SENSITIVE_REQUEST_IDS: OrderedDict[int, None] = OrderedDict()
+_MAX_SENSITIVE_REQUEST_IDS = 4096
+_SENSITIVE_REQUEST_IDS_LOCK = Lock()
+
+
+def _contains_sensitive_response(body: Any) -> bool:
+    if isinstance(body, MsgContainer):
+        return any(
+            _contains_sensitive_response(message.body) for message in body.messages
+        )
+    if isinstance(body, raw.types.RpcResult):
+        return (
+            body.req_msg_id in _SENSITIVE_REQUEST_IDS
+            or _contains_sensitive_response(body.result)
+        )
+    return isinstance(body, raw.base.messages.Dialogs)
+
+
+def _filter_sensitive_rpc_payload(record: logging.LogRecord) -> bool:
     if (
         record.levelno != logging.DEBUG
-        or record.msg != "Sent: %s"
+        or record.msg not in ("Sent: %s", "Received: %s")
         or not isinstance(record.args, tuple)
         or len(record.args) != 1
+        or not isinstance(record.args[0], Message)
     ):
         return True
-    # Session.send logs the raw envelope before encryption. Unwrap MTProto
-    # modifiers such as InvokeWithoutUpdates and InvokeWithTakeout.
-    query = getattr(record.args[0], "body", None)
+
+    envelope = record.args[0]
+    if record.msg == "Received: %s":
+        with _SENSITIVE_REQUEST_IDS_LOCK:
+            return not _contains_sensitive_response(envelope.body)
+
+    # Unwrap MTProto modifiers such as InvokeWithoutUpdates and InvokeWithTakeout.
+    query = envelope.body
     while query is not None:
-        if isinstance(
-            query,
-            (
-                raw.functions.channels.JoinChannel,
-                raw.functions.messages.ImportChatInvite,
-            ),
+        if isinstance(query, _SENSITIVE_REQUESTS) or (
+            _CLEANUP_RPC_ACTIVE.get() and isinstance(query, _CLEANUP_PEER_REQUESTS)
         ):
+            with _SENSITIVE_REQUEST_IDS_LOCK:
+                _SENSITIVE_REQUEST_IDS[envelope.msg_id] = None
+                _SENSITIVE_REQUEST_IDS.move_to_end(envelope.msg_id)
+                if len(_SENSITIVE_REQUEST_IDS) > _MAX_SENSITIVE_REQUEST_IDS:
+                    _SENSITIVE_REQUEST_IDS.popitem(last=False)
             return False
         query = getattr(query, "query", None)
     return True
@@ -351,7 +412,7 @@ def install_all_kurigram_patches() -> None:
     install_storage_open_patch()
     _install_join_approval_rpc_patch()
     Session.START_TIMEOUT = 5
-    logging.getLogger(Session.__module__).addFilter(_filter_join_rpc_payload)
+    logging.getLogger(Session.__module__).addFilter(_filter_sensitive_rpc_payload)
     if not getattr(BaseClient.invoke, "_tg_signpulse_invoke_patched", False):
         patched_invoke._tg_signpulse_invoke_patched = True  # type: ignore[attr-defined]
         BaseClient.invoke = patched_invoke

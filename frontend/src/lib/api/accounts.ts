@@ -11,6 +11,7 @@ import {
   requestFormData,
 } from "./core";
 import { downloadBlob, normalizeNetworkError } from "../download";
+import type { ApiSchema } from "./openapi-types";
 
 /** 账号级 API 凭据：必须成对提交，留空表示继承全局配置 */
 export interface AccountApiCredentialsInput {
@@ -532,4 +533,25 @@ export const applyAccountChange = (token: string, plan: AccountChangePlan) =>
     `/accounts/${encodeURIComponent(plan.old_name)}/lifecycle/apply`,
     { method: 'POST', body: JSON.stringify({ plan }) },
     token,
+  );
+
+export type AccountCleanupTarget = ApiSchema<'CleanupTarget'>;
+export type AccountCleanupItem = ApiSchema<'CleanupItem'>;
+export type AccountCleanupResult = ApiSchema<'CleanupResult'>;
+export type AccountCleanupReceipt = ApiSchema<'CleanupReceiptResponse'>;
+
+export const listAccountCleanupTargets = (token: string, accountName: string) =>
+  request<ApiSchema<'CleanupTargetsResponse'>>(
+    `/accounts/${encodeURIComponent(accountName)}/cleanup/targets`, {}, token, MEDIUM_TIMEOUT_MS,
+  );
+
+export const executeAccountCleanup = (token: string, requestId: string, items: AccountCleanupItem[]) =>
+  request<AccountCleanupReceipt>('/accounts/cleanup/execute', {
+    method: 'POST',
+    body: JSON.stringify({ request_id: requestId, confirmed: true, items }),
+  }, token, LONG_TIMEOUT_MS);
+
+export const getAccountCleanupReceipt = (token: string, requestId: string) =>
+  request<AccountCleanupReceipt>(
+    `/accounts/cleanup/receipts/${encodeURIComponent(requestId)}`, {}, token, MEDIUM_TIMEOUT_MS,
   );

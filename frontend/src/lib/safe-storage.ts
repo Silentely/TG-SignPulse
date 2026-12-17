@@ -48,3 +48,12 @@ export function sessionSet(key: string, value: string): void {
     /* ignore */
   }
 }
+
+export function sessionRemove(key: string): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return
+    sessionStorage.removeItem(key)
+  } catch {
+    /* ignore */
+  }
+}

@@ -20,6 +20,7 @@ import AddAccountModal from '../components/accounts/AddAccountModal.vue'
 import EditAccountModal from '../components/accounts/EditAccountModal.vue'
 import DeviceManagerModal from '../components/accounts/DeviceManagerModal.vue'
 import OfficialMessagesModal from '../components/accounts/OfficialMessagesModal.vue'
+import AccountCleanupModal from '../components/accounts/AccountCleanupModal.vue'
 import PageRetry from '../components/PageRetry.vue'
 import FilterEmptyState from '../components/FilterEmptyState.vue'
 import { devLog } from '../lib/devLog'
@@ -73,6 +74,7 @@ const showEditModal = ref(false)
 const initialMethod = ref<'code' | 'qr'>('code')
 const initialAccountName = ref('')
 const editingAccount = ref<AccountUiItem | null>(null)
+const showCleanupModal = ref(false)
 const showDeviceModal = ref(false)
 const deviceAccountName = ref('')
 const showOfficialMessagesModal = ref(false)
@@ -397,7 +399,8 @@ const goTasks = (name: string) => {
             <X class="w-3.5 h-3.5" />
           </button>
         </div>
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <button type="button" class="ui-btn-secondary !px-3 !py-2 !text-xs" @click="showCleanupModal = true">{{ t('accounts.cleanup.title') }}</button>
           <div
             v-if="batchChecking && batchJob"
             class="flex flex-col items-end gap-0.5 min-w-0 sm:min-w-[7rem]"
@@ -604,6 +607,7 @@ const goTasks = (name: string) => {
     </div>
 
     <!-- Modals -->
+    <AccountCleanupModal :is-open="showCleanupModal" :account-names="accounts.map(account => account.name)" @close="showCleanupModal = false" />
     <AccountImpactModal :isOpen="!!changePlan" :plan="changePlan" :loading="changeLoading" :error="changeError" @close="closeImpactModal" @apply="applyDelete" />
     <AddAccountModal
       :isOpen="showAddModal"

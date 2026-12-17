@@ -236,6 +236,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/accounts/{account_name}/cleanup/targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Cleanup Targets */
+        get: operations["list_cleanup_targets_api_accounts__account_name__cleanup_targets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/accounts/cleanup/receipts/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Cleanup Receipt */
+        get: operations["get_cleanup_receipt_api_accounts_cleanup_receipts__request_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/accounts/cleanup/execute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Execute Cleanup */
+        post: operations["execute_cleanup_api_accounts_cleanup_execute_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/accounts/login/start": {
         parameters: {
             query?: never;
@@ -3907,6 +3958,88 @@ export interface components {
             /** Error */
             error?: string;
         };
+        /** CleanupExecuteRequest */
+        CleanupExecuteRequest: {
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /**
+             * Confirmed
+             * @enum {boolean}
+             */
+            confirmed: true;
+            /** Items */
+            items: components["schemas"]["CleanupItem"][];
+        };
+        /** CleanupItem */
+        CleanupItem: {
+            /** Account Name */
+            account_name: string;
+            /** Target Id */
+            target_id: number;
+            /**
+             * Operation
+             * @enum {string}
+             */
+            operation: "leave_chat" | "block_user";
+        };
+        /** CleanupReceiptResponse */
+        CleanupReceiptResponse: {
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /** Results */
+            results: components["schemas"]["CleanupResult"][];
+        };
+        /** CleanupResult */
+        CleanupResult: {
+            /** Account Name */
+            account_name: string;
+            /** Target Id */
+            target_id: number;
+            /**
+             * Operation
+             * @enum {string}
+             */
+            operation: "leave_chat" | "block_user";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "success" | "failed" | "cooldown" | "manual_review";
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Retry After Seconds */
+            retry_after_seconds?: number;
+        };
+        /** CleanupTarget */
+        CleanupTarget: {
+            /** Id */
+            id: number;
+            /** Title */
+            title: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "group" | "supergroup" | "forum" | "channel" | "bot" | "private";
+            /**
+             * Operation
+             * @enum {string}
+             */
+            operation: "leave_chat" | "block_user";
+        };
+        /** CleanupTargetsResponse */
+        CleanupTargetsResponse: {
+            /** Targets */
+            targets: components["schemas"]["CleanupTarget"][];
+        };
         /**
          * ClearAccountLogsResponse
          * @description 清理账号日志响应
@@ -7393,6 +7526,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DisableTOTPResponse"];
+                };
+            };
+        };
+    };
+    list_cleanup_targets_api_accounts__account_name__cleanup_targets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanupTargetsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_cleanup_receipt_api_accounts_cleanup_receipts__request_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanupReceiptResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    execute_cleanup_api_accounts_cleanup_execute_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CleanupExecuteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanupReceiptResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

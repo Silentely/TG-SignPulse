@@ -28,6 +28,21 @@ ADDITIVE_RUNTIME_SCHEMAS = {
 }
 
 
+ADDITIVE_CLEANUP_PATHS = {
+    "/api/accounts/{account_name}/cleanup/targets",
+    "/api/accounts/cleanup/execute",
+    "/api/accounts/cleanup/receipts/{request_id}",
+}
+ADDITIVE_CLEANUP_SCHEMAS = {
+    "CleanupExecuteRequest",
+    "CleanupItem",
+    "CleanupReceiptResponse",
+    "CleanupResult",
+    "CleanupTarget",
+    "CleanupTargetsResponse",
+}
+
+
 def _contract_digest(contract):
     canonical = json.dumps(contract, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
@@ -59,21 +74,25 @@ def test_batch8_openapi_contract(section, baseline_digest):
     schema = app.openapi()
     if section == "components":
         schemas = schema["components"]["schemas"]
-        assert ADDITIVE_RUNTIME_SCHEMAS <= schemas.keys()
+        additive_schemas = ADDITIVE_RUNTIME_SCHEMAS | ADDITIVE_CLEANUP_SCHEMAS
+        assert additive_schemas <= schemas.keys()
         contract = {
             **schema["components"],
             "schemas": {
                 name: model
                 for name, model in schemas.items()
-                if name not in ADDITIVE_RUNTIME_SCHEMAS
+                if name not in additive_schemas
             },
         }
     else:
         prefix = f"/api/{section}"
+        if section == "accounts":
+            assert ADDITIVE_CLEANUP_PATHS <= schema["paths"].keys()
         contract = {
             path: operations
             for path, operations in schema["paths"].items()
-            if path == prefix or path.startswith(prefix + "/")
+            if (path == prefix or path.startswith(prefix + "/"))
+            and path not in ADDITIVE_CLEANUP_PATHS
         }
     assert _contract_digest(contract) == baseline_digest
 

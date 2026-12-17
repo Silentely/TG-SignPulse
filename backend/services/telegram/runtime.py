@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 
 from backend.core.config import get_settings
 from backend.services.telegram.accounts import TelegramAccountsMixin
+from backend.services.telegram.cleanup import TelegramCleanupMixin
 from backend.services.telegram.devices import TelegramDevicesMixin
 from backend.services.telegram.dialog_discovery import TelegramDialogDiscoveryMixin
 from backend.services.telegram.login_phone import TelegramPhoneLoginMixin
@@ -21,6 +22,7 @@ settings = get_settings()
 
 class TelegramService(
     TelegramAccountsMixin,
+    TelegramCleanupMixin,
     TelegramPhoneLoginMixin,
     TelegramQrLoginMixin,
     TelegramDevicesMixin,

@@ -8,6 +8,7 @@ import pytest
 
 from tg_signer.compat import raw
 from tg_signer.core.kurigram_compat import (
+    cleanup_rpc_scope,
     connect_session_sqlite,
     get_invoke_diagnostics,
     patched_invoke,
@@ -142,3 +143,116 @@ async def test_patched_invoke_never_forges_empty_updates_on_exhausted_timeout(
     diag = get_invoke_diagnostics()
     assert diag.update_poll_failures == 1
     assert "dc timeout" in (diag.last_error or "")
+
+
+def test_cleanup_protocol_debug_logs_hide_sensitive_envelopes(caplog):
+    import logging
+
+    from pyrogram.raw.core import Message, MsgContainer
+
+    from tg_signer.compat import Session
+
+    logger = logging.getLogger(Session.__module__)
+    peer = raw.types.InputPeerUser(user_id=87654321, access_hash=98765432)
+    dialog_query = raw.functions.messages.GetDialogs(
+        offset_date=0, offset_id=0, offset_peer=peer, limit=100, hash=0
+    )
+    queries = [
+        dialog_query,
+        raw.functions.contacts.Block(id=peer),
+        raw.functions.channels.LeaveChannel(
+            channel=raw.types.InputChannel(channel_id=87654321, access_hash=98765432)
+        ),
+        raw.functions.messages.DeleteChatUser(
+            chat_id=87654321, user_id=raw.types.InputUserSelf()
+        ),
+    ]
+    dialog_data = {
+        "dialogs": [],
+        "messages": [
+            raw.types.Message(
+                id=1,
+                peer_id=raw.types.PeerUser(user_id=87654321),
+                date=0,
+                message="synthetic-dialog-message",
+            )
+        ],
+        "chats": [],
+        "users": [peer],
+    }
+    replies = [
+        raw.types.messages.Dialogs(**dialog_data),
+        raw.types.messages.DialogsSlice(count=1, **dialog_data),
+    ]
+
+    with caplog.at_level(logging.DEBUG, logger=logger.name):
+        for i, query in enumerate(queries, start=1):
+            wrapped = raw.functions.InvokeWithoutUpdates(query=query)
+            logger.debug("Sent: %s", Message(wrapped, i, 0, 0))
+        for reply in replies:
+            packet = Message(raw.types.RpcResult(req_msg_id=1, result=reply), 10, 0, 0)
+            logger.debug("Received: %s", packet)
+            logger.debug("Received: %s", Message(MsgContainer([packet]), 11, 0, 0))
+        logger.debug(
+            "Received: %s",
+            Message(
+                raw.types.RpcResult(
+                    req_msg_id=3,
+                    result=raw.types.Updates(
+                        updates=[], users=[peer], chats=[], date=0, seq=1
+                    ),
+                ),
+                12,
+                0,
+                0,
+            ),
+        )
+        logger.debug("Sent: %s", Message(raw.functions.Ping(ping_id=21), 21, 0, 0))
+        logger.debug(
+            "Received: %s", Message(raw.types.Pong(msg_id=21, ping_id=21), 22, 0, 0)
+        )
+        with cleanup_rpc_scope():
+            logger.debug(
+                "Sent: %s",
+                Message(
+                    raw.functions.users.GetUsers(
+                        id=[raw.types.InputUser(user_id=87654321, access_hash=98765432)]
+                    ),
+                    23,
+                    0,
+                    0,
+                ),
+            )
+        logger.debug(
+            "Received: %s",
+            Message(
+                raw.types.RpcResult(
+                    req_msg_id=23, result=raw.types.UserEmpty(id=87654321)
+                ),
+                24,
+                0,
+                0,
+            ),
+        )
+        logger.debug("Sent: %s", Message(raw.functions.users.GetUsers(id=[]), 25, 0, 0))
+        logger.debug(
+            "Received: %s",
+            Message(
+                raw.types.RpcResult(
+                    req_msg_id=25, result=raw.types.UserEmpty(id=34567890)
+                ),
+                26,
+                0,
+                0,
+            ),
+        )
+        logger.debug("Session already started")
+
+    assert "synthetic-dialog-message" not in caplog.text
+    assert "98765432" not in caplog.text
+    assert "87654321" not in caplog.text
+    assert "functions.Ping" in caplog.text
+    assert "types.Pong" in caplog.text
+    assert "functions.users.GetUsers" in caplog.text
+    assert "34567890" in caplog.text
+    assert "Session already started" in caplog.text

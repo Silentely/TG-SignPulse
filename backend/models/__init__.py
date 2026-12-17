@@ -1,4 +1,5 @@
 from backend.models.account import Account
+from backend.models.account_cleanup import AccountCleanupReceipt
 from backend.models.execution import (
     EventOutboxModel,
     ExecutionQueueItemModel,
@@ -19,6 +20,7 @@ from backend.models.wildcard_tombstone import WildcardTombstoneModel
 
 __all__ = [
     "Account",
+    "AccountCleanupReceipt",
     "EventOutboxModel",
     "ExecutionQueueItemModel",
     "FlowCheckpointModel",
