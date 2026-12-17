@@ -1210,6 +1210,125 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/debug-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Debug Session */
+        post: operations["create_debug_session_api_debug_sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/debug-sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Debug Session */
+        get: operations["get_debug_session_api_debug_sessions__session_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/debug-sessions/{session_id}/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Edit Debug Actions */
+        put: operations["edit_debug_actions_api_debug_sessions__session_id__actions_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/debug-sessions/{session_id}/step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Execute Debug Step */
+        post: operations["execute_debug_step_api_debug_sessions__session_id__step_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/debug-sessions/{session_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve Debug Step */
+        post: operations["resolve_debug_step_api_debug_sessions__session_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/debug-sessions/{session_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Debug Session */
+        post: operations["cancel_debug_session_api_debug_sessions__session_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/debug-sessions/{session_id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Debug Session */
+        get: operations["export_debug_session_api_debug_sessions__session_id__export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/task-templates": {
         parameters: {
             query?: never;
@@ -4183,6 +4302,153 @@ export interface components {
              * @default
              */
             updated_at: string;
+        };
+        /** DebugButton */
+        DebugButton: {
+            /** Text */
+            text: string;
+            /** Url */
+            url?: string;
+        };
+        /** DebugCreate */
+        DebugCreate: {
+            /** Account Name */
+            account_name: string;
+            /** Chat Id */
+            chat_id: number;
+            resolved_target?: components["schemas"]["ResolvedTaskTarget"];
+            /** Actions */
+            actions?: Record<string, never>[];
+            /** Task Name */
+            task_name?: string;
+            /** Template Id */
+            template_id?: string;
+        };
+        /** DebugEdit */
+        DebugEdit: {
+            /** Version */
+            version: number;
+            /** Actions */
+            actions: Record<string, never>[];
+        };
+        /** DebugExecute */
+        DebugExecute: {
+            /** Version */
+            version: number;
+            /**
+             * Confirm Side Effects
+             * @default false
+             */
+            confirm_side_effects: boolean;
+        };
+        /** DebugExport */
+        DebugExport: {
+            /** Chat Id */
+            chat_id: number;
+            resolved_target?: components["schemas"]["ResolvedTaskTarget"];
+            /** Actions */
+            actions?: Record<string, never>[];
+            /** Steps */
+            steps?: Record<string, never>[];
+        };
+        /** DebugMessage */
+        DebugMessage: {
+            /** Message Id */
+            message_id: number;
+            /** Text */
+            text: string;
+            /** Buttons */
+            buttons?: components["schemas"]["DebugButton"][];
+            /** Links */
+            links?: string[];
+        };
+        /** DebugNextStep */
+        DebugNextStep: {
+            /** Index */
+            index: number;
+            /** Action */
+            action: Record<string, never>;
+            /** Side Effects */
+            side_effects: ("send_message" | "click_button" | "join_chat" | "call_ai")[];
+            /** Requires Confirmation */
+            requires_confirmation: boolean;
+            /**
+             * Retry Observation Only
+             * @default false
+             */
+            retry_observation_only: boolean;
+        };
+        /** DebugResolve */
+        DebugResolve: {
+            /** Version */
+            version: number;
+            /**
+             * Disposition
+             * @enum {string}
+             */
+            disposition: "applied" | "not_applied";
+        };
+        /** DebugSessionOut */
+        DebugSessionOut: {
+            /** Id */
+            id: string;
+            /** Account Name */
+            account_name: string;
+            /** Chat Id */
+            chat_id: number;
+            resolved_target?: components["schemas"]["ResolvedTaskTarget"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "paused" | "running" | "cancelling" | "unknown" | "cancelled" | "expired";
+            /** Version */
+            version: number;
+            /** Expires At */
+            expires_at: number;
+            /** Next Index */
+            next_index: number;
+            /** Actions */
+            actions: Record<string, never>[];
+            next_step?: components["schemas"]["DebugNextStep"];
+            last_result?: components["schemas"]["DebugStepResult"];
+        };
+        /** DebugStepResult */
+        DebugStepResult: {
+            /** Index */
+            index: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "success" | "failed" | "skipped" | "unknown";
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+            /** Replies */
+            replies?: components["schemas"]["DebugMessage"][];
+            /** Callback Text */
+            callback_text?: string;
+            /** Callback Url */
+            callback_url?: string;
+            /** Join Status */
+            join_status?: string;
+            /** Retry After Seconds */
+            retry_after_seconds?: number;
+            /** Operation Ids */
+            operation_ids?: string[];
+            /**
+             * Manual Disposition
+             * @enum {string}
+             */
+            manual_disposition?: "applied" | "not_applied";
+        };
+        /** DebugVersion */
+        DebugVersion: {
+            /** Version */
+            version: number;
         };
         /**
          * DeleteAccountResponse
@@ -9298,6 +9564,241 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_debug_session_api_debug_sessions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DebugCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DebugSessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_debug_session_api_debug_sessions__session_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DebugSessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_debug_actions_api_debug_sessions__session_id__actions_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DebugEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DebugSessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    execute_debug_step_api_debug_sessions__session_id__step_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DebugExecute"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DebugSessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_debug_step_api_debug_sessions__session_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DebugResolve"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DebugSessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_debug_session_api_debug_sessions__session_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DebugVersion"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DebugSessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_debug_session_api_debug_sessions__session_id__export_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DebugExport"];
                 };
             };
             /** @description Validation Error */

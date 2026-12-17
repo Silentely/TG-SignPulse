@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 from cryptography.fernet import InvalidToken
 
+from tg_signer.context_vars import interactive_debug
 from tg_signer.log_utils import safe_text_preview
 from tg_signer.security import decrypt_secret, encrypt_secret
 from tg_signer.utils import UserInput, print_to_user, read_positive_int_env
@@ -515,6 +516,8 @@ def get_openai_client(
     )
     from tg_signer.version import get_user_agent
 
+    if interactive_debug.get():
+        kwargs["max_retries"] = 0
     default_headers = dict(kwargs.pop("default_headers", None) or {})
     default_headers.setdefault("User-Agent", get_user_agent("OpenAI"))
     kwargs["default_headers"] = default_headers
@@ -939,7 +942,7 @@ class AITools:
         max_tokens: int = 512,
         temperature: float = 0.1,
     ) -> str:
-        attempts = self._vision_retry_attempts()
+        attempts = 1 if interactive_debug.get() else self._vision_retry_attempts()
         last_error: Exception | None = None
         for attempt in range(1, attempts + 1):
             try:
@@ -1938,7 +1941,7 @@ class AITools:
                 expect_json=expect_json,
             )
         except Exception as primary_exc:
-            if not self._fallback_entries:
+            if interactive_debug.get() or not self._fallback_entries:
                 raise
             logger.warning(
                 "AI 主节点失败，进入备用节点故障转移: %s",
@@ -2103,7 +2106,7 @@ class AITools:
             max_tokens=max_tokens,
             expect_json=expect_json,
         )
-        attempts = self._vision_retry_attempts()
+        attempts = 1 if interactive_debug.get() else self._vision_retry_attempts()
         last_error: Exception | None = None
         stage_index = 0
         token_switch_count = 0
@@ -2118,6 +2121,11 @@ class AITools:
                         timeout=self._ai_timeout(),
                     )
                 except Exception as exc:
+                    if (
+                        interactive_debug.get()
+                        and self._should_retry_transient_ai_error(exc)
+                    ):
+                        raise
                     _elapsed = (time.monotonic() - _start) * 1000
                     last_error = exc
 

@@ -23,3 +23,18 @@ describe('OpenAPI 契约类型守卫', () => {
     expect(Array.isArray(schemaKeys)).toBe(true)
   })
 })
+
+describe('单步调试 OpenAPI 契约', () => {
+  it('执行请求携带版本和副作用确认，响应提供下一步边界', () => {
+    type Step = OpenApiPaths['/api/debug-sessions/{session_id}/step']['post']
+    const payload: Step['requestBody']['content']['application/json'] = {
+      version: 1,
+      confirm_side_effects: true,
+    }
+    const effects: OpenApiSchemas['DebugNextStep']['side_effects'] = ['click_button']
+    const status: Step['responses'][200]['content']['application/json']['status'] = 'paused'
+    expect(payload.version).toBe(1)
+    expect(effects).toEqual(['click_button'])
+    expect(status).toBe('paused')
+  })
+})

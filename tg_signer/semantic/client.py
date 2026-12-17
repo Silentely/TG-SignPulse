@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 
+from tg_signer.context_vars import interactive_debug
 from tg_signer.log_utils import safe_text_preview
 from tg_signer.semantic.breaker import CircuitBreaker
 from tg_signer.semantic.cache import (
@@ -136,6 +137,19 @@ class JevClient:
 
         self._client: httpx.AsyncClient | None = None
 
+    def for_debug(self) -> "JevClient":
+        return JevClient(
+            api_key=self.api_key,
+            base_url=self.base_url,
+            model=self.model,
+            timeout=self.timeout,
+            total_budget=self.total_budget,
+            is_saved_key=self.is_saved_key,
+            breaker=CircuitBreaker(
+                self.breaker.failure_threshold, self.breaker.recovery_timeout
+            ),
+        )
+
     def _create_httpx_timeout(self, total_timeout: float) -> httpx.Timeout:
         connect_timeout = min(self.DEFAULT_CONNECT_TIMEOUT, total_timeout)
         return httpx.Timeout(
@@ -183,7 +197,8 @@ class JevClient:
         from tg_signer.runtime import get_runtime_context
         from tg_signer.runtime.diagnostics import Latency
 
-        get_runtime_context().telemetry.observe(Latency.JEV, decision.elapsed_ms)
+        if not interactive_debug.get():
+            get_runtime_context().telemetry.observe(Latency.JEV, decision.elapsed_ms)
         level = logging.INFO
         if decision.status in ("unavailable", "invalid") or (
             decision.http_status is not None and decision.http_status >= 500
@@ -241,6 +256,13 @@ class JevClient:
         *,
         deadline: float | None = None,
     ) -> Decision:
+        debugging = interactive_debug.get()
+        if debugging:
+            from tg_signer.core.operation_receipts import (
+                UnknownOperationResult,
+                mark_operation_attempted,
+            )
+
         req_scope = getattr(request, "scope", "")
 
         def _log(d: Decision) -> None:
@@ -399,10 +421,12 @@ class JevClient:
 
             # 8. 带分类重试的执行循环（最多 2 次重试，总共最多 3 次尝试），用 asyncio.wait_for 整体包住
             last_attempt_idx = 0
+            max_retries = 0 if debugging else self.MAX_RETRIES
+            attempted = False
 
             async def _execute_with_retries() -> Decision:
-                nonlocal last_attempt_idx
-                for attempt_idx in range(self.MAX_RETRIES + 1):
+                nonlocal last_attempt_idx, attempted
+                for attempt_idx in range(max_retries + 1):
                     last_attempt_idx = attempt_idx
                     now = time.monotonic()
                     remaining_budget = budget_deadline - now
@@ -414,6 +438,9 @@ class JevClient:
 
                     try:
                         client = await self._get_client()
+                        if debugging:
+                            mark_operation_attempted()
+                            attempted = True
                         resp = await client.post(
                             target_url,
                             json=payload,
@@ -448,7 +475,7 @@ class JevClient:
                         # 429: 限流，属于可重试错误；尊重 Retry-After
                         if resp.status_code == 429:
                             err_msg = self._extract_error_message(resp)
-                            if attempt_idx == self.MAX_RETRIES:
+                            if attempt_idx == max_retries:
                                 lease.record_failure()
                                 self.metrics.failed_calls += 1
                                 decision = Decision(
@@ -480,7 +507,7 @@ class JevClient:
                             logger.warning(
                                 "jev_request_retry: attempt=%d/%d backoff=%.2fs reason=RATE_LIMITED (HTTP 429) scope=%s",
                                 attempt_idx + 1,
-                                self.MAX_RETRIES,
+                                max_retries,
                                 backoff,
                                 safe_text_preview(req_scope, max_chars=160),
                             )
@@ -492,7 +519,7 @@ class JevClient:
                         # 5xx: 服务端错误，重试
                         if 500 <= resp.status_code < 600:
                             err_msg = self._extract_error_message(resp)
-                            if attempt_idx == self.MAX_RETRIES:
+                            if attempt_idx == max_retries:
                                 lease.record_failure()
                                 self.metrics.failed_calls += 1
                                 decision = Decision(
@@ -513,7 +540,7 @@ class JevClient:
                             logger.warning(
                                 "jev_request_retry: attempt=%d/%d backoff=%.2fs reason=HTTP_%d scope=%s",
                                 attempt_idx + 1,
-                                self.MAX_RETRIES,
+                                max_retries,
                                 backoff,
                                 resp.status_code,
                                 safe_text_preview(req_scope, max_chars=160),
@@ -697,6 +724,8 @@ class JevClient:
                         return decision
 
                     except (httpx.TimeoutException, httpx.TransportError) as exc:
+                        if debugging and attempted:
+                            raise UnknownOperationResult("语义请求结果不确定") from exc
                         elapsed_ms = (time.monotonic() - start_t) * 1000.0
                         clean_err = redact_sensitive_text(str(exc), self.api_key)
                         is_timeout = isinstance(exc, httpx.TimeoutException)
@@ -707,7 +736,7 @@ class JevClient:
                         )
                         default_msg = "Request timed out" if is_timeout else clean_err
 
-                        if attempt_idx == self.MAX_RETRIES:
+                        if attempt_idx == max_retries:
                             lease.record_failure()
                             self.metrics.failed_calls += 1
                             decision = Decision(
@@ -726,7 +755,7 @@ class JevClient:
                         logger.warning(
                             "jev_request_retry: attempt=%d/%d backoff=%.2fs reason=%s scope=%s",
                             attempt_idx + 1,
-                            self.MAX_RETRIES,
+                            max_retries,
                             backoff,
                             err_code,
                             req_scope,
@@ -744,6 +773,8 @@ class JevClient:
                     _execute_with_retries(), timeout=remaining_overall
                 )
             except (asyncio.TimeoutError, TimeoutError):
+                if debugging and attempted:
+                    raise UnknownOperationResult("语义请求结果不确定") from None
                 # 本地预算超限不记上游失败、不推进 generation
                 self.metrics.failed_calls += 1
                 elapsed_ms = (time.monotonic() - start_t) * 1000.0
@@ -762,6 +793,8 @@ class JevClient:
             self.metrics.failed_calls += 1
             raise
         except Exception as exc:
+            if debugging and isinstance(exc, UnknownOperationResult):
+                raise
             self.metrics.failed_calls += 1
             lease.record_failure()
             elapsed_ms = (time.monotonic() - start_t) * 1000.0

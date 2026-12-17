@@ -68,10 +68,13 @@ class TelegramNodeExecutor:
         chat: SignChatV3,
         graph: Optional[ExecutionGraph] = None,
         compat_bridge: Optional[FlowCompatibilityBridge] = None,
+        *,
+        allow_retries: bool = True,
     ):
         self.runner = runner
         self.chat = chat
         self.compat = compat_bridge or FlowCompatibilityBridge(runner, chat, graph)
+        self._allow_retries = allow_retries
         self._executed_action_count: int = 0
         self._runner_state_lock = asyncio.Lock()
 
@@ -508,7 +511,7 @@ class TelegramNodeExecutor:
                 callback_answer=self.compat.get_last_callback_answer(),
             )
         except Exception as exc:
-            if isinstance(exec_action, JoinChatAction):
+            if not self._allow_retries or isinstance(exec_action, JoinChatAction):
                 raise
             from tg_signer.core.operation_receipts import (
                 OperationAttemptState,

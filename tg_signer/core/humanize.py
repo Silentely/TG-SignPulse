@@ -8,6 +8,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
+from tg_signer.context_vars import interactive_debug
+
 logger = logging.getLogger("tg_signer.humanize")
 
 
@@ -58,6 +60,10 @@ async def simulate_typing_action(
     `as` 拿到的返回值是**实际等待**的秒数（不再是未经限制的理论时长），调用方据此判断更可靠。
     文本越长，超出的拟人时长由心跳在消息发送前后继续覆盖。
     """
+    if interactive_debug.get():
+        yield 0.0
+        return
+
     duration = calculate_typing_delay(text)
     presend_delay = min(duration, max(0.0, max_presend_delay))
     stop_event = asyncio.Event()

@@ -54,11 +54,11 @@ from tg_signer.runtime.diagnostics import (
     run_trace,
 )
 from tg_signer.semantic.action_policy import (
-    DEFAULT_RESULT_GOAL,
+    evaluate_reply_assist,
     resolve_action_semantic_policy,
-    semantic_decision_summary,
     semantic_runtime_unavailable_reason,
 )
+from tg_signer.semantic.runtime_port import get_registered_semantic_runtime
 
 logger = logging.getLogger("tg_signer.flow_engine")
 
@@ -1977,83 +1977,9 @@ class PulseFlowEngine:
                         disp = "wait"
                         decision = None
                         try:
-                            from tg_signer.semantic.models import (
-                                DecisionRequest,
-                                ResultPolicy,
+                            disp, decision = await evaluate_reply_assist(
+                                node, ctx, event, deadline=deadline, log=_log_msg
                             )
-                            from tg_signer.semantic.policy import result_disposition
-                            from tg_signer.semantic.runtime_port import (
-                                get_registered_semantic_runtime,
-                            )
-
-                            runtime = get_registered_semantic_runtime()
-                            service = runtime.service if runtime else None
-                            if service is not None:
-                                account_name = (
-                                    getattr(ctx, "account", {}).get("name", "")
-                                    if hasattr(ctx, "account")
-                                    else ""
-                                )
-                                task_name = ctx.system.get("task_name", "")
-                                config_rev = ctx.system.get("config_revision", "")
-                                s_key = f"{account_name}:{task_name}:{event.chat_id}:{node.id}"
-                                goal = sem_res.get("goal") or DEFAULT_RESULT_GOAL
-                                req = DecisionRequest(
-                                    kind="result",
-                                    scope=s_key,
-                                    state={"text": text, "goal": goal},
-                                    choices={
-                                        "success": "成功",
-                                        "already_done": "已完成",
-                                        "needs_action": "需要操作",
-                                        "failure": "失败",
-                                        "unknown": "未知",
-                                    },
-                                    instructions=f"判断回复是否达成目标：{goal}",
-                                    request_key=f"{s_key}:{event.event_type}:{event.message_id}:{event.message_revision}",
-                                    config_revision=config_rev,
-                                )
-                                pol = ResultPolicy(
-                                    mode="assist",
-                                    goal=goal,
-                                    min_probability=float(
-                                        sem_res.get(
-                                            "min_probability",
-                                            ResultPolicy.min_probability,
-                                        )
-                                    ),
-                                    min_margin=float(
-                                        sem_res.get(
-                                            "min_margin", ResultPolicy.min_margin
-                                        )
-                                    ),
-                                )
-                                eval_deadline = min(deadline, time.monotonic() + 10.0)
-                                _log_msg(
-                                    f"[JEV 回复] 开始语义判断：步骤={node.id} | "
-                                    f"目标={safe_text_preview(goal, 120)} | "
-                                    f"输入文本={safe_text_preview(text, 400)}"
-                                )
-                                decision = await service.evaluate(
-                                    req,
-                                    deadline=eval_deadline,
-                                    run_id=ctx.system.get("run_id", ""),
-                                )
-                                runtime.record_observation(
-                                    req,
-                                    decision,
-                                    rule_result="unmatched",
-                                    run_id=ctx.system.get("run_id", ""),
-                                )
-                                disp = result_disposition(
-                                    decision=decision,
-                                    policy=pol,
-                                    rule_result="unmatched",
-                                )
-                                _log_msg(
-                                    f"[JEV 回复] 判断返回：{semantic_decision_summary(decision)} | "
-                                    f"处理={disp}（success=确认完成，failure=确认失败，wait=继续等待）"
-                                )
                             if disp == "success":
                                 gap = _delivery_gap()
                                 if gap is not None:
@@ -2097,7 +2023,7 @@ class PulseFlowEngine:
                                 if not ctx.system.get(unavailable_key):
                                     _log_msg(
                                         f"[JEV 回复] 未调用：步骤={node.id}，"
-                                        f"{semantic_runtime_unavailable_reason(runtime)}"
+                                        f"{semantic_runtime_unavailable_reason(get_registered_semantic_runtime())}"
                                     )
                                     ctx.system[unavailable_key] = True
                         except Exception as sem_err:

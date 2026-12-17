@@ -32,6 +32,7 @@ from typing import Any, Awaitable, Callable, Optional
 from pyrogram.raw.core import Message, MsgContainer
 
 from tg_signer.compat import BaseClient, Session, errors, patch_kurigram_compat, raw
+from tg_signer.context_vars import interactive_debug
 from tg_signer.utils import read_positive_float_env, read_positive_int_env
 
 logger = logging.getLogger("tg-signer")
@@ -190,6 +191,9 @@ async def patched_invoke(
     ):
         # Kurigram 2.2.26 hardcodes sleep_threshold=60 in get_dialogs().
         kwargs["sleep_threshold"] = 0
+    if interactive_debug.get():
+        # 调试步骤由上层 Intent 守卫控制，SDK 不得隐式重发或在锁内长时间退避。
+        kwargs.update(retries=1, sleep_threshold=0, retry_delay=0)
     before_join = join_chat_before_rpc.get()
     if before_join is not None and isinstance(
         query,

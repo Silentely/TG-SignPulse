@@ -18,6 +18,7 @@ from urllib import parse
 from pydantic import BaseModel
 
 from tg_signer.atomic_io import write_text_atomic
+from tg_signer.context_vars import interactive_debug
 
 try:
     from pydantic import ConfigDict
@@ -36,6 +37,7 @@ from tg_signer.compat import (  # noqa: E402
     Message,
     ReplyKeyboardMarkup,
     _raise_pyrogram_import_error,
+    errors,
     is_valid_session_string,
     raw,
     session_check_failure,
@@ -449,13 +451,18 @@ class Client(BaseClient):
                                     raise ConnectionError(
                                         "Session invalid: unauthorized"
                                     )
-                                get_runtime_context().telemetry.increment(
-                                    RuntimeCounter.TELEGRAM_CONNECTS
-                                )
+                                if not interactive_debug.get():
+                                    get_runtime_context().telemetry.increment(
+                                        RuntimeCounter.TELEGRAM_CONNECTS
+                                    )
 
                             try:
                                 self.me = await self.get_me()
                             except Exception as e:
+                                if interactive_debug.get() and isinstance(
+                                    e, errors.Flood
+                                ):
+                                    raise
                                 # 阻止交互式登录，并把会话失效与瞬态/解析故障区分开：
                                 # 后者若标记为 Session invalid，上层会误判为需要重新登录
                                 raise session_check_failure(e) from e
@@ -527,7 +534,7 @@ class Client(BaseClient):
                             except Exception:
                                 pass
                     raise exc
-            elif self.is_connected:
+            elif self.is_connected and not interactive_debug.get():
                 get_runtime_context().telemetry.increment(
                     RuntimeCounter.TELEGRAM_REUSES
                 )

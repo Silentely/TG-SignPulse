@@ -3,6 +3,7 @@ import logging
 import time
 from typing import Any, Callable
 
+from tg_signer.context_vars import interactive_debug
 from tg_signer.log_utils import safe_text_preview
 from tg_signer.semantic.client import JevClient
 from tg_signer.semantic.models import Decision, DecisionRequest
@@ -18,9 +19,13 @@ class SemanticService:
         max_concurrency: int = 2,
         max_calls_per_run: int = 6,
         max_calls_per_minute: int = 60,
+        isolated: bool = False,
         record_callback: Callable[[DecisionRequest, Decision, str], Any] | None = None,
     ):
         self.client = client
+        self._isolated = isolated
+        self._debug_service: SemanticService | None = None
+        self._max_concurrency = max_concurrency
         self.max_calls_per_run = max_calls_per_run
         self.max_calls_per_minute = max_calls_per_minute
         self.record_callback = record_callback
@@ -119,6 +124,11 @@ class SemanticService:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            if interactive_debug.get():
+                from tg_signer.core.operation_receipts import UnknownOperationResult
+
+                if isinstance(exc, UnknownOperationResult):
+                    raise
             decision = Decision(
                 status="invalid", reason_code=f"SERVICE_{type(exc).__name__}"
             )
@@ -139,6 +149,19 @@ class SemanticService:
         run_id: str,
     ) -> Decision:
         """经由统一 DecisionEngine / DecisionRouter 路由执行语义决策，保持原返回契约不变。"""
+        if interactive_debug.get() and not self._isolated:
+            if self._debug_service is None:
+                self._debug_service = SemanticService(
+                    self.client.for_debug(),
+                    max_concurrency=self._max_concurrency,
+                    max_calls_per_run=self.max_calls_per_run,
+                    max_calls_per_minute=self.max_calls_per_minute,
+                    isolated=True,
+                )
+            return await self._debug_service.evaluate(
+                request, deadline=deadline, run_id=run_id
+            )
+
         from tg_signer.decision.models import (
             ActionScopePolicy,
             DecisionInput,
@@ -180,4 +203,6 @@ class SemanticService:
     async def close(self) -> None:
         self._run_call_counts.clear()
         self._minute_window.clear()
+        if self._debug_service is not None:
+            await self._debug_service.close()
         await self.client.close()

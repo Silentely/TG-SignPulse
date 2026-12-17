@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Callable, Optional
 
+from tg_signer.context_vars import interactive_debug
+
 
 class OperationAttemptState(str, Enum):
     NOT_STARTED = "not_started"
@@ -41,7 +43,7 @@ def mark_operation_attempted() -> None:
     if receipt is not None:
         was_not_started = receipt.state == OperationAttemptState.NOT_STARTED
         receipt.state = OperationAttemptState.ATTEMPTED
-        if was_not_started:
+        if was_not_started or interactive_debug.get():
             hook = operation_attempted_hook.get()
             if hook is not None:
                 hook(receipt)

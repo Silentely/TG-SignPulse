@@ -519,6 +519,14 @@ async def on_startup() -> None:
         group="core",
     )
 
+    from backend.services.debug_sessions import cleanup_debug_sessions
+
+    runtime_ctx.supervisor.spawn(
+        cleanup_debug_sessions(),
+        name="backend-debug-session-cleanup",
+        group="core",
+    )
+
     # 持久执行队列 Worker：仅持调度锁的主实例消费，避免多副本重复执行。
     # 启动失败时保持 enabled 但 Worker 不运行，调度器会自动回退直接执行。
     queue_status = "disabled"

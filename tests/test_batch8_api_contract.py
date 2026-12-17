@@ -26,6 +26,19 @@ ADDITIVE_RUNTIME_SCHEMAS = {
     "RuntimeRunDetail",
     "RuntimeStorage",
 }
+ADDITIVE_DEBUG_SCHEMAS = {
+    "DebugButton",
+    "DebugCreate",
+    "DebugEdit",
+    "DebugExecute",
+    "DebugExport",
+    "DebugMessage",
+    "DebugNextStep",
+    "DebugResolve",
+    "DebugSessionOut",
+    "DebugStepResult",
+    "DebugVersion",
+}
 
 
 ADDITIVE_CLEANUP_PATHS = {
@@ -74,7 +87,9 @@ def test_batch8_openapi_contract(section, baseline_digest):
     schema = app.openapi()
     if section == "components":
         schemas = schema["components"]["schemas"]
-        additive_schemas = ADDITIVE_RUNTIME_SCHEMAS | ADDITIVE_CLEANUP_SCHEMAS
+        additive_schemas = (
+            ADDITIVE_RUNTIME_SCHEMAS | ADDITIVE_CLEANUP_SCHEMAS | ADDITIVE_DEBUG_SCHEMAS
+        )
         assert additive_schemas <= schemas.keys()
         contract = {
             **schema["components"],
@@ -149,3 +164,32 @@ def test_sign_task_route_delegates_flow_compilation_and_avatar_download():
     }
     assert "backend.services.telegram" not in imports
     assert not any(name.startswith("tg_signer.core.flow_") for name in imports)
+
+
+def test_debug_contract_is_additive_and_authenticated():
+    from backend.main import app
+
+    schema = app.openapi()
+    base = "/api/debug-sessions"
+    methods = {
+        "": ("post", "201", "DebugSessionOut"),
+        "/{session_id}": ("get", "200", "DebugSessionOut"),
+        "/{session_id}/actions": ("put", "200", "DebugSessionOut"),
+        "/{session_id}/step": ("post", "200", "DebugSessionOut"),
+        "/{session_id}/resolve": ("post", "200", "DebugSessionOut"),
+        "/{session_id}/cancel": ("post", "200", "DebugSessionOut"),
+        "/{session_id}/export": ("get", "200", "DebugExport"),
+    }
+    paths = {
+        key: value for key, value in schema["paths"].items() if key.startswith(base)
+    }
+    assert set(paths) == {base + suffix for suffix in methods}
+    for suffix, (method, status_code, model) in methods.items():
+        assert set(paths[base + suffix]) == {method}
+        operation = paths[base + suffix][method]
+        assert operation["security"] == [{"OAuth2PasswordBearer": []}]
+        assert operation["responses"][status_code]["content"]["application/json"][
+            "schema"
+        ] == {
+            "$ref": f"#/components/schemas/{model}",
+        }

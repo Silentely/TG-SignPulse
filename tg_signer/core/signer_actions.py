@@ -39,6 +39,7 @@ from tg_signer.config import (
     SendTextAction,
     SignChatV3,
 )
+from tg_signer.context_vars import interactive_debug
 from tg_signer.core.client import (
     Client,
     _is_callback_confirmation_unavailable,
@@ -229,9 +230,10 @@ class SignerActionsMixin:
             decision = await service.evaluate(
                 req, deadline=time.monotonic() + 10.0, run_id=run_id
             )
-            runtime.record_observation(
-                req, decision, rule_result="unmatched", run_id=run_id
-            )
+            if not interactive_debug.get():
+                runtime.record_observation(
+                    req, decision, rule_result="unmatched", run_id=run_id
+                )
             self.log(f"[JEV 按钮] 判断返回：{semantic_decision_summary(decision)}")
             if not accept_decision(
                 decision,
@@ -255,6 +257,18 @@ class SignerActionsMixin:
                 self.log("[JEV 按钮] 未采纳：菜单已变化或候选无效，继续等待")
             return button
         except Exception as exc:
+            if interactive_debug.get():
+                from tg_signer.core.operation_receipts import (
+                    OperationAttemptState,
+                    current_operation,
+                )
+
+                receipt = current_operation.get()
+                if (
+                    receipt is not None
+                    and receipt.state == OperationAttemptState.ATTEMPTED
+                ):
+                    raise
             self.log(
                 f"[JEV 按钮] 调用异常，继续原流程：{safe_text_preview(exc, 160)}",
                 level="WARNING",
@@ -461,6 +475,10 @@ class SignerActionsMixin:
         )
         _start = time.monotonic()
         try:
+            if interactive_debug.get():
+                from tg_signer.core.operation_receipts import mark_operation_attempted
+
+                mark_operation_attempted()
             result = await ai_call()
         except Exception as exc:
             _elapsed = (time.monotonic() - _start) * 1000

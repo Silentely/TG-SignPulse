@@ -16,7 +16,7 @@ logger = logging.getLogger("backend.database")
 Base = declarative_base()
 
 # 当前代码期望的数据库 schema 版本。新增结构变更时递增版本号并追加迁移函数。
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _engine: Optional[Engine] = None
 _SessionLocal: Optional[sessionmaker] = None
@@ -166,11 +166,18 @@ def _migrate_to_v3(conn: Connection) -> None:
         model.__table__.create(bind=conn, checkfirst=True)
 
 
+def _migrate_to_v4(conn: Connection) -> None:
+    from backend.models.debug_session import DebugSessionModel
+
+    DebugSessionModel.__table__.create(bind=conn, checkfirst=True)
+
+
 # 版本号 -> 迁移函数。必须连续覆盖 1..SCHEMA_VERSION，缺失时启动报错。
 MIGRATIONS: dict[int, Callable[[Connection], None]] = {
     1: _migrate_to_v1,
     2: _migrate_to_v2,
     3: _migrate_to_v3,
+    4: _migrate_to_v4,
 }
 
 _SCHEMA_VERSION_DDL = """
