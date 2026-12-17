@@ -372,9 +372,9 @@ _SESSION_INVALID_MARKERS = (
     "UNAUTHORIZED",
     "AUTH_KEY_UNREGISTERED",
     "AUTH_KEY_INVALID",
+    "AUTH_KEY_DUPLICATED",
     "SESSION_REVOKED",
     "SESSION_EXPIRED",
-    "USER_DEACTIVATED",
 )
 
 
@@ -395,6 +395,8 @@ def is_session_invalid_error(err: BaseException | None) -> bool:
         return True
     return (
         any(marker in upper for marker in _SESSION_INVALID_MARKERS)
+        # INPUT_USER_DEACTIVATED 是目标用户注销，USER_DEACTIVATED 才是当前会话失效。
+        or re.search(r"\bUSER_DEACTIVATED(?:_BAN)?\b", upper) is not None
         or "ACCOUNT_UNAVAILABLE" in upper
     )
 

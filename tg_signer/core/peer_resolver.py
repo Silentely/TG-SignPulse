@@ -59,6 +59,10 @@ class PeerResolveError(RuntimeError):
         )
 
 
+class TargetPeerInaccessible(RuntimeError):
+    """The resolved peer is blocked or does not match the confirmed target."""
+
+
 def _extract_chat_id(chat: Any, fallback: Any = None) -> int:
     """从 chat 对象安全提取数字 ID，防 mock 对象 int(mock) 默认返回 1 污染 chat_id。"""
     raw_id = getattr(chat, "id", None)
@@ -243,6 +247,8 @@ async def resolve_peer_id(
     expected_name: Optional[str] = None,
     dialog_limit: int = DEFAULT_DIALOG_LIMIT,
     cache_lookup: Optional[Callable[[int, Optional[str]], Optional[dict]]] = None,
+    *,
+    exact_id: bool = False,
 ) -> PeerResolution:
     """把配置里的 chat_id 解析成当前 Session 可用的 peer id。
 
@@ -254,7 +260,10 @@ async def resolve_peer_id(
         dialog_limit: 预热时扫描的会话数量。
         cache_lookup: ``(chat_id, name) -> {"id":..., "username":...}`` 的回调查询缓存。
 
+        exact_id: 只接受与已确认数字 ID 相同的会话，禁止历史 ID 形态转换。
+
     异常:
+        TargetPeerInaccessible: 已确认目标对当前账号封禁或屏蔽。
         PeerResolveError: 全部方式都失败。
     """
     attempts: List[Tuple[str, BaseException]] = []
@@ -273,18 +282,40 @@ async def resolve_peer_id(
             return PeerResolution(_extract_chat_id(chat, None), chat, "username")
         raise PeerResolveError(chat_id, attempts)
 
+    async def get_numeric_chat(label: str, ref: int | str):
+        async def fetch():
+            chat = await client.get_chat(ref)
+            if exact_id and _extract_chat_id(chat) != chat_id:
+                raise TargetPeerInaccessible(
+                    f"当前账号无法访问已确认目标 chat_id={chat_id}"
+                )
+            return chat
+
+        chat = await _attempt(label, fetch, attempts)
+        if exact_id and (
+            getattr(chat, "is_blocked", False) or getattr(chat, "is_banned", False)
+        ):
+            # Telegram 已确认目标身份和封禁状态，无需继续尝试 peer 恢复。
+            raise TargetPeerInaccessible(
+                f"当前账号无法访问已确认目标 chat_id={chat_id}"
+            )
+        return chat
+
     # 1. 直接解析
-    chat = await _attempt(
-        f"直接解析 {chat_id}", lambda: client.get_chat(chat_id), attempts
-    )
+    chat = await get_numeric_chat(f"直接解析 {chat_id}", chat_id)
     if chat is not None:
         return PeerResolution(_extract_chat_id(chat, chat_id), chat, "direct")
 
+    # 新目标的公开用户名可直接恢复从未出现在对话列表的 Bot。
+    tried_confirmed_username = bool(exact_id and username)
+    if tried_confirmed_username:
+        chat = await get_numeric_chat("按已确认用户名恢复", f"@{username}")
+        if chat is not None:
+            return PeerResolution(chat_id, chat, "username-hint")
+
     # 2. 预热对话列表后重试（修复 string session 丢 peer 的核心步骤）
     dialogs_scanned = await warm_peer_cache(client, dialog_limit, attempts)
-    chat = await _attempt(
-        f"预热后解析 {chat_id}", lambda: client.get_chat(chat_id), attempts
-    )
+    chat = await get_numeric_chat(f"预热后解析 {chat_id}", chat_id)
     if chat is not None:
         return PeerResolution(
             _extract_chat_id(chat, chat_id), chat, "dialog-warm", dialogs_scanned
@@ -294,11 +325,7 @@ async def resolve_peer_id(
     if chat_id > 0:
         users = await _attempt("get_users", lambda: client.get_users(chat_id), attempts)
         if users:
-            chat = await _attempt(
-                f"get_users 后解析 {chat_id}",
-                lambda: client.get_chat(chat_id),
-                attempts,
-            )
+            chat = await get_numeric_chat(f"get_users 后解析 {chat_id}", chat_id)
             if chat is not None:
                 return PeerResolution(
                     _extract_chat_id(chat, chat_id), chat, "get_users", dialogs_scanned
@@ -316,16 +343,17 @@ async def resolve_peer_id(
         if isinstance(cached_username, str) and cached_username.strip():
             username = cached_username.strip()
 
-    if username:
-        chat = await _attempt(
-            f"按缓存用户名 @{username.lstrip('@')} 解析",
-            lambda: client.get_chat(username),
-            attempts,
+    if username and not tried_confirmed_username:
+        chat = await get_numeric_chat(
+            f"按缓存用户名 @{username.lstrip('@')} 解析", username
         )
         if chat is not None:
             return PeerResolution(
                 _extract_chat_id(chat, None), chat, "username-hint", dialogs_scanned
             )
+
+    if exact_id:
+        raise PeerResolveError(chat_id, attempts)
 
     # 5. 历史错误 ID 的形态转换（必须在预热之后且必须严格核对目标身份）
     for candidate in candidate_ids(chat_id):

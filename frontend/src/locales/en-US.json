@@ -438,6 +438,28 @@
     "noDiff": "No changes"
   },
   "taskForm": {
+    "directTarget": "Enter target directly",
+    "directTargetResolve": "Resolve",
+    "directTargetResolving": "Resolving…",
+    "directTargetConfirm": "Use this target",
+    "directTargetInvalid": "Target not found or invalid. Enter a numeric ID, @username, or public t.me link. Bot start parameters must contain 1–64 letters, digits, underscores, or hyphens.",
+    "directTargetInvite": "Use the Join Chat (JOIN_CHAT) action for private invite links.",
+    "directTargetInaccessible": "The selected account cannot access this target. Check the numeric ID or try the public username.",
+    "directTargetTemporary": "Could not resolve the target right now. Check the account connection and retry.",
+    "directTargetUnconfirmed": "Resolve and confirm the direct target with the current source account.",
+    "directTargetSharedHint": "The source account confirms the target. Each other account checks access when it runs.",
+    "directTargetFillStart": "Fill first Send Text action",
+    "directTargetReplaceStart": "Replace text in first Send Text action",
+    "directTargetAddStart": "Add Send Text action",
+    "directTargetType": {
+      "bot": "Bot",
+      "private": "User",
+      "group": "Group",
+      "supergroup": "Supergroup",
+      "channel": "Channel",
+      "forum": "Forum",
+      "direct": "Channel direct messages"
+    },
     "jevButtonAssist": "JEV semantic button matching",
     "jevButtonGoal": "Button goal, e.g. return to the bot main menu",
     "jevAssistHint": "On by default. Applies only when text rules do not match and JEV is enabled with an API key. A blank goal uses the action text or the default check-in confirmation goal.",
@@ -693,7 +715,8 @@
     "replyRetryInterval": "Retry Interval (seconds)",
     "replyRetryIntervalPlaceholder": "Default 10s",
     "replyRetryMaxAttempts": "Max Retry Attempts",
-    "replyRetryMaxAttemptsPlaceholder": "Default 3"
+    "replyRetryMaxAttemptsPlaceholder": "Default 3",
+    "directTargetSharedActionHint": "This command updates the action sequence shared by every target. If targets need different start parameters, create separate tasks and configure their actions separately."
   },
   "taskModal": {
     "addTitle": "Add Task",

@@ -43,13 +43,13 @@ def _contract_digest(contract):
         ("ops", "651c48e16d9b94037ff9ab1b96e3ee59497f8d6037a6a8c642c56c38b4a40e32"),
         (
             "sign-tasks",
-            "bf54d3646fbdbaa7bd7cff5ca2eae5d511e95e69f55ee08e90dbc7a3b55f8626",
+            "3eb963e72e0946726c4e372a9d049aec2a480e50faa1fd57213305821bff4536",
         ),
         ("config", "1325bafa4f69a639e8d372e3c0daa924e4b91bcb35cdc71b2a747d22255af8b5"),
         ("plugins", "e05b3ad0ded5e61f16ffcd157f58ea4531d967a5aea70d503a86c55fc10ffe2e"),
         (
             "components",
-            "7c220c0691f26213144e34ce515f71acf1af747b255a8d8d5de725707e225b54",
+            "862b33d9920da7f0e294a8eaf0038bc1e317c9cf0d03ec9e228c2803b50a3f9c",
         ),
     ],
 )

@@ -245,6 +245,114 @@ async def test_sync_cleans_up_client_on_aenter_failure(tmp_path: Path, monkeypat
 
 
 @pytest.mark.asyncio
+async def test_shared_listener_starts_only_for_account_that_can_access_target(
+    tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+
+    settings = _FakeSettings(tmp_path)
+    settings.resolve_session_dir = lambda: tmp_path / "sessions"
+    monkeypatch.setattr(runtime_mod, "settings", settings)
+    monkeypatch.setattr(runtime_mod, "get_session_mode", lambda: "file")
+    monkeypatch.setattr(
+        runtime_mod, "load_account_session_string", lambda *a, **kw: None
+    )
+    monkeypatch.setattr("backend.services.config.get_config_service", _FakeConfig)
+    chat = {
+        "chat_id": -123,
+        "name": "Shared group",
+        "resolved_target": {},
+        "actions": [{"action": 8, "keywords": ["code"]}],
+    }
+    tasks = [
+        {
+            "account_name": account,
+            "account_names": ["a", "b"],
+            "name": "shared",
+            "chats": [chat],
+        }
+        for account in ("a", "b")
+    ]
+    monkeypatch.setattr(
+        "backend.services.sign_tasks.get_sign_task_service",
+        lambda: SimpleNamespace(list_tasks=lambda **kwargs: tasks),
+    )
+    clients = {account: MagicMock() for account in ("a", "b")}
+    for account, client in clients.items():
+        client.get_chat = AsyncMock(
+            return_value=SimpleNamespace(id=-123, is_banned=account == "b")
+        )
+        client.get_dialogs = AsyncMock(return_value=[])
+        client.add_handler.return_value = ("handler", 0)
+    monkeypatch.setattr("tg_signer.core.get_client", lambda name, **kw: clients[name])
+
+    service = KeywordMonitorService()
+    await service.restart_from_tasks()
+    try:
+        assert service.get_task_history_entry("shared", "a")["success"] is True
+        assert service.get_task_history_entry("shared", "b")["success"] is False
+        assert "无法确认当前账号可访问" in "\n".join(
+            service.get_task_logs("shared", "b")
+        )
+        assert [rule.account_name for rule in service._rules] == ["a"]
+        assert service._rules[0].chat_id == -123
+        clients["a"].get_chat.assert_awaited_once_with(-123)
+        clients["b"].__aexit__.assert_awaited_once()
+    finally:
+        await service.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("same_chat_rule", [False, True])
+async def test_message_during_target_validation_can_be_delivered_after_start(
+    tmp_path, monkeypatch, same_chat_rule
+):
+    from types import SimpleNamespace
+
+    settings = _FakeSettings(tmp_path)
+    settings.resolve_session_dir = lambda: tmp_path / "sessions"
+    monkeypatch.setattr(runtime_mod, "settings", settings)
+    monkeypatch.setattr(runtime_mod, "get_session_mode", lambda: "file")
+    monkeypatch.setattr(
+        runtime_mod, "load_account_session_string", lambda *a, **kw: None
+    )
+    monkeypatch.setattr("backend.services.config.get_config_service", _FakeConfig)
+    rule = dataclasses.replace(_make_rule(), resolved_target={})
+    service = KeywordMonitorService()
+    rules = [rule]
+    if same_chat_rule:
+        rules.append(dataclasses.replace(_make_rule(), task_name="legacy"))
+    monkeypatch.setattr(service, "_load_rules", lambda: rules)
+    push = AsyncMock()
+    monkeypatch.setattr(runtime_mod, "send_keyword_push", push)
+    monkeypatch.setattr(
+        "backend.services.keyword_monitor.hits.record_keyword_hit", MagicMock()
+    )
+    client = MagicMock()
+    client.add_handler.side_effect = lambda handler: (handler, 0)
+    monkeypatch.setattr("tg_signer.core.get_client", lambda *args, **kwargs: client)
+    message = _make_message(text="hello code", id=101, chat_id=rule.chat_id)
+
+    async def get_chat(chat_id):
+        handler = client.add_handler.call_args_list[0].args[0]
+        await handler.callback(client, message)
+        push.assert_not_awaited()
+        return SimpleNamespace(id=chat_id)
+
+    client.get_chat = AsyncMock(side_effect=get_chat)
+    await service.restart_from_tasks()
+    try:
+        assert service.get_task_history_entry(rule.task_name, rule.account_name)[
+            "success"
+        ]
+        await service._on_message(rule.account_name, client, message)
+        await service._on_message(rule.account_name, client, message)
+        assert push.await_count == len(rules)
+    finally:
+        await service.stop()
+
+
+@pytest.mark.asyncio
 async def test_push_failure_rule_log_is_sanitized(tmp_path: Path, monkeypatch):
     """推送失败写入规则日志（API 可见）前必须脱敏自建 Bark 的路径密钥。"""
     monkeypatch.setattr(runtime_mod, "settings", _FakeSettings(tmp_path))

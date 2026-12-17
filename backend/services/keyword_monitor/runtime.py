@@ -56,6 +56,7 @@ from tg_signer.compat import (
     filters,
     session_check_failure,
 )
+from tg_signer.core.peer_resolver import resolve_peer_id
 from tg_signer.log_utils import safe_exception_summary
 
 # 规则事件日志节流间隔（秒）：同一事件在间隔内只记录一次，避免高频消息刷屏
@@ -68,6 +69,7 @@ LOG_THROTTLE_KEYWORD_MISS_SECONDS = 60.0
 # 服务重启/重连后 Telegram 补投的旧消息据此跳过，避免重复命中与推送
 _SEEN_STATE_FILENAME = "seen.json"
 _SEEN_PERSIST_INTERVAL = 30.0
+_TARGET_LOOKUP_TIMEOUT = 15.0
 # 规则/触发器级持久状态文件名(冷却 / 静默 / 补触发)
 _RULE_STATE_FILENAME = "rule_state.json"
 
@@ -320,6 +322,7 @@ class KeywordMonitorService:
                     "account_name": rule.account_name,
                     "task_name": rule.task_name,
                     "chat_id": rule.chat_id,
+                    "resolved_target": rule.resolved_target,
                     "message_thread_id": rule.message_thread_id,
                     "sender_filter": rule.sender_filter,
                     "action": rule.action,
@@ -487,6 +490,11 @@ class KeywordMonitorService:
                                 chat.get("sender_filter")
                             ),
                             action=dict(action),
+                            resolved_target=(
+                                chat["resolved_target"]
+                                if isinstance(chat.get("resolved_target"), dict)
+                                else None
+                            ),
                         )
                     )
         return rules
@@ -673,19 +681,19 @@ class KeywordMonitorService:
             chat_id = getattr(message.chat, "id", None)
             if chat_id is None:
                 return
-            # 重启/重连后 Telegram 会补投停机期间的旧消息，按已处理水位跳过
+            same_chat_rules = [
+                rule
+                for rule in self._rules
+                if rule.account_name == account_name and rule.chat_id == chat_id
+            ]
+            if not same_chat_rules:
+                return
+            # 仅在有活动规则时消费去重水位；启动校验期间的补投仍可处理。
             if self._is_seen_message(
                 account_name, chat_id, getattr(message, "id", None)
             ):
                 return
             message_thread_id = self._message_thread_id(message)
-            same_chat_rules = [
-                rule
-                for rule in self._rules
-                if rule.account_name == account_name and rule.chat_id == message.chat.id
-            ]
-            if not same_chat_rules:
-                return
             is_self_message = _message_is_self(message)
             matched_rules = [
                 rule
@@ -1062,6 +1070,64 @@ class KeywordMonitorService:
         if pruned_seen:
             self._seen_dirty = True
 
+    async def _validate_account_targets(
+        self, client: Any, rules: list[KeywordMonitorRule]
+    ) -> set[str]:
+        """返回当前账号无法启动的任务，复用定时任务的数字 ID 校验。"""
+        checked: dict[tuple[int, Optional[str]], Optional[str]] = {}
+        failed_tasks = set()
+        for rule in rules:
+            if rule.resolved_target is None or rule.task_name in failed_tasks:
+                continue
+            value = rule.resolved_target.get("username")
+            username = value if isinstance(value, str) else None
+            target = (rule.chat_id, username)
+            if target not in checked:
+                try:
+                    await asyncio.wait_for(
+                        resolve_peer_id(
+                            client, rule.chat_id, username=username, exact_id=True
+                        ),
+                        timeout=_TARGET_LOOKUP_TIMEOUT,
+                    )
+                except Exception as exc:
+                    checked[target] = safe_exception_summary(exc)
+                else:
+                    checked[target] = None
+            if reason := checked[target]:
+                failed_tasks.add(rule.task_name)
+                self._append_rule_log(
+                    rule,
+                    f"关键词后台监听启动失败：无法确认当前账号可访问 chat_id={rule.chat_id}（{reason}）",
+                    active=False,
+                )
+        return failed_tasks
+
+    def _detach_account_handlers(
+        self, account_name: str, client: Any, refs: list
+    ) -> None:
+        if self._dispatcher_adapter is not None:
+            self._dispatcher_adapter.detach_account(account_name, client)
+        else:
+            for ref in refs:
+                try:
+                    client.remove_handler(*ref)
+                except Exception:
+                    pass
+
+    async def _close_unstarted_client(
+        self, account_name: str, client: Any, refs: list
+    ) -> None:
+        self._detach_account_handlers(account_name, client, refs)
+        try:
+            await client.__aexit__(None, None, None)
+        except Exception:
+            logger.warning(
+                "关闭未启动的关键词监听客户端失败 account=%s",
+                account_name,
+                exc_info=True,
+            )
+
     async def restart_from_tasks(self) -> None:
         async with self._lock:
             from backend.services.config import get_config_service
@@ -1092,7 +1158,22 @@ class KeywordMonitorService:
                 return
 
             await self.stop()
-            self._rules = rules
+            pending_targets = {
+                (rule.account_name, rule.task_name)
+                for rule in rules
+                if rule.resolved_target is not None
+            }
+            # 去重水位按账号和会话共享，同会话的旧规则也须等待校验结束。
+            pending_chats = {
+                (rule.account_name, rule.chat_id)
+                for rule in rules
+                if (rule.account_name, rule.task_name) in pending_targets
+            }
+            self._rules = [
+                rule
+                for rule in rules
+                if (rule.account_name, rule.chat_id) not in pending_chats
+            ]
             if not rules:
                 self._active_key = key
                 return
@@ -1260,22 +1341,15 @@ class KeywordMonitorService:
                                 & (filters.text | filters.caption),
                             )
                         )
+                    refs = [
+                        ref
+                        for ref in (handler_ref, edited_handler_ref)
+                        if ref is not None
+                    ]
                     try:
                         await client.__aenter__()
                     except Exception:
-                        if self._dispatcher_adapter is not None:
-                            self._dispatcher_adapter.detach_account(
-                                account_name, client
-                            )
-                        else:
-                            try:
-                                client.remove_handler(*handler_ref)
-                            except Exception:
-                                pass
-                            try:
-                                client.remove_handler(*edited_handler_ref)
-                            except Exception:
-                                pass
+                        self._detach_account_handlers(account_name, client, refs)
                         try:
                             await close_client_by_name(
                                 account_name, workdir=session_dir
@@ -1294,6 +1368,37 @@ class KeywordMonitorService:
                                 active=False,
                             )
                         continue
+
+                    try:
+                        failed_tasks = await self._validate_account_targets(
+                            client, account_rules
+                        )
+                    except asyncio.CancelledError:
+                        await self._close_unstarted_client(account_name, client, refs)
+                        raise
+                    account_rules = [
+                        rule
+                        for rule in account_rules
+                        if rule.task_name not in failed_tasks
+                    ]
+                    if not account_rules:
+                        await self._close_unstarted_client(account_name, client, refs)
+                        continue
+                    validated_chats = {
+                        (account_name, rule.chat_id) for rule in account_rules
+                    }
+                    if pending_chats.intersection(validated_chats):
+                        pending_chats.difference_update(validated_chats)
+                        pending_targets.difference_update(
+                            (account_name, rule.task_name) for rule in account_rules
+                        )
+                        self._rules = [
+                            rule
+                            for rule in rules
+                            if (rule.account_name, rule.task_name)
+                            not in pending_targets
+                            and (rule.account_name, rule.chat_id) not in pending_chats
+                        ]
 
                     # 统一 Gateway 借用绑定：监听客户端仍由既有引用计数生命周期
                     # 持有，网关只接管发送串行化与 FloodWait 冷却。绑定失败不影响监听。
@@ -1322,17 +1427,7 @@ class KeywordMonitorService:
                             exc_info=True,
                         )
 
-                    self._handler_refs.append(
-                        (
-                            account_name,
-                            client,
-                            [
-                                ref
-                                for ref in (handler_ref, edited_handler_ref)
-                                if ref is not None
-                            ],
-                        )
-                    )
+                    self._handler_refs.append((account_name, client, refs))
                     started_accounts.add(account_name)
                     logger.info(
                         "关键词监听已启动 account=%s chats=%s", account_name, chat_ids
@@ -1344,7 +1439,9 @@ class KeywordMonitorService:
                             active=True,
                         )
 
-            self._active_key = key if started_accounts == set(accounts) else ""
+            self._active_key = (
+                key if not pending_targets and started_accounts == set(accounts) else ""
+            )
 
     async def stop(self) -> None:
         for rule in self._rules:
@@ -1355,14 +1452,9 @@ class KeywordMonitorService:
             )
         for account_name, client, refs in self._handler_refs:
             async with account_lock_context(account_name):
-                if self._dispatcher_adapter is not None:
-                    self._dispatcher_adapter.detach_account(account_name, client)
-                ref_list = refs if isinstance(refs, list) else [refs]
-                for href in ref_list:
-                    try:
-                        client.remove_handler(*href)
-                    except Exception:
-                        pass
+                self._detach_account_handlers(
+                    account_name, client, refs if isinstance(refs, list) else [refs]
+                )
                 try:
                     from tg_signer.core.gateway.runtime import release_gateway_client
 

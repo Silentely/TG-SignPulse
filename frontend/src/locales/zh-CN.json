@@ -438,6 +438,28 @@
     "noDiff": "内容未变化"
   },
   "taskForm": {
+    "directTarget": "直接输入目标",
+    "directTargetResolve": "解析",
+    "directTargetResolving": "解析中…",
+    "directTargetConfirm": "使用此目标",
+    "directTargetInvalid": "目标不存在或格式无效。请输入数字 ID、@username 或公开 t.me 链接。机器人 start 参数须为 1–64 个字母、数字、下划线或连字符。",
+    "directTargetInvite": "私有邀请链接请使用「加入会话（JOIN_CHAT）」动作。",
+    "directTargetInaccessible": "所选账号无法访问该目标。请核对数字 ID，或使用目标的公开用户名。",
+    "directTargetTemporary": "暂时无法解析目标。请检查账号连接并重试。",
+    "directTargetUnconfirmed": "请用当前来源账号解析并确认直接输入的目标。",
+    "directTargetSharedHint": "此目标由来源账号确认。其他账号运行时会各自检查能否访问。",
+    "directTargetFillStart": "填入首个发送文本动作",
+    "directTargetReplaceStart": "替换首个发送文本动作的内容",
+    "directTargetAddStart": "添加发送文本动作",
+    "directTargetType": {
+      "bot": "机器人",
+      "private": "用户",
+      "group": "群组",
+      "supergroup": "超级群组",
+      "channel": "频道",
+      "forum": "论坛",
+      "direct": "频道私信"
+    },
     "jevButtonAssist": "JEV 按钮语义匹配",
     "jevButtonGoal": "按钮目标，例如：返回机器人主菜单",
     "jevAssistHint": "默认开启，文字规则未匹配时使用语义判断；仅在系统已启用 JEV 并配置密钥后生效。目标留空时使用动作文本或默认签到确认目标。",
@@ -693,7 +715,8 @@
     "replyRetryInterval": "重试间隔 (秒)",
     "replyRetryIntervalPlaceholder": "默认 10 秒",
     "replyRetryMaxAttempts": "重试次数上限",
-    "replyRetryMaxAttemptsPlaceholder": "默认 3 次"
+    "replyRetryMaxAttemptsPlaceholder": "默认 3 次",
+    "directTargetSharedActionHint": "该命令会写入所有目标共用的动作序列。若目标需要不同的 start 参数，请分开创建任务后分别设置动作。"
   },
   "taskModal": {
     "addTitle": "添加任务",

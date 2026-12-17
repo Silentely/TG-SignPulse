@@ -697,9 +697,22 @@ def action_from_step(step: Union[WorkflowStepConfig, FlowStepConfig]) -> ActionT
         raise WorkflowConfigError(f"步骤 '{step.step_id}' 动作配置无效: {err}") from err
 
 
+class ResolvedTaskTarget(BaseModel):
+    """可选 peer 恢复信息，任务身份始终取 chat_id。"""
+
+    username: Optional[str] = None
+
+    @validator("username")
+    def validate_username(cls, value):
+        if value is not None and not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{0,31}", value):
+            raise ValueError("invalid Telegram username")
+        return value
+
+
 class SignChatV3(BaseJSONConfig):
     version: ClassVar = 3
     chat_id: int
+    resolved_target: Optional[ResolvedTaskTarget] = None
     name: Optional[str] = None
     delete_after: Optional[int] = None
     actions: Optional[List[ActionT]] = None

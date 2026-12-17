@@ -195,6 +195,7 @@ class SignerRunnerMixin:
 
         ``raise_on_error=False`` 时只记录告警并返回 None，用于任务开始前的
         批量预热，避免一个坏会话阻塞整条任务。
+        执行前校验已确认目标时强制刷新，避免复用预热时的可达性结果。
         """
         try:
             from tg_signer.core.peer_resolver import (
@@ -206,6 +207,7 @@ class SignerRunnerMixin:
                 "SIGN_TASK_PEER_DIALOG_LIMIT", DEFAULT_DIALOG_LIMIT, 1
             )
             cache_lookup = getattr(self, "_find_cached_chat", None)
+            confirmed = getattr(chat, "resolved_target", None)
 
             async def _resolve():
                 return await resolve_peer_id(
@@ -215,6 +217,11 @@ class SignerRunnerMixin:
                     expected_name=chat.name,
                     dialog_limit=dialog_limit,
                     cache_lookup=cache_lookup,
+                    **(
+                        {"username": confirmed.username, "exact_id": True}
+                        if confirmed is not None
+                        else {}
+                    ),
                 )
 
             # 经统一 Gateway 借用绑定：peer 解析走账号只读并发预算，并按账号
@@ -239,10 +246,13 @@ class SignerRunnerMixin:
                 chat.chat_id,
                 chat.name,
                 dialog_limit,
+                confirmed.username if confirmed is not None else None,
+                confirmed is not None,
             )
             return await binding.resolve_peer(
                 chat.chat_id,
                 lambda _ref: _resolve(),
+                force_refresh=raise_on_error and confirmed is not None,
                 cache_key=cache_key,
                 on_retry=self._ensure_app_ready,
             )
@@ -270,7 +280,9 @@ class SignerRunnerMixin:
         （例如频道缺 `-100` 前缀），handler 的 filters.chat 需要拿到修正后的 id。
         """
         for chat in chats:
-            if self._starts_with_join_chat(chat):
+            if getattr(
+                chat, "resolved_target", None
+            ) is None and self._starts_with_join_chat(chat):
                 continue
             resolution = await self._resolve_chat_peer(chat)
             if resolution is None:
@@ -333,7 +345,10 @@ class SignerRunnerMixin:
             hasattr(self, "app")
             and self.app is not None
             and not getattr(self, "_skip_peer_warmup", False)
-            and not self._starts_with_join_chat(chat)
+            and (
+                getattr(chat, "resolved_target", None) is not None
+                or not self._starts_with_join_chat(chat)
+            )
         ):
             resolution = await self._resolve_chat_peer(chat, raise_on_error=True)
             if resolution is not None:

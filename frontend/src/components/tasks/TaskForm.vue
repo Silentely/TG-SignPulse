@@ -17,6 +17,7 @@ import TaskFormFlowSection, {
 } from './TaskFormFlowSection.vue'
 import { useI18n } from '../../composables/useI18n'
 import { useToast } from '../../composables/useToast'
+import type { ResolvedTaskTarget } from '../../lib/api'
 import type { TaskActionItem } from '../../lib/types'
 import { getErrorCode, getLocalizedErrorMessage } from '../../lib/types'
 import { notifyApiError } from '../../lib/notify'
@@ -38,6 +39,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ (e: 'dirty-change', dirty: boolean): void }>()
 
+const targetSectionRef = ref<InstanceType<typeof TaskFormTargetSection> | null>(null)
 const basicSectionRef = ref<InstanceType<typeof TaskFormBasicSection> | null>(null)
 const accounts = ref<AccountInfo[]>([])
 const selectedAccounts = ref<string[]>([])
@@ -135,7 +137,12 @@ watch(() => activeChat.value?.id, (draftId, previousId) => {
 
 const selectedChatId = computed({
   get: () => activeChat.value?.chatId ?? 0,
-  set: (v: number) => { if (activeChat.value) activeChat.value.chatId = v },
+  set: (v: number) => {
+    if (!activeChat.value || activeChat.value.chatId === v) return
+    activeChat.value.chatId = v
+    delete activeChat.value.resolvedTarget
+    activeChat.value.resolvedSourceAccount = selectedAccount.value
+  },
 })
 const selectedChatName = computed({
   get: () => activeChat.value?.chatName ?? '',
@@ -184,6 +191,7 @@ const hydrateFromTask = (task: SignTask) => {
       id: nextChatDraftId(),
       chatId: Number(chat.chat_id) || 0,
       chatName: chat.name || '',
+      resolvedTarget: chat.resolved_target,
       messageThreadId: chat.message_thread_id ? String(chat.message_thread_id) : '',
       senderFilter: chat.sender_filter || '',
       sourceAccount: chat.source_account || selectedAccounts.value[0] || accounts.value[0]?.name || '',
@@ -229,6 +237,7 @@ const loadAccounts = async () => {
 }
 
 let loadChatsAbort: AbortController | null = null
+let availableChatsAccount = ''
 const loadChats = async (account: string, forceRefresh = false) => {
   if (loadChatsAbort) { loadChatsAbort.abort(); loadChatsAbort = null }
   const controller = new AbortController()
@@ -237,10 +246,12 @@ const loadChats = async (account: string, forceRefresh = false) => {
   chatState.error = ''
   try {
     const result = await getAccountChats(getAuthToken(), account, forceRefresh, controller.signal)
-    if (controller.signal.aborted) return
+    if (controller.signal.aborted || selectedAccount.value !== account) return
     chatState.available = result || []
+    availableChatsAccount = account
   } catch (e: unknown) {
-    if (controller.signal.aborted) return
+    if (controller.signal.aborted || selectedAccount.value !== account) return
+    availableChatsAccount = ''
     chatState.error = getErrorCode(e) === 'ACCOUNT_SESSION_INVALID'
       ? t('taskForm.sessionInvalid')
       : t('taskForm.loadFailed')
@@ -255,44 +266,67 @@ const refreshChats = async () => {
   await loadChats(selectedAccount.value, true)
 }
 
-watch(selectedAccounts, (v) => {
-  if (v.length > 0 && !v.includes(selectedAccount.value)) selectedAccount.value = v[0]
-  else if (v.length === 0) { selectedAccount.value = ''; chatState.available = [] }
+watch(selectedAccounts, (accounts) => {
+  for (const draft of targetChats.value) {
+    if (accounts.includes(draft.sourceAccount)) continue
+    if (draft.chatId) draft.resolvedSourceAccount ??= draft.sourceAccount
+    draft.sourceAccount = accounts[0] || ''
+  }
+  if (!accounts.length) chatState.available = []
 })
-watch(selectedAccount, async (v) => {
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+const chatSearchGuard = useLatestResponseGuard()
+const cancelChatSearch = () => {
+  clearTimeout(searchTimer)
+  searchTimer = undefined
+  chatSearchGuard.invalidate()
+  chatState.searchLoading = false
+}
+
+watch(selectedAccount, async (account) => {
+  cancelChatSearch()
+  chatState.search = ''
+  chatState.searchResults = []
+  chatState.bulkSelectedIds = []
   chatState.available = []
-  if (v) {
-    await loadChats(v, false)
-    if (chatState.available.length === 0 && v === selectedAccount.value) await loadChats(v, true)
-  } else {
+  availableChatsAccount = ''
+  if (!account) {
+    loadChatsAbort?.abort()
     chatState.refreshing = false
+    return
+  }
+  await loadChats(account, false)
+  if (chatState.available.length === 0 && account === selectedAccount.value) {
+    await loadChats(account, true)
   }
 })
 
-let searchTimer: ReturnType<typeof setTimeout> | null = null
-const chatSearchGuard = useLatestResponseGuard()
-watch(() => chatState.search, (v) => {
-  if (!v.trim()) { chatState.searchResults = []; return }
-  if (searchTimer) clearTimeout(searchTimer)
+watch(() => chatState.search, (value) => {
+  cancelChatSearch()
+  const query = value.trim()
+  const account = selectedAccount.value
+  if (!query || !account) {
+    chatState.searchResults = []
+    return
+  }
   const seq = chatSearchGuard.next()
+  const isCurrent = () => chatSearchGuard.isCurrent(seq) && selectedAccount.value === account
   searchTimer = setTimeout(async () => {
+    if (!isCurrent()) return
     chatState.searchLoading = true
     try {
-      const r = await searchAccountChats(getAuthToken(), selectedAccount.value, v.trim())
-      if (!chatSearchGuard.isCurrent(seq)) return
-      chatState.searchResults = r.items || []
+      const r = await searchAccountChats(getAuthToken(), account, query)
+      if (isCurrent()) chatState.searchResults = r.items || []
     } catch (e: unknown) {
-      if (!chatSearchGuard.isCurrent(seq)) return
-      devLog.error('chat search failed', e)
+      if (isCurrent()) devLog.error('chat search failed', e)
     } finally {
-      if (chatSearchGuard.isCurrent(seq)) chatState.searchLoading = false
+      if (isCurrent()) chatState.searchLoading = false
     }
   }, 300)
 })
 onUnmounted(() => {
-  if (searchTimer) clearTimeout(searchTimer)
+  cancelChatSearch()
   loadChatsAbort?.abort()
-  chatSearchGuard.invalidate()
 })
 
 const selectChat = (c: ChatInfo) => {
@@ -300,6 +334,27 @@ const selectChat = (c: ChatInfo) => {
   selectedChatName.value = c.title || c.username || String(c.id)
   chatState.search = ''
   chatState.searchResults = []
+}
+const confirmDirectTarget = (target: ResolvedTaskTarget) => {
+  const draft = activeChat.value
+  if (!draft || !selectedAccounts.value.includes(selectedAccount.value)) return
+  if (target.id !== selectedChatId.value) messageThreadId.value = ''
+  selectChat(target)
+  draft.resolvedTarget = { username: target.username }
+  draft.resolvedSourceAccount = selectedAccount.value
+  draft.sourceAccount = selectedAccount.value
+}
+const firstTextAction = computed(() => actions.value.find(action => action.type === 'send_text'))
+const startActionMode = computed(() => {
+  if (editingExisting.value && !flowEditorEnabled.value) return
+  if (scheduleMode.value === 'listen' && listener.pushChannel !== 'continue') return
+  if (!firstTextAction.value) return 'add'
+  return firstTextAction.value.value ? 'replace' : 'fill'
+})
+const applyStartCommand = (command: string) => {
+  if (!startActionMode.value) return
+  if (firstTextAction.value) firstTextAction.value.value = command
+  else actions.value.push({ id: nextActionId(), type: 'send_text', value: command, aiPrompt: '' })
 }
 const addTargetChat = () => {
   targetChats.value.push(createEmptyDraft(selectedAccounts.value[0] || ''))
@@ -318,14 +373,16 @@ const toggleBulkChat = (chatId: number) => {
 const applyBulkPickedChats = () => {
   if (!chatState.bulkSelectedIds.length) { toast.error(t('taskForm.noChatSelected')); return }
   const existing = new Set(targetChats.value.map((c) => c.chatId).filter(Boolean))
-  const source = selectedAccount.value || selectedAccounts.value[0] || ''
+  const source = selectedAccount.value
+  if (!source || availableChatsAccount !== source || !selectedAccounts.value.includes(source)) return
   let added = 0
   for (const id of chatState.bulkSelectedIds) {
     if (existing.has(id)) continue
     const chat = chatState.available.find((c) => c.id === id)
+    if (!chat) continue
     const draft: TargetChatDraft = {
-      id: nextChatDraftId(), chatId: id, chatName: chat?.title || chat?.username || String(id),
-      messageThreadId: '', senderFilter: '', sourceAccount: source,
+      id: nextChatDraftId(), chatId: id, chatName: chat.title || chat.username || String(id),
+      messageThreadId: '', senderFilter: '', sourceAccount: source, resolvedSourceAccount: source,
     }
     if (targetChats.value.length === 1 && !targetChats.value[0].chatId) targetChats.value[0] = draft
     else targetChats.value.push(draft)
@@ -404,6 +461,18 @@ const validateForSubmit = (): boolean => {
   validationSection.value = 'task-section-basic'
   if (!draftReady.value || (basicSectionRef.value && !basicSectionRef.value.validate())) return false
 
+  const unconfirmed = targetChats.value.findIndex(draft => {
+    if (!draft.sourceAccount || !selectedAccounts.value.includes(draft.sourceAccount)) return true
+    const resolvedSource = draft.resolvedSourceAccount ?? initialTargets.get(draft.id)?.sourceAccount
+    return resolvedSource !== undefined && resolvedSource !== draft.sourceAccount
+  })
+  if (unconfirmed >= 0 || targetSectionRef.value?.hasPendingTarget) {
+    if (unconfirmed >= 0) activeChatIndex.value = unconfirmed
+    validationSection.value = 'task-section-target'
+    toast.error(t('taskForm.directTargetUnconfirmed'))
+    return false
+  }
+
   const currentActions = scheduleMode.value === 'scheduled' || listener.pushChannel === 'continue'
     ? actions.value : []
   // 校验其他会话及未保存的编辑草稿，包括切换到监听后被折叠的动作。
@@ -446,14 +515,14 @@ const currentSnapshot = computed(() => JSON.stringify({
   taskName: taskName.value, selectedAccounts: selectedAccounts.value, allAccountsMode: allAccountsMode.value,
   scheduleMode: scheduleMode.value, schedule: schedule.value, retryCount: retryCount.value,
   createMode: createMode.value, taskTags: taskTags.value, tagsInput: tagsInput.value,
-  targetChats: targetChats.value.map(({ chatId, chatName, messageThreadId, senderFilter, sourceAccount }) => (
-    { chatId, chatName, messageThreadId, senderFilter, sourceAccount }
+  targetChats: targetChats.value.map(({ chatId, chatName, messageThreadId, senderFilter, sourceAccount, resolvedTarget }) => (
+    { chatId, chatName, messageThreadId, senderFilter, sourceAccount, resolvedTarget }
   )),
   flow: editingExisting.value ? [...flowDrafts] : { actions: actions.value, listener: { ...listener } },
   adaptive: { ...adaptive },
   nextTaskOnSuccess: nextTaskOnSuccess.value, nextTaskDelaySeconds: nextTaskDelaySeconds.value,
 }))
-const isDirty = computed(() => baselineSnapshot.value !== null && currentSnapshot.value !== baselineSnapshot.value)
+const isDirty = computed(() => baselineSnapshot.value !== null && (currentSnapshot.value !== baselineSnapshot.value || targetSectionRef.value?.hasPendingTarget === true))
 const markClean = () => { baselineSnapshot.value = currentSnapshot.value }
 watch(isDirty, (val) => { emit('dirty-change', val) }, { immediate: true })
 
@@ -489,6 +558,7 @@ onMounted(() => { loadAccounts() })
     <!-- 02 目标会话 -->
     <section id="task-section-target">
       <TaskFormTargetSection
+        ref="targetSectionRef"
         v-model:active-chat-index="activeChatIndex"
         v-model:create-mode="createMode"
         v-model:selected-account="selectedAccount"
@@ -507,6 +577,9 @@ onMounted(() => { loadAccounts() })
         :chat-list-refreshing="chatState.refreshing"
         :chat-list-error="chatState.error"
         :bulk-selected-chat-ids="chatState.bulkSelectedIds"
+        :start-action-mode="startActionMode"
+        @confirm-target="confirmDirectTarget"
+        @apply-start-command="applyStartCommand"
         @add-target="addTargetChat"
         @remove-target="removeTargetChat"
         @refresh-chats="refreshChats"

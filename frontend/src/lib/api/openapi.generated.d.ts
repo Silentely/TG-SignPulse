@@ -1083,6 +1083,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sign-tasks/resolve-target": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve Target */
+        post: operations["resolve_target_api_sign_tasks_resolve_target_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sign-tasks/chats/{account_name}": {
         parameters: {
             query?: never;
@@ -3795,6 +3812,7 @@ export interface components {
              * @description Chat ID
              */
             chat_id: number;
+            resolved_target?: components["schemas"]["ResolvedTaskTarget"];
             /**
              * Name
              * @description Chat name
@@ -5476,6 +5494,46 @@ export interface components {
             success: boolean;
             /** Message */
             message: string;
+        };
+        /** ResolveTaskTargetError */
+        ResolveTaskTargetError: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "ACCOUNT_SESSION_INVALID" | "TARGET_INVALID" | "TARGET_INVITE_LINK" | "TARGET_INACCESSIBLE" | "TARGET_TEMPORARY_ERROR";
+            /** Detail */
+            detail: string;
+        };
+        /** ResolveTaskTargetRequest */
+        ResolveTaskTargetRequest: {
+            /** Account Name */
+            account_name: string;
+            /** Target */
+            target: string;
+        };
+        /**
+         * ResolvedTaskTarget
+         * @description 可选 peer 恢复信息，任务身份始终取 chat_id。
+         */
+        ResolvedTaskTarget: {
+            /** Username */
+            username?: string;
+        };
+        /** ResolvedTaskTargetOut */
+        ResolvedTaskTargetOut: {
+            /** Id */
+            id: number;
+            /** Title */
+            title?: string;
+            /** Username */
+            username?: string;
+            /** Type */
+            type: string;
+            /** First Name */
+            first_name?: string;
+            /** Start Command */
+            start_command?: string;
         };
         /**
          * RunTaskStartResult
@@ -8852,6 +8910,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_target_api_sign_tasks_resolve_target_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveTaskTargetRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolvedTaskTargetOut"];
+                };
+            };
+            /** @description Invalid target or invite link */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolveTaskTargetError"];
+                };
+            };
+            /** @description Target inaccessible to this account */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolveTaskTargetError"];
+                };
+            };
+            /** @description Telegram account login required */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolveTaskTargetError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Temporary target lookup failure */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolveTaskTargetError"];
                 };
             };
         };

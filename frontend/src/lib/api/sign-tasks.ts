@@ -8,6 +8,7 @@ import type { ApiJsonResponse } from "./openapi-types";
 
 export interface SignTaskChat {
   chat_id: number;
+  resolved_target?: components["schemas"]["ResolvedTaskTarget"] | null;
   name: string;
   actions?: RawTaskAction[];
   steps?: FlowStep[];
@@ -242,6 +243,21 @@ export const getAccountChats = (
   request<ChatInfo[]>(
     `/sign-tasks/chats/${encodeURIComponent(accountName)}${forceRefresh ? '?force_refresh=true' : ''}`,
     { signal },
+    token,
+    MEDIUM_TIMEOUT_MS,
+  );
+
+export type ResolvedTaskTarget = components["schemas"]["ResolvedTaskTargetOut"];
+
+export const resolveTaskTarget = (
+  token: string,
+  accountName: string,
+  target: string,
+  signal: AbortSignal,
+) =>
+  request<ResolvedTaskTarget>(
+    "/sign-tasks/resolve-target",
+    { method: "POST", body: JSON.stringify({ account_name: accountName, target }), signal },
     token,
     MEDIUM_TIMEOUT_MS,
   );

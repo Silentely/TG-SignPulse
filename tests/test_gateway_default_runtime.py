@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -578,6 +579,52 @@ async def test_resolve_chat_peer_uses_gateway_cache_and_falls_back(monkeypatch):
     fresh = SignChatV3(chat_id=654321, actions=[])
     await signer._resolve_chat_peer(fresh)
     assert calls[-1] == 654321
+
+
+@pytest.mark.asyncio
+async def test_confirmed_target_is_rechecked_before_actions_after_gateway_prewarm(
+    monkeypatch,
+):
+    from pyrogram import raw
+    from pyrogram.types import Chat
+
+    from tg_signer.core.context import UserSignerWorkerContext
+    from tg_signer.core.peer_resolver import TargetPeerInaccessible
+
+    _bindable(monkeypatch)
+    monkeypatch.delenv("PULSEFLOW_ENGINE_OVERRIDE", raising=False)
+
+    client = _FakeClient()
+    client.get_chat = AsyncMock(return_value=Chat(id=-123, title="Group"))
+    signer = UserSigner.__new__(UserSigner)
+    signer.app = client
+    signer._gateway_spec = _spec("acc_peer_revoked")
+    signer.context = UserSignerWorkerContext(sign_chats={}, chat_messages={})
+    signer.log = lambda *args, **kwargs: None
+    signer._run_pulseflow_chat = AsyncMock()
+    chat = SignChatV3(
+        chat_id=-123,
+        resolved_target={"username": "ExampleGroup"},
+        actions=[{"action": 1, "text": "签到"}],
+        execution_engine="v4",
+    )
+
+    await signer.preheat_chats([chat])
+    # 确认两次预热在同一客户端上复用了真实 Gateway 的 TTL 缓存。
+    await signer.preheat_chats([chat])
+    client.get_chat.assert_awaited_once_with(-123)
+    client.get_chat.return_value = await Chat._parse_chat_chat(
+        client, raw.types.ChatForbidden(id=123, title="Group")
+    )
+
+    with pytest.raises(
+        RuntimeError, match="当前账号无法访问已确认目标 chat_id=-123"
+    ) as exc:
+        await signer.sign_a_chat(chat)
+    assert isinstance(exc.value.__cause__, TargetPeerInaccessible)
+    assert [call.args for call in client.get_chat.await_args_list] == [(-123,), (-123,)]
+    signer._run_pulseflow_chat.assert_not_awaited()
+    assert not client.sent
 
 
 @pytest.mark.asyncio

@@ -34,6 +34,10 @@ from backend.services.sign_task_chat_avatar import get_cached_chat_avatar
 from backend.services.sign_task_chats import validate_chat_id
 from backend.services.sign_task_flow_preview import compile_flow_preview
 from backend.services.sign_task_group import lookup_task_target
+from backend.services.sign_task_target import (
+    TargetResolutionError,
+    resolve_sign_task_target,
+)
 from backend.services.sign_tasks import get_sign_task_service
 from backend.services.stream_tickets import (
     PURPOSE_TASK_RUN_WS,
@@ -42,7 +46,7 @@ from backend.services.stream_tickets import (
 from backend.services.task_config_io import TaskConfigConflict
 from backend.utils.names import validate_storage_name
 from backend.utils.time import utc_now
-from tg_signer.config import WorkflowConfigError
+from tg_signer.config import ResolvedTaskTarget, WorkflowConfigError
 
 router = APIRouter()
 
@@ -69,6 +73,7 @@ def _resolve_effective_account(account_name: Optional[str]) -> Optional[str]:
 
 class ChatConfig(BaseModel):
     chat_id: int = Field(..., description="Chat ID")
+    resolved_target: Optional[ResolvedTaskTarget] = None
     name: str = Field("", description="Chat name")
     actions: Optional[List[Dict[str, Any]]] = Field(None, description="Actions")
     steps: Optional[List[Dict[str, Any]]] = Field(None, description="Workflow steps")
@@ -242,6 +247,26 @@ class ChatOut(BaseModel):
     username: Optional[str] = None
     type: str
     first_name: Optional[str] = None
+
+
+class ResolveTaskTargetRequest(BaseModel):
+    account_name: str = Field(..., min_length=1, max_length=128)
+    target: str = Field(..., min_length=1, max_length=512)
+
+
+class ResolvedTaskTargetOut(ChatOut):
+    start_command: Optional[str] = None
+
+
+class ResolveTaskTargetError(BaseModel):
+    code: Literal[
+        "ACCOUNT_SESSION_INVALID",
+        "TARGET_INVALID",
+        "TARGET_INVITE_LINK",
+        "TARGET_INACCESSIBLE",
+        "TARGET_TEMPORARY_ERROR",
+    ]
+    detail: str
 
 
 class ChatSearchResponse(BaseModel):
@@ -862,6 +887,47 @@ def get_sign_task_calendar(
         raise HTTPException(
             status_code=500, detail="TASK_CALENDAR_LOAD_FAILED"
         ) from exc
+
+
+@router.post(
+    "/resolve-target",
+    response_model=ResolvedTaskTargetOut,
+    responses={
+        400: {
+            "model": ResolveTaskTargetError,
+            "description": "Invalid target or invite link",
+        },
+        403: {
+            "model": ResolveTaskTargetError,
+            "description": "Target inaccessible to this account",
+        },
+        409: {
+            "model": ResolveTaskTargetError,
+            "description": "Telegram account login required",
+        },
+        503: {
+            "model": ResolveTaskTargetError,
+            "description": "Temporary target lookup failure",
+        },
+    },
+)
+async def resolve_target(
+    data: ResolveTaskTargetRequest, current_user=Depends(get_current_user)
+):
+    try:
+        return await resolve_sign_task_target(data.account_name, data.target)
+    except TargetResolutionError as exc:
+        code = str(exc)
+        status_code = {
+            "ACCOUNT_SESSION_INVALID": 409,
+            "TARGET_INVALID": 400,
+            "TARGET_INVITE_LINK": 400,
+            "TARGET_INACCESSIBLE": 403,
+            "TARGET_TEMPORARY_ERROR": 503,
+        }[code]
+        return JSONResponse(
+            status_code=status_code, content={"code": code, "detail": code}
+        )
 
 
 @router.get("/chats/{account_name}", response_model=List[ChatOut])

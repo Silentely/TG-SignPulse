@@ -61,6 +61,7 @@ export type TargetChatDraftLike = FlowChatConfig & {
   messageThreadId: string
   senderFilter: string
   sourceAccount: string
+  resolvedTarget?: SignTaskChat['resolved_target']
 }
 
 export type TaskFormPayloadInput = {
@@ -206,6 +207,7 @@ export function buildTaskFormPayload(
         message_thread_id: c.messageThreadId ? Number(c.messageThreadId) : undefined,
         sender_filter: c.senderFilter ? c.senderFilter.trim() || undefined : undefined,
         source_account: c.sourceAccount || undefined,
+        resolved_target: c.resolvedTarget ?? undefined,
         execution_engine: input.executionEngine?.trim() || (isAdvanced || hasWaitForReply ? "v4" : undefined),
       }
 

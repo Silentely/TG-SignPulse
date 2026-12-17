@@ -145,6 +145,9 @@ export const mergeUpdatedTargetChats = (
     if (!raw || !initial) return fallbackChats[index]!
     const updated = { ...raw }
     if (draft.chatId !== initial.chatId) updated.chat_id = draft.chatId
+    if (draft.resolvedTarget !== initial.resolvedTarget) {
+      updated.resolved_target = draft.resolvedTarget
+    }
     if (draft.chatName !== initial.chatName) updated.name = draft.chatName
     if (draft.messageThreadId !== initial.messageThreadId) {
       updated.message_thread_id = draft.messageThreadId ? Number(draft.messageThreadId) : undefined

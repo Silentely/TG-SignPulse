@@ -160,6 +160,7 @@ class KeywordMonitorRule:
     message_thread_id: Optional[int]
     sender_filter: Optional[List[str]]
     action: Dict[str, Any]
+    resolved_target: Optional[Dict[str, Any]] = None
 
 
 def _regex_keyword_value(match: re.Match[str]) -> str:

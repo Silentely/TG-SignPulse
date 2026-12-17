@@ -2,12 +2,13 @@
 /**
  * 任务表单：目标会话选择 / 多目标 Tab / 批量勾选 / Chat Folders 筛选 / Forum Topics 发现。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { AlertTriangle, Folder, MessageSquare, RefreshCw } from '@lucide/vue'
 import CustomSelect from '../CustomSelect.vue'
-import type { ChatInfo, FolderItem, TopicItem } from '../../lib/api'
-import { listAccountFolders, listForumTopics } from '../../lib/api'
+import type { ChatInfo, FolderItem, ResolvedTaskTarget, SignTaskChat, TopicItem } from '../../lib/api'
+import { listAccountFolders, listForumTopics, resolveTaskTarget } from '../../lib/api'
 import { getAuthToken } from '../../lib/api/core'
+import { getErrorCode } from '../../lib/types'
 import { useI18n } from '../../composables/useI18n'
 
 export type TargetChatDraft = {
@@ -17,6 +18,8 @@ export type TargetChatDraft = {
   messageThreadId: string
   senderFilter: string
   sourceAccount: string
+  resolvedTarget?: SignTaskChat['resolved_target']
+  resolvedSourceAccount?: string
 }
 
 const { t } = useI18n()
@@ -41,7 +44,7 @@ const onSearchKeydown = (e: KeyboardEvent) => {
     activeSearchIndex.value = Math.max(activeSearchIndex.value - 1, 0)
   } else if (e.key === 'Enter' && activeSearchIndex.value >= 0) {
     e.preventDefault()
-    emit('select-chat', results[activeSearchIndex.value])
+    selectListedChat(results[activeSearchIndex.value])
     activeSearchIndex.value = -1
   } else if (e.key === 'Escape') {
     activeSearchIndex.value = -1
@@ -71,6 +74,7 @@ const props = defineProps<{
   chatListRefreshing: boolean
   chatListError: string
   bulkSelectedChatIds: number[]
+  startActionMode?: 'fill' | 'replace' | 'add'
 }>()
 
 const emit = defineEmits<{
@@ -88,9 +92,91 @@ const emit = defineEmits<{
   (e: 'select-chat', chat: ChatInfo): void
   (e: 'toggle-bulk-chat', chatId: number): void
   (e: 'apply-bulk-picked'): void
+  (e: 'confirm-target', target: ResolvedTaskTarget): void
+  (e: 'apply-start-command', command: string): void
 }>()
 
+const directOpen = ref(false)
+const directInput = ref('')
+const directResult = ref<ResolvedTaskTarget>()
+const directConfirmed = ref(false)
+const directError = ref('')
+const directLoading = ref(false)
+let directLookup: AbortController | undefined
+
+const targetErrors: Record<string, string> = {
+  ACCOUNT_SESSION_INVALID: 'taskForm.sessionInvalid',
+  TARGET_INVALID: 'taskForm.directTargetInvalid',
+  TARGET_INVITE_LINK: 'taskForm.directTargetInvite',
+  TARGET_INACCESSIBLE: 'taskForm.directTargetInaccessible',
+}
+
+const resetLookup = () => {
+  directLookup?.abort()
+  directLookup = undefined
+  directResult.value = undefined
+  directConfirmed.value = false
+  directError.value = ''
+  directLoading.value = false
+}
+const closeDirectInput = () => {
+  directOpen.value = false
+  directInput.value = ''
+  resetLookup()
+}
+const toggleDirectInput = () => {
+  if (directOpen.value) {
+    closeDirectInput()
+    return
+  }
+  directOpen.value = true
+}
+const activeTarget = computed(() => props.targetChats[props.activeChatIndex])
+watch(() => activeTarget.value?.id, closeDirectInput, { flush: 'sync' })
+watch(() => props.selectedAccount, resetLookup, { flush: 'sync' })
+watch(directInput, resetLookup, { flush: 'sync' })
+onUnmounted(resetLookup)
+
+const hasPendingTarget = computed(() => directOpen.value && !!directInput.value.trim() && !directConfirmed.value)
+defineExpose({ hasPendingTarget })
+
+const resolveDirectInput = async () => {
+  if (!props.selectedAccount || !directInput.value.trim() || directLoading.value) return
+  resetLookup()
+  const controller = new AbortController()
+  directLookup = controller
+  directLoading.value = true
+  try {
+    const result = await resolveTaskTarget(getAuthToken(), props.selectedAccount, directInput.value.trim(), controller.signal)
+    if (!controller.signal.aborted) directResult.value = result
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      directError.value = targetErrors[getErrorCode(error) || ''] || 'taskForm.directTargetTemporary'
+    }
+  } finally {
+    if (directLookup === controller) {
+      directLookup = undefined
+      directLoading.value = false
+    }
+  }
+}
+const confirmDirectTarget = () => {
+  if (!directResult.value) return
+  emit('confirm-target', directResult.value)
+  directConfirmed.value = true
+}
+const selectListedChat = (chat: ChatInfo) => {
+  closeDirectInput()
+  emit('select-chat', chat)
+}
+const startActionLabels = {
+  fill: 'taskForm.directTargetFillStart',
+  replace: 'taskForm.directTargetReplaceStart',
+  add: 'taskForm.directTargetAddStart',
+}
+
 const onChatIdUpdate = (id: number) => {
+  closeDirectInput()
   emit('update:selectedChatId', id)
   const found = props.availableChats.find((c) => c.id === id)
   emit('update:selectedChatName', found?.title || found?.username || String(id))
@@ -152,7 +238,11 @@ const selectOptions = computed(() => {
   const list = [...filteredAvailableChats.value]
   if (props.selectedChatId && !list.some((c) => c.id === props.selectedChatId)) {
     const selected = props.availableChats.find((c) => c.id === props.selectedChatId)
-    if (selected) list.unshift(selected)
+    list.unshift(selected ?? {
+      id: props.selectedChatId,
+      title: activeTarget.value?.chatName,
+      type: '',
+    })
   }
   return [
     {
@@ -338,6 +428,14 @@ const onTopicChange = (val: string | number) => {
           :options="selectOptions"
           @update:model-value="onChatIdUpdate($event as number)"
         />
+        <button
+          type="button"
+          class="text-xs text-[var(--sp-accent-text)] hover:underline"
+          data-testid="direct-target-toggle"
+          aria-controls="task-form-direct-target-panel"
+          :aria-expanded="directOpen"
+          @click="toggleDirectInput"
+        >{{ t('taskForm.directTarget') }}</button>
         <p v-if="chatListError" class="text-xs text-[var(--sp-warning-text)] mt-1 flex items-center gap-1">
           <AlertTriangle class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>{{ chatListError }}</span>
@@ -378,7 +476,7 @@ const onTopicChange = (val: string | number) => {
                 class="w-full text-left p-2 border-b border-[var(--sp-border)] hover:bg-[var(--sp-surface-subtle)] cursor-pointer text-sm"
                 :class="activeSearchIndex === idx ? 'bg-[var(--sp-surface-subtle)]' : ''"
                 @mouseenter="activeSearchIndex = idx"
-                @click="activeSearchIndex = -1; emit('select-chat', chat)"
+                @click="activeSearchIndex = -1; selectListedChat(chat)"
               >
                 <span class="block font-medium truncate">{{ chat.title || chat.username || chat.id }}</span>
                 <span class="block text-[10px] text-[var(--sp-text-muted)] font-mono">{{ chat.id }}</span>
@@ -387,6 +485,57 @@ const onTopicChange = (val: string | number) => {
             </template>
           </div>
         </div>
+      </div>
+    </div>
+
+    <div v-if="directOpen" id="task-form-direct-target-panel" class="mt-4 space-y-2">
+      <label for="task-form-direct-target" class="ui-label">{{ t('taskForm.directTarget') }}</label>
+      <div class="flex flex-wrap items-center gap-2">
+        <input
+          id="task-form-direct-target"
+          v-model="directInput"
+          class="ui-input min-w-0 flex-1"
+          placeholder="@ExampleBot / t.me/ExampleBot / 123456"
+          maxlength="512"
+          autocomplete="off"
+          spellcheck="false"
+          @keydown.enter.prevent="resolveDirectInput"
+        />
+        <button
+          type="button"
+          class="ui-btn-secondary shrink-0"
+          data-testid="resolve-target"
+          :disabled="!selectedAccount || !directInput.trim() || directLoading"
+          @click="resolveDirectInput"
+        >{{ t(directLoading ? 'taskForm.directTargetResolving' : 'taskForm.directTargetResolve') }}</button>
+      </div>
+      <p v-if="directError" role="alert" class="text-xs text-[var(--sp-danger-text)]">{{ t(directError) }}</p>
+      <div v-if="directResult" class="ui-alert-info space-y-2">
+        <p role="status" data-testid="resolved-target-status" class="break-all">
+          <strong>{{ directResult.title || directResult.username || directResult.id }}</strong>
+          · {{ t('taskForm.directTargetType.' + directResult.type) }} · ID {{ directResult.id }}
+        </p>
+        <p v-if="selectedAccounts.length > 1" class="text-xs">{{ t('taskForm.directTargetSharedHint') }}</p>
+        <button
+          v-if="!directConfirmed"
+          type="button"
+          class="ui-btn-secondary"
+          data-testid="confirm-target"
+          @click="confirmDirectTarget"
+        >{{ t('taskForm.directTargetConfirm') }}</button>
+        <div v-if="directResult.start_command" class="flex flex-wrap items-center gap-2">
+          <code class="break-all">{{ directResult.start_command }}</code>
+          <button
+            v-if="directConfirmed && startActionMode"
+            type="button"
+            class="ui-btn-secondary"
+            data-testid="apply-start-command"
+            @click="emit('apply-start-command', directResult.start_command)"
+          >{{ t(startActionLabels[startActionMode]) }}</button>
+        </div>
+        <p v-if="directResult.start_command && !isEditing && targetChats.length > 1" data-testid="shared-start-action-hint" class="text-xs text-[var(--sp-text-muted)]">
+          {{ t('taskForm.directTargetSharedActionHint') }}
+        </p>
       </div>
     </div>
 

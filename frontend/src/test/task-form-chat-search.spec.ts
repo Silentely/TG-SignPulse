@@ -26,11 +26,13 @@ import TaskForm from '../components/tasks/TaskForm.vue'
 const TargetSectionStub = defineComponent({
   name: 'TaskFormTargetSection',
   props: {
+    bulkSelectedChatIds: { type: Array, default: () => [] },
+    availableChats: { type: Array, default: () => [] },
     chatSearch: { type: String, default: '' },
     chatSearchResults: { type: Array, default: () => [] },
     chatSearchLoading: { type: Boolean, default: false },
   },
-  emits: ['update:chat-search'],
+  emits: ['update:chat-search', 'update:selectedAccount', 'toggle-bulk-chat', 'apply-bulk-picked'],
   template: '<div class="target-section-stub" />',
 })
 
@@ -116,6 +118,55 @@ describe('TaskForm 会话搜索', () => {
 
     expect(api.searchAccountChats).toHaveBeenCalledTimes(1)
     expect(api.searchAccountChats).toHaveBeenCalledWith('tok', 'acc1', 'ab')
+    wrapper.unmount()
+  })
+
+  it('切换账号清空搜索及勾选，迟到的旧账号搜索无法回填', async () => {
+    api.listAccounts.mockResolvedValue({ accounts: [{ name: 'acc1' }, { name: 'acc2' }] })
+    api.getAccountChats.mockImplementation(async (_token, account) =>
+      account === 'acc1' ? [{ id: 1, title: 'Only A', type: 'group' }] : [],
+    )
+    let finish!: (value: unknown) => void
+    api.searchAccountChats
+      .mockResolvedValueOnce({ items: [{ id: 1, title: 'Only A', type: 'group' }] })
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const wrapper = mountForm()
+    await flushPromises()
+    const target = wrapper.findComponent(TargetSectionStub)
+    target.vm.$emit('toggle-bulk-chat', 1)
+    setSearch(wrapper, 'old')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(searchResults(wrapper).map(chat => chat.id)).toEqual([1])
+    setSearch(wrapper, 'older')
+    await vi.advanceTimersByTimeAsync(300)
+
+    target.vm.$emit('update:selectedAccount', 'acc2')
+    await flushPromises()
+    expect(target.props('chatSearch')).toBe('')
+    expect(searchResults(wrapper)).toEqual([])
+    expect(target.props('bulkSelectedChatIds')).toEqual([])
+    finish({ items: [{ id: 1, title: 'Late A result' }] })
+    await flushPromises()
+    expect(searchResults(wrapper)).toEqual([])
+    expect(target.props('chatSearchLoading')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('批量添加只接受当前账号列表里的目标 ID', async () => {
+    api.listAccounts.mockResolvedValue({ accounts: [{ name: 'acc1' }, { name: 'acc2' }] })
+    api.getAccountChats.mockImplementation(async (_token, account) =>
+      [{ id: account === 'acc1' ? 1 : 2, title: account, type: 'group' }],
+    )
+    const wrapper = mountForm()
+    await flushPromises()
+    const target = wrapper.findComponent(TargetSectionStub)
+    target.vm.$emit('update:selectedAccount', 'acc2')
+    await flushPromises()
+    expect(target.props('availableChats')).toMatchObject([{ id: 2 }])
+    target.vm.$emit('toggle-bulk-chat', 1)
+    target.vm.$emit('toggle-bulk-chat', 2)
+    target.vm.$emit('apply-bulk-picked')
+    expect(wrapper.vm.buildPayload().chats).toMatchObject([{ chat_id: 2, source_account: 'acc2' }])
     wrapper.unmount()
   })
 

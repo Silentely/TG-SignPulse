@@ -14,6 +14,7 @@ vi.mock('../lib/api', async () => {
     ...actual,
     listAccountFolders: vi.fn(),
     listForumTopics: vi.fn(),
+    resolveTaskTarget: vi.fn(),
   }
 })
 
@@ -88,6 +89,44 @@ describe('TaskFormTargetSection - Folders and Topics', () => {
         },
       },
     })
+
+  it('previews a Bot using the source account and confirms separately from filling the command', async () => {
+    const wrapper = mountSection({
+      selectedAccounts: ['acc1', 'acc2'],
+      targetChats: [{ id: 1, chatId: 123 }, { id: 2, chatId: 456 }],
+      startActionMode: 'replace',
+    })
+    const bot = { id: 123, title: 'Example Bot', type: 'bot', username: 'ExampleBot', start_command: '/start REF-xxx' }
+    vi.mocked(api.resolveTaskTarget).mockResolvedValue(bot)
+    await wrapper.get('[data-testid="direct-target-toggle"]').trigger('click')
+    await wrapper.get('#task-form-direct-target').setValue('t.me/ExampleBot?start=REF-xxx')
+    await wrapper.get('[data-testid="resolve-target"]').trigger('click')
+    await flushPromises()
+    expect(api.resolveTaskTarget).toHaveBeenCalledWith('mock-token', 'acc1', 't.me/ExampleBot?start=REF-xxx', expect.any(AbortSignal))
+    expect(wrapper.get('[data-testid="resolved-target-status"]').text()).toContain('Example Bot')
+    expect(wrapper.get('[data-testid="resolved-target-status"]').text()).toContain('123')
+    expect(wrapper.get('[data-testid="shared-start-action-hint"]').text()).toContain('taskForm.directTargetSharedActionHint')
+    expect(wrapper.emitted('confirm-target')).toBeUndefined()
+    await wrapper.get('[data-testid="confirm-target"]').trigger('click')
+    expect(wrapper.emitted('confirm-target')).toEqual([[bot]])
+    expect(wrapper.emitted('apply-start-command')).toBeUndefined()
+    await wrapper.get('[data-testid="apply-start-command"]').trigger('click')
+    expect(wrapper.emitted('apply-start-command')).toEqual([['/start REF-xxx']])
+  })
+
+  it('discards an in-flight result after the source account changes', async () => {
+    const wrapper = mountSection({ selectedAccounts: ['acc1', 'acc2'] })
+    let finish!: (chat: Awaited<ReturnType<typeof api.resolveTaskTarget>>) => void
+    vi.mocked(api.resolveTaskTarget).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    await wrapper.get('[data-testid="direct-target-toggle"]').trigger('click')
+    await wrapper.get('#task-form-direct-target').setValue('@ExampleBot')
+    await wrapper.get('[data-testid="resolve-target"]').trigger('click')
+    await wrapper.setProps({ selectedAccount: 'acc2' })
+    finish({ id: 123, type: 'bot' })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="confirm-target"]').exists()).toBe(false)
+    expect(wrapper.emitted('confirm-target')).toBeUndefined()
+  })
 
   it('fetches and renders chat folders', async () => {
     const wrapper = mountSection()
