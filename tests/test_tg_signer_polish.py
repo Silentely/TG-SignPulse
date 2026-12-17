@@ -14,6 +14,7 @@ import asyncio
 import logging
 import pathlib
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from pyrogram import errors as pyrogram_errors
@@ -30,6 +31,8 @@ from tg_signer.core.client import (
     _CLIENT_REFS,
     Client,
     close_client_by_name,
+    get_client,
+    get_client_lock,
 )
 from tg_signer.core.monitor import UserMonitor
 from tg_signer.core.runtime import UserSigner
@@ -441,6 +444,82 @@ class TestClientLockLifecycle:
         assert stopped == [True]
 
         _CLIENT_ASYNC_LOCKS.pop(key, None)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("in_memory", "close_method"), [(False, "stop"), (True, "disconnect")]
+    )
+    async def test_cancelled_aexit_closes_storage_and_evicts_client(
+        self, tmp_path, monkeypatch, in_memory, close_method
+    ):
+        async def connect(client):
+            client.is_connected = True
+            return True
+
+        async def initialize(client):
+            client.is_initialized = True
+
+        monkeypatch.setattr(Client, "connect", connect)
+        monkeypatch.setattr(Client, "initialize", initialize)
+        monkeypatch.setattr(Client, "get_me", AsyncMock())
+        monkeypatch.setattr(Client, "invoke", AsyncMock())
+
+        def account_client():
+            return get_client(
+                "cancelled-exit",
+                workdir=tmp_path,
+                in_memory=in_memory,
+                session_string="test-session" if in_memory else None,
+                api_id=12345,
+                api_hash="test-hash",
+            )
+
+        client = account_client()
+        lock = get_client_lock(client.key)
+        close_started = asyncio.Event()
+
+        async def hanging_close():
+            close_started.set()
+            await asyncio.Future()
+
+        monkeypatch.setattr(client, close_method, hanging_close)
+        storage_close = AsyncMock()
+        monkeypatch.setattr(client, "storage", SimpleNamespace(close=storage_close))
+
+        async def use_client():
+            async with client:
+                client.is_initialized = close_method == "stop"
+
+        task = asyncio.create_task(use_client())
+        try:
+            await asyncio.wait_for(close_started.wait(), timeout=1)
+            assert lock.locked()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+            storage_close.assert_awaited_once()
+            assert client.is_connected
+            assert client.key not in _CLIENT_INSTANCES
+            assert client.key not in _CLIENT_REFS
+            assert get_client_lock(client.key) is lock
+            assert not lock.locked()
+
+            replacement = account_client()
+            assert replacement is not client
+            assert replacement.key == client.key
+            assert not replacement.is_connected
+            monkeypatch.setattr(replacement, "stop", AsyncMock())
+            monkeypatch.setattr(replacement, "storage", SimpleNamespace())
+            async with replacement:
+                assert replacement.is_connected
+            replacement.stop.assert_awaited_once()
+        finally:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            _CLIENT_INSTANCES.pop(client.key, None)
+            _CLIENT_REFS.pop(client.key, None)
 
 
 class TestClientAenterRollback:
