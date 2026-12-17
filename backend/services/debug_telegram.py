@@ -313,6 +313,7 @@ async def _observe(signer, chat_id, pending, wait, flow):
     """同一步内等回复。观察超时可以继续查询原窗口。"""
     deadline = monotonic() + (wait.timeout_seconds if wait else REPLY_PREVIEW_SECONDS)
     replies = {}
+    decisive_reply = None
     evaluated = set()
     callback_text = pending.get("callback_text")
     callback_url = pending.get("callback_url")
@@ -350,6 +351,9 @@ async def _observe(signer, chat_id, pending, wait, flow):
             ):
                 continue
             replies[message.id] = _summary(message)
+            # 首个明确结果确定状态后，仍收集本批回复供展示与下一步交互。
+            if reply_status is not None:
+                continue
             decision = _reply_outcome(_text(message), wait, reply_received=True)
             if decision is None and wait and monotonic() < deadline:
                 revision = _revision(message)
@@ -380,12 +384,15 @@ async def _observe(signer, chat_id, pending, wait, flow):
                         decision = "success" if disposition == "success" else "failed"
             if decision is not None:
                 reply_status = decision
-                break
-        status = (
-            callback_status
-            if callback_status == "failed"
-            else reply_status or callback_status
-        )
+                decisive_reply = {"message_id": message.id, "text": _text(message)}
+        status = reply_status or callback_status
+        if callback_status == "failed":
+            status = callback_status
+            decisive_reply = {"message_id": None, "text": callback_text or ""}
+        elif callback_status is not None and (
+            decisive_reply is None or not decisive_reply["text"]
+        ):
+            decisive_reply = {"message_id": None, "text": callback_text or ""}
         if status or monotonic() >= deadline:
             break
         await asyncio.sleep(min(POLL_INTERVAL, max(0, deadline - monotonic())))
@@ -394,6 +401,7 @@ async def _observe(signer, chat_id, pending, wait, flow):
         status or ("failed" if wait else "success"),
         list(replies.values()),
         _watermarks(history),
+        decisive_reply,
     )
 
 
@@ -509,13 +517,17 @@ async def _run_card(claim, signer, sink):
             }
 
         async def observe(_node, context):
-            status, replies, boundary = await _observe(
+            status, replies, boundary, decisive_reply = await _observe(
                 signer, chat.chat_id, pending, wait, context
             )
             return StepOutcome(
                 node_id=_node.id,
                 status=NodeStatus(status),
-                details={"replies": replies, "boundary": boundary},
+                details={
+                    "replies": replies,
+                    "boundary": boundary,
+                    "decisive_reply": decisive_reply,
+                },
             )
 
         if (
@@ -554,7 +566,10 @@ async def _run_card(claim, signer, sink):
             "message": "读取回复失败，可重新查询该步回复",
         }, checkpoint
     if replies or pending.get("callback_text"):
+        decisive_reply = observation.details["decisive_reply"]
         output = replies[-1]["text"] if replies else pending["callback_text"]
+        if decisive_reply is not None:
+            output = decisive_reply["text"]
         flow.last_output = flow.last_received_text = output
         if outcome := flow.step_outcomes.get(node.id):
             details = {
@@ -571,6 +586,7 @@ async def _run_card(claim, signer, sink):
                 ),
             }
             outcome.output_text = output
+            outcome.details["decisive_reply"] = decisive_reply
             outcome.details.update(details)
             flow.step_history[-1] = outcome
     checkpoint.update(

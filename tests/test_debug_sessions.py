@@ -16,6 +16,7 @@ from backend.infrastructure.persistence.debug_sessions import (
     DebugIntentSink,
     DebugNotFound,
 )
+from backend.models.debug_session import DebugSessionModel
 from backend.models.execution import FlowOperationIntentModel, FlowRunModel
 from backend.schemas.debug_session import (
     DebugCreate,
@@ -297,6 +298,294 @@ async def execute_next(service, state, *, confirm=True):
     return await service.step(
         1, state.id, DebugExecute(version=state.version, confirm_side_effects=confirm)
     )
+
+
+@pytest.mark.asyncio
+async def test_success_reply_preserves_same_batch_menu_for_next_click(
+    db, tmp_path, monkeypatch
+):
+    from backend.services.debug_actions import compile_card
+    from tg_signer.core.flow_context import ScopedFlowContext
+    from tg_signer.core.flow_engine import PulseFlowEngine
+    from tg_signer.core.flow_event_bus import TelegramEventBus, TelegramMessageEvent
+
+    client = BotClient()
+    client.on_send = lambda app: app.messages.extend(
+        [
+            bot_message(12, "请选择 https://t.me/guide_bot", menu=True),
+            bot_message(11, "签到成功"),
+        ]
+    )
+    service = telegram_service(db, client, tmp_path, monkeypatch)
+    initial = service.create(
+        1,
+        DebugCreate(
+            account_name="test",
+            chat_id=123,
+            actions=[
+                {
+                    "action": 1,
+                    "text": "/start",
+                    "wait_for_reply": True,
+                    "reply_success_patterns": ["签到成功"],
+                    "reply_timeout_seconds": 0.05,
+                },
+                {"action": 3, "text": "签到", "timeout": 0.05},
+            ],
+        ),
+    )
+
+    first = await execute_next(service, initial)
+    assert first.last_result.status == "success"
+    assert first.next_index == 1
+    assert [reply.message_id for reply in first.last_result.replies] == [11, 12]
+    menu = first.last_result.replies[1]
+    assert menu.text == "请选择 https://t.me/guide_bot"
+    assert [(button.text, button.url) for button in menu.buttons] == [
+        ("签到", None),
+        ("帮助", "https://t.me/help_bot"),
+    ]
+    assert menu.links == ["https://t.me/guide_bot", "https://t.me/help_bot"]
+    assert "internal-callback" not in first.json()
+
+    _, node, wait = compile_card(123, first.actions[0], 0)
+    bus = TelegramEventBus()
+    for message_id, text in [(11, "签到成功"), (12, menu.text)]:
+        await bus.publish(
+            TelegramMessageEvent(
+                event_id="",
+                chat_id=123,
+                message_thread_id=None,
+                message_id=message_id,
+                sender_id=None,
+                event_type="NEW_MESSAGE",
+                text=text,
+                occurred_at=time(),
+            )
+        )
+    production_context = ScopedFlowContext(system={"chat_id": 123})
+    production = await PulseFlowEngine()._run_wait_event_node(
+        wait, production_context, bus
+    )
+    production_context.record_step_outcome(production)
+    assert production.output_text == "签到成功"
+    with db() as session:
+        checkpoint = session.get(DebugSessionModel, first.id).checkpoint
+    flow = ScopedFlowContext.from_dict(checkpoint["flow"])
+    assert flow.last_output == production_context.last_output == "签到成功"
+    assert flow.last_received_text == production_context.last_received_text
+    assert flow.step_outcomes[node.id].output_text == production.output_text
+    assert flow.step_history[-1].output_text == "签到成功"
+    assert flow.build_scope_dict()["prev"]["output"] == "签到成功"
+    assert flow.step_outcomes[node.id].details["decisive_reply"] == {
+        "message_id": 11,
+        "text": "签到成功",
+    }
+
+    # 重建服务，确保下一步使用已持久化的可见消息检查点。
+    service = telegram_service(db, client, tmp_path, monkeypatch)
+    clicked = await execute_next(service, first)
+    assert clicked.last_result.status == "success"
+    assert clicked.next_index == 2
+    assert clicked.last_result.callback_text == "已确认"
+    assert clicked.last_result.callback_url == "https://t.me/next"
+    assert [reply.text for reply in clicked.last_result.replies] == ["点击成功"]
+    assert client.sent == ["/start"]
+    assert client.clicked == [(12, "internal-callback")]
+    with db() as session:
+        callback_flow = ScopedFlowContext.from_dict(
+            session.get(DebugSessionModel, first.id).checkpoint["flow"]
+        )
+    assert callback_flow.last_output == callback_flow.last_received_text == "点击成功"
+    assert callback_flow.step_history[-1].output_text == "点击成功"
+    assert callback_flow.step_history[-1].details["decisive_reply"] == {
+        "message_id": 12,
+        "text": "点击成功",
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("callback_text", [None, ""])
+async def test_url_only_callback_preserves_text_output_and_next_menu_click(
+    db, tmp_path, monkeypatch, callback_text
+):
+    from tg_signer.core.flow_context import ScopedFlowContext
+
+    client = BotClient()
+    client.messages = [bot_message(1, "初始菜单", menu=True)]
+
+    async def answer(chat_id, message_id, callback_data, timeout):
+        client.clicked.append((message_id, callback_data))
+        client.messages.insert(0, bot_message(12, "有效文本回复", menu=True))
+        return SimpleNamespace(message=callback_text, url="https://t.me/next")
+
+    monkeypatch.setattr(client, "request_callback_answer", answer)
+    service = telegram_service(db, client, tmp_path, monkeypatch)
+    initial = service.create(
+        1,
+        DebugCreate(
+            account_name="test",
+            chat_id=123,
+            actions=[
+                {"action": 3, "text": "签到", "timeout": 0.05},
+                {"action": 3, "text": "签到", "timeout": 0.05},
+                {"action": 1, "text": "{{ prev.output }}"},
+            ],
+        ),
+    )
+
+    first = await execute_next(service, initial)
+    assert first.last_result.status == "success"
+    assert first.last_result.callback_url == "https://t.me/next"
+    assert [reply.message_id for reply in first.last_result.replies] == [12]
+    menu = first.last_result.replies[0]
+    assert menu.text == "有效文本回复"
+    assert [button.text for button in menu.buttons] == ["签到", "帮助"]
+    assert menu.links == ["https://t.me/help_bot"]
+    with db() as session:
+        checkpoint = session.get(DebugSessionModel, first.id).checkpoint
+    flow = ScopedFlowContext.from_dict(checkpoint["flow"])
+    assert flow.last_output == flow.last_received_text == "有效文本回复"
+    assert flow.step_history[-1].output_text == "有效文本回复"
+    assert flow.step_history[-1].details["decisive_reply"] == {
+        "message_id": 12,
+        "text": "有效文本回复",
+    }
+    assert checkpoint["visible_ids"] == [12]
+
+    service = telegram_service(db, client, tmp_path, monkeypatch)
+    second = await execute_next(service, first)
+    assert second.last_result.status == "success"
+    assert client.clicked == [(1, "internal-callback"), (12, "internal-callback")]
+
+    # 第三步直接消费首步保留的文本，避免无新正文的回调清空输出。
+    final = await execute_next(service, second)
+    assert final.last_result.status == "success"
+    assert client.sent == ["有效文本回复"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("callback", "reply", "expected_status", "expected_output", "message_id"),
+    [
+        ("确认完成", "未匹配回复", "success", "确认完成", None),
+        ("明确拒绝", "确认完成", "failed", "明确拒绝", None),
+        ("未匹配回调", "确认完成", "success", "确认完成", 12),
+        ("确认完成", "明确拒绝", "failed", "明确拒绝", 12),
+        ("确认完成", "确认完成的正文", "success", "确认完成的正文", 12),
+    ],
+)
+async def test_decisive_callback_or_reply_supplies_flow_output(
+    db,
+    tmp_path,
+    monkeypatch,
+    callback,
+    reply,
+    expected_status,
+    expected_output,
+    message_id,
+):
+    from tg_signer.core.flow_context import ScopedFlowContext
+
+    client = BotClient()
+    client.messages = [bot_message(1, "菜单", menu=True)]
+
+    async def answer(chat_id, message_id, callback_data, timeout):
+        client.clicked.append((message_id, callback_data))
+        client.messages.insert(0, bot_message(12, reply))
+        return SimpleNamespace(message=callback, url=None)
+
+    monkeypatch.setattr(client, "request_callback_answer", answer)
+    service = telegram_service(db, client, tmp_path, monkeypatch)
+    initial = service.create(
+        1,
+        DebugCreate(
+            account_name="test",
+            chat_id=123,
+            actions=[
+                {
+                    "action": 3,
+                    "text": "签到",
+                    "wait_for_reply": True,
+                    "reply_success_patterns": ["确认完成"],
+                    "reply_failure_patterns": ["明确拒绝"],
+                    "semantic_result": {"mode": "off"},
+                    "reply_timeout_seconds": 0.05,
+                }
+            ],
+        ),
+    )
+    result = await execute_next(service, initial)
+    assert result.last_result.status == expected_status
+    assert [item.text for item in result.last_result.replies] == [reply]
+    assert client.clicked == [(1, "internal-callback")]
+    with db() as session:
+        flow = ScopedFlowContext.from_dict(
+            session.get(DebugSessionModel, initial.id).checkpoint["flow"]
+        )
+    assert flow.last_output == flow.last_received_text == expected_output
+    assert flow.step_history[-1].output_text == expected_output
+    assert flow.step_history[-1].details["decisive_reply"] == {
+        "message_id": message_id,
+        "text": expected_output,
+    }
+
+
+@pytest.mark.asyncio
+async def test_same_batch_unrelated_reply_cannot_satisfy_next_step(
+    db, tmp_path, monkeypatch
+):
+    client = BotClient()
+
+    def reply(app):
+        if app.sent == ["/start"]:
+            app.messages.extend(
+                [bot_message(12, "下一步成功"), bot_message(11, "签到成功")]
+            )
+
+    client.on_send = reply
+    service = telegram_service(db, client, tmp_path, monkeypatch)
+    initial = service.create(
+        1,
+        DebugCreate(
+            account_name="test",
+            chat_id=123,
+            actions=[
+                {
+                    "action": 1,
+                    "text": "/start",
+                    "wait_for_reply": True,
+                    "reply_success_patterns": ["签到成功"],
+                    "reply_timeout_seconds": 0.02,
+                    "semantic_result": {"mode": "off"},
+                },
+                {
+                    "action": 1,
+                    "text": "/next",
+                    "wait_for_reply": True,
+                    "reply_success_patterns": ["下一步成功"],
+                    "reply_timeout_seconds": 0.02,
+                    "semantic_result": {"mode": "off"},
+                },
+            ],
+        ),
+    )
+
+    first = await execute_next(service, initial)
+    assert first.last_result.status == "success"
+    assert [reply.message_id for reply in first.last_result.replies] == [11, 12]
+    assert [reply.text for reply in first.last_result.replies] == [
+        "签到成功",
+        "下一步成功",
+    ]
+
+    service = telegram_service(db, client, tmp_path, monkeypatch)
+    second = await execute_next(service, first)
+    assert second.last_result.status == "failed"
+    assert second.next_index == 1
+    assert second.last_result.replies == []
+    assert client.sent == ["/start", "/next"]
+    assert client.clicked == []
 
 
 @pytest.mark.asyncio
@@ -971,6 +1260,7 @@ async def test_reply_assist_isolated_from_production(
 async def test_first_decisive_reply_wins_in_debug_and_production(
     db, tmp_path, monkeypatch, first, second, expected, semantic_calls
 ):
+    from backend.services import debug_telegram
     from backend.services.debug_actions import compile_card
     from tg_signer.core.flow_context import ScopedFlowContext
     from tg_signer.core.flow_engine import PulseFlowEngine
@@ -1006,6 +1296,7 @@ async def test_first_decisive_reply_wins_in_debug_and_production(
                     "reply_failure_patterns": ["明确拒绝"],
                     "reply_timeout_seconds": 1,
                 },
+                {"action": 1, "text": "{{ prev.output }}"},
             ],
         ),
     )
@@ -1035,11 +1326,24 @@ async def test_first_decisive_reply_wins_in_debug_and_production(
     ] == semantic_calls
 
     semantic.reset_mock()
+    rule = Mock(wraps=debug_telegram._reply_outcome)
+    monkeypatch.setattr(debug_telegram, "_reply_outcome", rule)
     debug = await execute_next(service, initial)
     assert debug.last_result.status == production.status.value
-    assert [reply.text for reply in debug.last_result.replies] == [
-        production.output_text
-    ]
+    with db() as session:
+        flow = ScopedFlowContext.from_dict(
+            session.get(DebugSessionModel, debug.id).checkpoint["flow"]
+        )
+    assert flow.last_output == flow.last_received_text == production.output_text
+    assert flow.step_history[-1].output_text == production.output_text
+    assert [reply.message_id for reply in debug.last_result.replies] == [11, 12]
+    assert [reply.text for reply in debug.last_result.replies] == [first, second]
+    assert [call.args[0] for call in rule.call_args_list] == ["", first]
     assert [
         call.args[0].state["text"] for call in semantic.await_args_list
     ] == semantic_calls
+    if expected == "success":
+        resumed = telegram_service(db, client, tmp_path, monkeypatch)
+        next_step = await execute_next(resumed, debug)
+        assert next_step.last_result.status == "success"
+        assert client.sent == ["/start", first]
