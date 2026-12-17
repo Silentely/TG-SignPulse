@@ -35,6 +35,8 @@ export interface PreviewFlowResponse {
 }
 
 export interface FlowActionParams {
+  delay?: string
+  skip_if_matched?: string
   text?: string
   dice?: string
   ai_prompt?: string

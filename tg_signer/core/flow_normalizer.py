@@ -925,6 +925,11 @@ class GraphNormalizer:
                     raise GraphValidationError(
                         f"步骤 {node_id} 的 on_failure_node_id '{node.on_failure_node_id}' 指向不存在的节点"
                     )
+            if node.on_skip_node_id and node.on_skip_node_id not in sentinels:
+                if node.on_skip_node_id not in graph.nodes:
+                    raise GraphValidationError(
+                        f"步骤 {node_id} 的 on_skip_node_id '{node.on_skip_node_id}' 指向不存在的节点"
+                    )
             if (
                 node.terminal_branch_target
                 and node.terminal_branch_target not in sentinels
@@ -992,6 +997,8 @@ class GraphNormalizer:
                 neighbors.append(cur_node.next_node_id)
             if cur_node.on_failure_node_id:
                 neighbors.append(cur_node.on_failure_node_id)
+            if cur_node.on_skip_node_id:
+                neighbors.append(cur_node.on_skip_node_id)
             if cur_node.terminal_branch_target:
                 neighbors.append(cur_node.terminal_branch_target)
             if isinstance(cur_node, ConditionNode):

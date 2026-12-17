@@ -6,6 +6,7 @@ import type { CreateSignTaskRequest, SignTask, SignTaskChat, UpdateSignTaskReque
 import type { BuiltAction, FlowChatConfig, FlowGraph, FlowStep, RawTaskAction, TaskActionItem } from './types'
 import { scheduleFields } from './task-schedule'
 import { buildActions, actionsToFlowSteps } from './task-form-utils'
+import { buildJoinChatFlowGraph } from './task-join-chat-flow'
 
 /** Only form-owned metadata is eligible for this patch. Flow and runtime defaults
  * must never leak into a metadata save. Compare against the initialized draft,
@@ -176,7 +177,10 @@ export function buildTaskFormPayload(
   }
 
   const isAdvanced = input.flowMode === "advanced"
-  const hasWaitForReply = !isAdvanced && ca.some((a) => Boolean(a.wait_for_reply))
+  const joinGraph = !isAdvanced && input.scheduleMode === 'scheduled'
+    ? buildJoinChatFlowGraph(input.actions)
+    : undefined
+  const hasWaitForReply = !isAdvanced && !joinGraph && ca.some((a) => Boolean(a.wait_for_reply))
   const defaultEngine = (isAdvanced || hasWaitForReply) ? "v4" : undefined
   const effectiveEngine = input.executionEngine?.trim() || defaultEngine
 
@@ -214,6 +218,8 @@ export function buildTaskFormPayload(
             chatObj.initial_step_id = c.initial_step_id
           }
         }
+      } else if (joinGraph) {
+        chatObj.flow_graph = joinGraph
       } else if (hasWaitForReply) {
         chatObj.steps = actionsToFlowSteps(ca)
       } else {
@@ -245,6 +251,8 @@ export function buildTaskFormPayload(
             } else if (chatSteps) {
               chatObj.steps = chatSteps
             }
+          } else if (joinGraph) {
+            chatObj.flow_graph = joinGraph
           } else if (hasWaitForReply) {
             chatObj.steps = actionsToFlowSteps(ca)
           } else {

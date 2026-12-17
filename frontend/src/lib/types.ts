@@ -118,6 +118,15 @@ export type TaskActionType =
   | 'delay'
   | 'custom_plugin';
 
+export type JoinReplySource = 'linksAndButtons' | 'visibleLinks' | 'firstButton'
+
+export interface JoinReplyDraft {
+  enabled: boolean;
+  command: string;
+  senderId: string;
+  source: JoinReplySource;
+}
+
 export interface TaskActionItem {
   id: number;
   type: TaskActionType;
@@ -126,6 +135,7 @@ export interface TaskActionItem {
   commandPrefix?: string;
   dailyLimit?: number;
   minIntervalSeconds?: number;
+  joinReply?: JoinReplyDraft;
   plugin_name?: string;
   params?: Record<string, unknown>;
   mode?: 'reactive' | 'active';
@@ -150,7 +160,7 @@ export interface RawTaskAction {
   action: number;
   text?: string;
   dice?: string;
-  delay?: number;
+  delay?: number | string;
   ai_prompt?: string;
   bot_username?: string;
   command_prefix?: string;

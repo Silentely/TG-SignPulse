@@ -341,6 +341,7 @@ class BaseFlowNode(BaseModel):
     node_type: NodeType
     next_node_id: Optional[str] = None
     on_failure_node_id: Optional[str] = None
+    on_skip_node_id: Optional[str] = None
     terminal_policy: TerminalPolicy = TerminalPolicy.IGNORE
     terminal_branch_target: Optional[str] = None
     retry_policy: RetryPolicy = Field(default_factory=RetryPolicy)

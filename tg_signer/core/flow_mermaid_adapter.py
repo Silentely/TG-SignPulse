@@ -52,6 +52,8 @@ def find_unreachable_nodes(graph: ExecutionGraph) -> Set[str]:
             neighbors.append(cur_node.next_node_id)
         if getattr(cur_node, "on_failure_node_id", None):
             neighbors.append(cur_node.on_failure_node_id)
+        if cur_node.on_skip_node_id:
+            neighbors.append(cur_node.on_skip_node_id)
         if getattr(cur_node, "terminal_branch_target", None):
             neighbors.append(cur_node.terminal_branch_target)
         if isinstance(cur_node, ConditionNode):
@@ -163,6 +165,10 @@ class MermaidGraphAdapter:
                     node.on_failure_node_id, prefix=prefix
                 )
                 lines.append(f"{indent}{scoped_id} -.->|on_failure| {target}")
+
+            if node.on_skip_node_id:
+                target = self._resolve_target_label(node.on_skip_node_id, prefix=prefix)
+                lines.append(f"{indent}{scoped_id} -.->|on_skip| {target}")
 
             if getattr(node, "terminal_branch_target", None):
                 t_target = self._resolve_target_label(

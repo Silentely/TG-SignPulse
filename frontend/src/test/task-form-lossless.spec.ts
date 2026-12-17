@@ -3,6 +3,8 @@ import { defineComponent } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { buildTaskMetadataPatch, buildTargetFlowPatch } from '../lib/task-form-payload'
 import type { SignTask } from '../lib/api'
+import type { TaskActionItem } from '../lib/types'
+import { buildJoinChatFlowGraph } from '../lib/task-join-chat-flow'
 import TaskForm from '../components/tasks/TaskForm.vue'
 import EditTaskModal from '../components/tasks/EditTaskModal.vue'
 
@@ -362,5 +364,43 @@ it('validates JOIN_CHAT in non-active targets before switching to listener mode'
   await flushPromises()
   expect(wrapper.vm.validateForSubmit()).toBe(false)
   expect(wrapper.vm.validationSection).toBe('task-section-flow')
+  wrapper.unmount()
+})
+
+it('reopens generated automatic joins and saves edits without touching a hand-written graph', async () => {
+  const auto: TaskActionItem = {
+    id: 1, type: 'join_chat', value: '', aiPrompt: '',
+    joinReply: { enabled: true, command: '/join', senderId: '456', source: 'linksAndButtons' },
+  }
+  const graph = buildJoinChatFlowGraph([auto])!
+  const { actions: _actions, ...firstChat } = original.chats[0]
+  const task: SignTask = { ...original, chats: [{ ...firstChat, flow_graph: graph }, original.chats[1]] }
+  const wrapper = mount(TaskForm, {
+    props: { initialTask: task, lockTaskName: true },
+    global: { stubs: { CustomSelect: true, MultiSelect: true, TaskFormTargetSection: true, TaskFormListenSection: true, TaskFormActionsSection: true } },
+  })
+  await flushPromises()
+  expect(wrapper.find('[data-testid="preserved-flow-summary"]').exists()).toBe(false)
+  expect(wrapper.vm.buildUpdatePatch()).toEqual({ revision: 'rev1', field_mask: [] })
+  const items = wrapper.getComponent({ name: 'TaskFormActionsSection' }).props('actions') as TaskActionItem[]
+  expect(items[0].joinReply).toEqual(auto.joinReply)
+  items[0].joinReply!.command = ''
+  expect(wrapper.vm.validateForSubmit()).toBe(false)
+  items[0].joinReply!.command = '/groups'
+  expect(wrapper.vm.validateForSubmit()).toBe(true)
+  expect(wrapper.vm.buildUpdatePatch().chats).toEqual([
+    { ...firstChat, flow_graph: buildJoinChatFlowGraph(items) },
+    original.chats[1],
+  ])
+
+  items[0].joinReply!.enabled = false
+  items[0].value = '@manual_group'
+  expect(wrapper.vm.buildUpdatePatch().chats).toEqual([
+    { ...firstChat, actions: [{ action: 10, chat: '@manual_group' }] },
+    original.chats[1],
+  ])
+  items[0].joinReply!.enabled = true
+  items[0].joinReply!.command = '/join'
+  expect(wrapper.vm.buildUpdatePatch()).toEqual({ revision: 'rev1', field_mask: [] })
   wrapper.unmount()
 })

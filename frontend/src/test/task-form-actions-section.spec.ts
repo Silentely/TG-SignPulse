@@ -267,3 +267,42 @@ it('selects and configures JOIN_CHAT with localized fields and bounded safeguard
   expect(wrapper.findAll('[role="option"]').find(option => option.text() === '加入群组或频道')!.attributes()).toHaveProperty('disabled')
   wrapper.unmount()
 })
+
+it('在同一加群卡片切换目标来源，保留输入并提供配置方法', async () => {
+  vi.spyOn(pluginsApi, 'getPlugins').mockResolvedValueOnce([])
+  const action: TaskActionItem = reactive({
+    id: 1, type: 'join_chat', value: '@manual_group', aiPrompt: '', dailyLimit: 2,
+  })
+  const wrapper = mount(TaskFormActionsSection, {
+    props: { actions: [action], stepNum: '03' },
+    global: { plugins: [i18n] },
+  })
+  const modes = wrapper.findAll('input[type="radio"]')
+  await modes[1].setValue()
+  expect(wrapper.find('input[aria-label="加群目标"]').exists()).toBe(false)
+  const command = () => wrapper.get<HTMLInputElement>('input[aria-label="发给机器人的命令"]')
+  expect(command().element.value).toBe('/join')
+  await command().setValue('/groups')
+  await wrapper.get('input[inputmode="numeric"]').setValue('@wrong')
+  expect(wrapper.get('input[inputmode="numeric"]').attributes('aria-invalid')).toBe('true')
+  await wrapper.get('input[inputmode="numeric"]').setValue('456')
+  expect(wrapper.findAll('ol[aria-label="自动加群流程"] li')).toHaveLength(4)
+  expect(wrapper.get<HTMLInputElement>('input[aria-label="每日请求上限"]').element.value).toBe('2')
+
+  await modes[0].setValue()
+  expect(wrapper.get<HTMLInputElement>('input[aria-label="加群目标"]').element.value).toBe('@manual_group')
+  await modes[1].setValue()
+  expect(command().element.value).toBe('/groups')
+  expect(wrapper.get<HTMLInputElement>('input[inputmode="numeric"]').element.value).toBe('456')
+
+  const help = wrapper.get('details')
+  expect(help.element.open).toBe(false)
+  expect(help.get('summary').text()).toContain('配置方法')
+  expect(help.get('summary').text()).toContain('高滥用风险')
+  await help.get('summary').trigger('click')
+  expect(help.element.open).toBe(true)
+  expect(help.findAll('li')).toHaveLength(4)
+  expect(help.text()).toContain('相关风险由使用者自行承担')
+  expect(help.get('a').attributes('href')).toMatch(/\/reference\/join-chat$/)
+  wrapper.unmount()
+})

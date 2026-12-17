@@ -1,5 +1,8 @@
 import asyncio
+import json
 import logging
+import time
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -11,7 +14,7 @@ from sqlalchemy.orm import sessionmaker
 import backend.models  # noqa: F401
 from backend.core.database import Base
 from backend.infrastructure.persistence import DbCheckpointSink, DbOperationIntentSink
-from tg_signer.config import JoinChatAction, SignChatV3
+from tg_signer.config import JoinChatAction, SignChatV3, normalize_join_chat_target
 from tg_signer.core.flow_adapter import TelegramNodeExecutor
 from tg_signer.core.flow_checkpoint_adapter import (
     retry_pulseflow_from_failed_node,
@@ -22,6 +25,16 @@ from tg_signer.core.flow_engine import PulseFlowEngine
 from tg_signer.core.flow_models import ExecutionGraph
 from tg_signer.core.operation_receipts import OperationAttemptState
 from tg_signer.core.signer_actions import SignerActionsMixin
+
+FRONTEND_FLOW_FIXTURES = (
+    Path(__file__).resolve().parents[1] / "frontend/src/test/fixtures"
+)
+REPLY_TEXT_CASES = {
+    case["text"]: case
+    for case in json.loads(
+        (FRONTEND_FLOW_FIXTURES / "reply-text-links.json").read_text(encoding="utf-8")
+    )
+}
 
 
 @pytest.mark.parametrize(
@@ -1246,6 +1259,16 @@ async def test_join_chat_applies_configured_guardrails(tmp_path, monkeypatch):
             "https://t.me/+reply-invite",
         ),
         ("text", "prev.output", "t.me/public_group", False, "@public_group"),
+        *[
+            (
+                "prose",
+                "prev.links",
+                text,
+                False,
+                normalize_join_chat_target(case["target"]) if case["target"] else None,
+            )
+            for text, case in REPLY_TEXT_CASES.items()
+        ],
         (
             "button",
             "prev.links",
@@ -1311,7 +1334,7 @@ async def test_join_chat_uses_reply_links(
         "reply": {
             "node_type": "wait_event",
             "metadata": {"sender_id": 456},
-            "success_patterns": ["请加入"],
+            "success_patterns": [] if source == "prose" else ["请加入"],
             "next_node_id": "extract" if source_field else "join",
         },
         "join": {"action_type": "JOIN_CHAT", "params": {"chat": target_template}},
@@ -1362,6 +1385,8 @@ async def test_join_chat_uses_reply_links(
             text=f"请加入 {target}" if source == "text" else "请加入",
             reply_markup=markup,
         )
+        if source == "prose":
+            message.text = target
         if source == "entity":
             message.text = None
             message.caption = "请加入"
@@ -1424,6 +1449,8 @@ async def test_join_chat_uses_reply_links(
     runner.app.request_callback_answer.assert_not_called()
     resolver.assert_not_called()
     assert "private-callback" not in str(ctx.to_dict())
+    if source == "prose":
+        assert ctx.get("steps.reply.links") == REPLY_TEXT_CASES[target]["links"]
     if source == "button":
         assert ctx.get("steps.reply.buttons.1.url") == target
         assert ctx.get("steps.reply.buttons.1.text") == "加入"
@@ -1461,3 +1488,136 @@ async def test_clicking_url_button_does_not_join_chat(tmp_path):
     message.click.assert_awaited_once_with("加入")
     runner.request_callback_answer.assert_not_called()
     runner.app.join_chat.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("scenario", "stopped_node", "stopped_status"),
+    [
+        ("success", "step_0", "success"),
+        ("sibling_skip", "step_1", "skipped"),
+        ("skip", "step_0_join_send", "skipped"),
+        ("send_failure", "step_0_join_send", "failed"),
+        ("wait_timeout", "step_0_join_reply", "timeout"),
+        ("extract_failure", "step_0_join_extract", "failed"),
+    ],
+)
+async def test_form_generated_join_graph_executes_followup_actions(
+    tmp_path, monkeypatch, scenario, stopped_node, stopped_status
+):
+    from backend.services.sign_task_config_inspect import validate_chats_regex_safety
+    from backend.services.sign_task_crud import _validate_chats_workflow
+    from tg_signer.config import ACTION_MODEL_MAP, SendTextAction, SupportAction
+    from tg_signer.core.context import chat_scope_key
+    from tg_signer.core.flow_event_bus import TelegramEventBus, TelegramMessageEvent
+    from tg_signer.core.signer_config import SignerConfigMixin
+
+    fixture = FRONTEND_FLOW_FIXTURES / "automatic-join-flow.json"
+    chat_data = {
+        "chat_id": 123,
+        "action_interval": 0,
+        "flow_graph": json.loads(fixture.read_text(encoding="utf-8")),
+    }
+    if scenario == "extract_failure":
+        # Pick a reply with no URL button, so the required extractor fails.
+        nodes = chat_data["flow_graph"]["nodes"]
+        nodes["step_0_join_reply"].pop("success_patterns")
+        nodes["step_0_join_extract"]["source_field"] = "prev.buttons.0.url"
+    validate_chats_regex_safety([chat_data])
+    _validate_chats_workflow([chat_data])
+    chat = SignChatV3(**chat_data)
+    graph = ExecutionGraph.compile(chat)
+    if scenario == "wait_timeout":
+        graph.nodes["step_0_join_reply"].timeout_seconds = 0.01
+
+    runner = Runner(tmp_path, types.ChatJoinResultSuccess(chat=None))
+    runner.context.chat_messages = {}
+    runner.send_dice = AsyncMock(return_value=True)
+    runner._chat_state_snapshot = AsyncMock(return_value={})
+    runner._maybe_stop_after_send = AsyncMock()
+    runner._message_matches_chat_thread = Mock(return_value=True)
+    runner._message_is_actionable_target = Mock(return_value=True)
+    runner._message_has_terminal_success_text = Mock(return_value=False)
+    runner._raise_if_daily_terminal_failure = Mock()
+    runner._log_received_target_message = Mock()
+    runner._resolve_action_delay = SignerConfigMixin._resolve_action_delay
+    sample = Mock(return_value=2.25)
+    monkeypatch.setattr("tg_signer.core.signer_config.random.uniform", sample)
+    sleep = AsyncMock()
+    monkeypatch.setattr("tg_signer.core.flow_adapter.asyncio.sleep", sleep)
+    ai_handlers = {
+        SupportAction.CHOOSE_OPTION_BY_IMAGE: "_choose_option_by_image",
+        SupportAction.REPLY_BY_CALCULATION_PROBLEM: "_reply_by_calculation_problem",
+        SupportAction.REPLY_BY_IMAGE_RECOGNITION: "_reply_by_image_recognition",
+        SupportAction.CLICK_BUTTON_BY_CALCULATION_PROBLEM: "_click_button_by_calculation_problem",
+    }
+    for name in ai_handlers.values():
+        setattr(runner, name, AsyncMock(return_value=True))
+    bus = TelegramEventBus()
+    sent = AsyncMock()
+
+    async def wait_for(chat, action, **kwargs):
+        if isinstance(action, SendTextAction):
+            await sent(action.text)
+            if scenario == "send_failure":
+                return False
+            if scenario != "wait_timeout":
+                await bus.publish(
+                    TelegramMessageEvent(
+                        event_id="reply",
+                        chat_id=chat.chat_id,
+                        message_thread_id=None,
+                        message_id=2,
+                        sender_id=456,
+                        event_type="NEW_MESSAGE",
+                        text="点击 t.me/example_group；请先验证"
+                        + (" DONE 42" if scenario == "sibling_skip" else ""),
+                        occurred_at=time.time(),
+                    )
+                )
+            return SimpleNamespace(id=1)
+        if action.action in ai_handlers:
+            message = SimpleNamespace(id=10 + action.action.value)
+            runner.context.chat_messages[chat_scope_key(chat.chat_id)] = {
+                message.id: message
+            }
+        return await SignerActionsMixin.wait_for(runner, chat, action, **kwargs)
+
+    runner.wait_for = wait_for
+    ctx = ScopedFlowContext()
+    ctx.set_var("prompt", "读取测试消息")
+    if scenario == "skip":
+        ctx.last_output = "Bot says ALREADY JOINED"
+    result = await PulseFlowEngine(event_bus=bus).run(
+        graph, ctx, TelegramNodeExecutor(runner, chat, graph)
+    )
+
+    assert result["status"] == "success", result
+    assert ctx.step_outcomes[stopped_node].status.value == stopped_status
+    assert result["path"][-5:] == [f"step_{index}" for index in range(1, 6)]
+    if scenario == "skip":
+        assert "step_0_join_reply" not in result["path"]
+        sent.assert_not_awaited()
+        sample.assert_not_called()
+    else:
+        sent.assert_awaited_once_with("/join")
+        sample.assert_called_once_with(1.0, 3.0)
+        assert sleep.await_args_list[0].args == (2.25,)
+    if scenario in {"success", "sibling_skip"}:
+        runner.app.join_chat.assert_awaited_once_with("@example_group")
+    else:
+        runner.app.join_chat.assert_not_called()
+    if scenario == "sibling_skip":
+        runner.send_dice.assert_not_awaited()
+        assert ctx.step_outcomes["step_2"].status.value == "skipped"
+    else:
+        runner.send_dice.assert_awaited_once_with(123, "🎲", None)
+    for kind, name in ai_handlers.items():
+        handler = getattr(runner, name)
+        if scenario == "sibling_skip" and kind == SupportAction.CHOOSE_OPTION_BY_IMAGE:
+            handler.assert_not_awaited()
+            continue
+        handler.assert_awaited_once()
+        action = handler.await_args.args[0]
+        assert isinstance(action, ACTION_MODEL_MAP[kind])
+        assert action.ai_prompt == "读取测试消息"

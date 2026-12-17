@@ -1,0 +1,16 @@
+[
+  {"text": "Click t.me/xxx;then verify", "links": ["t.me/xxx"], "target": "t.me/xxx"},
+  {"text": "Click https://t.me/xxx,then verify", "links": ["https://t.me/xxx"], "target": "https://t.me/xxx"},
+  {"text": "Click (t.me/xxx).then verify", "links": ["t.me/xxx"], "target": "t.me/xxx"},
+  {"text": "Click (t.me/xxx.)then verify", "links": ["t.me/xxx"], "target": "t.me/xxx"},
+  {"text": "点击 t.me/xxx；请先验证", "links": ["t.me/xxx"], "target": "t.me/xxx"},
+  {"text": "Click t.me/xxx?foo=bar", "links": ["t.me/xxx?foo=bar"], "target": null},
+  {"text": "Click t.me/xxx?foo=bar,baz;stillQuery", "links": ["t.me/xxx?foo=bar,baz;stillQuery"], "target": null},
+  {"text": "Click t.me/xxx.example", "links": ["t.me/xxx.example"], "target": null},
+  {"text": "Click t.me/xxx/123;then verify", "links": ["t.me/xxx/123"], "target": null},
+  {"text": "Contact name\u0040t.me/xxx", "links": [], "target": null},
+  {"text": "Click https://t.me.example.test/xxx", "links": ["https://t.me.example.test/xxx"], "target": null},
+  {"text": "Click https://other.t.me/xxx", "links": ["https://other.t.me/xxx"], "target": null},
+  {"text": "Click https://example.test/t.me/xxx", "links": ["https://example.test/t.me/xxx"], "target": null},
+  {"text": "Click https://example.test/docs?id=a,b;c", "links": ["https://example.test/docs?id=a,b;c"], "target": null}
+]

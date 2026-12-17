@@ -22,6 +22,7 @@ import { getErrorCode, getLocalizedErrorMessage } from '../../lib/types'
 import { notifyApiError } from '../../lib/notify'
 import { JOIN_CHAT_DAILY_LIMIT, JOIN_CHAT_MAX_INTERVAL_SECONDS, joinChatValidation, nextActionId } from '../../lib/task-form-utils'
 import { buildTaskFormPayload, buildTaskMetadataPatch, buildTargetFlowPatch, taskTargetKey } from '../../lib/task-form-payload'
+import { activeJoinReply, joinReplyValidation } from '../../lib/task-join-chat-flow'
 import { buildScheduleCron, parseTaskSchedule } from '../../lib/task-schedule'
 import { devLog } from '../../lib/devLog'
 
@@ -91,9 +92,16 @@ const activeRawTarget = computed(() => activeChat.value && originalTargets.get(a
 
 const canEditTargetFlow = computed(() => {
   const raw = activeRawTarget.value
-  return Boolean(raw && !raw.flow_graph && parseableRawActions(raw))
+  return Boolean(raw && parseableRawActions(raw))
 })
-const flowEditorSnapshot = () => JSON.stringify({ scheduleMode: scheduleMode.value, actions: actions.value, listener })
+const flowEditorSnapshot = () => JSON.stringify({
+  scheduleMode: scheduleMode.value,
+  actions: actions.value.map(({ joinReply, ...action }) => {
+    if (action.type === 'join_chat' && joinReply?.enabled) return { ...action, value: '', joinReply }
+    return action
+  }),
+  listener,
+})
 
 const loadTargetFlow = (draftId: number, raw: SignTaskChat) => {
   // 回填表单触发同步监听，临时关闭写入以避免产生未经编辑的流程草稿。
@@ -398,26 +406,36 @@ const validateForSubmit = (): boolean => {
 
   const currentActions = scheduleMode.value === 'scheduled' || listener.pushChannel === 'continue'
     ? actions.value : []
-  // 编辑多目标任务时，未切到前台的会话也要校验：否则其他会话遗留的加群动作
-  // 可能在切换为监听模式后继续落盘。新增目标会话会复用当前动作列表，一并校验。
-  const editedActions = editingExisting.value
-    ? [
-        ...targetChats.value.flatMap(({ id }) => parseableRawActions(flowDrafts.get(id) ?? originalTargets.get(id)) ?? []),
-        ...currentActions,
-      ]
-    : currentActions
-  for (const action of editedActions) {
-    if (action.type !== 'join_chat') continue
-    const errors = joinChatValidation(action)
-    let message = ''
-    if (scheduleMode.value === 'listen') message = t('taskForm.joinChatListenerUnavailable')
-    else if (errors.target) message = t('taskForm.joinChatTargetInvalid')
-    else if (errors.dailyLimit) message = t('taskForm.joinChatDailyLimitInvalid', { max: JOIN_CHAT_DAILY_LIMIT })
-    else if (errors.interval) message = t('taskForm.joinChatMinIntervalInvalid', { max: JOIN_CHAT_MAX_INTERVAL_SECONDS })
-    if (message) {
-      validationSection.value = 'task-section-flow'
-      toast.error(message)
-      return false
+  // 校验其他会话及未保存的编辑草稿，包括切换到监听后被折叠的动作。
+  const checkedTargets = editingExisting.value
+    ? targetChats.value.map(({ id }) => ({
+        actions: id === activeChat.value?.id && flowEditorEnabled.value
+          ? actions.value
+          : (flowEditorDrafts.get(id)?.actions ?? parseableRawActions(originalTargets.get(id))
+            ?? (originalTargets.has(id) ? [] : currentActions)),
+        engine: originalTargets.get(id)?.execution_engine,
+      }))
+    : [{ actions: currentActions, engine: undefined }]
+  const isClassic = (engine?: string | null) => engine?.trim().toLowerCase() === 'v3'
+  for (const { actions: checkedActions, engine } of checkedTargets) {
+    for (const action of checkedActions) {
+      if (action.type !== 'join_chat') continue
+      const errors = joinChatValidation(action)
+      const reply = activeJoinReply(action)
+      const replyErrors = reply && joinReplyValidation(reply)
+      let message = ''
+      if (scheduleMode.value === 'listen') message = t('taskForm.joinChatListenerUnavailable')
+      else if (reply && (isClassic(engine) || isClassic(props.initialTask?.execution_engine))) message = t('taskForm.joinChatClassicUnavailable')
+      else if (replyErrors?.command) message = t('taskForm.joinChatCommandRequired')
+      else if (replyErrors?.senderId) message = t('taskForm.joinChatSenderInvalid')
+      else if (!reply && errors.target) message = t('taskForm.joinChatTargetInvalid')
+      else if (errors.dailyLimit) message = t('taskForm.joinChatDailyLimitInvalid', { max: JOIN_CHAT_DAILY_LIMIT })
+      else if (errors.interval) message = t('taskForm.joinChatMinIntervalInvalid', { max: JOIN_CHAT_MAX_INTERVAL_SECONDS })
+      if (message) {
+        validationSection.value = 'task-section-flow'
+        toast.error(message)
+        return false
+      }
     }
   }
   return true

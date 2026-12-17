@@ -356,6 +356,8 @@ export function buildActions(actions: TaskActionItem[]): BuiltAction[] {
   return result
 }
 
+const ACTION_DELAY_RANGE = /^\s*(?:\d+(?:\.\d*)?|\.\d+)\s*-\s*(?:\d+(?:\.\d*)?|\.\d+)\s*$/
+
 /**
  * 将带有 wait_for_reply 的动作列表转换为 PulseFlow steps 列表
  */
@@ -370,7 +372,7 @@ export function actionsToFlowSteps(actions: BuiltAction[]): FlowStep[] {
   const plan: PlanItem[] = []
   for (let i = 0; i < actions.length; i++) {
     const act = actions[i]
-    if (act.delay && parseFloat(act.delay) > 0) {
+    if (act.delay && !ACTION_DELAY_RANGE.test(act.delay) && parseFloat(act.delay) > 0) {
       plan.push({ kind: 'delay', seconds: parseFloat(act.delay), stepId: `step_${i}_delay` })
     }
     const actStepId = `step_${i}`
@@ -407,6 +409,8 @@ export function actionsToFlowSteps(actions: BuiltAction[]): FlowStep[] {
       }
       const actTypeName = actionTypeMap[act.action] || 'SEND_TEXT'
       const params: FlowActionParams = {}
+      // The runner samples this range just before the action executes.
+      if (act.delay && ACTION_DELAY_RANGE.test(act.delay)) params.delay = act.delay
       if (act.text !== undefined) params.text = act.text
       if (act.dice !== undefined) params.dice = act.dice
       if (act.ai_prompt !== undefined) params.ai_prompt = act.ai_prompt
@@ -421,6 +425,7 @@ export function actionsToFlowSteps(actions: BuiltAction[]): FlowStep[] {
       if (act.semantic_button) params.semantic_button = { ...act.semantic_button }
       if (act.semantic_triage) params.semantic_triage = { ...act.semantic_triage }
       if (act.continue_on_error) params.continue_on_error = true
+      if (act.skip_if_matched) params.skip_if_matched = act.skip_if_matched
 
       const step: FlowStep = {
         step_id: item.stepId,
@@ -430,7 +435,6 @@ export function actionsToFlowSteps(actions: BuiltAction[]): FlowStep[] {
         next_step_id: nextStepId,
       }
       if (act.timeout) step.timeout_seconds = act.timeout
-      if (act.skip_if_matched) step.skip_if = act.skip_if_matched
       if (act.continue_on_error) step.on_failure_step_id = nextStepId
       if (act.stop_flow_on_terminal) step.terminal_policy = 'stop_flow'
       steps.push(step)
@@ -512,6 +516,7 @@ export function parseStepsToActions(steps: FlowStep[]): TaskActionItem[] | null 
       }
       const rawAct: RawTaskAction = {
         action: actionNum,
+        delay: params.delay,
         text: params.text,
         dice: params.dice,
         ai_prompt: params.ai_prompt,
@@ -525,7 +530,7 @@ export function parseStepsToActions(steps: FlowStep[]): TaskActionItem[] | null 
         mode: params.mode,
         timeout: step.timeout_seconds,
         continue_on_error: step.on_failure_step_id !== 'FAIL' && step.on_failure_step_id !== '_TERMINAL_FAIL' && !!step.on_failure_step_id,
-        skip_if_matched: step.skip_if,
+        skip_if_matched: params.skip_if_matched ?? step.skip_if,
         stop_flow_on_terminal: step.terminal_policy === 'stop_flow',
         semantic_button: params.semantic_button,
         semantic_triage: params.semantic_triage,
@@ -535,6 +540,7 @@ export function parseStepsToActions(steps: FlowStep[]): TaskActionItem[] | null 
         i++
         continue
       }
+      items.push(...parsed.slice(0, -1))
       const actionItem = parsed[parsed.length - 1]
 
       // 检查后续紧邻节点是否为配套的 wait_event

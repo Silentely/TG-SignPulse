@@ -63,8 +63,15 @@ from tg_signer.semantic.action_policy import (
 logger = logging.getLogger("tg_signer.flow_engine")
 
 _REPLY_LINK_PATTERN = re.compile(
-    r"""(?<![A-Za-z0-9_.:/@-])(?:https?://|t\.me/)[^\s<>"'，。！？、；]+""",
-    re.IGNORECASE,
+    r"""(?<![A-Za-z0-9_.:/@-])
+    (?:
+        # In Telegram links, adjacent prose punctuation can terminate the path.
+        # A dot before more path text or the start of a query uses the full token below.
+        (?:https?://)?t\.me/[^\s<>"'.,;!()\[\]{}?:，。！？、；：]+
+        (?=\.*(?:\s|$|[<>"',;!()\[\]{}，。！？、；：]))
+        | (?:https?://|t\.me/)[^\s<>"'，。！？、；]+
+    )""",
+    re.IGNORECASE | re.VERBOSE,
 )
 _REPLY_SOURCE_PATTERN = re.compile(
     r"^(?:prev|steps?\.[^.]+)\.(?:buttons|links)(?:\.|$)"
@@ -465,8 +472,8 @@ class PulseFlowEngine:
                                 f"on_step_finish 钩子执行异常 ({node.id}): {hook_err}"
                             )
                     _record_node_duration(node, outcome, node_started_at, 0)
-                    current_id = self._normalize_target(
-                        node.next_node_id or TERMINAL_COMPLETE_ID
+                    current_id, _, _ = self.resolve_next_transition(
+                        graph, node, outcome
                     )
                     continue
 
@@ -1991,6 +1998,9 @@ class PulseFlowEngine:
                     None,
                     False,
                 )
+
+        if outcome.status == NodeStatus.SKIPPED and node.on_skip_node_id:
+            return cls._normalize_target(node.on_skip_node_id), None, False
 
         if outcome.status in {
             NodeStatus.SUCCESS,

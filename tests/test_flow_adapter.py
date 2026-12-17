@@ -1,17 +1,21 @@
 # tests/test_flow_adapter.py
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from tg_signer.config import (
+    ACTION_MODEL_MAP,
     ClickKeyboardByTextAction,
     SendTextAction,
     SignChatV3,
+    SupportAction,
 )
 from tg_signer.core.flow_adapter import TelegramNodeExecutor
 from tg_signer.core.flow_context import ScopedFlowContext
 from tg_signer.core.flow_engine import PulseFlowEngine
+from tg_signer.core.flow_mermaid_adapter import MermaidGraphAdapter
 from tg_signer.core.flow_models import (
     ActionNode,
     ExecutionGraph,
@@ -21,7 +25,7 @@ from tg_signer.core.flow_models import (
     StepOutcome,
     SubflowNode,
 )
-from tg_signer.core.flow_normalizer import GraphNormalizer
+from tg_signer.core.flow_normalizer import GraphNormalizer, GraphValidationError
 
 
 @pytest.mark.asyncio
@@ -629,3 +633,120 @@ async def test_adapter_action_context_and_side_effects_routed_via_bridge():
     mock_runner._clear_current_action_context.assert_called_once()
     # 验证副作用标记被正确更新
     assert mock_runner.context.pulseflow_side_effect_started is True
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [(kind.name, kind) for kind in SupportAction]
+    + [
+        (
+            "CLICK_BUTTON_BY_CALCULATION",
+            SupportAction.CLICK_BUTTON_BY_CALCULATION_PROBLEM,
+        ),
+        ("REPLY_BY_CALCULATION", SupportAction.REPLY_BY_CALCULATION_PROBLEM),
+        ("click_keyboard", SupportAction.CLICK_KEYBOARD_BY_TEXT),
+        ("plugin", SupportAction.CUSTOM_PLUGIN),
+        ("2", SupportAction.SEND_DICE),
+        ("2", SupportAction.CLICK_KEYBOARD_BY_TEXT),
+        ("3", SupportAction.CLICK_KEYBOARD_BY_TEXT),
+    ],
+)
+def test_graph_actions_materialize_to_registered_models(name, kind):
+    params = {
+        SupportAction.SEND_TEXT: {"text": "/join"},
+        SupportAction.SEND_DICE: {"dice": "🎲"},
+        SupportAction.CLICK_KEYBOARD_BY_TEXT: {"text": "签到"},
+        SupportAction.KEYWORD_NOTIFY: {"keywords": ["签到"]},
+        SupportAction.JOIN_CHAT: {"chat": "@example_group"},
+        SupportAction.CUSTOM_PLUGIN: {"plugin_name": "example"},
+    }.get(kind, {"ai_prompt": "{{ vars.prompt }}"})
+    chat = SignChatV3(chat_id=123, actions=[SendTextAction(text="/join")])
+    node = ActionNode(id="test", action_type=name, params=params)
+    action = TelegramNodeExecutor(MagicMock(), chat).materialize_action(node)
+
+    assert isinstance(action, ACTION_MODEL_MAP[kind])
+    for key, value in params.items():
+        assert getattr(action, key) == value
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_graph_guard", [False, True])
+async def test_graph_skip_edge_is_used_by_runtime_and_checkpoint_transition(
+    use_graph_guard,
+):
+    chat = SignChatV3(
+        chat_id=123,
+        action_interval=0,
+        flow_graph={
+            "entry_node_id": "send",
+            "nodes": {
+                "send": {
+                    "action_type": "SEND_TEXT",
+                    "params": {
+                        "text": "/join",
+                        **(
+                            {}
+                            if use_graph_guard
+                            else {"skip_if_matched": "already joined"}
+                        ),
+                    },
+                    **(
+                        {"skip_if": "vars.already_joined == true"}
+                        if use_graph_guard
+                        else {}
+                    ),
+                    "on_skip_node_id": "after",
+                    "next_node_id": "unwanted",
+                },
+                "unwanted": {
+                    "action_type": "SEND_TEXT",
+                    "params": {"text": "/unwanted"},
+                },
+                "after": {"action_type": "SEND_TEXT", "params": {"text": "/after"}},
+            },
+        },
+    )
+    graph = ExecutionGraph.compile(chat)
+    assert "send -.->|on_skip| after" in MermaidGraphAdapter(graph).render()
+    assert not MermaidGraphAdapter.find_unreachable_nodes(graph)
+    runner = MagicMock(context=None)
+    runner.wait_for = AsyncMock(return_value=True)
+    ctx = ScopedFlowContext()
+    ctx.last_output = "Bot says ALREADY JOINED"
+    ctx.set_var("already_joined", True)
+    transitions = {}
+
+    def on_finish(node, outcome, _context):
+        transitions[node.id] = PulseFlowEngine.resolve_next_transition(
+            graph, node, outcome
+        )[0]
+
+    result = await PulseFlowEngine().run(
+        graph, ctx, TelegramNodeExecutor(runner, chat, graph), on_step_finish=on_finish
+    )
+
+    assert result["status"] == "success"
+    assert transitions["send"] == "after"
+    assert [call.args[1].text for call in runner.wait_for.await_args_list] == ["/after"]
+
+
+@pytest.mark.parametrize(
+    ("target", "error"), [("missing", "on_skip_node_id"), ("send", "环路")]
+)
+def test_graph_skip_edge_is_validated(target, error):
+    with pytest.raises(GraphValidationError, match=error):
+        GraphNormalizer.from_chat(
+            SimpleNamespace(
+                chat_id=123,
+                flow_graph={
+                    "entry_node_id": "send",
+                    "nodes": {
+                        "send": {
+                            "action_type": "SEND_TEXT",
+                            "params": {"text": "/join"},
+                            "on_skip_node_id": target,
+                        }
+                    },
+                },
+            )
+        )

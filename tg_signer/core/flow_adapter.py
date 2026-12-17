@@ -37,6 +37,15 @@ from tg_signer.core.template import (
     render_template_recursive,
 )
 
+_GRAPH_ACTION_TYPES = {
+    **{action.name: action for action in SupportAction},
+    **{str(action.value): action for action in SupportAction},
+    "CLICK_KEYBOARD": SupportAction.CLICK_KEYBOARD_BY_TEXT,
+    "CLICK_BUTTON_BY_CALCULATION": SupportAction.CLICK_BUTTON_BY_CALCULATION_PROBLEM,
+    "REPLY_BY_CALCULATION": SupportAction.REPLY_BY_CALCULATION_PROBLEM,
+    "PLUGIN": SupportAction.CUSTOM_PLUGIN,
+}
+
 
 def _copy_action_with(action: Any, **updates: Any) -> Any:
     if hasattr(action, "copy"):
@@ -112,23 +121,18 @@ class TelegramNodeExecutor:
             raw_act = node.metadata.get("raw_action")
 
         raw_type = getattr(node, "action_type", "")
-        support_act = None
-        if isinstance(raw_type, SupportAction):
-            support_act = raw_type
-        else:
-            act_type_str = str(raw_type or "").lower()
-            if act_type_str in ("send_text", "1"):
-                support_act = SupportAction.SEND_TEXT
-            elif act_type_str in ("click_keyboard", "click_keyboard_by_text", "2"):
-                support_act = SupportAction.CLICK_KEYBOARD_BY_TEXT
-            elif act_type_str in ("custom_plugin", "plugin", "99"):
-                support_act = SupportAction.CUSTOM_PLUGIN
-            elif act_type_str in ("join_chat", str(SupportAction.JOIN_CHAT.value)):
-                support_act = SupportAction.JOIN_CHAT
-
         params = dict(getattr(node, "params", {}) or {})
         if isinstance(raw_act, dict):
             params.update(raw_act)
+
+        if isinstance(raw_type, SupportAction):
+            support_act = raw_type
+        else:
+            name = str(raw_type).strip().upper()
+            support_act = _GRAPH_ACTION_TYPES.get(name)
+            # Older handwritten IR used "2" for clicking with a text parameter.
+            if name == "2" and "text" in params and "dice" not in params:
+                support_act = SupportAction.CLICK_KEYBOARD_BY_TEXT
 
         if (
             hasattr(node, "terminal_policy")

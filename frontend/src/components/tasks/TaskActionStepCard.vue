@@ -2,7 +2,7 @@
 /**
  * 单个任务动作步骤卡片：包含动作类型选择、主输入区、排序/删除工具栏与高级管道抽屉。
  */
-import { ref, computed, useId } from 'vue'
+import { ref, computed } from 'vue'
 import {
   Trash2,
   ArrowUp,
@@ -14,8 +14,9 @@ import {
 import CustomSelect from '../CustomSelect.vue'
 import TaskActionPluginConfig from './TaskActionPluginConfig.vue'
 import TaskActionReplyRules from './TaskActionReplyRules.vue'
+import TaskJoinChatConfig from './TaskJoinChatConfig.vue'
 import type { TaskActionItem, TaskActionType } from '../../lib/types'
-import { JOIN_CHAT_DAILY_LIMIT, JOIN_CHAT_MAX_INTERVAL_SECONDS, joinChatValidation } from '../../lib/task-form-utils'
+import { activeJoinReply } from '../../lib/task-join-chat-flow'
 import type { PluginInfo } from '../../lib/api'
 import { useI18n } from '../../composables/useI18n'
 
@@ -62,9 +63,6 @@ const actionTypeOptions = computed(() => [
   { label: t('taskForm.customPlugin'), value: 'custom_plugin', disabled: props.allowCustomPlugin === false },
 ])
 
-const joinChatId = useId()
-const joinChatErrors = computed(() => joinChatValidation(props.action))
-
 function selectActionType(value: string | number) {
   const nextType = value as TaskActionType
   if (nextType === props.action.type) return
@@ -72,11 +70,6 @@ function selectActionType(value: string | number) {
     props.action.value = ''
   }
   props.action.type = nextType
-}
-
-function updateJoinLimit(key: 'dailyLimit' | 'minIntervalSeconds', event: Event) {
-  const input = event.target as HTMLInputElement
-  props.action[key] = input.value === '' && !input.validity.badInput ? undefined : input.valueAsNumber
 }
 
 // 预设骰子/游戏表情
@@ -172,7 +165,7 @@ const hasActiveAdvancedOptions = computed(() =>
   >
     <div
       class="flex items-start gap-2 p-2 sm:p-3"
-      :class="{ 'flex-wrap sm:flex-nowrap': action.type === 'join_chat' }"
+      :class="{ 'flex-wrap': action.type === 'join_chat' }"
     >
       <!-- 拖拽把手 -->
       <div
@@ -197,7 +190,7 @@ const hasActiveAdvancedOptions = computed(() =>
       <!-- 动作具体输入/配置区 -->
       <div
         class="flex-1 min-w-0"
-        :class="{ 'order-last basis-full sm:order-none sm:basis-auto': action.type === 'join_chat' }"
+        :class="{ 'order-last basis-full': action.type === 'join_chat' }"
       >
         <!-- 1. 发送文本 -->
         <input
@@ -246,66 +239,7 @@ const hasActiveAdvancedOptions = computed(() =>
           </div>
         </div>
 
-        <div v-else-if="action.type === 'join_chat'" class="space-y-2 text-xs">
-          <label class="flex flex-col gap-1">
-            <span>{{ t('taskForm.joinChatTarget') }}</span>
-            <input
-              v-model="action.value"
-              :aria-label="t('taskForm.joinChatTarget')"
-              :aria-invalid="joinChatErrors.target"
-              :aria-describedby="`${joinChatId}-hint`"
-              :placeholder="t('taskForm.joinChatPlaceholder')"
-              autocomplete="off"
-              spellcheck="false"
-              class="ui-input !h-9 !text-xs !px-2 w-full"
-            />
-          </label>
-          <p
-            :id="`${joinChatId}-hint`"
-            :class="joinChatErrors.target && action.value ? 'text-[var(--sp-danger-text)]' : 'text-[var(--sp-text-muted)]'"
-          >
-            {{ t(joinChatErrors.target && action.value ? 'taskForm.joinChatTargetInvalid' : 'taskForm.joinChatTargetHint') }}
-          </p>
-          <div class="grid grid-cols-2 gap-2">
-            <label class="flex flex-col gap-1">
-              <span>{{ t('taskForm.joinChatDailyLimit') }}</span>
-              <input
-                type="number"
-                min="1"
-                :max="JOIN_CHAT_DAILY_LIMIT"
-                step="1"
-                :value="action.dailyLimit ?? ''"
-                :placeholder="String(JOIN_CHAT_DAILY_LIMIT)"
-                :aria-label="t('taskForm.joinChatDailyLimit')"
-                :aria-invalid="joinChatErrors.dailyLimit"
-                class="ui-input !h-9 !text-xs !px-2 w-full"
-                @input="updateJoinLimit('dailyLimit', $event)"
-              />
-              <span v-if="joinChatErrors.dailyLimit" class="text-[var(--sp-danger-text)]">
-                {{ t('taskForm.joinChatDailyLimitInvalid', { max: JOIN_CHAT_DAILY_LIMIT }) }}
-              </span>
-            </label>
-            <label class="flex flex-col gap-1">
-              <span>{{ t('taskForm.joinChatMinInterval') }}</span>
-              <input
-                type="number"
-                min="1"
-                :max="JOIN_CHAT_MAX_INTERVAL_SECONDS"
-                step="1"
-                :value="action.minIntervalSeconds ?? ''"
-                placeholder="1"
-                :aria-label="t('taskForm.joinChatMinInterval')"
-                :aria-invalid="joinChatErrors.interval"
-                class="ui-input !h-9 !text-xs !px-2 w-full"
-                @input="updateJoinLimit('minIntervalSeconds', $event)"
-              />
-              <span v-if="joinChatErrors.interval" class="text-[var(--sp-danger-text)]">
-                {{ t('taskForm.joinChatMinIntervalInvalid', { max: JOIN_CHAT_MAX_INTERVAL_SECONDS }) }}
-              </span>
-            </label>
-          </div>
-          <p class="text-[var(--sp-text-muted)]">{{ t('taskForm.joinChatSafeguardsHint') }}</p>
-        </div>
+        <TaskJoinChatConfig v-else-if="action.type === 'join_chat'" :action="action" :allow-automatic="allowJoinChat" />
 
         <!-- 4. 延迟 -->
         <input
@@ -365,7 +299,7 @@ const hasActiveAdvancedOptions = computed(() =>
       </div>
 
       <!-- 操作按钮：高级设置/上移/下移/删除 -->
-      <div class="flex items-center gap-0.5 shrink-0 pt-0.5">
+      <div class="flex items-center gap-0.5 shrink-0 pt-0.5" :class="{ 'ml-auto': action.type === 'join_chat' }">
         <button
           v-if="action.type !== 'delay'"
           type="button"
@@ -514,7 +448,7 @@ const hasActiveAdvancedOptions = computed(() =>
       <TaskActionReplyRules :action="action" />
 
       <!-- 宏变量快速填入 -->
-      <div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--sp-border)]">
+      <div v-if="!activeJoinReply(action)" class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--sp-border)]">
         <span class="text-[11px] text-[var(--sp-text-muted)] flex items-center gap-1">
           <Sparkles class="w-3 h-3 text-[var(--sp-warning)]" />
           {{ t('taskForm.macroHelper') }}:
