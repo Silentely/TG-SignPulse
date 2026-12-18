@@ -39,6 +39,12 @@ ADDITIVE_DEBUG_SCHEMAS = {
     "DebugStepResult",
     "DebugVersion",
 }
+# 恢复码特性新增两个 schema；EnableTOTPResponse/TOTPStatusResponse 仅新增字段，
+# 二者继续纳入稳定契约摘要，baseline 已随该 additive 字段更新。
+ADDITIVE_TOTP_RECOVERY_SCHEMAS = {
+    "RegenerateRecoveryCodesRequest",
+    "RegenerateRecoveryCodesResponse",
+}
 
 
 ADDITIVE_CLEANUP_PATHS = {
@@ -77,7 +83,7 @@ def _contract_digest(contract):
         ("plugins", "e05b3ad0ded5e61f16ffcd157f58ea4531d967a5aea70d503a86c55fc10ffe2e"),
         (
             "components",
-            "862b33d9920da7f0e294a8eaf0038bc1e317c9cf0d03ec9e228c2803b50a3f9c",
+            "5a1d5aacfd8252309d71faee61ca6ecde228ce8564167702fb6e6da07c374d9a",
         ),
     ],
 )
@@ -88,7 +94,10 @@ def test_batch8_openapi_contract(section, baseline_digest):
     if section == "components":
         schemas = schema["components"]["schemas"]
         additive_schemas = (
-            ADDITIVE_RUNTIME_SCHEMAS | ADDITIVE_CLEANUP_SCHEMAS | ADDITIVE_DEBUG_SCHEMAS
+            ADDITIVE_RUNTIME_SCHEMAS
+            | ADDITIVE_CLEANUP_SCHEMAS
+            | ADDITIVE_DEBUG_SCHEMAS
+            | ADDITIVE_TOTP_RECOVERY_SCHEMAS
         )
         assert additive_schemas <= schemas.keys()
         contract = {

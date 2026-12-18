@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, toRef, watch, onUnmounted } from 'vue'
-import { RefreshCw } from '@lucide/vue'
+import { Copy, Download, RefreshCw } from '@lucide/vue'
 import { useRouter } from 'vue-router'
 import Modal from '../Modal.vue'
-import { changePassword, changeUsername, getTOTPStatus, setupTOTP, fetchTOTPQRCode, enableTOTP, disableTOTP } from '../../lib/api'
+import { changePassword, changeUsername, getTOTPStatus, setupTOTP, fetchTOTPQRCode, enableTOTP, disableTOTP, regenerateRecoveryCodes } from '../../lib/api'
 import { getAuthToken } from '../../lib/api/core'
+import { copyToClipboard } from '../../lib/clipboard'
+import { downloadBlob } from '../../lib/download'
 import { useI18n } from '../../composables/useI18n'
 import { useToast } from '../../composables/useToast'
 import { useFormDirtyGuard } from '../../composables/useFormDirtyGuard'
@@ -87,6 +89,19 @@ const qrUrl = ref('')
 const qrLoadFailed = ref(false)
 const totpCode = ref('')
 const totpSecret = ref('')
+const recoveryCodes = ref<string[]>([])
+const recoveryRemaining = ref(0)
+const recoveryCopied = ref(false)
+const showRegenerate = ref(false)
+const regeneratePassword = ref('')
+
+const resetRecoveryState = () => {
+  recoveryCodes.value = []
+  recoveryRemaining.value = 0
+  recoveryCopied.value = false
+  showRegenerate.value = false
+  regeneratePassword.value = ''
+}
 
 /** 回收二维码 blob URL：关闭/重新获取/卸载时调用，防止会话内累积泄漏 */
 const revokeQrUrl = () => {
@@ -114,7 +129,12 @@ const checkTOTP = async () => {
     const res = await getTOTPStatus(token)
     if (!totpGuard.isCurrent(seq)) return
     totpEnabled.value = res.enabled
+    recoveryRemaining.value = res.recovery_codes_remaining ?? 0
     if (!res.enabled) {
+      recoveryCodes.value = []
+      recoveryCopied.value = false
+      showRegenerate.value = false
+      regeneratePassword.value = ''
       // Must call setup first to generate a pending secret, then fetch QR
       const setupRes = await setupTOTP(token)
       if (!totpGuard.isCurrent(seq)) return
@@ -142,11 +162,12 @@ watch(() => props.isOpen, (val) => {
   if (val) {
     checkTOTP()
   } else {
-    // 关闭时使在途 TOTP 响应失效，并重置状态
+    // 关闭时使在途 TOTP 响应失效，并重置状态（恢复码仅展示一次，关闭即清除）
     totpGuard.invalidate()
     revokeQrUrl()
     totpCode.value = ''
     totpSecret.value = ''
+    resetRecoveryState()
     activeTab.value = 'username'
     error.value = ''
     successMessage.value = ''
@@ -161,7 +182,11 @@ const handleEnableTOTP = async () => {
   loading.value = true
   error.value = ''
   try {
-    await enableTOTP(token, totpCode.value)
+    const res = await enableTOTP(token, totpCode.value)
+    totpEnabled.value = true
+    recoveryCodes.value = Array.isArray(res.recovery_codes) ? res.recovery_codes : []
+    recoveryRemaining.value = recoveryCodes.value.length
+    recoveryCopied.value = false
     successMessage.value = t('profile.totpEnableSuccess')
     toast.success(t('profile.totpEnableSuccess'))
     totpCode.value = ''
@@ -182,12 +207,66 @@ const handleDisableTOTP = async () => {
   error.value = ''
   try {
     await disableTOTP(token, totpCode.value)
+    totpEnabled.value = false
     successMessage.value = t('profile.totpDisableSuccess')
     toast.success(t('profile.totpDisableSuccess'))
     totpCode.value = ''
+    resetRecoveryState()
     await checkTOTP()
   } catch (e: unknown) {
     error.value = getLocalizedErrorMessage(e, t, t('profile.disableFailed'))
+  } finally {
+    loading.value = false
+  }
+}
+
+const handleCopyRecoveryCodes = async () => {
+  if (!recoveryCodes.value.length) return
+  const copied = await copyToClipboard(recoveryCodes.value.join('\n'))
+  recoveryCopied.value = copied
+  if (copied) toast.success(t('profile.recoveryCodesCopied'))
+  else toast.error(t('profile.recoveryCodesCopyFailed'))
+}
+
+const handleDownloadRecoveryCodes = () => {
+  if (!recoveryCodes.value.length) return
+  const content = [
+    'TG-SignPulse 2FA Recovery Codes',
+    '',
+    ...recoveryCodes.value,
+    '',
+    'Each recovery code can be used once. Store this file offline.',
+  ].join('\n') + '\n'
+  downloadBlob(
+    new Blob([content], { type: 'text/plain;charset=utf-8' }),
+    'tg-signpulse-recovery-codes.txt',
+  )
+}
+
+const dismissRecoveryCodes = () => {
+  recoveryCodes.value = []
+  recoveryCopied.value = false
+}
+
+const handleRegenerateRecoveryCodes = async () => {
+  if (!regeneratePassword.value || loading.value) return
+  const token = getAuthToken()
+  if (!token) return
+
+  loading.value = true
+  error.value = ''
+  try {
+    const res = await regenerateRecoveryCodes(token, regeneratePassword.value)
+    recoveryCodes.value = Array.isArray(res.recovery_codes) ? res.recovery_codes : []
+    recoveryRemaining.value = res.recovery_codes_remaining ?? recoveryCodes.value.length
+    recoveryCopied.value = false
+    showRegenerate.value = false
+    regeneratePassword.value = ''
+    successMessage.value = t('profile.recoveryCodesRegenerated')
+    toast.success(t('profile.recoveryCodesRegenerated'))
+    await checkTOTP()
+  } catch (e: unknown) {
+    error.value = getLocalizedErrorMessage(e, t, t('profile.regenerateRecoveryFailed'))
   } finally {
     loading.value = false
   }
@@ -204,7 +283,8 @@ const isDirty = computed(() =>
     usernameForm.value.password.trim() ||
     form.value.old_password.trim() ||
     form.value.new_password.trim() ||
-    totpCode.value.trim(),
+    totpCode.value.trim() ||
+    regeneratePassword.value.trim(),
   ),
 )
 
@@ -334,6 +414,106 @@ onUnmounted(() => {
           <div class="w-2 h-2 rounded-full bg-[var(--sp-success)] shrink-0"></div>
           <p class="text-sm text-[var(--sp-success-text)] font-medium">{{ t('profile.totpEnabled') }}</p>
         </div>
+
+        <div
+          v-if="recoveryCodes.length"
+          data-testid="recovery-codes-panel"
+          class="space-y-2.5 p-3 rounded-[var(--sp-radius)] border border-[var(--sp-warning)]/40 bg-[var(--sp-warning-soft)]"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-xs font-semibold text-[var(--sp-warning-text)]">{{ t('profile.recoveryCodesTitle') }}</p>
+            <span class="text-[10px] font-mono text-[var(--sp-warning-text)]">{{ recoveryCodes.length }}</span>
+          </div>
+          <p class="text-[11px] leading-relaxed text-[var(--sp-text-muted)]">{{ t('profile.recoveryCodesHint') }}</p>
+          <div class="grid grid-cols-2 gap-1.5">
+            <code
+              v-for="code in recoveryCodes"
+              :key="code"
+              class="rounded-[var(--sp-radius-sm)] border border-[var(--sp-border)] bg-[var(--sp-surface)] px-2 py-1.5 text-center text-xs font-mono font-semibold text-[var(--sp-text)] select-all"
+            >{{ code }}</code>
+          </div>
+          <div class="flex flex-wrap gap-1.5 pt-0.5">
+            <button
+              type="button"
+              data-testid="copy-recovery-codes"
+              class="ui-btn-secondary !px-2.5 !py-1.5 !text-xs cursor-pointer inline-flex items-center gap-1"
+              @click="handleCopyRecoveryCodes"
+            >
+              <Copy class="w-3 h-3" />
+              {{ recoveryCopied ? t('profile.recoveryCodesCopied') : t('profile.copyRecoveryCodes') }}
+            </button>
+            <button
+              type="button"
+              data-testid="download-recovery-codes"
+              class="ui-btn-secondary !px-2.5 !py-1.5 !text-xs cursor-pointer inline-flex items-center gap-1"
+              @click="handleDownloadRecoveryCodes"
+            >
+              <Download class="w-3 h-3" />
+              {{ t('profile.downloadRecoveryCodes') }}
+            </button>
+            <button
+              type="button"
+              data-testid="recovery-codes-dismiss"
+              class="ui-btn-secondary !px-2.5 !py-1.5 !text-xs cursor-pointer"
+              @click="dismissRecoveryCodes"
+            >
+              {{ t('profile.recoveryCodesSaved') }}
+            </button>
+          </div>
+        </div>
+
+        <div
+          data-testid="recovery-codes-status"
+          class="space-y-2.5 p-3 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)]"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-xs text-[var(--sp-text-muted)]">{{ t('profile.recoveryCodesRemaining') }}</p>
+            <span data-testid="recovery-codes-remaining" class="text-xs font-mono font-semibold text-[var(--sp-text)]">{{ recoveryRemaining }}</span>
+          </div>
+          <button
+            v-if="!showRegenerate"
+            type="button"
+            data-testid="regenerate-recovery-toggle"
+            class="ui-btn-secondary w-full !py-2 !text-xs cursor-pointer"
+            @click="showRegenerate = true; error = ''"
+          >
+            {{ t('profile.regenerateRecoveryCodes') }}
+          </button>
+          <div v-else class="space-y-2">
+            <p class="text-[11px] leading-relaxed text-[var(--sp-text-muted)]">{{ t('profile.regenerateRecoveryHint') }}</p>
+            <label class="ui-label" for="profile-regenerate-password">{{ t('profile.currentPassword') }}</label>
+            <input
+              id="profile-regenerate-password"
+              v-model="regeneratePassword"
+              type="password"
+              autocomplete="current-password"
+              :placeholder="t('profile.currentPasswordPlaceholder')"
+              :disabled="loading"
+              class="ui-input"
+              @keyup.enter="handleRegenerateRecoveryCodes"
+            >
+            <div class="flex gap-2">
+              <button
+                type="button"
+                data-testid="regenerate-recovery-confirm"
+                :disabled="loading || !regeneratePassword"
+                class="ui-btn-primary flex-1 !py-2 !text-xs cursor-pointer"
+                @click="handleRegenerateRecoveryCodes"
+              >
+                {{ loading ? t('common.processing') : t('profile.confirmRegenerateRecovery') }}
+              </button>
+              <button
+                type="button"
+                :disabled="loading"
+                class="ui-btn-secondary !px-3 !py-2 !text-xs cursor-pointer"
+                @click="showRegenerate = false; regeneratePassword = ''"
+              >
+                {{ t('common.cancel') }}
+              </button>
+            </div>
+          </div>
+        </div>
+
         <p class="text-xs text-[var(--sp-text-muted)]">{{ t('profile.totpDisableHint') }}</p>
         <label class="ui-label" for="profile-totp-code">{{ t('profile.totpCode') }}</label>
         <input id="profile-totp-code" v-model="totpCode" type="text" inputmode="numeric" autocomplete="one-time-code" :placeholder="t('profile.totpCodePlaceholder')" maxlength="6" class="ui-input text-center font-mono tracking-widest">
@@ -370,7 +550,8 @@ onUnmounted(() => {
         <p class="text-xs text-[var(--sp-text-muted)]">{{ t('profile.totpVerifyHint') }}</p>
         <label class="ui-label" for="profile-totp-code-enable">{{ t('profile.totpCode') }}</label>
         <input id="profile-totp-code-enable" v-model="totpCode" type="text" inputmode="numeric" autocomplete="one-time-code" :placeholder="t('profile.totpCodePlaceholder')" maxlength="6" class="ui-input text-center font-mono tracking-widest">
-        <button 
+        <button
+          data-testid="enable-totp-button"
           @click="handleEnableTOTP"
           :disabled="loading || !totpCode"
           class="ui-btn-primary w-full !py-2.5"

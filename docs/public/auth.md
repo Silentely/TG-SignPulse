@@ -14,7 +14,7 @@
 | 方案 | JWT Bearer（HS256） |
 | 登录 | `POST /api/auth/login`（JSON 请求体，见下方示例） |
 | Token 用法 | `Authorization: Bearer <access_token>` |
-| 可选二步验证 | 用户启用 TOTP 时，登录需附带 `totp_code` |
+| 可选二步验证 | 用户启用 TOTP 时，登录需附带 `totp_code`（6 位 TOTP 验证码或 `XXXX-XXXX` 一次性恢复码） |
 | 发现元数据 | 见 `/.well-known/oauth-protected-resource` 与 `/.well-known/oauth-authorization-server` |
 
 ## 自托管面板注册 / 开通
@@ -58,9 +58,9 @@ Content-Type: application/json
 }
 ```
 
-此响应表示需要继续二步验证，不包含 `access_token`，不能用于访问受保护 API。收集 6 位验证码后，将账号、密码和 `totp_code` 一起重新提交到登录接口。只有完整认证成功后才会返回 Token。
+此响应表示需要继续二步验证，不包含 `access_token`，不能用于访问受保护 API。收集 6 位验证码（或启用 TOTP 时保存的一次性恢复码）后，将账号、密码和 `totp_code` 一起重新提交到登录接口。恢复码可省略连字符并忽略大小写，每枚仅可使用一次。只有完整认证成功后才会返回 Token。
 
-账号或密码错误返回 HTTP `401`；验证码错误返回 HTTP `401`，响应中的 `detail` 为 `TOTP_INVALID`；尝试次数过多返回 HTTP `429`。
+账号或密码错误返回 HTTP `401`；验证码或恢复码错误返回 HTTP `401`，响应中的 `detail` 为 `TOTP_INVALID`；尝试次数过多返回 HTTP `429`。
 
 升级到此响应格式时，请同步更新前后端。已经打开的旧版登录页需要刷新后才能识别 `requires_totp` 响应；新版页面仍兼容旧版后端的 `TOTP_REQUIRED_OR_INVALID` 错误响应。
 

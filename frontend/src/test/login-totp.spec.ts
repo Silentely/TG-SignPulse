@@ -56,6 +56,26 @@ describe('login TOTP steps', () => {
     expect(mocks.login).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['ABCD-EFGH', 'abcd-efgh', 'ABCDEFGH'])('accepts one-time recovery code %s', async code => {
+    const wrapper = await challenge()
+    mocks.login.mockResolvedValueOnce({ access_token: 'recovery-token', token_type: 'bearer' })
+    await wrapper.get('#login-totp').setValue(code)
+    expect((wrapper.get('button[type="submit"]').element as HTMLButtonElement).disabled).toBe(false)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.login).toHaveBeenLastCalledWith({ username: 'admin', password: 'password', totp_code: code })
+    expect(mocks.setToken).toHaveBeenCalledWith('recovery-token')
+    expect(mocks.replace).toHaveBeenCalledWith('/dashboard')
+  })
+
+  it.each(['ABCD-EFGI', '1234-5678', 'ABCD-EFG', 'ABCD-EFGHJ'])('blocks invalid recovery-like code %s', async code => {
+    const wrapper = await challenge()
+    await wrapper.get('#login-totp').setValue(code)
+    expect((wrapper.get('button[type="submit"]').element as HTMLButtonElement).disabled).toBe(true)
+    await wrapper.get('form').trigger('submit')
+    expect(mocks.login).toHaveBeenCalledTimes(1)
+  })
+
   it('submits a complete code then stores the token and navigates', async () => {
     const wrapper = await challenge()
     mocks.login.mockResolvedValueOnce({ access_token: 'verified-token', token_type: 'bearer' })

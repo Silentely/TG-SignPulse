@@ -9,10 +9,10 @@ from backend.models.user import User
 
 
 def test_migrations_reproduce_and_fix_missing_token_epoch(tmp_path):
-    """精确复现并修复用户现场问题：旧版数据库已有 users 表与 totp_secret，但缺少 token_epoch。"""
+    """精确复现并修复用户现场问题：数据库已有 users 表与 TOTP 列，但缺少 token_epoch。"""
     db_file = tmp_path / "user_scene.db"
 
-    # 1. 模拟用户线上环境：包含 totp_secret，但缺少 token_epoch
+    # 1. 模拟用户线上环境：包含 TOTP 列，但缺少 token_epoch
     raw_conn = sqlite3.connect(db_file)
     raw_conn.execute(
         """
@@ -21,6 +21,7 @@ def test_migrations_reproduce_and_fix_missing_token_epoch(tmp_path):
             username VARCHAR(50) NOT NULL UNIQUE,
             password_hash VARCHAR(255) NOT NULL,
             totp_secret VARCHAR(64),
+            totp_recovery_codes TEXT,
             created_at DATETIME NOT NULL
         )
         """
@@ -96,12 +97,14 @@ def test_migrations_missing_both_totp_and_epoch(tmp_path):
     columns = {col["name"] for col in inspector.get_columns("users")}
     assert "token_epoch" in columns
     assert "totp_secret" in columns
+    assert "totp_recovery_codes" in columns
 
     with SessionLocal() as session:
         user = session.query(User).filter_by(username="legacy_user").first()
         assert user is not None
         assert int(user.token_epoch) == 1
         assert user.totp_secret is None
+        assert user.totp_recovery_codes is None
 
 
 def test_migrations_on_fresh_database(tmp_path):

@@ -25,7 +25,13 @@ const loading = ref(false)
 const totpInput = ref<HTMLInputElement | null>(null)
 
 const usernameInput = ref<HTMLInputElement | null>(null)
-const isTotpValid = computed(() => /^[0-9]{6}$/.test(totpCode.value))
+const RECOVERY_CODE_RE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/
+const normalizeSecondFactor = (value: string) => value.replace(/[\s-]+/g, '').toUpperCase()
+const isTotpValid = computed(() => {
+  const raw = totpCode.value.trim()
+  if (/^\d{6}$/.test(raw.replace(/\s+/g, ''))) return true
+  return RECOVERY_CODE_RE.test(normalizeSecondFactor(raw))
+})
 
 const handleTotpInput = () => {
   errorMsg.value = ''
@@ -293,18 +299,17 @@ const openGithub = () => {
                 ref="totpInput"
                 v-model="totpCode"
                 type="text"
-                inputmode="numeric"
                 autocomplete="one-time-code"
-                maxlength="6"
-                minlength="6"
-                pattern="[0-9]{6}"
+                autocapitalize="characters"
+                spellcheck="false"
+                maxlength="16"
                 :disabled="loading"
                 aria-describedby="login-totp-hint"
                 :aria-invalid="Boolean(errorMsg)"
                 required
                 aria-required="true"
                 :placeholder="t('login.totpPlaceholder')"
-                class="ui-input tracking-[0.35em] text-center font-mono text-base sp-tabular"
+                class="ui-input tracking-[0.2em] text-center font-mono text-base sp-tabular"
                 @input="handleTotpInput"
               >
             </div>

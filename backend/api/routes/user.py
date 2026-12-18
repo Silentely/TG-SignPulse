@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 import io
+import logging
 import time
 from dataclasses import dataclass
-from typing import Optional
+from typing import List, Optional
 
 import pyotp
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from backend.core.auth import (
@@ -19,7 +20,17 @@ from backend.core.auth import (
     verify_totp,
 )
 from backend.core.database import get_db
+from backend.core.rate_limit import get_client_identifier, get_rate_limiter
 from backend.core.security import hash_password, verify_password
+from backend.core.totp import (
+    TotpSecretError,
+    build_recovery_records,
+    decrypt_totp_secret,
+    encrypt_totp_secret,
+    generate_recovery_codes,
+    recovery_codes_remaining,
+    serialize_recovery_records,
+)
 from backend.models.user import User
 from backend.services.users import cleanup_bootstrap_password_file
 
@@ -29,6 +40,8 @@ except Exception:  # pragma: no cover - optional dependency fallback
     qrcode = None
 
 router = APIRouter()
+logger = logging.getLogger("backend.user")
+rate_limiter = get_rate_limiter()
 
 _FALLBACK_PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
@@ -102,6 +115,7 @@ class ChangeUsernameResponse(BaseModel):
 class TOTPStatusResponse(BaseModel):
     enabled: bool
     secret: Optional[str] = None
+    recovery_codes_remaining: int = 0
 
 
 class EnableTOTPRequest(BaseModel):
@@ -111,6 +125,7 @@ class EnableTOTPRequest(BaseModel):
 class EnableTOTPResponse(BaseModel):
     success: bool
     message: str
+    recovery_codes: List[str] = Field(default_factory=list)
 
 
 class DisableTOTPRequest(BaseModel):
@@ -120,6 +135,17 @@ class DisableTOTPRequest(BaseModel):
 class DisableTOTPResponse(BaseModel):
     success: bool
     message: str
+
+
+class RegenerateRecoveryCodesRequest(BaseModel):
+    password: str
+
+
+class RegenerateRecoveryCodesResponse(BaseModel):
+    success: bool
+    message: str
+    recovery_codes: List[str] = Field(default_factory=list)
+    recovery_codes_remaining: int = 0
 
 
 @router.put("/password", response_model=ChangePasswordResponse)
@@ -216,6 +242,9 @@ def get_totp_status(current_user: User = Depends(get_current_user)):
     return TOTPStatusResponse(
         enabled=bool(current_user.totp_secret),
         secret=None,
+        recovery_codes_remaining=recovery_codes_remaining(
+            current_user.totp_recovery_codes
+        ),
     )
 
 
@@ -237,7 +266,15 @@ def get_totp_qrcode(
     current_user: User = Depends(get_current_user),
 ):
 
-    secret = get_pending_totp_secret(current_user.id) or current_user.totp_secret
+    secret = get_pending_totp_secret(current_user.id)
+    if not secret and current_user.totp_secret:
+        try:
+            secret = decrypt_totp_secret(current_user.totp_secret)
+        except TotpSecretError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="无法读取两步验证密钥，请检查 APP_SECRET_KEY 配置或重置两步验证",
+            )
     if not secret:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -280,11 +317,36 @@ def enable_totp(
             detail="验证码错误",
         )
 
-    current_user.totp_secret = pending_secret
-    db.commit()
-    clear_pending_totp_secret(current_user.id)
+    user_id = current_user.id
+    recovery_codes = generate_recovery_codes()
+    try:
+        encrypted_secret = encrypt_totp_secret(pending_secret)
+        recovery_records = build_recovery_records(recovery_codes)
+    except Exception:
+        logger.warning("启用两步验证时生成加密配置失败 user_id=%s", user_id)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="无法保存两步验证配置，请检查 APP_SECRET_KEY 配置",
+        )
 
-    return EnableTOTPResponse(success=True, message="两步验证已启用")
+    current_user.totp_secret = encrypted_secret
+    current_user.totp_recovery_codes = serialize_recovery_records(recovery_records)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.warning("启用两步验证时保存失败 user_id=%s", user_id)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="两步验证配置保存失败，请稍后重试",
+        )
+    clear_pending_totp_secret(user_id)
+
+    return EnableTOTPResponse(
+        success=True,
+        message="两步验证已启用",
+        recovery_codes=recovery_codes,
+    )
 
 
 @router.post("/totp/cancel", response_model=DisableTOTPResponse)
@@ -305,16 +367,22 @@ def disable_totp(
             detail="2FA 未启用",
         )
 
-    if not verify_totp(current_user.totp_secret, request.totp_code):
+    try:
+        current_secret = decrypt_totp_secret(current_user.totp_secret)
+    except TotpSecretError:
+        current_secret = None
+    if not current_secret or not verify_totp(current_secret, request.totp_code):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="验证码错误",
         )
 
+    user_id = current_user.id
     current_user.totp_secret = None
+    current_user.totp_recovery_codes = None
     revoke_user_tokens(db, current_user)
     db.commit()
-    clear_pending_totp_secret(current_user.id)
+    clear_pending_totp_secret(user_id)
 
     return DisableTOTPResponse(success=True, message="两步验证已禁用")
 
@@ -330,7 +398,70 @@ def reset_totp(
             detail="已启用两步验证的用户无法直接重置，请调用 /totp/disable 进行验证关闭",
         )
     current_user.totp_secret = None
+    current_user.totp_recovery_codes = None
     revoke_user_tokens(db, current_user)
     db.commit()
     clear_pending_totp_secret(current_user.id)
     return DisableTOTPResponse(success=True, message="两步验证已重置")
+
+
+@router.post(
+    "/totp/recovery-codes/regenerate",
+    response_model=RegenerateRecoveryCodesResponse,
+)
+def regenerate_recovery_codes(
+    request: RegenerateRecoveryCodesRequest,
+    http_request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """校验当前密码后重新生成一次性恢复码，旧恢复码立即失效。"""
+    user_id = current_user.id
+    rate_key = f"{get_client_identifier(http_request)}|{user_id}"
+    rate_limiter.hit(
+        scope="user.totp_recovery.regenerate",
+        key=rate_key,
+        max_attempts=5,
+        window_seconds=600,
+        block_seconds=900,
+        detail="Too many recovery code regeneration attempts. Please try again later.",
+    )
+
+    if not current_user.totp_secret:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="2FA 未启用",
+        )
+    if not verify_password(request.password or "", current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="密码错误",
+        )
+
+    recovery_codes = generate_recovery_codes()
+    try:
+        recovery_records = build_recovery_records(recovery_codes)
+    except Exception:
+        logger.warning("重新生成恢复码失败 user_id=%s", user_id)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="恢复码生成失败，请稍后重试",
+        )
+
+    current_user.totp_recovery_codes = serialize_recovery_records(recovery_records)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.warning("保存重新生成的恢复码失败 user_id=%s", user_id)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="恢复码保存失败，请稍后重试",
+        )
+    rate_limiter.reset("user.totp_recovery.regenerate", rate_key)
+    return RegenerateRecoveryCodesResponse(
+        success=True,
+        message="恢复码已重新生成，旧恢复码已失效",
+        recovery_codes=recovery_codes,
+        recovery_codes_remaining=len(recovery_codes),
+    )

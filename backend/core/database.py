@@ -16,7 +16,7 @@ logger = logging.getLogger("backend.database")
 Base = declarative_base()
 
 # 当前代码期望的数据库 schema 版本。新增结构变更时递增版本号并追加迁移函数。
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _engine: Optional[Engine] = None
 _SessionLocal: Optional[sessionmaker] = None
@@ -172,12 +172,30 @@ def _migrate_to_v4(conn: Connection) -> None:
     DebugSessionModel.__table__.create(bind=conn, checkfirst=True)
 
 
+def _migrate_to_v5(conn: Connection) -> None:
+    """v5：TOTP 恢复码列 + 将 totp_secret 扩为 Text 以容纳 Fernet 密文。
+
+    SQLite 不强制列长度，无需改列类型；PostgreSQL 需显式扩列，否则旧
+    VARCHAR(64) 会截断 ``fernet:`` 密文导致无法解密。
+    """
+    inspector = inspect(conn)
+    if "users" not in set(inspector.get_table_names()):
+        return
+    columns = {col["name"] for col in inspector.get_columns("users")}
+    if "totp_recovery_codes" not in columns:
+        logger.info("数据库迁移 v5：补齐 users.totp_recovery_codes 列")
+        conn.execute(text("ALTER TABLE users ADD COLUMN totp_recovery_codes TEXT"))
+    if conn.dialect.name in ("postgresql", "postgres") and "totp_secret" in columns:
+        conn.execute(text("ALTER TABLE users ALTER COLUMN totp_secret TYPE TEXT"))
+
+
 # 版本号 -> 迁移函数。必须连续覆盖 1..SCHEMA_VERSION，缺失时启动报错。
 MIGRATIONS: dict[int, Callable[[Connection], None]] = {
     1: _migrate_to_v1,
     2: _migrate_to_v2,
     3: _migrate_to_v3,
     4: _migrate_to_v4,
+    5: _migrate_to_v5,
 }
 
 _SCHEMA_VERSION_DDL = """

@@ -236,6 +236,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/user/totp/recovery-codes/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Regenerate Recovery Codes
+         * @description 校验当前密码后重新生成一次性恢复码，旧恢复码立即失效。
+         */
+        post: operations["regenerate_recovery_codes_api_user_totp_recovery_codes_regenerate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/accounts/{account_name}/cleanup/targets": {
         parameters: {
             query?: never;
@@ -4541,6 +4561,8 @@ export interface components {
             success: boolean;
             /** Message */
             message: string;
+            /** Recovery Codes */
+            recovery_codes?: string[];
         };
         /**
          * ExecutionStatus
@@ -5872,6 +5894,25 @@ export interface components {
          * @enum {string}
          */
         QueueJobStatus: "queued" | "leased" | "running" | "succeeded" | "failed" | "cancelled" | "expired";
+        /** RegenerateRecoveryCodesRequest */
+        RegenerateRecoveryCodesRequest: {
+            /** Password */
+            password: string;
+        };
+        /** RegenerateRecoveryCodesResponse */
+        RegenerateRecoveryCodesResponse: {
+            /** Success */
+            success: boolean;
+            /** Message */
+            message: string;
+            /** Recovery Codes */
+            recovery_codes?: string[];
+            /**
+             * Recovery Codes Remaining
+             * @default 0
+             */
+            recovery_codes_remaining: number;
+        };
         /** ReloadPluginsResponse */
         ReloadPluginsResponse: {
             /** Count */
@@ -6968,6 +7009,11 @@ export interface components {
             enabled: boolean;
             /** Secret */
             secret?: string;
+            /**
+             * Recovery Codes Remaining
+             * @default 0
+             */
+            recovery_codes_remaining: number;
         };
         /** TaskHistoryItem */
         TaskHistoryItem: {
@@ -7807,6 +7853,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DisableTOTPResponse"];
+                };
+            };
+        };
+    };
+    regenerate_recovery_codes_api_user_totp_recovery_codes_regenerate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegenerateRecoveryCodesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegenerateRecoveryCodesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

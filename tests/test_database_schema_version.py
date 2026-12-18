@@ -73,7 +73,7 @@ def test_fresh_database_records_current_version_and_is_idempotent(tmp_path):
     } <= set(inspector.get_table_names())
 
     columns = {col["name"] for col in inspector.get_columns("users")}
-    assert {"totp_secret", "token_epoch"} <= columns
+    assert {"totp_secret", "totp_recovery_codes", "token_epoch"} <= columns
 
 
 def test_legacy_database_upgrades_without_data_loss(tmp_path):
@@ -83,7 +83,7 @@ def test_legacy_database_upgrades_without_data_loss(tmp_path):
 
     inspector = inspect(engine)
     columns = {col["name"] for col in inspector.get_columns("users")}
-    assert {"totp_secret", "token_epoch"} <= columns
+    assert {"totp_secret", "totp_recovery_codes", "token_epoch"} <= columns
     assert {"execution_queue", "schedule_plans"} <= set(inspector.get_table_names())
     assert {
         "flow_runs",
@@ -233,3 +233,64 @@ def test_legacy_database_without_durable_tables_self_heals_and_is_reentrant(
         "flow_checkpoints",
         "flow_operation_intents",
     } <= set(inspector.get_table_names())
+
+
+def test_v4_database_migrates_recovery_codes_column_without_data_loss(tmp_path):
+    """v4 旧库升级到 v5：补齐 totp_recovery_codes 列且保留原 TOTP 数据，重复执行幂等。"""
+    db_file = tmp_path / "v4_recovery.db"
+    raw = sqlite3.connect(db_file)
+    raw.execute(
+        """
+        CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username VARCHAR(50) NOT NULL UNIQUE,
+            password_hash VARCHAR(255) NOT NULL,
+            totp_secret VARCHAR(64),
+            token_epoch INTEGER NOT NULL DEFAULT 1,
+            created_at DATETIME NOT NULL
+        )
+        """
+    )
+    raw.execute(
+        """
+        INSERT INTO users (username, password_hash, totp_secret, token_epoch, created_at)
+        VALUES ('legacy_totp', 'hashed_pw', 'JBSWY3DPEHPK3PXP', 2, '2026-01-01 00:00:00')
+        """
+    )
+    raw.execute(
+        """
+        CREATE TABLE schema_version (
+            version INTEGER PRIMARY KEY,
+            applied_at VARCHAR(64) NOT NULL
+        )
+        """
+    )
+    for version in range(1, 5):
+        raw.execute(
+            "INSERT INTO schema_version (version, applied_at) VALUES (?, ?)",
+            (version, "2026-01-01T00:00:00Z"),
+        )
+    raw.commit()
+    raw.close()
+
+    engine = create_engine(f"sqlite:///{db_file}")
+    database.run_migrations(engine)
+    database.run_migrations(engine)  # 幂等
+
+    inspector = inspect(engine)
+    columns = {col["name"] for col in inspector.get_columns("users")}
+    assert "totp_recovery_codes" in columns
+    assert [int(row[0]) for row in _schema_rows(engine)] == list(
+        range(1, database.SCHEMA_VERSION + 1)
+    )
+
+    with engine.connect() as conn:
+        row = conn.execute(
+            text(
+                "SELECT username, totp_secret, token_epoch FROM users "
+                "WHERE username='legacy_totp'"
+            )
+        ).one()
+    assert row[0] == "legacy_totp"
+    assert row[1] == "JBSWY3DPEHPK3PXP"
+    assert int(row[2]) == 2

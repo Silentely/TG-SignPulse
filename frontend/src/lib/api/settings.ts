@@ -12,11 +12,30 @@ export const changePassword = (token: string, oldPassword: string, newPassword: 
     body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
   }, token);
 
+export interface TOTPStatus {
+  enabled: boolean;
+  secret?: string;
+  recovery_codes_remaining: number;
+}
+
+export interface EnableTOTPResult {
+  success: boolean;
+  message: string;
+  recovery_codes: string[];
+}
+
+export interface RegenerateRecoveryCodesResult {
+  success: boolean;
+  message: string;
+  recovery_codes: string[];
+  recovery_codes_remaining: number;
+}
+
 export const getTOTPStatus = (token: string) =>
-  request<{ enabled: boolean; secret?: string }>("/user/totp/status", {}, token);
+  request<TOTPStatus>("/user/totp/status", {}, token);
 
 export const setupTOTP = (token: string) =>
-  request<{ enabled: boolean; secret: string }>("/user/totp/setup", {
+  request<{ enabled: boolean; secret: string; recovery_codes_remaining?: number }>("/user/totp/setup", {
     method: "POST",
   }, token);
 
@@ -26,7 +45,7 @@ export const fetchTOTPQRCode = async (token: string) => {
 };
 
 export const enableTOTP = (token: string, totpCode: string) =>
-  request<{ success: boolean; message: string }>("/user/totp/enable", {
+  request<EnableTOTPResult>("/user/totp/enable", {
     method: "POST",
     body: JSON.stringify({ totp_code: totpCode }),
   }, token);
@@ -35,6 +54,12 @@ export const disableTOTP = (token: string, totpCode: string) =>
   request<{ success: boolean; message: string }>("/user/totp/disable", {
     method: "POST",
     body: JSON.stringify({ totp_code: totpCode }),
+  }, token);
+
+export const regenerateRecoveryCodes = (token: string, password: string) =>
+  request<RegenerateRecoveryCodesResult>("/user/totp/recovery-codes/regenerate", {
+    method: "POST",
+    body: JSON.stringify({ password }),
   }, token);
 
 export interface ChangeUsernameResponse {
