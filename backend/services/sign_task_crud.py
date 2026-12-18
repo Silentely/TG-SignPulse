@@ -17,6 +17,7 @@ from backend.services.sign_task_config_inspect import (
     validate_chats_regex_safety as _validate_chats_regex_safety,
 )
 from backend.services.sign_task_history_store import SignTaskHistoryStore
+from backend.services.task_config_io import locked_task_paths, task_group_write_lock
 from backend.utils.atomic_io import (
     path_write_lock,
     read_json_safe,
@@ -31,6 +32,10 @@ def rebuild_index_from_history_files(run_history_dir: Path) -> int:
 
 
 _logger = logging.getLogger("backend.sign_task_crud")
+
+
+class TaskAlreadyExists(ValueError):
+    """A requested account already has this task."""
 
 
 def _validate_chats_workflow(
@@ -168,8 +173,6 @@ class SignTaskCrudMixin:
         self, *, account_name: str, task_name: str
     ) -> dict[str, Any]:
         """以请求副本为准，翻转同组现存配置的启停状态。"""
-        from backend.services.task_config_io import task_group_write_lock
-
         account_name = validate_storage_name(account_name, field_name="account_name")
         task_name = validate_storage_name(task_name, field_name="task_name")
         with task_group_write_lock(self.signs_dir, task_name):
@@ -406,13 +409,8 @@ class SignTaskCrudMixin:
         should_schedule = schedule_plan["should_schedule"]
         trigger_cron = schedule_plan["trigger_cron"]
 
+        configs = {}
         for current_account in target_accounts:
-            account_dir = self.signs_dir / current_account
-            account_dir.mkdir(parents=True, exist_ok=True)
-
-            task_dir = account_dir / task_name
-            task_dir.mkdir(parents=True, exist_ok=True)
-
             config = build_sign_task_config(
                 account_name=current_account,
                 account_names=stored_account_names,
@@ -441,16 +439,26 @@ class SignTaskCrudMixin:
                 metric_rules=metric_rules,
             )
 
-            # 同一任务配置的创建/更新/删除必须串行，否则并发写会互相覆盖字段
-            with path_write_lock(task_dir / "config.json"):
-                write_json_atomic(task_dir / "config.json", config)
+            configs[current_account] = config
+
+        from backend.infrastructure.persistence import get_persistence_bridge
+
+        paths = {
+            acc: self.signs_dir / acc / task_name / "config.json" for acc in configs
+        }
+        with (
+            task_group_write_lock(self.signs_dir, task_name),
+            locked_task_paths(paths.values()),
+        ):
+            if any(path.exists() for path in paths.values()):
+                raise TaskAlreadyExists("TASK_ALREADY_EXISTS")
+            for current_account, config in configs.items():
+                write_json_atomic(paths[current_account], config)
                 # 重新创建即视为用户显式恢复该账号副本，清除此前的删除记录
                 self.clear_wildcard_removed(current_account, task_name)
-            from backend.infrastructure.persistence import get_persistence_bridge
-
-            get_persistence_bridge().sync_task_config(
-                current_account, task_name, config
-            )
+                get_persistence_bridge().sync_task_config(
+                    current_account, task_name, config
+                )
 
         self._refresh_tasks_cache_after_write()
 
@@ -1141,8 +1149,6 @@ class SignTaskCrudMixin:
            _expand_wildcard_tasks 在下一次列表刷新时把已删账号重新铺开；
         2. 登记 (account, task) 删除记录，抑制本轮之后的通配重扩展。
         """
-        from backend.services.task_config_io import task_group_write_lock
-
         task_name = validate_storage_name(task_name, field_name="task_name")
         with task_group_write_lock(self.signs_dir, task_name):
             return self._delete_task_group(task_name, account_name)

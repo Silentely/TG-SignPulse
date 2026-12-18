@@ -32,6 +32,7 @@ from backend.services.sign_task_calendar import (
 )
 from backend.services.sign_task_chat_avatar import get_cached_chat_avatar
 from backend.services.sign_task_chats import validate_chat_id
+from backend.services.sign_task_crud import TaskAlreadyExists
 from backend.services.sign_task_flow_preview import compile_flow_preview
 from backend.services.sign_task_group import lookup_task_target
 from backend.services.sign_task_target import (
@@ -474,6 +475,8 @@ def create_sign_task(
         return task
     except HTTPException:
         raise
+    except TaskAlreadyExists as e:
+        raise HTTPException(status_code=409, detail="TASK_ALREADY_EXISTS") from e
     except WorkflowConfigError as e:
         # 工作流配置非法（服务层 _validate_chats_workflow 校验）：按契约返回 400
         raise HTTPException(

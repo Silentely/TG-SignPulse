@@ -21,7 +21,7 @@ from backend.services.sign_task_backend import BackendUserSigner
 from backend.services.sign_task_runner import _runner_resolve_credentials
 from backend.utils.account_locks import acquire_account_lock_with_timeout
 from backend.utils.tg_session import get_account_storage_id
-from tg_signer.compat import collect_clickable_buttons, errors
+from tg_signer.compat import collect_clickable_buttons, errors, matching_text_buttons
 from tg_signer.config import SupportAction
 from tg_signer.context_vars import interactive_debug, task_retry_count_var
 from tg_signer.core.context import chat_scope_key
@@ -41,6 +41,7 @@ from tg_signer.core.operation_receipts import (
     UnknownOperationResult,
     mark_operation_attempted,
 )
+from tg_signer.flow_delay import sample_delay_seconds
 from tg_signer.reply_settings import is_daily_terminal_failure
 from tg_signer.semantic.action_policy import (
     evaluate_reply_assist,
@@ -59,6 +60,15 @@ AI_METHODS = {
     SupportAction.CLICK_BUTTON_BY_CALCULATION_PROBLEM: "_click_button_by_calculation_problem",
 }
 INTERACTIVE_ACTIONS = {SupportAction.CLICK_KEYBOARD_BY_TEXT, *AI_METHODS}
+REPLY_BUTTON_ACTIONS = (
+    "request_contact",
+    "request_location",
+    "request_poll",
+    "request_users",
+    "request_chat",
+    "request_managed_bot",
+    "web_app",
+)
 
 
 def _text(message):
@@ -67,11 +77,11 @@ def _text(message):
     )
 
 
-def _summary(message):
+def _message_contents(message, buttons):
     text = _text(message)
     buttons = [
         {"text": label, "url": getattr(button, "url", None)}
-        for _, button, label in collect_clickable_buttons(message)
+        for _, button, label in buttons
     ]
     links = dict.fromkeys(
         [
@@ -91,12 +101,13 @@ def _summary(message):
     }
 
 
-def _revision(message):
-    summary = _summary(message)
+def _revision(message, contents=None):
+    if contents is None:
+        contents = _message_contents(message, collect_clickable_buttons(message))
     # 回调 payload 参与版本判定，但不会随检查点或 API 返回。
     revision = json.dumps(
         [
-            summary,
+            contents,
             snapshot_inline_buttons(message),
             getattr(message, "edit_date", None),
         ],
@@ -104,6 +115,54 @@ def _revision(message):
         default=str,
     )
     return hashlib.sha256(revision.encode()).hexdigest()
+
+
+def _selection_revision(message, contents=None):
+    # 保留键盘行结构、回调值及其类型。回复键盘的请求按钮与普通文本按钮也须区分。
+    markup = getattr(message, "reply_markup", None)
+    inline = getattr(markup, "inline_keyboard", None)
+    keyboard = inline if inline is not None else getattr(markup, "keyboard", None)
+    fields = ("callback_data",) if inline is not None else REPLY_BUTTON_ACTIONS
+    identity = [
+        [
+            [
+                (type(value).__name__, value)
+                for value in (getattr(button, field, None) for field in fields)
+            ]
+            for button in row
+        ]
+        for row in (keyboard or ())
+    ]
+    snapshot = json.dumps(
+        [_revision(message, contents), inline is not None, identity],
+        ensure_ascii=False,
+        default=str,
+    )
+    return hashlib.sha256(snapshot.encode()).hexdigest()
+
+
+def _selectable_button(kind, button):
+    if kind == "inline":
+        return (
+            not getattr(button, "url", None)
+            and getattr(button, "callback_data", None) is not None
+        )
+    return not any(getattr(button, field, None) for field in REPLY_BUTTON_ACTIONS)
+
+
+def _summary(message):
+    buttons = collect_clickable_buttons(message)
+    contents = _message_contents(message, buttons)
+    selectable = [
+        index
+        for index, (kind, button, _) in enumerate(buttons)
+        if _selectable_button(kind, button)
+    ]
+    if selectable:
+        contents["revision"] = _selection_revision(message, contents)
+        for index in selectable:
+            contents["buttons"][index]["index"] = index
+    return contents
 
 
 def _watermarks(history):
@@ -129,6 +188,8 @@ def _incoming(message):
 
 class DebugSigner(BackendUserSigner):
     """复用动作匹配及 AI 动作，所有写入统一走单次 RPC。"""
+
+    button_source: tuple[int, str | None, int | None] | None = None
 
     def log(self, msg, level="INFO", **kwargs):
         # 调试回复和动作内容只经鉴权的会话结果返回。
@@ -255,12 +316,34 @@ class DebugSigner(BackendUserSigner):
             return False
 
     async def _react(self, chat, action, timeout):
+        if self.button_source is not None:
+            return await self._click_selected_button(chat, action)
         deadline = monotonic() + (timeout if timeout is not None else 30)
         candidates = self.candidates
         seen = set()
         scope = chat_scope_key(chat.chat_id, chat.message_thread_id)
+        exact = (
+            action.action == SupportAction.CLICK_KEYBOARD_BY_TEXT
+            and action.match_mode == "exact"
+        )
         while True:
-            for message in candidates:
+            eligible = candidates
+            if exact:
+                eligible = [
+                    message
+                    for message in candidates
+                    if self._message_is_actionable_target(message, action)
+                    for _ in matching_text_buttons(
+                        message,
+                        action.text,
+                        exact=True,
+                        button_index=action.button_index,
+                    )
+                ]
+                if len(eligible) > 1:
+                    self.action_error = "存在多个同名按钮，无法确定点击目标"
+                    return False
+            for message in eligible:
                 revision = _revision(message)
                 if revision in seen or not self._message_is_actionable_target(
                     message, action
@@ -297,6 +380,34 @@ class DebugSigner(BackendUserSigner):
             self.context.chat_messages[scope].update(
                 (message.id, message) for message in reversed(candidates)
             )
+
+    async def _click_selected_button(self, chat, action):
+        message_id, revision, index = self.button_source
+        if revision is None or index is None:
+            self.action_error = "旧的按钮选择缺少消息版本或位置，请重新选取"
+            return False
+
+        # 在任何动作延时之后重新读菜单。版本不匹配时不搜索其他消息或按钮。
+        message = next(
+            (
+                message
+                for message in await self.history(chat.chat_id)
+                if message.id == message_id and _incoming(message)
+            ),
+            None,
+        )
+        self.candidates = [message] if message is not None else []
+        if message is not None and _selection_revision(message) == revision:
+            buttons = collect_clickable_buttons(message)
+            if 0 <= index < len(buttons):
+                kind, button, label = buttons[index]
+                if label == action.text and _selectable_button(kind, button):
+                    if kind == "inline":
+                        return await self._click_inline_button(message, button)
+                    await self.send_message(chat.chat_id, label)
+                    return True
+        self.action_error = "所选消息或按钮已变化或不可读取，请重新选取按钮"
+        return False
 
 
 def _reply_outcome(text, wait, *, reply_received):
@@ -441,8 +552,14 @@ async def _run_card(claim, signer, sink):
         signer.context.chat_messages[scope] = {
             message.id: message for message in reversed(signer.candidates)
         }
-        if not previous:
+        if not previous and action.get("match_mode") != "exact":
             signer.candidates = signer.candidates[:1]
+        if "source_message_id" in action:
+            signer.button_source = (
+                action["source_message_id"],
+                action.get("source_message_revision"),
+                action.get("source_button_index"),
+            )
         executor = TelegramNodeExecutor(signer, chat, allow_retries=False)
 
         async def execute(node, context):
@@ -611,7 +728,7 @@ async def execute_debug_card(claim, sink):
 
     action = claim.actions[claim.index]
     if action["action"] == DELAY_ACTION:
-        await asyncio.sleep(action["delay_seconds"])
+        await asyncio.sleep(sample_delay_seconds(action["delay_seconds"]))
         return {"status": "success", "message": "延时结束"}, claim.checkpoint
 
     rate_limiter = get_gateway_runtime().rate_limiter

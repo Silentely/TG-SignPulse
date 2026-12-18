@@ -6,6 +6,7 @@ import logging
 
 import pytest
 
+from backend.core.config import get_settings
 from backend.services import sign_task_backend
 from backend.services.sign_task_backend import BackendUserSigner, TaskLogHandler
 from backend.services.sign_tasks import SignTaskService
@@ -178,7 +179,8 @@ class TestActiveLogsSince:
 
 
 def test_task_tags_lifecycle(tmp_path, monkeypatch):
-    monkeypatch.setenv("TG_SIGNER_WORKDIR", str(tmp_path))
+    monkeypatch.setenv("APP_SIGNER_WORKDIR", str(tmp_path))
+    get_settings.cache_clear()
     from backend.services.sign_tasks import SignTaskService
 
     svc = SignTaskService()
@@ -249,7 +251,8 @@ def test_task_tags_lifecycle(tmp_path, monkeypatch):
 
 
 def test_task_tags_reject_oversized_values(tmp_path, monkeypatch):
-    monkeypatch.setenv("TG_SIGNER_WORKDIR", str(tmp_path))
+    monkeypatch.setenv("APP_SIGNER_WORKDIR", str(tmp_path))
+    get_settings.cache_clear()
     from backend.services.sign_tasks import SignTaskService
 
     svc = SignTaskService()
@@ -302,7 +305,8 @@ def test_aggregate_tasks_preserves_tag_insertion_order():
 
 
 def test_delete_task_cleans_up_runtime_states(tmp_path, monkeypatch):
-    monkeypatch.setenv("TG_SIGNER_WORKDIR", str(tmp_path))
+    monkeypatch.setenv("APP_SIGNER_WORKDIR", str(tmp_path))
+    get_settings.cache_clear()
     from backend.services.sign_tasks import SignTaskService
 
     svc = SignTaskService()
@@ -322,7 +326,8 @@ def test_delete_task_cleans_up_runtime_states(tmp_path, monkeypatch):
 
 
 def test_rename_account_handles_non_tuple_keys(tmp_path, monkeypatch):
-    monkeypatch.setenv("TG_SIGNER_WORKDIR", str(tmp_path))
+    monkeypatch.setenv("APP_SIGNER_WORKDIR", str(tmp_path))
+    get_settings.cache_clear()
     from backend.services.sign_tasks import SignTaskService
 
     svc = SignTaskService()
@@ -346,7 +351,8 @@ def test_delete_and_update_task_cleans_and_cancels_runtime(tmp_path, monkeypatch
         def cancel(self):
             self.cancelled = True
 
-    monkeypatch.setenv("TG_SIGNER_WORKDIR", str(tmp_path))
+    monkeypatch.setenv("APP_SIGNER_WORKDIR", str(tmp_path))
+    get_settings.cache_clear()
     from backend.services.sign_tasks import SignTaskService
 
     svc = SignTaskService()

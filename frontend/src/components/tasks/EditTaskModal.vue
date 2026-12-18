@@ -24,6 +24,8 @@ const notifyOnSuccess = ref(true)
 const formDirty = ref(false)
 
 const loading = ref(false)
+const debugSaving = ref(false)
+const busy = computed(() => loading.value || debugSaving.value)
 const error = ref('')
 
 const sectionSteps = computed(() => [
@@ -66,10 +68,11 @@ const requestClose = async () => {
   await guardClose(() => {
     formDirty.value = false
     emit('close')
-  }, loading.value)
+  }, busy.value)
 }
 
 watch(() => props.isOpen, (val) => {
+  if (!val) debugSaving.value = false
   if (val && props.task) {
     error.value = ''
     formDirty.value = false
@@ -81,6 +84,7 @@ watch(() => props.isOpen, (val) => {
 }, { immediate: true })
 
 const handleSave = async () => {
+  if (busy.value) return
   const token = getAuthToken()
   if (!token || !props.task) return
   if (!taskFormRef.value?.validateForSubmit()) {
@@ -126,8 +130,8 @@ const handleSave = async () => {
     :isOpen="isOpen"
     :title="t('taskModal.editTitle')"
     maxWidthClass="max-w-3xl"
-    :busy="loading"
-    :close-on-backdrop="!loading && !isDirty"
+    :busy="busy"
+    :close-on-backdrop="!busy && !isDirty"
     @close="requestClose"
     @shortcut-submit="handleSave"
   >
@@ -147,6 +151,8 @@ const handleSave = async () => {
 
     <div class="space-y-6 px-1">
       <TaskForm
+        @debug-task-created="emit('success')"
+        @debug-saving="debugSaving = $event"
         v-if="isOpen && task"
         ref="taskForm"
         :initialTask="task"
@@ -178,11 +184,11 @@ const handleSave = async () => {
     </div>
 
     <template #footer>
-      <button type="button" @click="requestClose" :disabled="loading" class="ui-btn-secondary !px-4 !py-2 cursor-pointer">{{ t('common.cancel') }}</button>
+      <button type="button" @click="requestClose" :disabled="busy" class="ui-btn-secondary !px-4 !py-2 cursor-pointer">{{ t('common.cancel') }}</button>
       <button
         type="button"
         @click="handleSave"
-        :disabled="loading"
+        :disabled="busy"
         class="ui-btn-primary !px-4 !py-2 cursor-pointer inline-flex items-center gap-1.5"
       >
         <span v-if="loading" class="ui-spinner !w-3.5 !h-3.5 !border-2" aria-hidden="true" />

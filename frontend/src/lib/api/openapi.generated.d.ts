@@ -4309,6 +4309,11 @@ export interface components {
             text: string;
             /** Url */
             url?: string;
+            /**
+             * Index
+             * @description 可执行按钮在消息按钮数组中的位置，从 0 开始
+             */
+            index?: number;
         };
         /** DebugCreate */
         DebugCreate: {
@@ -4357,6 +4362,11 @@ export interface components {
             message_id: number;
             /** Text */
             text: string;
+            /**
+             * Revision
+             * @description 收到该消息时观察到的版本
+             */
+            revision?: string;
             /** Buttons */
             buttons?: components["schemas"]["DebugButton"][];
             /** Links */

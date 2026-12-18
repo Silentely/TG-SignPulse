@@ -29,6 +29,8 @@ const notifyOnFailure = ref(true)
 const notifyOnSuccess = ref(true)
 const formDirty = ref(false)
 const loading = ref(false)
+const debugSaving = ref(false)
+const busy = computed(() => loading.value || debugSaving.value)
 const error = ref('')
 /** 打开弹窗时固定一次，避免 computed 重算改名 */
 const templateSeed = ref<SignTask | undefined>(undefined)
@@ -82,10 +84,11 @@ const requestClose = async () => {
   await guardClose(() => {
     formDirty.value = false
     emit('close')
-  }, loading.value)
+  }, busy.value)
 }
 
 watch(() => props.isOpen, (val) => {
+  if (!val) debugSaving.value = false
   if (val) {
     error.value = ''
     formDirty.value = false
@@ -136,6 +139,7 @@ const buildSplitTaskName = (baseName: string, chatId: number, used: Set<string>)
 }
 
 const handleSave = async () => {
+  if (busy.value) return
   const token = getAuthToken()
   if (!token) return
 
@@ -252,8 +256,8 @@ const handleSave = async () => {
     :isOpen="isOpen"
     :title="modalTitle"
     maxWidthClass="max-w-3xl"
-    :busy="loading"
-    :close-on-backdrop="!loading && !isDirty"
+    :busy="busy"
+    :close-on-backdrop="!busy && !isDirty"
     @close="requestClose"
     @shortcut-submit="handleSave"
   >
@@ -279,6 +283,8 @@ const handleSave = async () => {
         {{ t('taskModal.templatePrefillHint') }}
       </div>
       <TaskForm
+        @debug-task-created="emit('success')"
+        @debug-saving="debugSaving = $event"
         :key="formKey"
         ref="taskForm"
         :initial-task="templateSeed"
@@ -306,13 +312,13 @@ const handleSave = async () => {
     </div>
 
     <template #footer>
-      <button type="button" class="ui-btn-secondary !px-4 !py-2 cursor-pointer" :disabled="loading" @click="requestClose">
+      <button type="button" class="ui-btn-secondary !px-4 !py-2 cursor-pointer" :disabled="busy" @click="requestClose">
         {{ t('common.cancel') }}
       </button>
       <button
         type="button"
         class="ui-btn-primary !px-4 !py-2 cursor-pointer inline-flex items-center gap-1.5"
-        :disabled="loading"
+        :disabled="busy"
         @click="handleSave"
       >
         <span v-if="loading" class="ui-spinner !w-3.5 !h-3.5 !border-2" aria-hidden="true" />

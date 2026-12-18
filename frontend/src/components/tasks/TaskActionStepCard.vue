@@ -26,11 +26,16 @@ const props = withDefaults(defineProps<{
   total: number
   allowCustomPlugin: boolean
   allowJoinChat?: boolean
+  debugMode?: boolean
+  firstMovableIndex?: number
   availablePlugins: PluginInfo[]
   pluginInfo: PluginInfo | null
   isDragged: boolean
   isDragOver: boolean
-}>(), { allowJoinChat: true })
+}>(), {
+  allowJoinChat: true,
+  firstMovableIndex: 0,
+})
 
 const emit = defineEmits<{
   (e: 'move', idx: number, delta: number): void
@@ -52,7 +57,7 @@ const actionTypeOptions = computed(() => [
   { label: t('taskForm.clickButton'), value: 'click_text_button' },
   { label: t('taskForm.sendDice'), value: 'send_dice' },
   { label: t('taskForm.joinChat'), value: 'join_chat', disabled: props.allowJoinChat === false },
-  { label: t('taskForm.botCmd'), value: 'bot_cmd' },
+  { label: t('taskForm.botCmd'), value: 'bot_cmd', disabled: props.debugMode },
   { label: t('taskForm.delay'), value: 'delay' },
   { label: t('taskForm.aiVision'), value: '_ai_vision', disabled: true },
   { label: t('taskForm.visionSend'), value: 'vision_send', indent: true },
@@ -66,6 +71,11 @@ const actionTypeOptions = computed(() => [
 function selectActionType(value: string | number) {
   const nextType = value as TaskActionType
   if (nextType === props.action.type) return
+  if (props.action.type === 'click_text_button') {
+    delete props.action.matchMode
+    delete props.action.buttonIndex
+    delete props.action.debugButtonSource
+  }
   if (nextType === 'join_chat' || props.action.type === 'join_chat') {
     props.action.value = ''
   }
@@ -165,10 +175,11 @@ const hasActiveAdvancedOptions = computed(() =>
   >
     <div
       class="flex items-start gap-2 p-2 sm:p-3"
-      :class="{ 'flex-wrap': action.type === 'join_chat' }"
+      :class="{ 'flex-wrap': action.type === 'join_chat' || debugMode }"
     >
       <!-- 拖拽把手 -->
       <div
+        v-if="!debugMode"
         class="shrink-0 pt-2 cursor-grab active:cursor-grabbing text-[var(--sp-text-muted)] hover:text-[var(--sp-accent)] transition-colors"
         draggable="true"
         title="拖拽以重新排序"
@@ -190,7 +201,7 @@ const hasActiveAdvancedOptions = computed(() =>
       <!-- 动作具体输入/配置区 -->
       <div
         class="flex-1 min-w-0"
-        :class="{ 'order-last basis-full': action.type === 'join_chat' }"
+        :class="{ 'order-last basis-full': action.type === 'join_chat', 'order-last basis-full sm:order-none sm:basis-auto': debugMode && action.type !== 'join_chat' }"
       >
         <!-- 1. 发送文本 -->
         <input
@@ -206,12 +217,19 @@ const hasActiveAdvancedOptions = computed(() =>
           <input
             v-model="action.value"
             :aria-label="t('taskForm.buttonText')"
+            :readonly="!!action.debugButtonSource"
             :placeholder="t('taskForm.buttonPlaceholder')"
             class="ui-input !h-9 !text-xs !px-2 w-full"
           />
           <div class="text-[11px] text-[var(--sp-text-muted)] flex items-center gap-1 px-0.5">
             <span class="text-[var(--sp-info)] shrink-0">💡</span>
-            <span>{{ t('taskForm.buttonHint') }}</span>
+            <span v-if="action.debugButtonSource">
+              {{ t('taskDebug.boundButtonHint', { position: action.debugButtonSource.buttonIndex + 1 }) }}
+            </span>
+            <span v-else-if="action.buttonIndex != null">
+              {{ t('taskDebug.savedButtonHint', { position: action.buttonIndex + 1 }) }}
+            </span>
+            <span v-else>{{ t(action.matchMode === 'exact' ? 'taskDebug.exactButtonHint' : 'taskForm.buttonHint') }}</span>
           </div>
         </div>
 
@@ -230,7 +248,7 @@ const hasActiveAdvancedOptions = computed(() =>
               v-model="action.value"
               :aria-label="t('taskForm.inputDice')"
               :placeholder="t('taskForm.dicePlaceholder')"
-              class="ui-input !h-9 !text-xs !px-2 flex-1"
+              class="ui-input !h-9 !text-xs !px-2 min-w-0 flex-1"
             />
           </div>
           <div class="text-[11px] text-[var(--sp-text-muted)] flex items-center gap-1 px-0.5">
@@ -239,14 +257,14 @@ const hasActiveAdvancedOptions = computed(() =>
           </div>
         </div>
 
-        <TaskJoinChatConfig v-else-if="action.type === 'join_chat'" :action="action" :allow-automatic="allowJoinChat" />
+        <TaskJoinChatConfig v-else-if="action.type === 'join_chat'" :action="action" :allow-automatic="allowJoinChat && !debugMode" />
 
         <!-- 4. 延迟 -->
         <input
           v-else-if="action.type === 'delay'"
           v-model="action.value"
           :aria-label="t('taskForm.inputDelay')"
-          :placeholder="t('taskForm.delayPlaceholder')"
+          :placeholder="t(debugMode ? 'taskDebug.delayRange' : 'taskForm.delayPlaceholder')"
           class="ui-input !h-9 !text-xs !px-2 w-full"
         />
 
@@ -315,7 +333,7 @@ const hasActiveAdvancedOptions = computed(() =>
           class="p-1.5 text-[var(--sp-text-muted)] hover:text-[var(--sp-text)] hover:bg-[var(--sp-surface-muted)] rounded-sm transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
           :aria-label="t('taskForm.moveUp')"
           :title="t('taskForm.moveUp')"
-          :disabled="index === 0"
+          :disabled="index <= firstMovableIndex"
           @click="emit('move', index, -1)"
         >
           <ArrowUp class="w-3.5 h-3.5" />
@@ -347,7 +365,7 @@ const hasActiveAdvancedOptions = computed(() =>
       v-if="expandedAdvanced && action.type !== 'delay'"
       class="border-t border-[var(--sp-border)] p-2.5 sm:px-3 sm:py-2.5 bg-[var(--sp-surface)] flex flex-col gap-2 text-xs"
     >
-      <div v-if="action.type === 'click_text_button'" class="flex flex-col gap-2">
+      <div v-if="action.type === 'click_text_button' && !action.debugButtonSource" class="flex flex-col gap-2">
         <label class="flex items-center gap-2 cursor-pointer">
           <input
             type="checkbox"
@@ -448,7 +466,7 @@ const hasActiveAdvancedOptions = computed(() =>
       <TaskActionReplyRules :action="action" />
 
       <!-- 宏变量快速填入 -->
-      <div v-if="!activeJoinReply(action)" class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--sp-border)]">
+      <div v-if="!activeJoinReply(action) && !action.debugButtonSource" class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--sp-border)]">
         <span class="text-[11px] text-[var(--sp-text-muted)] flex items-center gap-1">
           <Sparkles class="w-3 h-3 text-[var(--sp-warning)]" />
           {{ t('taskForm.macroHelper') }}:

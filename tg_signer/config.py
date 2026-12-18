@@ -19,6 +19,7 @@ from pydantic import (
     BaseModel,
     Field,
     ValidationError,
+    conint,
     root_validator,
     validator,
 )
@@ -29,6 +30,7 @@ try:
 except ImportError:  # pragma: no cover - pydantic v1 compatibility
     ConfigDict = None
 
+from tg_signer.flow_delay import normalize_delay_seconds
 from tg_signer.pydantic_compat import IS_V2 as _PYDANTIC_V2
 from tg_signer.pydantic_compat import model_dump as _compat_model_dump
 from tg_signer.pydantic_compat import model_validate as _compat_model_validate
@@ -299,6 +301,14 @@ class ClickKeyboardByTextAction(SignAction):
         SupportAction.CLICK_KEYBOARD_BY_TEXT
     )
     text: str
+    match_mode: Optional[Literal["exact"]] = None
+    button_index: Optional[conint(strict=True, ge=0)] = None
+
+    @validator("button_index")
+    def validate_button_index(cls, value, values):
+        if value is not None and values.get("match_mode") != "exact":
+            raise ValueError("button_index requires exact match_mode")
+        return value
 
 
 class ChooseOptionByImageAction(SignAction):
@@ -426,6 +436,7 @@ class FlowStepConfig(BaseModel):
     run_if: Optional[str] = None
     skip_if: Optional[str] = None
     timeout_seconds: float = 90.0
+    timeout_exact: bool = False
     retry_policy: Dict[str, Any] = Field(default_factory=dict)
     loop_policy: Dict[str, Any] = Field(default_factory=dict)
 
@@ -465,7 +476,11 @@ class FlowStepConfig(BaseModel):
         return v
 
     # 4. Delay 专用
-    delay_seconds: float = 1.0
+    delay_seconds: Union[float, str] = 1.0
+
+    @validator("delay_seconds", pre=True)
+    def _parse_delay_seconds(cls, value):
+        return normalize_delay_seconds(value)
 
     # 5. Extractor 专用
     source_field: str = "prev.output"
@@ -532,7 +547,7 @@ class FlowStepConfig(BaseModel):
 
         elif ntype == FlowNodeType.DELAY:
             d_sec = values.get("delay_seconds")
-            if d_sec is not None and d_sec < 0:
+            if isinstance(d_sec, float) and d_sec < 0:
                 raise WorkflowConfigError(f"步骤 '{step_id}' 延迟秒数必须非负: {d_sec}")
 
         elif ntype == FlowNodeType.CONDITION:

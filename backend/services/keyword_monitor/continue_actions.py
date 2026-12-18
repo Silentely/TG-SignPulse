@@ -50,10 +50,9 @@ from backend.utils.account_locks import get_account_lock
 from tg_signer.async_utils import compute_backoff
 from tg_signer.compat import (
     Message,
-    button_text_matches,
-    clean_text_for_match,
     collect_clickable_buttons,
     errors,
+    matching_text_buttons,
     parse_click_targets,
 )
 from tg_signer.core.telegram_actions import click_inline_button_unified
@@ -364,28 +363,34 @@ async def click_keyboard_by_text_result(
     键盘遍历复用 tg_signer.compat.collect_clickable_buttons 的统一提取，
     消除 runtime/rules 各自手写键盘遍历的重复。返回 (是否点击成功, 是否命中目标按钮)。
     """
-    target_text = clean_text_for_match(str(action.get("text") or ""))
-    if not target_text:
+    exact = action.get("match_mode") == "exact"
+    matches = matching_text_buttons(
+        message,
+        str(action.get("text") or ""),
+        exact=exact,
+        button_index=action.get("button_index"),
+    )
+    if not matches or (exact and len(matches) != 1):
         return False, False
 
-    for button_kind, button, button_text in collect_clickable_buttons(message):
-        if not button_text_matches(target_text, clean_text_for_match(button_text)):
-            continue
-        if button_kind == "inline":
-            return await click_inline_button(service, client, message, button), True
-        # 回复键盘（普通键盘）：直接发送按钮文本等效点击
-        kwargs: Dict[str, Any] = {}
-        if target_thread_id is not None:
-            kwargs["message_thread_id"] = target_thread_id
-        await service._call_client_with_retry(
-            client,
-            lambda _button_text=button_text, _kwargs=dict(kwargs): client.send_message(
-                target_chat_id, _button_text, **_kwargs
-            ),
-            operation=f"keyword monitor send reply keyboard {target_chat_id}",
-        )
-        return True, True
-    return False, False
+    button_kind, button, button_text = matches[0]
+    if button_kind == "inline":
+        if exact and action.get("button_index") is not None:
+            # 按文字回退会重新匹配同名按钮，无法保证仍指向选中的位置。
+            return await request_callback_answer(
+                service, client, message.chat.id, message.id, button.callback_data
+            ), True
+        return await click_inline_button(service, client, message, button), True
+    # 回复键盘（普通键盘）：直接发送按钮文本等效点击
+    kwargs: Dict[str, Any] = {}
+    if target_thread_id is not None:
+        kwargs["message_thread_id"] = target_thread_id
+    await service._call_client_with_retry(
+        client,
+        lambda: client.send_message(target_chat_id, button_text, **kwargs),
+        operation=f"keyword monitor send reply keyboard {target_chat_id}",
+    )
+    return True, True
 
 
 async def click_keyboard_by_text(
@@ -1167,6 +1172,7 @@ async def execute_continue_action(
     limit = read_positive_int_env(
         "KEYWORD_MONITOR_CONTINUE_HISTORY_LIMIT", DEFAULT_HISTORY_LIMIT, 1
     )
+    exact_click = action_id == 3 and action.get("match_mode") == "exact"
 
     while time.perf_counter() < deadline:
         recent_messages = await load_recent_messages(
@@ -1181,34 +1187,47 @@ async def execute_continue_action(
             for message in recent_messages
             if message_supports_action(message, action_id)
         ]
+        if exact_click:
+            label = str(action.get("text") or "")
+            usable_messages = [
+                message
+                for message in usable_messages
+                for _ in matching_text_buttons(
+                    message, label, exact=True, button_index=action.get("button_index")
+                )
+            ]
+            if len(usable_messages) > 1:
+                logger.warning("关键词后续动作检测到多个同名按钮，无法确定点击目标")
+                return False
 
         for recent_message in usable_messages:
             if action_id == 3:
-                raw_text = str(action.get("text") or "")
-                available_texts = [
-                    btn_text
-                    for _, _, btn_text in collect_clickable_buttons(recent_message)
-                ]
-                targets = parse_click_targets(
-                    raw_text, available_buttons=available_texts
-                )
-                if len(targets) > 1:
-                    success, side_effect = await click_keyboard_sequence_result(
-                        service,
-                        client,
-                        target_chat_id,
-                        target_thread_id,
-                        targets,
-                        recent_message,
+                if not exact_click:
+                    raw_text = str(action.get("text") or "")
+                    available_texts = [
+                        btn_text
+                        for _, _, btn_text in collect_clickable_buttons(recent_message)
+                    ]
+                    targets = parse_click_targets(
+                        raw_text, available_buttons=available_texts
                     )
-                    if success:
-                        return True
-                    if side_effect:
-                        logger.warning(
-                            "多目标顺序点击已部分执行但后续步骤失败，为避免重复操作终止本次执行"
+                    if len(targets) > 1:
+                        success, side_effect = await click_keyboard_sequence_result(
+                            service,
+                            client,
+                            target_chat_id,
+                            target_thread_id,
+                            targets,
+                            recent_message,
                         )
-                        return False
-                    continue
+                        if success:
+                            return True
+                        if side_effect:
+                            logger.warning(
+                                "多目标顺序点击已部分执行但后续步骤失败，为避免重复操作终止本次执行"
+                            )
+                            return False
+                        continue
                 before_state = _messages_state(recent_messages)
                 clicked, matched = await click_keyboard_by_text_result(
                     service,

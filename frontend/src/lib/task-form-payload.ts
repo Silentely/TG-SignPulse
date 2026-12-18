@@ -181,8 +181,10 @@ export function buildTaskFormPayload(
   const joinGraph = !isAdvanced && input.scheduleMode === 'scheduled'
     ? buildJoinChatFlowGraph(input.actions)
     : undefined
-  const hasWaitForReply = !isAdvanced && !joinGraph && ca.some((a) => Boolean(a.wait_for_reply))
-  const defaultEngine = (isAdvanced || hasWaitForReply) ? "v4" : undefined
+  const needsFlowSteps = !isAdvanced && !joinGraph && ca.some(
+    (action) => action.wait_for_reply || (action.action !== 99 && action.timeout !== undefined),
+  )
+  const defaultEngine = (isAdvanced || needsFlowSteps) ? "v4" : undefined
   const effectiveEngine = input.executionEngine?.trim() || defaultEngine
 
   const seenChatTargets = new Set<string>()
@@ -208,7 +210,7 @@ export function buildTaskFormPayload(
         sender_filter: c.senderFilter ? c.senderFilter.trim() || undefined : undefined,
         source_account: c.sourceAccount || undefined,
         resolved_target: c.resolvedTarget ?? undefined,
-        execution_engine: input.executionEngine?.trim() || (isAdvanced || hasWaitForReply ? "v4" : undefined),
+        execution_engine: input.executionEngine?.trim() || defaultEngine,
       }
 
       if (isAdvanced && (chatGraph || chatSteps)) {
@@ -222,7 +224,7 @@ export function buildTaskFormPayload(
         }
       } else if (joinGraph) {
         chatObj.flow_graph = joinGraph
-      } else if (hasWaitForReply) {
+      } else if (needsFlowSteps) {
         chatObj.steps = actionsToFlowSteps(ca)
       } else {
         chatObj.actions = ca as RawTaskAction[]
@@ -245,7 +247,7 @@ export function buildTaskFormPayload(
               : undefined,
             sender_filter: input.fallbackSenderFilter ? input.fallbackSenderFilter.trim() || undefined : undefined,
             source_account: input.fallbackSourceAccount || undefined,
-            execution_engine: input.executionEngine?.trim() || (isAdvanced || hasWaitForReply ? "v4" : undefined),
+            execution_engine: input.executionEngine?.trim() || defaultEngine,
           }
           if (isAdvanced && (chatGraph || chatSteps)) {
             if (chatGraph) {
@@ -255,7 +257,7 @@ export function buildTaskFormPayload(
             }
           } else if (joinGraph) {
             chatObj.flow_graph = joinGraph
-          } else if (hasWaitForReply) {
+          } else if (needsFlowSteps) {
             chatObj.steps = actionsToFlowSteps(ca)
           } else {
             chatObj.actions = ca as RawTaskAction[]

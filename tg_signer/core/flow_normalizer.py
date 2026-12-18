@@ -42,6 +42,7 @@ from tg_signer.core.timeout_defaults import (
     DEFAULT_ACTION_TIMEOUT_SECONDS,
     is_legacy_action_timeout,
 )
+from tg_signer.flow_delay import delay_seconds_bounds
 from tg_signer.reply_settings import upgrade_reply_patterns
 
 
@@ -520,8 +521,10 @@ class GraphNormalizer:
             "SIGN_TASK_ACTION_TIMEOUT", DEFAULT_ACTION_TIMEOUT_SECONDS, 5.0
         )
         for node in graph.nodes.values():
-            if isinstance(node, ActionNode) and is_legacy_action_timeout(
-                node.timeout_seconds
+            if (
+                isinstance(node, ActionNode)
+                and not node.metadata.get("timeout_exact")
+                and is_legacy_action_timeout(node.timeout_seconds)
             ):
                 node.timeout_seconds = default_timeout
             elif isinstance(node, SubflowNode) and node.subflow_graph is not None:
@@ -534,6 +537,14 @@ class GraphNormalizer:
     def _resolve_flow_step_timeout(step: Any) -> float:
         from tg_signer.config import FlowNodeType
         from tg_signer.utils import read_positive_float_env
+
+        if (
+            getattr(step, "node_type", None) == FlowNodeType.ACTION
+            and step.timeout_exact
+            and GraphNormalizer._explicit_setting(step, "timeout_seconds") is not None
+            and step.timeout_seconds > 0
+        ):
+            return float(step.timeout_seconds)
 
         timeout_val = (
             GraphNormalizer._explicit_setting(step, "timeout_seconds")
@@ -642,6 +653,8 @@ class GraphNormalizer:
 
         ntype = step.node_type
         if ntype == FlowNodeType.ACTION:
+            if step.timeout_exact:
+                common_kwargs["metadata"]["timeout_exact"] = True
             raw_act = None
             try:
                 raw_act = action_from_step(step)
@@ -725,6 +738,15 @@ class GraphNormalizer:
             )
 
         elif ntype == FlowNodeType.DELAY:
+            if (
+                isinstance(step.delay_seconds, str)
+                and cls._explicit_setting(step, "timeout_seconds") is None
+            ):
+                # 省略节点超时时，为整个随机区间留出执行预算。
+                common_kwargs["timeout_seconds"] = max(
+                    common_kwargs["timeout_seconds"],
+                    delay_seconds_bounds(step.delay_seconds)[-1] + 1,
+                )
             return DelayNode(
                 seconds=step.delay_seconds,
                 **common_kwargs,
@@ -803,6 +825,10 @@ class GraphNormalizer:
         elif isinstance(act, ClickKeyboardByTextAction):
             action_type = "CLICK_KEYBOARD_BY_TEXT"
             params["text"] = act.text
+            if act.match_mode is not None:
+                params["match_mode"] = act.match_mode
+            if act.button_index is not None:
+                params["button_index"] = act.button_index
         elif isinstance(act, ChooseOptionByImageAction):
             action_type = "CHOOSE_OPTION_BY_IMAGE"
             params["ai_prompt"] = act.ai_prompt

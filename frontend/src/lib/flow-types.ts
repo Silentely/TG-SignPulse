@@ -49,6 +49,8 @@ export interface FlowActionParams {
   params?: Record<string, unknown>
   mode?: 'reactive' | 'active'
   semantic_button?: SemanticPolicy
+  match_mode?: 'exact'
+  button_index?: number
   semantic_triage?: SemanticPolicy
   continue_on_error?: boolean
   [key: string]: unknown
@@ -75,8 +77,8 @@ export interface FlowStep {
   on_failure_step_id?: string | null
   skip_if?: string
   terminal_policy?: string
-  delay_seconds?: number
-  seconds?: number
+  delay_seconds?: number | string
+  seconds?: number | string
   event_type?: string
   success_patterns?: string[]
   failure_patterns?: string[]
@@ -95,6 +97,7 @@ export interface FlowStep {
   subflow_graph?: FlowGraph
   branches?: Array<Record<string, unknown>>
   timeout_seconds?: number
+  timeout_exact?: boolean
   [key: string]: unknown
 }
 

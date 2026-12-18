@@ -127,6 +127,12 @@ export interface JoinReplyDraft {
   source: JoinReplySource;
 }
 
+export interface DebugButtonSource {
+  messageId: number
+  messageRevision: string
+  buttonIndex: number
+}
+
 export interface TaskActionItem {
   id: number;
   type: TaskActionType;
@@ -140,6 +146,10 @@ export interface TaskActionItem {
   params?: Record<string, unknown>;
   mode?: 'reactive' | 'active';
   timeout?: number;
+  matchMode?: 'exact';
+  buttonIndex?: number;
+  timeoutExact?: boolean;
+  debugButtonSource?: DebugButtonSource;
   continue_on_error?: boolean;
   skip_if_matched?: string;
   stop_flow_on_terminal?: boolean;
@@ -169,6 +179,8 @@ export interface RawTaskAction {
   min_interval_seconds?: number;
   keywords?: string[];
   match_mode?: string;
+  button_index?: number;
+  timeout_exact?: boolean;
   push_channel?: string;
   ignore_self?: boolean;
   active_time_start?: string;
@@ -212,6 +224,8 @@ export interface BuiltAction {
   min_interval_seconds?: number;
   keywords?: string[];
   match_mode?: string;
+  button_index?: number;
+  timeout_exact?: boolean;
   push_channel?: string;
   ignore_self?: boolean;
   active_time_start?: string;

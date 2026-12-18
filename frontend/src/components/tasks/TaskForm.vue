@@ -5,6 +5,7 @@ import { getAuthToken } from '../../lib/api/core'
 import { useLatestResponseGuard } from '../../lib/latest-response'
 import type { SignTask, AccountInfo, ChatInfo, CreateSignTaskRequest, UpdateSignTaskRequest, SignTaskChat } from '../../lib/api'
 import TaskFormBasicSection from './TaskFormBasicSection.vue'
+import TaskDebugPanel from './TaskDebugPanel.vue'
 import TaskFormAdvancedSection, { shouldAutoExpandAdvanced } from './TaskFormAdvancedSection.vue'
 import TaskFormTargetSection, { type TargetChatDraft } from './TaskFormTargetSection.vue'
 import TaskFormFlowSection, {
@@ -26,6 +27,7 @@ import { buildTaskFormPayload, buildTaskMetadataPatch, buildTargetFlowPatch, tas
 import { activeJoinReply, joinReplyValidation } from '../../lib/task-join-chat-flow'
 import { buildScheduleCron, parseTaskSchedule } from '../../lib/task-schedule'
 import { devLog } from '../../lib/devLog'
+import { isLinearDebugTarget } from '../../lib/task-debug-actions'
 
 const { t } = useI18n()
 const toast = useToast()
@@ -37,7 +39,11 @@ const props = defineProps<{
   /** 锁定任务名（仅真实「编辑已有任务」）；模板新建名称可改且需校验 */
   lockTaskName?: boolean
 }>()
-const emit = defineEmits<{ (e: 'dirty-change', dirty: boolean): void }>()
+const emit = defineEmits<{
+  'dirty-change': [dirty: boolean]
+  'debug-task-created': []
+  'debug-saving': [busy: boolean]
+}>()
 
 const targetSectionRef = ref<InstanceType<typeof TaskFormTargetSection> | null>(null)
 const basicSectionRef = ref<InstanceType<typeof TaskFormBasicSection> | null>(null)
@@ -135,6 +141,21 @@ watch(() => activeChat.value?.id, (draftId, previousId) => {
   }
 }, { flush: 'sync' })
 
+type DebugSeed = InstanceType<typeof TaskDebugPanel>['$props']
+const debugSeed = ref<Pick<DebugSeed, 'accounts' | 'initialAccount' | 'initialTarget' | 'initialActions' | 'schedule'>>()
+const debugAllowed = computed(() => scheduleMode.value === 'scheduled'
+  && (!editingExisting.value || flowEditorEnabled.value)
+  && !activeChat.value?.messageThreadId
+  && !activeChat.value?.senderFilter
+  && isLinearDebugTarget(activeRawTarget.value))
+const debugTarget = computed(() => {
+  const draft = activeChat.value
+  if (!draft?.chatId || !selectedAccounts.value.includes(draft.sourceAccount) || targetSectionRef.value?.hasPendingTarget) return
+  const confirmedAccount = draft.resolvedSourceAccount ?? initialTargets.get(draft.id)?.sourceAccount
+  if (confirmedAccount !== undefined && confirmedAccount !== draft.sourceAccount) return
+  return { id: draft.chatId, name: draft.chatName, resolved: draft.resolvedTarget }
+})
+
 const selectedChatId = computed({
   get: () => activeChat.value?.chatId ?? 0,
   set: (v: number) => {
@@ -160,6 +181,18 @@ const selectedAccount = computed({
   get: () => activeChat.value?.sourceAccount || selectedAccounts.value[0] || '',
   set: (v: string) => { if (activeChat.value) activeChat.value.sourceAccount = v },
 })
+
+const openDebug = () => {
+  if (!debugAllowed.value) return
+  const list = [...selectedAccounts.value]
+  debugSeed.value = {
+    accounts: list,
+    initialAccount: list.includes(selectedAccount.value) ? selectedAccount.value : list[0],
+    initialTarget: debugTarget.value,
+    initialActions: JSON.parse(JSON.stringify(actions.value)),
+    schedule: { ...schedule.value, days: [...schedule.value.days] },
+  }
+}
 
 const hydrateFromTask = (task: SignTask) => {
   createMode.value = 'shared'
@@ -602,6 +635,20 @@ onMounted(() => { loadAccounts() })
         :adaptive="adaptive"
         @patch-listener="Object.assign(listener, $event)"
         @patch-adaptive="Object.assign(adaptive, $event)"
+      />
+      <div v-if="!debugSeed && draftReady && selectedAccounts.length" class="mt-3 flex flex-wrap items-center gap-2">
+        <button type="button" class="ui-btn-secondary" :disabled="!debugAllowed" @click="openDebug">
+          {{ t('taskDebug.title') }}
+        </button>
+        <p v-if="!debugAllowed" class="text-xs text-[var(--sp-text-muted)]">{{ t('taskDebug.linearOnly') }}</p>
+      </div>
+      <TaskDebugPanel
+        v-if="debugSeed"
+        v-bind="debugSeed"
+        class="mt-3"
+        @close="debugSeed = undefined"
+        @task-created="emit('debug-task-created')"
+        @saving="emit('debug-saving', $event)"
       />
     </section>
   </div>

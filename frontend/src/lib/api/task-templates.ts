@@ -14,6 +14,12 @@ type TemplateSyncResult = Omit<ApiSchema<'TemplateSyncResult'>, 'template'> & {
 
 const templatesPath = '/task-templates'
 
+export function createTaskTemplate(payload: Omit<ApiSchema<'TemplateCreate'>, 'fields'> & {
+  fields: Record<string, unknown>
+}) {
+  return request<TaskTemplate>(templatesPath, { method: 'POST', body: JSON.stringify(payload) })
+}
+
 export function listTaskTemplates() {
   return request<TaskTemplate[]>(templatesPath, { cache: 'no-store' })
 }

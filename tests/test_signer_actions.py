@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from tg_signer.compat import InlineKeyboardMarkup
+from tg_signer.compat import InlineKeyboardMarkup, ReplyKeyboardMarkup
 from tg_signer.config import ClickKeyboardByTextAction, SignChatV3
 from tg_signer.core.context import chat_scope_key
 from tg_signer.core.signer_actions import SignerActionsMixin
@@ -37,6 +37,43 @@ class DummySigner(SignerActionsMixin, SignerMatchersMixin):
 
     def _current_action_step_label(self):
         return "第 1 步"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("inline", [True, False])
+@pytest.mark.parametrize(
+    ("labels", "mode", "expected"),
+    [
+        (["取消签到", "签到"], "exact", "签到"),
+        (["签 到", "签到"], "exact", "签到"),
+        (["取消签到"], "exact", None),
+        (["签到", "签到"], "exact", None),
+        (["取消签到", "签到"], None, "取消签到"),
+    ],
+)
+async def test_click_button_match_mode(inline, labels, mode, expected):
+    signer = DummySigner()
+    signer._click_inline_button = AsyncMock(return_value=True)
+    signer.send_message = AsyncMock()
+    button_row = [SimpleNamespace(text=label) for label in labels]
+    keyboard = InlineKeyboardMarkup if inline else ReplyKeyboardMarkup
+    message = SimpleNamespace(
+        chat=SimpleNamespace(id=101), reply_markup=keyboard([button_row])
+    )
+    action = ClickKeyboardByTextAction(text="签到", match_mode=mode)
+
+    clicked, matched = await signer._click_keyboard_by_text_result(action, message)
+
+    assert clicked == matched == (expected is not None)
+    if expected is None:
+        signer._click_inline_button.assert_not_awaited()
+        signer.send_message.assert_not_awaited()
+    elif inline:
+        signer._click_inline_button.assert_awaited_once_with(
+            message, next(button for button in button_row if button.text == expected)
+        )
+    else:
+        signer.send_message.assert_awaited_once_with(101, expected)
 
 
 def test_next_click_action_is_available_on_current_menu():

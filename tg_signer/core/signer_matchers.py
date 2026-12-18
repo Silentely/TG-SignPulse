@@ -16,9 +16,8 @@ from tg_signer.compat import (
     InlineKeyboardMarkup,
     Message,
     ReplyKeyboardMarkup,
-    button_text_matches,
-    clean_text_for_match,
     collect_clickable_buttons,
+    matching_text_buttons,
 )
 from tg_signer.config import (
     ActionT,
@@ -358,14 +357,14 @@ class SignerMatchersMixin:
         self,
         message: Message,
         text: str,
+        *,
+        exact: bool = False,
+        button_index: int | None = None,
     ) -> bool:
-        target_text = clean_text_for_match(text)
-        if not target_text:
-            return False
-        for _, _, button_text in collect_clickable_buttons(message):
-            if button_text_matches(target_text, clean_text_for_match(button_text)):
-                return True
-        return False
+        matches = matching_text_buttons(
+            message, text, exact=exact, button_index=button_index
+        )
+        return len(matches) == 1 if exact else bool(matches)
 
     def _resolve_message_thread_id(self, message: Message) -> Optional[int]:
         return getattr(message, "message_thread_id", None) or getattr(
@@ -377,7 +376,12 @@ class SignerMatchersMixin:
             return False
         reply_markup = getattr(message, "reply_markup", None)
         if isinstance(action, ClickKeyboardByTextAction):
-            return self._message_has_button_text(message, action.text)
+            return self._message_has_button_text(
+                message,
+                action.text,
+                exact=action.match_mode == "exact",
+                button_index=action.button_index,
+            )
         if isinstance(action, ChooseOptionByImageAction):
             return bool(message.photo and collect_clickable_buttons(message))
         if isinstance(action, ReplyByCalculationProblemAction):
@@ -541,10 +545,11 @@ class SignerMatchersMixin:
         if self._message_has_terminal_success_text(message):
             if not isinstance(action, ClickKeyboardByTextAction):
                 return False
-            target = clean_text_for_match(action.text)
-            if not target or not any(
-                label and button_text_matches(target, clean_text_for_match(label))
-                for _, _, label in collect_clickable_buttons(message)
+            if not self._message_has_button_text(
+                message,
+                action.text,
+                exact=action.match_mode == "exact",
+                button_index=action.button_index,
             ):
                 return False
         from_user = getattr(message, "from_user", None)

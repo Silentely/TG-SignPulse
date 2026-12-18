@@ -69,11 +69,15 @@ class DebugResolve(DebugVersion):
 class DebugButton(BaseModel):
     text: str
     url: Optional[str] = None
+    index: Optional[int] = Field(
+        None, description="可执行按钮在消息按钮数组中的位置，从 0 开始"
+    )
 
 
 class DebugMessage(BaseModel):
     message_id: int
     text: str
+    revision: Optional[str] = Field(None, description="收到该消息时观察到的版本")
     buttons: list[DebugButton] = Field(default_factory=list)
     links: list[str] = Field(default_factory=list)
 

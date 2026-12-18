@@ -37,4 +37,15 @@ describe('单步调试 OpenAPI 契约', () => {
     expect(effects).toEqual(['click_button'])
     expect(status).toBe('paused')
   })
+
+  it('按钮回复返回选取时的修订与从零开始的实际位置', () => {
+    const reply: OpenApiSchemas['DebugMessage'] = {
+      message_id: 10,
+      text: '请选择',
+      revision: 'a'.repeat(64),
+      buttons: [{ text: '签到', index: 0 } satisfies OpenApiSchemas['DebugButton']],
+    }
+    expect(reply.revision).toHaveLength(64)
+    expect(reply.buttons?.[0].index).toBe(0)
+  })
 })

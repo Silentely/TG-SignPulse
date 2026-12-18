@@ -29,6 +29,55 @@ _MINIMAL_TASK_BODY = {
 
 
 class TestSignTaskErrorCodes:
+    def test_concurrent_create_does_not_overwrite_or_create_partial_group(
+        self, client, db_session, tmp_path, monkeypatch
+    ):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        from backend.core.config import get_settings
+        from backend.services.sign_tasks import SignTaskService
+
+        monkeypatch.setenv("APP_SIGNER_WORKDIR", str(tmp_path))
+        get_settings.cache_clear()
+        service = SignTaskService()
+        monkeypatch.setattr(
+            "backend.api.routes.sign_tasks_v2.get_sign_task_service", lambda: service
+        )
+        monkeypatch.setattr(
+            "backend.api.routes.sign_tasks_v2._safe_background_sync", lambda: None
+        )
+        monkeypatch.setattr(
+            "backend.scheduler.add_or_update_sign_task_job", lambda *a, **kw: None
+        )
+        ready = Barrier(2, timeout=5)
+
+        def create(tag):
+            ready.wait()
+            return client.post(
+                "/api/sign-tasks",
+                json={**_MINIMAL_TASK_BODY, "tags": [tag]},
+                headers=_auth_headers(),
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(create, ["first", "second"]))
+        assert sorted(r.status_code for r in responses) == [201, 409]
+        winner = next(r.json() for r in responses if r.status_code == 201)
+        conflict = next(r.json() for r in responses if r.status_code == 409)
+        assert conflict["detail"] == "TASK_ALREADY_EXISTS"
+        path = service.signs_dir / "acc1" / "t1" / "config.json"
+        original = path.read_bytes()
+        group = client.post(
+            "/api/sign-tasks",
+            json={**_MINIMAL_TASK_BODY, "account_names": ["fresh", "acc1"]},
+            headers=_auth_headers(),
+        )
+        assert group.status_code == 409
+        assert not (service.signs_dir / "fresh" / "t1").exists()
+        assert path.read_bytes() == original
+        assert service.get_task("t1", account_name="acc1")["tags"] == winner["tags"]
+
     def test_get_missing_task_returns_stable_code(self, client, db_session):
         resp = client.get("/api/sign-tasks/nope", headers=_auth_headers())
         assert resp.status_code == 404

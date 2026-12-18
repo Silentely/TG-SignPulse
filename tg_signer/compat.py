@@ -367,6 +367,34 @@ def collect_clickable_buttons(message) -> List[Tuple[str, Any, str]]:
     return clickable_buttons
 
 
+def matching_text_buttons(
+    message, text: str, *, exact: bool = False, button_index: int | None = None
+) -> List[Tuple[str, Any, str]]:
+    """按键盘原顺序返回文字匹配的按钮，精确模式比较原始标签。"""
+    buttons = collect_clickable_buttons(message)
+    if exact:
+        if button_index is not None:
+            if type(button_index) is int and 0 <= button_index < len(buttons):
+                selected = buttons[button_index]
+                kind, button, label = selected
+                if label == text and (
+                    kind == "reply"
+                    or (
+                        getattr(button, "callback_data", None) is not None
+                        and not getattr(button, "url", None)
+                    )
+                ):
+                    return [selected]
+            return []
+        return [button for button in buttons if button[2] == text]
+    target = clean_text_for_match(text)
+    return [
+        button
+        for button in buttons
+        if button_text_matches(target, clean_text_for_match(button[2]))
+    ]
+
+
 # 会话/授权失效的错误码标记。与账号状态检测共用同一集合，避免同错不同判。
 _SESSION_INVALID_MARKERS = (
     "UNAUTHORIZED",

@@ -12,6 +12,18 @@ import {
 } from '../lib/task-form-utils'
 import type { RawTaskAction, TaskActionItem } from '../lib/types'
 
+it('round-trips an exported exact button position and explicit timeout', () => {
+  const [action] = parseStepsToActions([{
+    step_id: 'click', node_type: 'action', action_type: 'CLICK_KEYBOARD_BY_TEXT',
+    params: { text: '签到', match_mode: 'exact', button_index: 1 },
+    timeout_seconds: 25, timeout_exact: true,
+  }])!
+  expect(actionsToFlowSteps(buildActions([action]))[0]).toMatchObject({
+    params: { text: '签到', match_mode: 'exact', button_index: 1 },
+    timeout_seconds: 25, timeout_exact: true,
+  })
+})
+
 it('defaults JEV assistance on for legacy actions and preserves explicit off', () => {
   const parsed = parseSingleAction({ action: 3, text: '签到', wait_for_reply: true })[0]
   expect(parsed.semantic_button?.mode).toBe('assist')

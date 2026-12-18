@@ -170,6 +170,13 @@ def test_debug_contract_is_additive_and_authenticated():
     from backend.main import app
 
     schema = app.openapi()
+    models = schema["components"]["schemas"]
+    for model, field, field_type in [
+        ("DebugMessage", "revision", "string"),
+        ("DebugButton", "index", "integer"),
+    ]:
+        assert models[model]["properties"][field]["type"] == field_type
+        assert field not in models[model].get("required", [])
     base = "/api/debug-sessions"
     methods = {
         "": ("post", "201", "DebugSessionOut"),

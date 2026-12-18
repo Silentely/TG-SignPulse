@@ -9,6 +9,7 @@ from typing import Any, Dict, Iterator, List, Literal, Optional, Union
 from pydantic import BaseModel, Field, root_validator, validator
 
 from tg_signer.core.timeout_defaults import DEFAULT_ACTION_TIMEOUT_SECONDS
+from tg_signer.flow_delay import normalize_delay_seconds
 from tg_signer.log_utils import redact_telegram_invites
 
 TERMINAL_COMPLETE_ID = "_TERMINAL_COMPLETE"
@@ -402,7 +403,11 @@ class ExtractorNode(BaseFlowNode):
 
 class DelayNode(BaseFlowNode):
     node_type: NodeType = NodeType.DELAY
-    seconds: float = 1.0
+    seconds: Union[float, str] = 1.0
+
+    @validator("seconds", pre=True)
+    def _parse_delay_seconds(cls, value):
+        return normalize_delay_seconds(value)
 
     @root_validator(pre=True)
     def _normalize_delay_seconds(cls, values: Dict[str, Any]) -> Dict[str, Any]:

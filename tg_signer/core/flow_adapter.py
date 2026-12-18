@@ -302,7 +302,10 @@ class TelegramNodeExecutor:
             rendered_text = render_template(raw_act.text, tmpl_ctx)
             if rendered_text != raw_act.text:
                 exec_action = _copy_action_with(raw_act, text=rendered_text)
-        elif isinstance(raw_act, ClickKeyboardByTextAction):
+        elif (
+            isinstance(raw_act, ClickKeyboardByTextAction)
+            and raw_act.match_mode != "exact"
+        ):
             rendered_text = render_template(raw_act.text, tmpl_ctx)
             if rendered_text != raw_act.text:
                 exec_action = _copy_action_with(raw_act, text=rendered_text)

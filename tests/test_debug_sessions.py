@@ -1,7 +1,7 @@
 import asyncio
 from time import time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 from pyrogram import errors
@@ -229,6 +229,7 @@ class BotClient:
         self.clicked = []
         self.join_chat = AsyncMock()
         self.on_send = None
+        self.on_callback = None
         self.callback_error = None
 
     async def get_chat_history(self, chat_id, *, limit):
@@ -247,6 +248,8 @@ class BotClient:
         self.clicked.append((message_id, callback_data))
         if self.callback_error:
             raise self.callback_error
+        if self.on_callback:
+            self.on_callback(callback_data)
         self.messages.insert(0, bot_message(12, "点击成功"))
         return SimpleNamespace(message="已确认", url="https://t.me/next")
 
@@ -298,6 +301,229 @@ async def execute_next(service, state, *, confirm=True):
     return await service.step(
         1, state.id, DebugExecute(version=state.version, confirm_side_effects=confirm)
     )
+
+
+def selected_button_action(reply, button):
+    assert reply.revision and button.index is not None
+    return {
+        "action": 3,
+        "text": button.text,
+        "timeout": 0.05,
+        "match_mode": "exact",
+        "source_message_id": reply.message_id,
+        "source_message_revision": reply.revision,
+        "source_button_index": button.index,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("restart", [False, True])
+async def test_refresh_does_not_rebind_an_earlier_button_selection(
+    db, tmp_path, monkeypatch, restart
+):
+    client = BotClient()
+    refresh = InlineKeyboardButton("刷新", callback_data="refresh")
+    signup = InlineKeyboardButton("签到", callback_data="signup-old")
+    menu = bot_message(11, "请选择")
+    menu.reply_markup = InlineKeyboardMarkup([[refresh, signup]])
+    client.on_send = lambda app: app.messages.append(menu)
+
+    def update_menu(callback_data):
+        if callback_data == "refresh":
+            signup.callback_data = "signup-new"
+
+    client.on_callback = update_menu
+    service = telegram_service(db, client, tmp_path, monkeypatch)
+    initial = service.create(
+        1,
+        DebugCreate(
+            account_name="test", chat_id=123, actions=[{"action": 1, "text": "/start"}]
+        ),
+    )
+    observed = await execute_next(service, initial)
+    original_reply = observed.last_result.replies[0]
+    old_signup = selected_button_action(original_reply, original_reply.buttons[1])
+    selected = service.edit(
+        1,
+        initial.id,
+        DebugEdit(
+            version=observed.version,
+            actions=[
+                *observed.actions,
+                selected_button_action(original_reply, original_reply.buttons[0]),
+            ],
+        ),
+    )
+    refreshed = await execute_next(service, selected)
+    assert refreshed.last_result.status == "success"
+    assert client.clicked == [(11, "refresh")]
+    refreshed_menu = next(
+        reply for reply in refreshed.last_result.replies if reply.message_id == 11
+    )
+    if restart:
+        service.cancel(1, initial.id, DebugVersion(version=refreshed.version))
+        stale = service.create(
+            1, DebugCreate(account_name="test", chat_id=123, actions=[old_signup])
+        )
+    else:
+        stale = service.edit(
+            1,
+            initial.id,
+            DebugEdit(
+                version=refreshed.version, actions=[*refreshed.actions, old_signup]
+            ),
+        )
+    rejected = await execute_next(service, stale)
+    assert client.clicked == [(11, "refresh")]
+    assert rejected.last_result.status == "failed"
+    assert "重新选取" in rejected.last_result.message
+    with db() as session:
+        states = session.scalars(
+            select(FlowOperationIntentModel.state).where(
+                FlowOperationIntentModel.operation_id.in_(
+                    rejected.last_result.operation_ids
+                )
+            )
+        )
+        assert all(state == OperationAttemptState.NOT_STARTED for state in states)
+
+    reselection = service.edit(
+        1,
+        stale.id,
+        DebugEdit(
+            version=rejected.version,
+            actions=[
+                *stale.actions[: rejected.next_index],
+                selected_button_action(refreshed_menu, refreshed_menu.buttons[1]),
+            ],
+        ),
+    )
+    result = await execute_next(service, reselection)
+    assert result.last_result.status == "success"
+    assert client.clicked == [(11, "refresh"), (11, "signup-new")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "selection",
+    [
+        "original",
+        "literal",
+        "changed",
+        "changed_type",
+        "duplicate",
+        "unbound",
+        "legacy",
+        "wrong_position",
+    ],
+)
+async def test_reply_selected_button_is_bound_to_its_original_message(
+    db, tmp_path, monkeypatch, selection
+):
+    from backend.services.debug_actions import export_actions
+
+    client = BotClient()
+    label = "签到 {{ date }}" if selection == "literal" else "签到"
+    old_menu = bot_message(11, "请选择")
+    old_menu.reply_markup = InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("取消签到", callback_data="cancel")],
+            [InlineKeyboardButton(label, callback_data="chosen")],
+        ]
+    )
+    later_menu = bot_message(13, "另一条菜单", menu=True)
+    if selection == "changed_type":
+        old_menu.reply_markup.inline_keyboard[1][0].callback_data = b"chosen"
+    client.on_send = lambda app: app.messages.extend([later_menu, old_menu])
+    service = telegram_service(db, client, tmp_path, monkeypatch)
+    initial = service.create(
+        1,
+        DebugCreate(
+            account_name="test", chat_id=123, actions=[{"action": 1, "text": "/start"}]
+        ),
+    )
+    if selection == "duplicate":
+        old_menu.reply_markup.inline_keyboard[1].append(
+            InlineKeyboardButton("签到", callback_data="another")
+        )
+    observed = await execute_next(service, initial)
+    assert observed.last_result.status == "success"
+    reply = next(
+        reply for reply in observed.last_result.replies if reply.message_id == 11
+    )
+    button = [button for button in reply.buttons if button.text == label][-1]
+    action = selected_button_action(reply, button)
+    if selection in {"unbound", "legacy"}:
+        action.pop("source_message_revision", None)
+        action.pop("source_button_index", None)
+    if selection == "unbound":
+        action.pop("source_message_id")
+    if selection == "wrong_position":
+        action["source_button_index"] = 0
+    selected = service.edit(
+        1,
+        initial.id,
+        DebugEdit(version=observed.version, actions=[*observed.actions, action]),
+    )
+    if selection == "changed":
+        old_menu.reply_markup.inline_keyboard[1][0].callback_data = "changed"
+    if selection == "changed_type":
+        old_menu.reply_markup.inline_keyboard[1][0].callback_data = "b'chosen'"
+
+    result = await execute_next(service, selected)
+
+    if selection in {"original", "literal", "duplicate"}:
+        expected = "another" if selection == "duplicate" else "chosen"
+        assert client.clicked == [(11, expected)]
+        assert result.last_result.status == "success"
+    else:
+        assert client.clicked == []
+        assert result.last_result.status == "failed"
+    exported = export_actions(result.chat_id, result.actions)["steps"][1]["params"]
+    assert exported["match_mode"] == "exact"
+    assert (
+        not {"source_message_id", "source_message_revision", "source_button_index"}
+        & exported.keys()
+    )
+    ordinary = [{key: value for key, value in action.items() if key != "timeout"}]
+    assert export_actions(result.chat_id, ordinary)["actions"] == [
+        {
+            "action": 3,
+            "text": label,
+            "match_mode": "exact",
+            **(
+                {"button_index": action["source_button_index"]}
+                if "source_button_index" in action
+                else {}
+            ),
+        }
+    ]
+    if selection == "duplicate":
+        from tg_signer.config import SignChatV3
+        from tg_signer.core.flow_adapter import TelegramNodeExecutor
+        from tg_signer.core.flow_models import ExecutionGraph
+        from tg_signer.core.signer_actions import SignerActionsMixin
+
+        task = SignChatV3(chat_id=123, **export_actions(123, result.actions))
+        node = ExecutionGraph.compile(task).nodes["step_1"]
+        signer = SignerActionsMixin()
+        signer.context = SimpleNamespace(last_callback_answer=None)
+        signer.app = client
+        signer.log = Mock()
+
+        async def callback(app, chat_id, message_id, data):
+            return await app.request_callback_answer(
+                chat_id, message_id, data, timeout=5
+            )
+
+        signer.request_callback_answer = callback
+        reloaded = TelegramNodeExecutor(signer, task).materialize_action(node)
+        client.clicked.clear()
+        assert await signer._click_keyboard_by_text(reloaded, old_menu)
+        assert client.clicked == [(11, "another")]
+        old_menu.reply_markup.inline_keyboard[1][-1].text = "新标签"
+        assert not await signer._click_keyboard_by_text(reloaded, old_menu)
+        assert client.clicked == [(11, "another")]
 
 
 @pytest.mark.asyncio
@@ -834,6 +1060,33 @@ def test_debug_api_auth_and_export(db, monkeypatch, tmp_path):
         "chat_id": 123,
         "actions": session["actions"],
     }
+    click = {
+        "action": 3,
+        "text": "签到",
+        "match_mode": "exact",
+        "source_message_id": 11,
+        "source_message_revision": "a" * 64,
+        "source_button_index": 0,
+    }
+    for malformed in [
+        {**click, "source_message_revision": None},
+        {**click, "source_button_index": True},
+        {**click, "source_button_index": -1},
+    ]:
+        invalid = client.put(
+            f"{session_url}/actions",
+            json={"version": session["version"], "actions": [malformed]},
+        )
+        assert invalid.status_code == 422
+    updated = client.put(
+        f"{session_url}/actions",
+        json={"version": session["version"], "actions": [click]},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["actions"] == [click]
+    assert client.get(f"{session_url}/export").json()["actions"] == [
+        {"action": 3, "text": "签到", "match_mode": "exact", "button_index": 0}
+    ]
     app.dependency_overrides[debug_sessions._require_debug_user] = lambda: (
         SimpleNamespace(id=2)
     )
@@ -903,6 +1156,71 @@ async def test_delay_exports_native_steps_without_connecting(db):
     assert copied[0] == final.actions[0]
     assert copied[1]["text"] == "/start"
     assert copied[1]["wait_for_reply"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("range_config", "bounds", "samples"),
+    [("1-3", (1, 3), (1.25, 2.75)), ("200-280", (200, 280), (220, 250))],
+)
+async def test_random_delay_card_samples_again_in_exported_flow(
+    db, monkeypatch, range_config, bounds, samples
+):
+    from backend.services import debug_telegram
+    from backend.services.debug_actions import copied_actions, export_actions
+    from tg_signer.config import SignChatV3
+    from tg_signer.core.flow_context import ScopedFlowContext
+    from tg_signer.core.flow_engine import PulseFlowEngine
+    from tg_signer.core.flow_models import ExecutionGraph
+
+    service = DebugService(db)
+    initial = service.create(
+        1,
+        DebugCreate(
+            account_name="test",
+            chat_id=123,
+            actions=[{"action": "DELAY", "delay_seconds": range_config}],
+        ),
+    )
+    assert initial.actions == [{"action": "DELAY", "delay_seconds": range_config}]
+    assert not initial.next_step.requires_confirmation
+    sleep = AsyncMock()
+    monkeypatch.setattr(debug_telegram, "asyncio", SimpleNamespace(sleep=sleep))
+    sample = Mock(side_effect=samples)
+    monkeypatch.setattr("random.uniform", sample)
+
+    final = await execute_next(service, initial, confirm=False)
+    assert final.next_index == 1
+    assert final.last_result.status == "success"
+    sleep.assert_awaited_once_with(samples[0])
+
+    exported = export_actions(final.chat_id, final.actions)
+    assert exported["steps"] == [
+        {
+            "step_id": "step_0",
+            "node_type": "delay",
+            "delay_seconds": range_config,
+            "next_step_id": "COMPLETE",
+        }
+    ]
+    assert copied_actions(exported) == initial.actions
+    graph = ExecutionGraph.compile(SignChatV3(chat_id=123, **exported))
+    assert graph.nodes["step_0"].timeout_seconds > bounds[1]
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    executor = AsyncMock()
+    result = await PulseFlowEngine().run(graph, ScopedFlowContext(), executor)
+    assert result["status"] == "success"
+    executor.assert_not_awaited()
+    assert sleep.await_args_list == [call(samples[0]), call(samples[1])]
+    assert sample.call_args_list == [call(*bounds), call(*bounds)]
+
+
+@pytest.mark.parametrize("invalid", ["", "1-invalid", "-1-2", "1-301", "1-inf"])
+def test_invalid_random_delay_card_is_rejected(invalid):
+    from backend.services.debug_actions import normalize_actions
+
+    with pytest.raises(ValueError, match="动作 1 的配置无效"):
+        normalize_actions([{"action": "DELAY", "delay_seconds": invalid}])
 
 
 @pytest.mark.asyncio

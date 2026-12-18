@@ -9,6 +9,7 @@ import re
 from backend.schemas.debug_session import MAX_DEBUG_ACTIONS
 from tg_signer.config import ACTION_MODEL_MAP, SignChatV3, SupportAction
 from tg_signer.core.flow_models import ActionNode, ExecutionGraph, WaitEventNode
+from tg_signer.flow_delay import normalize_delay_seconds
 from tg_signer.semantic.action_policy import resolve_action_semantic_policy
 from tg_signer.utils import is_unsafe_keyword_regex
 
@@ -29,6 +30,9 @@ EFFECTS = {
 
 MAX_REPLY_SECONDS = 3600
 DELAY_ACTION = "DELAY"
+SOURCE_BUTTON_FIELDS = frozenset(
+    {"source_message_id", "source_message_revision", "source_button_index"}
+)
 
 
 def action_kind(value) -> SupportAction:
@@ -59,17 +63,26 @@ def normalize_actions(actions: list[dict]) -> list[dict]:
     for index, raw in enumerate(actions):
         try:
             if raw.get("action") == DELAY_ACTION:
-                seconds = float(raw["delay_seconds"])
-                if raw.keys() != {"action", "delay_seconds"} or not 0 <= seconds <= 300:
-                    raise ValueError("延时卡片须配置 0 到 300 秒的 delay_seconds")
-                normalized.append({"action": DELAY_ACTION, "delay_seconds": seconds})
+                if raw.keys() != {"action", "delay_seconds"}:
+                    raise ValueError("延时卡片只支持 delay_seconds")
+                normalized.append(
+                    {
+                        "action": DELAY_ACTION,
+                        "delay_seconds": normalize_delay_seconds(
+                            raw["delay_seconds"], limits=(0, 300)
+                        ),
+                    }
+                )
                 continue
             kind = action_kind(raw.get("action"))
             if kind not in EFFECTS:
                 raise ValueError("该动作无法在线性调试会话中执行")
             model = ACTION_MODEL_MAP[kind]
             extras = (
-                raw.keys() - model.__fields__.keys() - {"timeout", "timeout_seconds"}
+                raw.keys()
+                - model.__fields__.keys()
+                - {"timeout", "timeout_seconds"}
+                - SOURCE_BUTTON_FIELDS
             )
             if extras:
                 raise ValueError("包含不支持的动作字段")
@@ -86,6 +99,28 @@ def normalize_actions(actions: list[dict]) -> list[dict]:
                     raise ValueError("动作延迟必须在 0 到 300 秒之间")
             data = action.dict(exclude_unset=True)
             data["action"] = kind.value
+            source_fields = raw.keys() & SOURCE_BUTTON_FIELDS
+            if source_fields:
+                source = raw.get("source_message_id")
+                if (
+                    kind != SupportAction.CLICK_KEYBOARD_BY_TEXT
+                    or action.match_mode != "exact"
+                    or type(source) is not int
+                    or not 0 < source <= 2**53 - 1
+                ):
+                    raise ValueError("只有精确点击动作可指定有效的来源消息 ID")
+                # 旧会话只存了消息 ID。保留草稿，但执行时要求重新选取。
+                if source_fields != {"source_message_id"}:
+                    revision = raw.get("source_message_revision")
+                    button_index = raw.get("source_button_index")
+                    if (
+                        not isinstance(revision, str)
+                        or re.fullmatch(r"[0-9a-f]{64}", revision) is None
+                        or type(button_index) is not int
+                        or not 0 <= button_index <= 2**53 - 1
+                    ):
+                        raise ValueError("点选按钮须同时指定有效的消息版本和按钮位置")
+                data.update({field: raw[field] for field in source_fields})
             timeout = raw.get("timeout", raw.get("timeout_seconds"))
             if timeout is not None:
                 timeout = float(timeout)
@@ -215,7 +250,25 @@ def matches_patterns(text: str, patterns: list[str]) -> bool:
 
 
 def export_actions(chat_id: int, actions: list[dict]) -> dict:
-    if not any(action["action"] == DELAY_ACTION for action in actions):
+    # 导出保留已验证的位置与标签。消息身份只在本次调试有效。
+    actions = [
+        {
+            **{
+                key: value
+                for key, value in action.items()
+                if key not in SOURCE_BUTTON_FIELDS
+            },
+            **(
+                {"button_index": action["source_button_index"]}
+                if SOURCE_BUTTON_FIELDS <= action.keys()
+                else {}
+            ),
+        }
+        for action in actions
+    ]
+    if not any(
+        action["action"] == DELAY_ACTION or "timeout" in action for action in actions
+    ):
         return {"actions": actions}
     steps = []
     for index, action in enumerate(actions):
@@ -243,6 +296,7 @@ def export_actions(chat_id: int, actions: list[dict]) -> dict:
                 },
                 "terminal_policy": node.terminal_policy.value,
                 "timeout_seconds": node.timeout_seconds,
+                "timeout_exact": True,
             }
         )
         if wait is not None:
@@ -274,6 +328,7 @@ def side_effects(action: dict, *, observing: bool = False) -> list[str]:
     button_assist = (
         not observing
         and kind == SupportAction.CLICK_KEYBOARD_BY_TEXT
+        and action.get("match_mode") != "exact"
         and resolve_action_semantic_policy(action.get("semantic_button"))["mode"]
         == "assist"
     )

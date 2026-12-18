@@ -152,8 +152,12 @@ export function parseSingleAction(raw: RawTaskAction): TaskActionItem[] {
 
   switch (type) {
     case 'send_text':
+      item.value = raw.text || ''
+      break
     case 'click_text_button':
       item.value = raw.text || ''
+      if (raw.match_mode === 'exact') item.matchMode = raw.match_mode
+      if (item.matchMode && raw.button_index != null) item.buttonIndex = raw.button_index
       break
     case 'send_dice':
       item.value = raw.dice || ''
@@ -178,10 +182,11 @@ export function parseSingleAction(raw: RawTaskAction): TaskActionItem[] {
       item.plugin_name = raw.plugin_name || ''
       item.params = raw.params ? { ...raw.params } : {}
       item.mode = raw.mode || 'reactive'
-      if (raw.timeout !== undefined) item.timeout = raw.timeout
       break
   }
 
+  if (raw.timeout != null) item.timeout = raw.timeout
+  if (raw.timeout_exact) item.timeoutExact = true
   if (raw.continue_on_error !== undefined) {
     item.continue_on_error = Boolean(raw.continue_on_error)
   }
@@ -251,6 +256,8 @@ export function buildSingleAction(
     case 'click_text_button':
       result.action = 3
       result.text = action.value
+      if (action.matchMode) result.match_mode = action.matchMode
+      if (action.matchMode && action.buttonIndex != null) result.button_index = action.buttonIndex
       break
     case 'vision_click':
       result.action = 4
@@ -289,10 +296,12 @@ export function buildSingleAction(
       result.plugin_name = rawName.trim()
       result.params = action.params ? { ...action.params } : {}
       if (action.mode) result.mode = action.mode
-      if (action.timeout !== undefined) result.timeout = action.timeout
       break
     }
   }
+
+  if (action.timeout !== undefined) result.timeout = action.timeout
+  if (action.timeoutExact && action.timeout !== undefined) result.timeout_exact = true
 
   // 从前一个 delay 动作获取延迟值
   if (prevAction?.type === 'delay' && prevAction.value) {
@@ -360,7 +369,7 @@ export function buildActions(actions: TaskActionItem[]): BuiltAction[] {
   return result
 }
 
-const ACTION_DELAY_RANGE = /^\s*(?:\d+(?:\.\d*)?|\.\d+)\s*-\s*(?:\d+(?:\.\d*)?|\.\d+)\s*$/
+export const ACTION_DELAY_RANGE = /^\s*(?:\d+(?:\.\d*)?|\.\d+)\s*-\s*(?:\d+(?:\.\d*)?|\.\d+)\s*$/
 
 /**
  * 将带有 wait_for_reply 的动作列表转换为 PulseFlow steps 列表
@@ -427,6 +436,10 @@ export function actionsToFlowSteps(actions: BuiltAction[]): FlowStep[] {
       if (act.params !== undefined) params.params = act.params
       if (act.mode !== undefined) params.mode = act.mode
       if (act.semantic_button) params.semantic_button = { ...act.semantic_button }
+      if (act.action === 3 && act.match_mode === 'exact') {
+        params.match_mode = act.match_mode
+        if (act.button_index != null) params.button_index = act.button_index
+      }
       if (act.semantic_triage) params.semantic_triage = { ...act.semantic_triage }
       if (act.continue_on_error) params.continue_on_error = true
       if (act.skip_if_matched) params.skip_if_matched = act.skip_if_matched
@@ -439,6 +452,7 @@ export function actionsToFlowSteps(actions: BuiltAction[]): FlowStep[] {
         next_step_id: nextStepId,
       }
       if (act.timeout) step.timeout_seconds = act.timeout
+      if (act.timeout_exact) step.timeout_exact = true
       if (act.continue_on_error) step.on_failure_step_id = nextStepId
       if (act.stop_flow_on_terminal) step.terminal_policy = 'stop_flow'
       steps.push(step)
@@ -533,6 +547,9 @@ export function parseStepsToActions(steps: FlowStep[]): TaskActionItem[] | null 
         params: params.params,
         mode: params.mode,
         timeout: step.timeout_seconds,
+        timeout_exact: step.timeout_exact,
+        match_mode: params.match_mode,
+        button_index: params.button_index,
         continue_on_error: step.on_failure_step_id !== 'FAIL' && step.on_failure_step_id !== '_TERMINAL_FAIL' && !!step.on_failure_step_id,
         skip_if_matched: params.skip_if_matched ?? step.skip_if,
         stop_flow_on_terminal: step.terminal_policy === 'stop_flow',

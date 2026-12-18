@@ -30,9 +30,8 @@ from tg_signer.compat import (
     InlineKeyboardMarkup,
     Message,
     ReplyKeyboardMarkup,
-    button_text_matches,
-    clean_text_for_match,
     collect_clickable_buttons,
+    matching_text_buttons,
 )
 from tg_signer.utils import is_unsafe_keyword_regex
 
@@ -368,8 +367,13 @@ def _render_action_templates(
     action: Dict[str, Any], variables: Dict[str, str]
 ) -> Dict[str, Any]:
     rendered: Dict[str, Any] = {}
+    exact_click = (
+        str(action.get("action")) == "3" and action.get("match_mode") == "exact"
+    )
     for key, value in action.items():
-        if isinstance(value, str):
+        if exact_click and key == "text":
+            rendered[key] = value
+        elif isinstance(value, str):
             rendered[key] = _render_template(value, variables)
         elif isinstance(value, list):
             rendered[key] = [
@@ -531,15 +535,13 @@ def _messages_state(messages: list[Message]) -> dict[int, tuple[Any, ...]]:
     }
 
 
-def _message_has_button_text(message: Message, text: str) -> bool:
-    target_text = clean_text_for_match(text)
-    if not target_text:
-        return False
-
-    for _, _, button_text in collect_clickable_buttons(message):
-        if button_text_matches(target_text, clean_text_for_match(button_text)):
-            return True
-    return False
+def _message_has_button_text(
+    message: Message, text: str, *, exact: bool = False, button_index: int | None = None
+) -> bool:
+    matches = matching_text_buttons(
+        message, text, exact=exact, button_index=button_index
+    )
+    return len(matches) == 1 if exact else bool(matches)
 
 
 def _message_supports_continue_action(message: Message, action: Dict[str, Any]) -> bool:
@@ -550,7 +552,12 @@ def _message_supports_continue_action(message: Message, action: Dict[str, Any]) 
 
     reply_markup = getattr(message, "reply_markup", None)
     if action_id == 3:
-        return _message_has_button_text(message, str(action.get("text") or ""))
+        return _message_has_button_text(
+            message,
+            str(action.get("text") or ""),
+            exact=action.get("match_mode") == "exact",
+            button_index=action.get("button_index"),
+        )
     if action_id == 4:
         return bool(message.photo and collect_clickable_buttons(message))
     if action_id == 5:

@@ -5,6 +5,7 @@
 覆盖：深链批量解析、正则多匹配、间隔等待发送。
 """
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -13,7 +14,31 @@ from backend.services.keyword_monitor import (
     KeywordMonitorService,
     _extract_tg_start_links,
     _match_all_keyword_values,
+    continue_actions,
+    rules,
 )
+from tg_signer.compat import InlineKeyboardMarkup
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("label", ["签到", "签到 {{ notice }},帮助"])
+async def test_continue_click_exact_uses_literal_keyboard_label(monkeypatch, label):
+    chosen = SimpleNamespace(text=label, callback_data="selected")
+    alternative = SimpleNamespace(text=f"取消{label}", callback_data="cancel")
+    message = SimpleNamespace(
+        reply_markup=InlineKeyboardMarkup([[alternative, chosen]])
+    )
+    click = AsyncMock(return_value=True)
+    monkeypatch.setattr(continue_actions, "click_inline_button", click)
+    action = rules._render_action_templates(
+        {"action": 3, "text": label, "match_mode": "exact"}, {"notice": "展开"}
+    )
+    service, client = object(), object()
+
+    assert await continue_actions.click_keyboard_by_text_result(
+        service, client, 123, None, action, message
+    ) == (True, True)
+    click.assert_awaited_once_with(service, client, message, chosen)
 
 
 class TestBotLinkHelpers:

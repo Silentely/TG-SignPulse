@@ -44,6 +44,7 @@ from tg_signer.core.timeout_defaults import (
     DEFAULT_ACTION_TIMEOUT_SECONDS,
     DEFAULT_FLOW_NODE_TIMEOUT_SECONDS,
 )
+from tg_signer.flow_delay import sample_delay_seconds
 from tg_signer.log_utils import redact_telegram_invites, safe_text_preview
 from tg_signer.reply_settings import BotTerminalFailure, is_daily_terminal_failure
 from tg_signer.runtime import get_runtime_context
@@ -1266,7 +1267,7 @@ class PulseFlowEngine:
         )
 
     async def _run_delay_node(self, node: DelayNode) -> StepOutcome:
-        delay_sec = max(0.0, float(node.seconds))
+        delay_sec = max(0.0, sample_delay_seconds(node.seconds))
         if delay_sec > 0:
             await asyncio.sleep(delay_sec)
         return StepOutcome(

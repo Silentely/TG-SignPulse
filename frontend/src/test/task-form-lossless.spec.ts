@@ -3,7 +3,7 @@ import { defineComponent } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { buildTaskMetadataPatch, buildTargetFlowPatch } from '../lib/task-form-payload'
 import type { SignTask } from '../lib/api'
-import type { TaskActionItem } from '../lib/types'
+import type { FlowStep, TaskActionItem } from '../lib/types'
 import { buildJoinChatFlowGraph } from '../lib/task-join-chat-flow'
 import TaskForm from '../components/tasks/TaskForm.vue'
 import EditTaskModal from '../components/tasks/EditTaskModal.vue'
@@ -123,6 +123,60 @@ describe('direct target start commands in new multi-target forms', () => {
     await wrapper.get('[data-testid="apply-start"]').trigger('click')
     expect(wrapper.findAll('[data-testid^="action-"]')).toHaveLength(index + 1)
     expect(wrapper.get(`[data-testid="action-${index}"]`).element).toHaveProperty('value', '/start REF-xxx')
+    wrapper.unmount()
+  })
+})
+
+describe('任务编辑器测试运行入口', () => {
+  it.each([
+    [{}, undefined, false],
+    [{ run_if: { variable: 'allowed' } }, undefined, true],
+    [{ next_step_id: 'COMPLETE' }, undefined, true],
+    [{}, 'join', true],
+  ] as const)('只为线性动作及配套的回复等待开放测试运行 %#', async (patch, initial, disabled) => {
+    const steps: FlowStep[] = [
+      { step_id: 'send', action_type: 'SEND_TEXT', next_step_id: 'wait', params: { text: '/start' }, ...patch },
+      { step_id: 'wait', node_type: 'wait_event', next_step_id: 'join', action_node_id: 'send' },
+      { step_id: 'join', action_type: 'JOIN_CHAT', next_step_id: 'COMPLETE', params: { chat: '@Group' } },
+    ]
+    const wrapper = mount(TaskForm, {
+      props: { initialTask: {
+        ...original, chats: [{ chat_id: 1, name: 'Bot', action_interval: 0, steps, initial_step_id: initial }],
+      }, lockTaskName: true },
+      global: { stubs: { ...taskFormStubs, TaskDebugPanel: true } },
+    })
+    await flushPromises()
+    const entry = wrapper.findAll('button').find(button => button.text() === 'taskDebug.title')!
+    expect(entry.attributes('disabled') !== undefined).toBe(disabled)
+    if (!disabled) {
+      await entry.trigger('click')
+      expect(wrapper.find('task-debug-panel-stub').exists()).toBe(true)
+    }
+    wrapper.unmount()
+  })
+
+  it('调试保存时阻止外层编辑弹窗关闭与提交', async () => {
+    const form = defineComponent({
+      emits: ['debug-saving'],
+      template: `<button data-testid="begin-debug-save" @click="$emit('debug-saving', true)">Save debug flow</button>`,
+    })
+    const modal = defineComponent({
+      props: { busy: Boolean },
+      emits: ['close', 'shortcut-submit'],
+      template: '<div><slot /><slot name="footer" /></div>',
+    })
+    const wrapper = mount(EditTaskModal, {
+      props: { isOpen: true, task: original },
+      global: { stubs: { TaskForm: form, Modal: modal } },
+    })
+    await wrapper.get('[data-testid="begin-debug-save"]').trigger('click')
+    expect(wrapper.getComponent(modal).props('busy')).toBe(true)
+    expect(wrapper.get('button.ui-btn-primary').attributes('disabled')).toBeDefined()
+    wrapper.getComponent(modal).vm.$emit('close')
+    wrapper.getComponent(modal).vm.$emit('shortcut-submit')
+    await flushPromises()
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(api.updateSignTask).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })
