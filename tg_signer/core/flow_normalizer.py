@@ -42,7 +42,7 @@ from tg_signer.core.timeout_defaults import (
     DEFAULT_ACTION_TIMEOUT_SECONDS,
     is_legacy_action_timeout,
 )
-from tg_signer.flow_delay import delay_seconds_bounds
+from tg_signer.flow_delay import MAX_DEBUG_DELAY_SECONDS, delay_seconds_bounds
 from tg_signer.reply_settings import upgrade_reply_patterns
 
 
@@ -738,11 +738,11 @@ class GraphNormalizer:
             )
 
         elif ntype == FlowNodeType.DELAY:
-            if (
+            if cls._explicit_setting(step, "timeout_seconds") is None and (
                 isinstance(step.delay_seconds, str)
-                and cls._explicit_setting(step, "timeout_seconds") is None
+                or 0 <= step.delay_seconds <= MAX_DEBUG_DELAY_SECONDS
             ):
-                # 省略节点超时时，为整个随机区间留出执行预算。
+                # 为区间上界或调试支持的固定延时留出执行预算。
                 common_kwargs["timeout_seconds"] = max(
                     common_kwargs["timeout_seconds"],
                     delay_seconds_bounds(step.delay_seconds)[-1] + 1,

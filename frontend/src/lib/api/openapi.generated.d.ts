@@ -4437,6 +4437,11 @@ export interface components {
              * @default
              */
             message: string;
+            /**
+             * Error Code
+             * @enum {string}
+             */
+            error_code?: "DEBUG_BUTTON_RESELECT_REQUIRED";
             /** Replies */
             replies?: components["schemas"]["DebugMessage"][];
             /** Callback Text */

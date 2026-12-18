@@ -492,6 +492,7 @@
     "delayRange": "Delay in seconds (0–300), e.g. 1-3",
     "exactButtonHint": "Clicks the unique button with this exact label.",
     "boundButtonHint": "Selected button {position} in this reply. Select a different button from the reply to change it.",
+    "buttonReselectRequired": "The selected button is out of date or unavailable. Remove the failed action and select a button from the current replies.",
     "savedButtonHint": "Only clicks a button at position {position} with the exact label.",
     "boundTargetChanged": "Selected buttons are bound to the original account and chat. Remove those actions before switching targets, then select buttons from the new replies.",
     "linearOnly": "Test runs support linear scheduled actions. Graphs, listeners, topics, reply sender filters, and delayed deletion are unavailable.",

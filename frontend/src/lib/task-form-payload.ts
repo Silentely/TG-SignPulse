@@ -5,7 +5,7 @@
 import type { CreateSignTaskRequest, SignTask, SignTaskChat, UpdateSignTaskRequest } from './api'
 import type { BuiltAction, FlowChatConfig, FlowGraph, FlowStep, RawTaskAction, TaskActionItem } from './types'
 import { scheduleFields } from './task-schedule'
-import { buildActions, actionsToFlowSteps } from './task-form-utils'
+import { buildActions, actionsToFlowSteps, collectStandaloneDelays } from './task-form-utils'
 import { buildJoinChatFlowGraph } from './task-join-chat-flow'
 
 /** Only form-owned metadata is eligible for this patch. Flow and runtime defaults
@@ -181,8 +181,11 @@ export function buildTaskFormPayload(
   const joinGraph = !isAdvanced && input.scheduleMode === 'scheduled'
     ? buildJoinChatFlowGraph(input.actions)
     : undefined
-  const needsFlowSteps = !isAdvanced && !joinGraph && ca.some(
-    (action) => action.wait_for_reply || (action.action !== 99 && action.timeout !== undefined),
+  const standaloneDelays = input.scheduleMode === 'scheduled' ? collectStandaloneDelays(input.actions) : undefined
+  const needsFlowSteps = !isAdvanced && !joinGraph && (
+    Boolean(standaloneDelays?.size) || ca.some(
+      (action) => action.wait_for_reply || (action.action !== 99 && action.timeout !== undefined),
+    )
   )
   const defaultEngine = (isAdvanced || needsFlowSteps) ? "v4" : undefined
   const effectiveEngine = input.executionEngine?.trim() || defaultEngine
@@ -225,7 +228,7 @@ export function buildTaskFormPayload(
       } else if (joinGraph) {
         chatObj.flow_graph = joinGraph
       } else if (needsFlowSteps) {
-        chatObj.steps = actionsToFlowSteps(ca)
+        chatObj.steps = actionsToFlowSteps(ca, standaloneDelays)
       } else {
         chatObj.actions = ca as RawTaskAction[]
       }
@@ -258,7 +261,7 @@ export function buildTaskFormPayload(
           } else if (joinGraph) {
             chatObj.flow_graph = joinGraph
           } else if (needsFlowSteps) {
-            chatObj.steps = actionsToFlowSteps(ca)
+            chatObj.steps = actionsToFlowSteps(ca, standaloneDelays)
           } else {
             chatObj.actions = ca as RawTaskAction[]
           }

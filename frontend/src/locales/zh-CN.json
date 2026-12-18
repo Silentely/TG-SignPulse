@@ -492,6 +492,7 @@
     "delayRange": "延时秒数（0–300），例如 1-3",
     "exactButtonHint": "点击完整文字一致且唯一的按钮。",
     "boundButtonHint": "已选中该回复的第 {position} 个按钮。更换时请重新点选。",
+    "buttonReselectRequired": "所选按钮已失效或不可读取，请移除失败的动作，再从当前回复中重新选取按钮。",
     "savedButtonHint": "仅点击菜单中位置为 {position} 且标签一致的按钮。",
     "boundTargetChanged": "点选按钮仍绑定原账号和会话。切换目标前，请移除这些动作，再从新回复点选。",
     "linearOnly": "测试运行支持线性定时动作。图流程、监听、话题、回复来源过滤和延时删除暂不可调试。",

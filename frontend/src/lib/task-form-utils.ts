@@ -303,8 +303,8 @@ export function buildSingleAction(
   if (action.timeout !== undefined) result.timeout = action.timeout
   if (action.timeoutExact && action.timeout !== undefined) result.timeout_exact = true
 
-  // 从前一个 delay 动作获取延迟值
-  if (prevAction?.type === 'delay' && prevAction.value) {
+  // 从前一个可附加到当前动作的延时卡片获取延迟值。
+  if (prevAction?.type === 'delay' && prevAction.value && !prevAction.standaloneDelay) {
     result.delay = prevAction.value
   }
 
@@ -369,23 +369,74 @@ export function buildActions(actions: TaskActionItem[]): BuiltAction[] {
   return result
 }
 
-export const ACTION_DELAY_RANGE = /^\s*(?:\d+(?:\.\d*)?|\.\d+)\s*-\s*(?:\d+(?:\.\d*)?|\.\d+)\s*$/
+const DECIMAL_DIGIT = /\p{Decimal_Number}/u
+
+function normalizeDelayDigit(digit: string): string {
+  const codePoint = digit.codePointAt(0)!
+  let start = codePoint
+  while (DECIMAL_DIGIT.test(String.fromCodePoint(start - 1))) start--
+  // Unicode 十进制数字按连续的十个码点编码。
+  return String((codePoint - start) % 10)
+}
+
+export function parseDelayRange(value: string): [number, number] | null {
+  const bounds = value.split('-')
+  if (bounds.length !== 2) return null
+  const [start, end] = bounds.map(bound => {
+    const decimal = bound.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '')
+      .replace(/(?![0-9])\p{Decimal_Number}/gu, normalizeDelayDigit)
+      .replace(/(?<=\d)_(?=\d)/g, '')
+    return /^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e\+?\d+)?$/i.test(decimal) ? Number(decimal) : NaN
+  })
+  return Number.isFinite(start) && Number.isFinite(end) ? [start, end] : null
+}
+
+/** 按后续动作的索引收集不能写入动作 delay 参数的延时。 */
+export function collectStandaloneDelays(actions: TaskActionItem[]): Map<number, (number | string)[]> {
+  const delays = new Map<number, (number | string)[]>()
+  let actionIndex = 0
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i]
+    if (action.type !== 'delay') {
+      actionIndex++
+      continue
+    }
+    const next = actions[i + 1]
+    if (!action.standaloneDelay && next && next.type !== 'delay') continue
+
+    const value = action.value.trim()
+    if (!value) continue
+    const seconds = parseDelayRange(action.value) ? action.value : Number(value)
+    if (typeof seconds === 'number' && (!Number.isFinite(seconds) || seconds < 0)) continue
+    const atPosition = delays.get(actionIndex) ?? []
+    atPosition.push(seconds)
+    delays.set(actionIndex, atPosition)
+  }
+  return delays
+}
 
 /**
  * 将带有 wait_for_reply 的动作列表转换为 PulseFlow steps 列表
  */
-export function actionsToFlowSteps(actions: BuiltAction[]): FlowStep[] {
+export function actionsToFlowSteps(
+  actions: BuiltAction[],
+  standaloneDelays?: ReadonlyMap<number, (number | string)[]>,
+): FlowStep[] {
   const steps: FlowStep[] = []
 
   type PlanItem =
-    | { kind: 'delay'; seconds: number; stepId: string }
+    | { kind: 'delay'; seconds: number | string; stepId: string }
     | { kind: 'action'; action: BuiltAction; stepId: string }
     | { kind: 'wait'; parentAction: BuiltAction; stepId: string }
 
   const plan: PlanItem[] = []
-  for (let i = 0; i < actions.length; i++) {
+  for (let i = 0; i <= actions.length; i++) {
+    standaloneDelays?.get(i)?.forEach((seconds, index) => {
+      plan.push({ kind: 'delay', seconds, stepId: `delay_${i}_${index}` })
+    })
     const act = actions[i]
-    if (act.delay && !ACTION_DELAY_RANGE.test(act.delay) && parseFloat(act.delay) > 0) {
+    if (!act) break
+    if (act.delay && !parseDelayRange(act.delay) && parseFloat(act.delay) > 0) {
       plan.push({ kind: 'delay', seconds: parseFloat(act.delay), stepId: `step_${i}_delay` })
     }
     const actStepId = `step_${i}`
@@ -423,7 +474,7 @@ export function actionsToFlowSteps(actions: BuiltAction[]): FlowStep[] {
       const actTypeName = actionTypeMap[act.action] || 'SEND_TEXT'
       const params: FlowActionParams = {}
       // The runner samples this range just before the action executes.
-      if (act.delay && ACTION_DELAY_RANGE.test(act.delay)) params.delay = act.delay
+      if (act.delay && parseDelayRange(act.delay)) params.delay = act.delay
       if (act.text !== undefined) params.text = act.text
       if (act.dice !== undefined) params.dice = act.dice
       if (act.ai_prompt !== undefined) params.ai_prompt = act.ai_prompt
@@ -504,11 +555,13 @@ export function parseStepsToActions(steps: FlowStep[]): TaskActionItem[] | null 
     if (!step || typeof step !== 'object') return null
     const ntype = String(step.node_type || 'action').toLowerCase()
     if (ntype === 'delay') {
+      const value = String(step.delay_seconds ?? step.seconds ?? 1)
       items.push({
         id: nextActionId(),
         type: 'delay',
-        value: String(step.delay_seconds ?? step.seconds ?? 1),
+        value,
         aiPrompt: '',
+        ...(parseDelayRange(value) ? { standaloneDelay: true } : {}),
       })
       i++
       continue

@@ -1,5 +1,5 @@
 import type { FlowGraph, FlowStep, JoinReplyDraft, JoinReplySource, TaskActionItem } from './types'
-import { actionsToFlowSteps, buildActions, parseStepsToActions } from './task-form-utils'
+import { actionsToFlowSteps, buildActions, collectStandaloneDelays, parseStepsToActions } from './task-form-utils'
 
 export const DEFAULT_JOIN_COMMAND = '/join'
 
@@ -42,7 +42,7 @@ function buildGraph(actions: TaskActionItem[], format: GraphFormat = 'current'):
   })
   if (!replies.size) return undefined
 
-  const steps = actionsToFlowSteps(buildActions(actions))
+  const steps = actionsToFlowSteps(buildActions(actions), collectStandaloneDelays(actions))
   const nodes: Record<string, Record<string, unknown>> = {}
   const nextById = new Map(steps.map(step => [step.step_id, step.next_step_id]))
   const failureById = new Map<string, string>()

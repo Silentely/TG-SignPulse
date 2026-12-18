@@ -371,6 +371,41 @@ describe('lossless task updates', () => {
     wrapper.unmount()
   })
 
+  it.each(['2-4', '2e0-4e0', '+2_0- ٣e+1'])('preserves consecutive and trailing range delays for %s', async (range) => {
+    const steps: FlowStep[] = [
+      { step_id: 'start', node_type: 'action', action_type: 'SEND_TEXT', params: { text: '/start' }, next_step_id: 'delay1' },
+      { step_id: 'delay1', node_type: 'delay', delay_seconds: '5-7', next_step_id: 'delay2' },
+      { step_id: 'delay2', node_type: 'delay', delay_seconds: range, next_step_id: 'status' },
+      { step_id: 'status', node_type: 'action', action_type: 'SEND_TEXT', params: { text: '/status' }, next_step_id: 'finish' },
+      { step_id: 'finish', node_type: 'action', action_type: 'SEND_TEXT', params: { text: '/finish', delay: '1-2' }, next_step_id: 'tail' },
+      { step_id: 'tail', node_type: 'delay', delay_seconds: range, next_step_id: 'COMPLETE' },
+    ]
+    const task = { ...original, chats: [{ chat_id: 1, name: 'bot', action_interval: 1, steps }] }
+    const wrapper = mount(TaskForm, {
+      props: { initialTask: task, lockTaskName: true },
+      global: { stubs: taskFormStubs },
+    })
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid^="action-"]').map(input => (input.element as HTMLInputElement).value))
+      .toEqual(['/start', '5-7', range, '/status', '1-2', '/finish', range])
+
+    await wrapper.get('[data-testid="action-0"]').setValue('/restart')
+    const saved = wrapper.vm.buildUpdatePatch().chats?.[0]
+    expect(saved?.actions).toBeUndefined()
+    expect(saved?.steps?.map(({ node_type, params, delay_seconds }) => ({ node_type, params, delay_seconds }))).toEqual([
+      { node_type: 'action', params: { text: '/restart' } },
+      { node_type: 'delay', delay_seconds: '5-7' },
+      { node_type: 'delay', delay_seconds: range },
+      { node_type: 'action', params: { text: '/status' } },
+      { node_type: 'action', params: { text: '/finish', delay: '1-2' } },
+      { node_type: 'delay', delay_seconds: range },
+    ])
+    const savedSteps = saved!.steps!
+    expect(savedSteps.map(step => step.next_step_id))
+      .toEqual([...savedSteps.slice(1).map(step => step.step_id), 'COMPLETE'])
+    wrapper.unmount()
+  })
+
   it('keeps reply timeouts and unsaved flow edits scoped to the active target', async () => {
     const replyTask: SignTask = {
       ...original,

@@ -1,9 +1,10 @@
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Ref } from 'vue'
 import TaskDebugPanel from '../components/tasks/TaskDebugPanel.vue'
 import TaskForm from '../components/tasks/TaskForm.vue'
 import { listAccounts } from '../lib/api'
-import i18n from '../i18n'
+import i18n, { loadLocaleMessages, type SupportedLocale } from '../i18n'
 import * as api from '../lib/api/debug-sessions'
 import { createSignTask, listSignTasks, resolveTaskTarget, type SignTask } from '../lib/api/sign-tasks'
 import { createTaskTemplate } from '../lib/api/task-templates'
@@ -267,6 +268,51 @@ describe('任务编辑器测试运行', () => {
     }))
   })
 
+  it('旧按钮失效时本地化重选提示，并可从新菜单绑定按钮', async () => {
+    const panel = mountPanel()
+    const initial = session({
+      version: 3, actions: [first, selectedClick], next_index: 1,
+      next_step: preview(selectedClick, 1, ['click_button']),
+    })
+    await start(panel, initial)
+
+    const newRevision = 'b'.repeat(64)
+    const rejected = session({
+      ...initial, version: 5, last_result: {
+        index: 1, status: 'failed', error_code: 'DEBUG_BUTTON_RESELECT_REQUIRED',
+        message: '所选消息或按钮已变化或不可读取，请重新选取按钮',
+        replies: [{ message_id: 101, text: 'Updated menu', revision: newRevision, buttons: [{ text: 'Confirm', index: 0 }] }],
+      },
+    })
+    debug.stepDebugSession.mockResolvedValueOnce(rejected)
+    await press(panel, '执行下一步')
+    await press(panel, '确认并执行')
+    expect(panel.text()).toContain('从当前回复中重新选取按钮')
+
+    await loadLocaleMessages('en-US')
+    const locale = i18n.global.locale as Ref<SupportedLocale>
+    const originalLocale = locale.value
+    try {
+      locale.value = 'en-US'
+      await flushPromises()
+      expect(panel.text()).toContain('The selected button is out of date or unavailable. Remove the failed action and select a button from the current replies.')
+      expect(panel.text()).not.toContain(rejected.last_result!.message)
+      expect(panel.text()).toContain('Updated menu')
+      await press(panel, 'Remove this action')
+      await press(panel, 'Append a click action for Confirm')
+      const nextClick = {
+        ...selectedClick, text: 'Confirm', source_message_id: 101, source_message_revision: newRevision, source_button_index: 0,
+      }
+      debug.editDebugActions.mockResolvedValueOnce({ ...rejected, version: 6, actions: [first, nextClick] })
+      await press(panel, 'Apply action changes')
+      expect(debug.editDebugActions).toHaveBeenLastCalledWith('debug', {
+        version: 5, actions: [first, nextClick],
+      })
+    } finally {
+      locale.value = originalLocale
+    }
+  })
+
   it('过期后重新创建会话仍提交消息版本与按钮位置', async () => {
     const panel = mountPanel()
     await start(panel, session({ status: 'expired', actions: [selectedClick], next_step: null }))
@@ -331,18 +377,18 @@ describe('任务编辑器测试运行', () => {
     }))
   })
 
-  it('创建会话时提交编辑器中的随机延时，服务端回填后原样显示', async () => {
+  it.each(['1-3', '2e0-4e0'])('创建会话时提交编辑器中的随机延时 %s，服务端回填后原样显示', async (range) => {
     const panel = mount(TaskDebugPanel, {
       props: {
         accounts: ['first'], initialAccount: 'first', initialTarget: target, schedule: parseTaskSchedule('09:00'),
-        initialActions: [{ id: 9, type: 'delay', value: '1-3', aiPrompt: '' }],
+        initialActions: [{ id: 9, type: 'delay', value: range, aiPrompt: '' }],
       },
       global: { plugins: [i18n] },
     })
-    const delay = { action: 'DELAY' as const, delay_seconds: '1-3' }
+    const delay = { action: 'DELAY' as const, delay_seconds: range }
     await start(panel, session({ actions: [delay], next_step: preview(delay, 0, []) }))
     expect(debug.createDebugSession).toHaveBeenCalledWith(expect.objectContaining({ actions: [delay] }))
-    expect(panel.get<HTMLInputElement>('fieldset input').element.value).toBe('1-3')
+    expect(panel.get<HTMLInputElement>('fieldset input').element.value).toBe(range)
   })
 
   it('等待回复时保留当前动作，并根据后端预告确认仅观察中的 AI 调用', async () => {

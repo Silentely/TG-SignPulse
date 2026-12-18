@@ -3,6 +3,8 @@
 import math
 import random
 
+MAX_DEBUG_DELAY_SECONDS = 300
+
 
 def delay_seconds_bounds(value: float | str) -> tuple[float] | tuple[float, float]:
     try:

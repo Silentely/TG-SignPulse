@@ -86,6 +86,7 @@ class DebugStepResult(BaseModel):
     index: int
     status: StepStatus
     message: str = ""
+    error_code: Optional[Literal["DEBUG_BUTTON_RESELECT_REQUIRED"]] = None
     replies: list[DebugMessage] = Field(default_factory=list)
     callback_text: Optional[str] = None
     callback_url: Optional[str] = None

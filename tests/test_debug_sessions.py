@@ -376,6 +376,7 @@ async def test_refresh_does_not_rebind_an_earlier_button_selection(
     rejected = await execute_next(service, stale)
     assert client.clicked == [(11, "refresh")]
     assert rejected.last_result.status == "failed"
+    assert rejected.last_result.error_code == "DEBUG_BUTTON_RESELECT_REQUIRED"
     assert "重新选取" in rejected.last_result.message
     with db() as session:
         states = session.scalars(
@@ -401,6 +402,69 @@ async def test_refresh_does_not_rebind_an_earlier_button_selection(
     result = await execute_next(service, reselection)
     assert result.last_result.status == "success"
     assert client.clicked == [(11, "refresh"), (11, "signup-new")]
+
+
+@pytest.mark.asyncio
+async def test_unreadable_selected_button_keeps_collected_and_new_menus(
+    db, tmp_path, monkeypatch
+):
+    client = BotClient()
+    original = bot_message(11, "旧菜单", menu=True)
+    client.on_send = lambda app: app.messages.append(original)
+    service = telegram_service(db, client, tmp_path, monkeypatch)
+    initial = service.create(
+        1,
+        DebugCreate(
+            account_name="test", chat_id=123, actions=[{"action": 1, "text": "/start"}]
+        ),
+    )
+    observed = await execute_next(service, initial)
+    old_reply = observed.last_result.replies[0]
+    selected = service.edit(
+        1,
+        initial.id,
+        DebugEdit(
+            version=observed.version,
+            actions=[
+                *observed.actions,
+                selected_button_action(old_reply, old_reply.buttons[0]),
+            ],
+        ),
+    )
+
+    collected = bot_message(12, "本步已收集菜单", menu=True)
+    latest = bot_message(13, "复查时新收到的菜单", menu=True)
+    history = client.get_chat_history
+    client.messages.insert(0, collected)
+
+    async def history_after_menu_disappears(chat_id, *, limit):
+        async for message in history(chat_id, limit=limit):
+            yield message
+        client.messages[:] = [latest, collected]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(client, "get_chat_history", history_after_menu_disappears)
+        rejected = await execute_next(service, selected)
+
+    assert rejected.last_result.status == "failed"
+    assert rejected.last_result.error_code == "DEBUG_BUTTON_RESELECT_REQUIRED"
+    assert rejected.next_index == 1
+    assert client.clicked == []
+    assert [reply.message_id for reply in rejected.last_result.replies] == [13, 12]
+    new_reply = rejected.last_result.replies[0]
+    reselected = service.edit(
+        1,
+        initial.id,
+        DebugEdit(
+            version=rejected.version,
+            actions=[
+                *observed.actions,
+                selected_button_action(new_reply, new_reply.buttons[0]),
+            ],
+        ),
+    )
+    assert (await execute_next(service, reselected)).last_result.status == "success"
+    assert client.clicked == [(13, "internal-callback")]
 
 
 @pytest.mark.asyncio

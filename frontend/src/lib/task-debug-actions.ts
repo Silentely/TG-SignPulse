@@ -1,6 +1,6 @@
 import type { SignTaskChat } from './api/sign-tasks'
 import type { DebugAction } from './api/debug-sessions'
-import { ACTION_DELAY_RANGE, buildSingleAction, nextActionId, parseSingleAction } from './task-form-utils'
+import { buildSingleAction, nextActionId, parseDelayRange, parseSingleAction } from './task-form-utils'
 import { activeJoinReply } from './task-join-chat-flow'
 import type { TaskActionItem } from './types'
 
@@ -49,10 +49,10 @@ export function isLinearDebugTarget(chat?: SignTaskChat): boolean {
 export function buildDebugAction(draft: TaskActionItem): DebugAction | null {
   if (draft.type === 'delay') {
     const value = draft.value.trim()
-    if (ACTION_DELAY_RANGE.test(value)) {
-      const bounds = value.split('-').map(bound => bound.trim())
-      return bounds.every(bound => Number(bound) >= 0 && Number(bound) <= 300)
-        ? { action: 'DELAY', delay_seconds: bounds.join('-') }
+    const bounds = parseDelayRange(value)
+    if (bounds) {
+      return bounds.every(bound => bound <= 300)
+        ? { action: 'DELAY', delay_seconds: value.split('-').map(bound => bound.trim()).join('-') }
         : null
     }
     const seconds = /^\d+(?:\.\d+)?$|^\.\d+$/.test(value) ? Number(value) : NaN

@@ -138,6 +138,8 @@ export interface TaskActionItem {
   type: TaskActionType;
   value: string;
   aiPrompt: string;
+  /** 该范围延时来自独立流程节点。 */
+  standaloneDelay?: boolean;
   commandPrefix?: string;
   dailyLimit?: number;
   minIntervalSeconds?: number;

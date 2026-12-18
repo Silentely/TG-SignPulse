@@ -385,18 +385,18 @@ class DebugSigner(BackendUserSigner):
         message_id, revision, index = self.button_source
         if revision is None or index is None:
             self.action_error = "旧的按钮选择缺少消息版本或位置，请重新选取"
+            self.action_error_code = "DEBUG_BUTTON_RESELECT_REQUIRED"
             return False
 
         # 在任何动作延时之后重新读菜单。版本不匹配时不搜索其他消息或按钮。
+        history = [
+            message
+            for message in await self.history(chat.chat_id)
+            if _incoming(message)
+        ]
         message = next(
-            (
-                message
-                for message in await self.history(chat.chat_id)
-                if message.id == message_id and _incoming(message)
-            ),
-            None,
+            (message for message in history if message.id == message_id), None
         )
-        self.candidates = [message] if message is not None else []
         if message is not None and _selection_revision(message) == revision:
             buttons = collect_clickable_buttons(message)
             if 0 <= index < len(buttons):
@@ -406,7 +406,26 @@ class DebugSigner(BackendUserSigner):
                         return await self._click_inline_button(message, button)
                     await self.send_message(chat.chat_id, label)
                     return True
+
+        # 保留本步已收集的回复，同时显示复查时收到的新消息与菜单修订。
+        candidates = {
+            candidate.id: candidate
+            for candidate in self.candidates
+            if candidate.id != message_id
+        }
+        candidates.update(
+            (candidate.id, candidate)
+            for candidate in history
+            if candidate.id == message_id
+            or candidate.id in candidates
+            or _changed(candidate, self.action_boundary)
+        )
+        self.candidates = [
+            candidates[candidate_id]
+            for candidate_id in sorted(candidates, reverse=True)
+        ]
         self.action_error = "所选消息或按钮已变化或不可读取，请重新选取按钮"
+        self.action_error_code = "DEBUG_BUTTON_RESELECT_REQUIRED"
         return False
 
 
@@ -531,6 +550,7 @@ async def _run_card(claim, signer, sink):
     signer.sent_id = signer.callback_url = signer.retry_after = signer.action_error = (
         None
     )
+    signer.action_error_code = None
     signer.writes = 0
     signer.target_username = claim.target_username
     signer.ensure_claim = sink.ensure_claim
@@ -606,6 +626,7 @@ async def _run_card(claim, signer, sink):
                     if outcome.status == NodeStatus.SKIPPED
                     else "动作执行失败"
                 ),
+                "error_code": signer.action_error_code,
                 "join_status": join_status,
                 "retry_after_seconds": signer.retry_after,
                 "replies": [_summary(message) for message in signer.candidates]

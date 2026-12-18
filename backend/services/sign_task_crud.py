@@ -446,12 +446,22 @@ class SignTaskCrudMixin:
         paths = {
             acc: self.signs_dir / acc / task_name / "config.json" for acc in configs
         }
+        legacy_path = self.signs_dir / task_name / "config.json"
         with (
             task_group_write_lock(self.signs_dir, task_name),
-            locked_task_paths(paths.values()),
+            locked_task_paths((legacy_path, *paths.values())),
         ):
             if any(path.exists() for path in paths.values()):
                 raise TaskAlreadyExists("TASK_ALREADY_EXISTS")
+            if legacy_path.exists():
+                legacy_config = read_json_safe(legacy_path, default=None)
+                legacy_owner = (
+                    self._infer_account_name(legacy_config, legacy_path.parent)
+                    if isinstance(legacy_config, dict)
+                    else ""
+                )
+                if not legacy_owner or legacy_owner in paths:
+                    raise TaskAlreadyExists("TASK_ALREADY_EXISTS")
             for current_account, config in configs.items():
                 write_json_atomic(paths[current_account], config)
                 # 重新创建即视为用户显式恢复该账号副本，清除此前的删除记录

@@ -6,8 +6,11 @@
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 from backend.core.auth import create_access_token
 
@@ -29,8 +32,17 @@ _MINIMAL_TASK_BODY = {
 
 
 class TestSignTaskErrorCodes:
+    @pytest.mark.parametrize(
+        ("legacy_owner", "legacy_conflict"),
+        [
+            pytest.param(None, False, id="new"),
+            pytest.param("acc1", True, id="legacy-same-account"),
+            pytest.param("acc2", False, id="legacy-other-account"),
+            pytest.param("", True, id="legacy-unknown-account"),
+        ],
+    )
     def test_concurrent_create_does_not_overwrite_or_create_partial_group(
-        self, client, db_session, tmp_path, monkeypatch
+        self, client, db_session, tmp_path, monkeypatch, legacy_owner, legacy_conflict
     ):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier
@@ -50,6 +62,22 @@ class TestSignTaskErrorCodes:
         monkeypatch.setattr(
             "backend.scheduler.add_or_update_sign_task_job", lambda *a, **kw: None
         )
+        monkeypatch.setattr(service, "_known_account_names", lambda: ["acc1", "acc2"])
+        nested = service.signs_dir / "acc1" / "t1" / "config.json"
+        legacy = service.signs_dir / "t1" / "config.json"
+        if legacy_owner is not None:
+            legacy.parent.mkdir(parents=True)
+            legacy.write_text(
+                json.dumps(
+                    {
+                        **_MINIMAL_TASK_BODY,
+                        "account_name": legacy_owner,
+                        "tags": ["legacy"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            legacy_original = legacy.read_bytes()
         ready = Barrier(2, timeout=5)
 
         def create(tag):
@@ -62,21 +90,39 @@ class TestSignTaskErrorCodes:
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             responses = list(pool.map(create, ["first", "second"]))
-        assert sorted(r.status_code for r in responses) == [201, 409]
-        winner = next(r.json() for r in responses if r.status_code == 201)
-        conflict = next(r.json() for r in responses if r.status_code == 409)
-        assert conflict["detail"] == "TASK_ALREADY_EXISTS"
-        path = service.signs_dir / "acc1" / "t1" / "config.json"
-        original = path.read_bytes()
+        assert sorted(r.status_code for r in responses) == (
+            [409, 409] if legacy_conflict else [201, 409]
+        )
+        for response in responses:
+            if response.status_code == 409:
+                assert response.json()["detail"] == "TASK_ALREADY_EXISTS"
+        if not legacy_conflict:
+            nested_original = nested.read_bytes()
+            expected_tags = next(
+                r.json()["tags"] for r in responses if r.status_code == 201
+            )
         group = client.post(
             "/api/sign-tasks",
-            json={**_MINIMAL_TASK_BODY, "account_names": ["fresh", "acc1"]},
+            json={
+                **_MINIMAL_TASK_BODY,
+                "account_names": ["fresh", legacy_owner or "acc1"],
+            },
             headers=_auth_headers(),
         )
         assert group.status_code == 409
+        assert group.json()["detail"] == "TASK_ALREADY_EXISTS"
         assert not (service.signs_dir / "fresh" / "t1").exists()
-        assert path.read_bytes() == original
-        assert service.get_task("t1", account_name="acc1")["tags"] == winner["tags"]
+        if legacy_conflict:
+            assert not nested.exists()
+        else:
+            assert nested.read_bytes() == nested_original
+            assert service.get_task("t1", account_name="acc1")["tags"] == expected_tags
+        if legacy_owner is not None:
+            assert legacy.read_bytes() == legacy_original
+        if legacy_owner:
+            assert service.get_task("t1", account_name=legacy_owner)["tags"] == [
+                "legacy"
+            ]
 
     def test_get_missing_task_returns_stable_code(self, client, db_session):
         resp = client.get("/api/sign-tasks/nope", headers=_auth_headers())

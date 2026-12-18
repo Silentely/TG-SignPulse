@@ -29,7 +29,10 @@ function selectButton(reply: DebugMessage, button: DebugButton) {
     <h5 class="font-semibold">
       {{ t('taskDebug.stepResult', { step: result.index + 1, status: t(`taskDebug.result.${result.status}`) }) }}
     </h5>
-    <p v-if="result.message" class="whitespace-pre-wrap break-words">{{ result.message }}</p>
+    <p v-if="result.error_code === 'DEBUG_BUTTON_RESELECT_REQUIRED'" class="whitespace-pre-wrap break-words">
+      {{ t('taskDebug.buttonReselectRequired') }}
+    </p>
+    <p v-else-if="result.message" class="whitespace-pre-wrap break-words">{{ result.message }}</p>
     <p v-if="result.manual_disposition" class="text-[var(--sp-text-muted)]">
       {{ t(`taskDebug.disposition.${result.manual_disposition}`) }}
     </p>

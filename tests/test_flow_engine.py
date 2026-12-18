@@ -278,6 +278,39 @@ async def test_delay_node_native_execution():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("delay_seconds", [200, 300])
+async def test_formal_flow_executes_exported_fixed_delay_within_budget(
+    monkeypatch, delay_seconds
+):
+    from backend.services.debug_actions import export_actions, normalize_actions
+    from tg_signer.config import SignChatV3
+
+    actions = normalize_actions([{"action": "DELAY", "delay_seconds": delay_seconds}])
+    exported = export_actions(123, actions)
+    graph = ExecutionGraph.compile(SignChatV3(chat_id=123, **exported))
+    sleep = AsyncMock()
+    executor = AsyncMock()
+    original_wait_for = asyncio.wait_for
+
+    async def enforce_delay_budget(awaitable, timeout):
+        if timeout <= delay_seconds:
+            awaitable.close()
+            raise asyncio.TimeoutError
+        return await original_wait_for(awaitable, timeout=timeout)
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    monkeypatch.setattr(asyncio, "wait_for", enforce_delay_budget)
+    ctx = ScopedFlowContext()
+
+    result = await PulseFlowEngine().run(graph, ctx, executor)
+
+    assert result["status"] == "success"
+    assert ctx.step_outcomes["step_0"].status == NodeStatus.SUCCESS
+    sleep.assert_awaited_once_with(delay_seconds)
+    executor.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_wait_event_node_with_event_bus():
     bus = TelegramEventBus(buffer_size=10, buffer_ttl_seconds=300)
     # 发布消息到总线

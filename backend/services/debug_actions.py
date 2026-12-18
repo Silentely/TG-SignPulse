@@ -9,7 +9,7 @@ import re
 from backend.schemas.debug_session import MAX_DEBUG_ACTIONS
 from tg_signer.config import ACTION_MODEL_MAP, SignChatV3, SupportAction
 from tg_signer.core.flow_models import ActionNode, ExecutionGraph, WaitEventNode
-from tg_signer.flow_delay import normalize_delay_seconds
+from tg_signer.flow_delay import MAX_DEBUG_DELAY_SECONDS, normalize_delay_seconds
 from tg_signer.semantic.action_policy import resolve_action_semantic_policy
 from tg_signer.utils import is_unsafe_keyword_regex
 
@@ -69,7 +69,7 @@ def normalize_actions(actions: list[dict]) -> list[dict]:
                     {
                         "action": DELAY_ACTION,
                         "delay_seconds": normalize_delay_seconds(
-                            raw["delay_seconds"], limits=(0, 300)
+                            raw["delay_seconds"], limits=(0, MAX_DEBUG_DELAY_SECONDS)
                         ),
                     }
                 )
