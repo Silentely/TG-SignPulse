@@ -45,7 +45,7 @@ pnpm run test:watch  # vitest 监听
 ### Vite 要点（`vite.config.ts`）
 
 - 代理 `/api` → `http://127.0.0.1:8080`（含 WebSocket）
-- `vite-plugin-pwa` 离线缓存
+- `vite-plugin-pwa` 仅保留 manifest/图标安装能力，使用自毁 Service Worker 退场旧离线缓存；`main.ts` 主动注销旧 SW 并清理 workbox/precache/API 缓存（首帧主题脚本位于 `public/theme-init.js` 以满足 CSP）
 
 Node：`engines` 要求 `>=22.23.1 <23`（与根 `.nvmrc` 一致）。
 
@@ -82,7 +82,7 @@ Node：`engines` 要求 `>=22.23.1 <23`（与根 `.nvmrc` 一致）。
 | tailwindcss ^4 | 样式（`src/style.css` 汇总 `src/styles/{tokens,base,primitives,terminal}.css`） |
 | mermaid ^12 | 工作流拓扑图渲染（仅预览弹窗动态按需加载） |
 | @codemirror/* ^6 | 插件 Python 代码编辑器（仅编辑弹窗动态按需加载） |
-| vite ^8 + vite-plugin-pwa | 构建与 PWA（`en-US`/编辑器/图表 chunk 排除出 SW 预缓存） |
+| vite ^8 + vite-plugin-pwa | 构建与可安装 PWA（`selfDestroying` 退场旧 Service Worker，不再预缓存入口/运行缓存） |
 | eslint ^10 + eslint-plugin-vue | 前端静态检查门禁（CI `frontend-test` 强制执行） |
 | vitest + @vue/test-utils | 单元测试 |
 

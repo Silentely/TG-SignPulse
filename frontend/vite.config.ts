@@ -7,7 +7,10 @@ export default defineConfig({
   plugins: [
     vue(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // 退场旧离线缓存：只保留可安装的 manifest/图标，不再注册新的工作进程；
+      // 升级后旧 SW 会被自毁脚本替换，前端也会主动注销并清理旧缓存。
+      selfDestroying: true,
+      injectRegister: null,
       includeAssets: ['favicon.svg'],
       manifest: {
         name: 'TG-SignPulse',
@@ -30,41 +33,6 @@ export default defineConfig({
             src: '/pwa-512x512.png',
             sizes: '512x512',
             type: 'image/png'
-          }
-        ]
-      },
-      workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
-        // 排除按需懒加载的备用语言包与重型编辑器/图表显式命名 chunk，避免首次打开后台过度预缓存
-        globIgnores: [
-          '**/assets/en-US-*.js',
-          '**/assets/vendor-codemirror-*.js',
-          '**/assets/vendor-mermaid-*.js',
-        ],
-        runtimeCaching: [
-          {
-            // 仅缓存常规 GET API；排除鉴权/SSE 流/运行时状态/配置/任务/插件/命中记录等
-            // 敏感或动态数据，避免令牌过期后的旧响应、配置滞后与流式响应被缓存
-            urlPattern: ({ url }) =>
-              url.pathname.startsWith('/api/') &&
-              !url.pathname.startsWith('/api/auth/') &&
-              !url.pathname.startsWith('/api/events/') &&
-              !url.pathname.startsWith('/api/ops/') &&
-              !url.pathname.startsWith('/api/keyword-hits/') &&
-              !url.pathname.startsWith('/api/accounts') &&
-              !url.pathname.startsWith('/api/logs') &&
-              !url.pathname.startsWith('/api/user/') &&
-              !url.pathname.startsWith('/api/config/') &&
-              !url.pathname.startsWith('/api/sign-tasks') &&
-              !url.pathname.startsWith('/api/task-templates') &&
-              !url.pathname.startsWith('/api/plugins') &&
-              !url.pathname.startsWith('/api/semantic') &&
-              !url.pathname.includes('/run'),
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'api-cache',
-              expiration: { maxEntries: 50, maxAgeSeconds: 300 }
-            }
           }
         ]
       }

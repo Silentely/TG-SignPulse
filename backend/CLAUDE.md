@@ -30,7 +30,11 @@
 | `core/database.py` | SQLAlchemy 引擎初始化，Session 管理 |
 | `core/auth.py` | JWT 创建/验证，用户认证依赖 |
 | `core/security.py` | bcrypt 密码哈希 |
-| `core/rate_limit.py` | 内存速率限制器（含过期桶清扫） |
+| `core/rate_limit.py` | 内存速率限制器（含过期桶清扫；活动封锁持久化到数据目录 `.rate_limit_blocks.json`） |
+| `core/rate_limit_middleware.py` | 敏感路由/通用 API 前置 ASGI 限流中间件 |
+| `core/security_headers.py` | 纯 ASGI 安全响应头、CSP、HSTS、请求 ID 与 API `no-store` 中间件 |
+| `core/body_limit.py` | 请求体上限中间件（默认 4 MiB，Content-Length + 流式双检，豁免备份导入） |
+| `core/static_cache.py` | 静态缓存头（SPA no-store / hashed assets immutable）与缺失静态资源 404 判定 |
 | `core/pydantic_compat.py` | Pydantic v1/v2 兼容薄封装 |
 
 ### 启动命令

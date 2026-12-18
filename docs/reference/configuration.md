@@ -28,6 +28,8 @@
 | `APP_ACCESS_TOKEN_EXPIRE_HOURS` | `12` | | JWT Token 过期时间（小时） |
 | `APP_TOTP_VALID_WINDOW` | `1` | | 面板 2FA 时间窗口容差（0=仅当前30s） |
 | `ENABLE_API_DOCS` | `false` | | 启用 Swagger UI 与 OpenAPI 规范端点（`/docs`、`/redoc`、`/openapi.json`）；默认关闭以加固生产安全 |
+| `APP_MAX_REQUEST_BODY_BYTES` | `4194304`（4 MiB） | | 单次 HTTP 请求体上限（字节，钳制在 1 KiB ~ 1 GiB）。超限返回 413 JSON（含 `request_id`）；`/api/ops/backup/import` 豁免，会话导入与插件上传按各自业务上限放行 |
+| `APP_TRUST_PROXY_HEADERS` | 未设置 | | 设为 `1`/`true`/`yes`/`on` 时信任 `X-Forwarded-Proto` 判断 HTTPS 并下发 HSTS；仅部署在可信反向代理后可开启，纯 HTTP 自托管保持关闭 |
 | `WEB_CONCURRENCY` | `1` | | Web Worker 进程数。TG-SignPulse 采用单写进程原子文件模型，生产环境请务必保持为 `1` |
 
 ### 时区管理
@@ -134,6 +136,7 @@ environment:
 | `.admin_bootstrap_password` | 初始管理员密码（自动生成时写入） |
 | `.global_settings.json` | 全局设置（面板「系统设置」保存） |
 | `.openai_config.json` | AI 配置（面板「AI 设置」保存） |
+| `.rate_limit_blocks.json` | 限流活动封锁记录（0600 权限，自动恢复与清理） |
 | `.telegram_api.json` | Telegram API 配置 |
 | `.signer/.jev_config.json` | JEV 语义接口配置（位于工作目录 `.signer/` 下） |
 
@@ -218,6 +221,7 @@ environment:
 ├── .global_settings.json        # 全局设置
 ├── .openai_config.json          # AI 配置
 ├── .telegram_api.json           # Telegram API 配置
+├── .rate_limit_blocks.json      # 限流活动封锁记录（可选）
 ├── logs/                        # 任务执行日志文件
 ├── sessions/                    # Telegram 会话
 │   ├── accounts.json            # 账号元数据（session string 模式）

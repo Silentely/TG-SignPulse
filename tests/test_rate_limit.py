@@ -8,6 +8,18 @@ import pytest
 from fastapi import HTTPException
 
 
+@pytest.fixture(autouse=True)
+def _isolate_rate_limit_persistence(tmp_path, monkeypatch):
+    """避免直接实例化的限流器读写共享数据目录，隔绝并行测试进程。"""
+    from backend.core import rate_limit as rate_limit_module
+
+    monkeypatch.setattr(
+        rate_limit_module,
+        "_resolve_default_persist_path",
+        lambda: tmp_path / ".rate_limit_blocks.json",
+    )
+
+
 def _limiter(max_buckets: int | None = None):
     from backend.core.rate_limit import InMemoryRateLimiter
 
