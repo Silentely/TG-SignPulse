@@ -7,9 +7,10 @@ from dataclasses import dataclass
 from typing import List, Optional
 
 import pyotp
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from backend.core.auth import (
@@ -249,7 +250,7 @@ def get_totp_status(current_user: User = Depends(get_current_user)):
 
 
 @router.post("/totp/setup", response_model=TOTPStatusResponse)
-def setup_totp(current_user: User = Depends(get_current_user)):
+def setup_totp(response: Response, current_user: User = Depends(get_current_user)):
     if current_user.totp_secret:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -258,6 +259,7 @@ def setup_totp(current_user: User = Depends(get_current_user)):
 
     secret = pyotp.random_base32()
     _set_pending_totp_secret(current_user.id, secret)
+    response.headers["Cache-Control"] = "no-store"
     return TOTPStatusResponse(enabled=False, secret=secret)
 
 
@@ -266,15 +268,9 @@ def get_totp_qrcode(
     current_user: User = Depends(get_current_user),
 ):
 
-    secret = get_pending_totp_secret(current_user.id)
-    if not secret and current_user.totp_secret:
-        try:
-            secret = decrypt_totp_secret(current_user.totp_secret)
-        except TotpSecretError:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="无法读取两步验证密钥，请检查 APP_SECRET_KEY 配置或重置两步验证",
-            )
+    secret = (
+        None if current_user.totp_secret else get_pending_totp_secret(current_user.id)
+    )
     if not secret:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -295,12 +291,15 @@ def get_totp_qrcode(
         img.save(img_io, "PNG")
         img_io.seek(0)
 
-    return StreamingResponse(img_io, media_type="image/png")
+    return StreamingResponse(
+        img_io, media_type="image/png", headers={"Cache-Control": "no-store"}
+    )
 
 
 @router.post("/totp/enable", response_model=EnableTOTPResponse)
 def enable_totp(
     request: EnableTOTPRequest,
+    response: Response,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -329,10 +328,25 @@ def enable_totp(
             detail="无法保存两步验证配置，请检查 APP_SECRET_KEY 配置",
         )
 
-    current_user.totp_secret = encrypted_secret
-    current_user.totp_recovery_codes = serialize_recovery_records(recovery_records)
     try:
+        result = db.execute(
+            update(User)
+            .where(User.id == user_id, User.totp_secret.is_(None))
+            .values(
+                totp_secret=encrypted_secret,
+                totp_recovery_codes=serialize_recovery_records(recovery_records),
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount != 1:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="2FA 已启用，如需重新设置请先禁用",
+            )
         db.commit()
+    except HTTPException:
+        raise
     except Exception:
         db.rollback()
         logger.warning("启用两步验证时保存失败 user_id=%s", user_id)
@@ -341,6 +355,7 @@ def enable_totp(
             detail="两步验证配置保存失败，请稍后重试",
         )
     clear_pending_totp_secret(user_id)
+    response.headers["Cache-Control"] = "no-store"
 
     return EnableTOTPResponse(
         success=True,
@@ -412,6 +427,7 @@ def reset_totp(
 def regenerate_recovery_codes(
     request: RegenerateRecoveryCodesRequest,
     http_request: Request,
+    response: Response,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -448,9 +464,26 @@ def regenerate_recovery_codes(
             detail="恢复码生成失败，请稍后重试",
         )
 
-    current_user.totp_recovery_codes = serialize_recovery_records(recovery_records)
     try:
+        result = db.execute(
+            update(User)
+            .where(
+                User.id == user_id,
+                User.totp_secret == current_user.totp_secret,
+                User.token_epoch == current_user.token_epoch,
+            )
+            .values(totp_recovery_codes=serialize_recovery_records(recovery_records))
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount != 1:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="两步验证配置已变更，请刷新后重试",
+            )
         db.commit()
+    except HTTPException:
+        raise
     except Exception:
         db.rollback()
         logger.warning("保存重新生成的恢复码失败 user_id=%s", user_id)
@@ -459,6 +492,7 @@ def regenerate_recovery_codes(
             detail="恢复码保存失败，请稍后重试",
         )
     rate_limiter.reset("user.totp_recovery.regenerate", rate_key)
+    response.headers["Cache-Control"] = "no-store"
     return RegenerateRecoveryCodesResponse(
         success=True,
         message="恢复码已重新生成，旧恢复码已失效",

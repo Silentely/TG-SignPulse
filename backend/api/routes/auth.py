@@ -165,6 +165,7 @@ def login(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username or password",
         )
+    token_epoch = int(user.token_epoch or 1)
     if user.totp_secret:
         totp_code = (payload.totp_code or "").strip()
         if not totp_code:
@@ -188,7 +189,7 @@ def login(
     access_token = create_access_token(
         data={"sub": user.username},
         expires_delta=timedelta(hours=get_settings().access_token_expire_hours),
-        token_epoch=int(user.token_epoch or 1),
+        token_epoch=token_epoch,
     )
     try:
         from backend.services.config import get_config_service

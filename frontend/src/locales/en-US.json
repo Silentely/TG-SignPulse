@@ -1760,6 +1760,8 @@
     "totpCode": "Verification code",
     "recoveryCodesTitle": "One-time recovery codes",
     "recoveryCodesHint": "Recovery codes are shown only once when generated. Save or download them now; each code signs in once if you lose your authenticator.",
+    "recoveryCodesDownloadTitle": "TG-SignPulse 2FA Recovery Codes",
+    "recoveryCodesDownloadHint": "Each recovery code can be used once. Store this file offline.",
     "recoveryCodesCopied": "Recovery codes copied",
     "recoveryCodesCopyFailed": "Copy failed, please select and save manually",
     "copyRecoveryCodes": "Copy codes",

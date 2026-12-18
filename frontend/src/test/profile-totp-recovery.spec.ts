@@ -152,6 +152,30 @@ describe('UserProfileModal TOTP recovery codes', () => {
     expect(wrapper.get('[data-testid="recovery-codes-remaining"]').text()).toBe('8')
   })
 
+  it('keeps recovery codes hidden when regeneration finishes after closing', async () => {
+    const wrapper = mountModal()
+    await openTotpTab(wrapper)
+
+    let complete!: (result: Awaited<ReturnType<typeof api.regenerateRecoveryCodes>>) => void
+    vi.mocked(api.regenerateRecoveryCodes).mockReturnValueOnce(
+      new Promise((resolve) => { complete = resolve }),
+    )
+    await wrapper.get('[data-testid="regenerate-recovery-toggle"]').trigger('click')
+    await wrapper.get('#profile-regenerate-password').setValue('current-password')
+    await wrapper.get('[data-testid="regenerate-recovery-confirm"]').trigger('click')
+    await wrapper.setProps({ isOpen: false })
+    complete({
+      success: true,
+      message: 'ok',
+      recovery_codes: RECOVERY_CODES,
+      recovery_codes_remaining: 8,
+    })
+    await settle()
+
+    await openTotpTab(wrapper)
+    expect(wrapper.find('[data-testid="recovery-codes-panel"]').exists()).toBe(false)
+  })
+
   it('displays recovery codes once after enabling and clears them when closed', async () => {
     vi.mocked(api.getTOTPStatus)
       .mockResolvedValueOnce({ enabled: false, recovery_codes_remaining: 0 })

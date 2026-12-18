@@ -118,6 +118,7 @@ const revokeQrUrl = () => {
 /** TOTP 检查响应守卫：快速关开弹窗时丢弃先发的过期响应，
  * 避免旧二维码/旧 pending secret 覆盖最新状态（扫旧码启用必失败） */
 const totpGuard = useLatestResponseGuard()
+const recoveryGuard = useLatestResponseGuard()
 
 const checkTOTP = async () => {
   const seq = totpGuard.next()
@@ -164,6 +165,7 @@ watch(() => props.isOpen, (val) => {
   } else {
     // 关闭时使在途 TOTP 响应失效，并重置状态（恢复码仅展示一次，关闭即清除）
     totpGuard.invalidate()
+    recoveryGuard.invalidate()
     revokeQrUrl()
     totpCode.value = ''
     totpSecret.value = ''
@@ -175,14 +177,16 @@ watch(() => props.isOpen, (val) => {
 })
 
 const handleEnableTOTP = async () => {
-  if (!totpCode.value) return
+  if (!totpCode.value || loading.value) return
   const token = getAuthToken()
   if (!token) return
 
+  const seq = recoveryGuard.next()
   loading.value = true
   error.value = ''
   try {
     const res = await enableTOTP(token, totpCode.value)
+    if (!recoveryGuard.isCurrent(seq)) return
     totpEnabled.value = true
     recoveryCodes.value = Array.isArray(res.recovery_codes) ? res.recovery_codes : []
     recoveryRemaining.value = recoveryCodes.value.length
@@ -192,6 +196,7 @@ const handleEnableTOTP = async () => {
     totpCode.value = ''
     await checkTOTP()
   } catch (e: unknown) {
+    if (!recoveryGuard.isCurrent(seq)) return
     error.value = getLocalizedErrorMessage(e, t, t('profile.verifyFailed'))
   } finally {
     loading.value = false
@@ -231,11 +236,11 @@ const handleCopyRecoveryCodes = async () => {
 const handleDownloadRecoveryCodes = () => {
   if (!recoveryCodes.value.length) return
   const content = [
-    'TG-SignPulse 2FA Recovery Codes',
+    t('profile.recoveryCodesDownloadTitle'),
     '',
     ...recoveryCodes.value,
     '',
-    'Each recovery code can be used once. Store this file offline.',
+    t('profile.recoveryCodesDownloadHint'),
   ].join('\n') + '\n'
   downloadBlob(
     new Blob([content], { type: 'text/plain;charset=utf-8' }),
@@ -253,10 +258,12 @@ const handleRegenerateRecoveryCodes = async () => {
   const token = getAuthToken()
   if (!token) return
 
+  const seq = recoveryGuard.next()
   loading.value = true
   error.value = ''
   try {
     const res = await regenerateRecoveryCodes(token, regeneratePassword.value)
+    if (!recoveryGuard.isCurrent(seq)) return
     recoveryCodes.value = Array.isArray(res.recovery_codes) ? res.recovery_codes : []
     recoveryRemaining.value = res.recovery_codes_remaining ?? recoveryCodes.value.length
     recoveryCopied.value = false
@@ -264,8 +271,8 @@ const handleRegenerateRecoveryCodes = async () => {
     regeneratePassword.value = ''
     successMessage.value = t('profile.recoveryCodesRegenerated')
     toast.success(t('profile.recoveryCodesRegenerated'))
-    await checkTOTP()
   } catch (e: unknown) {
+    if (!recoveryGuard.isCurrent(seq)) return
     error.value = getLocalizedErrorMessage(e, t, t('profile.regenerateRecoveryFailed'))
   } finally {
     loading.value = false
@@ -320,6 +327,7 @@ const handleShortcutSubmit = () => {
 
 onUnmounted(() => {
   totpGuard.invalidate()
+  recoveryGuard.invalidate()
   revokeQrUrl()
 })
 </script>

@@ -15,12 +15,13 @@ import logging
 import re
 import secrets
 import time
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from backend.models.user import User
 from tg_signer.security import decrypt_secret, encrypt_secret, is_encrypted_secret
 
 logger = logging.getLogger("backend.totp")
@@ -197,8 +198,6 @@ def consume_recovery_code(db: Session, user_id: int, raw_code: object) -> bool:
     if normalized is None:
         return False
 
-    from backend.models.user import User
-
     for attempt in range(_RECOVERY_CONSUME_RETRIES):
         try:
             stored = db.execute(
@@ -229,19 +228,27 @@ def consume_recovery_code(db: Session, user_id: int, raw_code: object) -> bool:
     return False
 
 
-def migrate_legacy_totp_secret(db: Session, user: Any, plaintext_secret: str) -> bool:
+def migrate_legacy_totp_secret(db: Session, user: User, plaintext_secret: str) -> bool:
     """在校验成功后把旧版明文密钥透明迁移为密文；失败不影响本次登录。"""
-    current = getattr(user, "totp_secret", None)
-    if not is_legacy_plaintext_totp_secret(current):
+    if not is_legacy_plaintext_totp_secret(plaintext_secret):
         return False
+    user_id = user.id
     try:
-        user.totp_secret = encrypt_totp_secret(plaintext_secret)
+        result = db.execute(
+            update(User)
+            .where(User.id == user_id, User.totp_secret == plaintext_secret)
+            .values(totp_secret=encrypt_totp_secret(plaintext_secret))
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount != 1:
+            db.rollback()
+            return False
         db.commit()
         return True
     except Exception:
         logger.warning(
             "旧明文 TOTP 密钥迁移失败，保留原值 user_id=%s",
-            getattr(user, "id", None),
+            user_id,
         )
         try:
             db.rollback()

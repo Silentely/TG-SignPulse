@@ -4,7 +4,7 @@
 
 | 变量 | 默认值 | 必须 | 说明 |
 |------|--------|------|------|
-| `APP_SECRET_KEY` | 自动生成并落盘 | ✅ 生产必设 | 面板 JWT 密钥 |
+| `APP_SECRET_KEY` | 自动生成并落盘 | ✅ 生产必设 | 面板 JWT 签名及敏感设置、TOTP 密钥加密 |
 | `ADMIN_PASSWORD` | 随机生成 | ✅ 建议设置 | 首次启动时 `admin` 的初始密码 |
 | `APP_CORS_ALLOW_ORIGINS` | `http://127.0.0.1:3000,http://localhost:3000` | | 允许访问后端 API 的前端来源（逗号分隔） |
 | `APP_DATA_DIR` | `/data` | | 数据目录 |
@@ -261,7 +261,7 @@ environment:
 
 | 建议 | 说明 |
 |------|------|
-| 固定 `APP_SECRET_KEY` | 避免容器重建后所有 Token 失效 |
+| 固定 `APP_SECRET_KEY` | 容器重建及备份恢复后继续验证 Token 并解密敏感设置和 TOTP 密钥 |
 | 设置 `ADMIN_PASSWORD` | 避免使用随机密码后忘记 |
 | 启用 HTTPS | 通过 Nginx/Caddy 反向代理 |
 | 收紧 CORS | 只允许实际前端域名 |

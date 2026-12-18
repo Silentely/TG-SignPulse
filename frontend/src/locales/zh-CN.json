@@ -1760,6 +1760,8 @@
     "totpCode": "验证码",
     "recoveryCodesTitle": "一次性恢复码",
     "recoveryCodesHint": "恢复码仅在生成时显示一次，请立即抄写或下载保存；遗失验证器时每枚恢复码可登录一次。",
+    "recoveryCodesDownloadTitle": "TG-SignPulse 两步验证恢复码",
+    "recoveryCodesDownloadHint": "每枚恢复码仅可使用一次，请离线保存此文件。",
     "recoveryCodesCopied": "恢复码已复制",
     "recoveryCodesCopyFailed": "复制失败，请手动选择保存",
     "copyRecoveryCodes": "复制恢复码",

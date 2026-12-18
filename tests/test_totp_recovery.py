@@ -25,6 +25,7 @@ from backend.core.totp import (
     consume_recovery_code,
     decrypt_totp_secret,
     generate_recovery_codes,
+    migrate_legacy_totp_secret,
     parse_recovery_code,
     parse_recovery_records,
     recovery_codes_remaining,
@@ -87,6 +88,7 @@ def _token_for(username: str) -> str:
 def _enable_totp(client: TestClient, token: str) -> tuple[str, list[str]]:
     setup = client.post("/api/user/totp/setup", headers=_auth(token))
     assert setup.status_code == 200
+    assert setup.headers["cache-control"] == "no-store"
     secret = setup.json()["secret"]
     _clear_totp_replay()
     enabled = client.post(
@@ -130,6 +132,7 @@ def test_enable_totp_encrypts_secret_and_returns_recovery_codes_once(
         headers=_auth(token),
     )
     assert enable.status_code == 200
+    assert enable.headers["cache-control"] == "no-store"
     enable_body = enable.json()
     assert enable_body["success"] is True
     codes = enable_body["recovery_codes"]
@@ -398,6 +401,7 @@ def test_regenerate_recovery_codes_requires_password_and_replaces_old_codes(
         headers=_auth(token),
     )
     assert regenerated.status_code == 200
+    assert regenerated.headers["cache-control"] == "no-store"
     body = regenerated.json()
     new_codes = body["recovery_codes"]
     assert body["success"] is True
@@ -421,6 +425,47 @@ def test_regenerate_recovery_codes_requires_password_and_replaces_old_codes(
     assert stored.totp_recovery_codes
     for code_item in new_codes:
         assert code_item not in stored.totp_recovery_codes
+
+
+def test_qrcode_only_available_during_setup(client: TestClient, db_session: Session):
+    user = _create_user(db_session)
+    headers = _auth(_token_for(user.username))
+    path = "/api/user/totp/qrcode"
+    assert client.get(path, headers=headers).status_code == 400
+
+    setup = client.post("/api/user/totp/setup", headers=headers)
+    assert setup.status_code == 200
+    qr = client.get(path, headers=headers)
+    assert qr.status_code == 200
+    assert qr.headers["cache-control"] == "no-store"
+    assert qr.headers["content-type"] == "image/png"
+
+    result = client.post(
+        "/api/user/totp/enable",
+        json={"totp_code": pyotp.TOTP(setup.json()["secret"]).now()},
+        headers=headers,
+    )
+    assert result.status_code == 200
+    assert client.get(path, headers=headers).status_code == 400
+
+
+def test_legacy_migration_does_not_restore_reset_secret(db_session: Session):
+    from sqlalchemy import update
+
+    secret = pyotp.random_base32()
+    user = _create_user(db_session, totp_secret=secret)
+    user_id = user.id
+    db_session.execute(
+        update(User)
+        .where(User.id == user_id)
+        .values(totp_secret=None)
+        .execution_options(synchronize_session=False)
+    )
+    assert user.totp_secret == secret
+    # 模拟已读取旧密钥的请求在重置完成后才执行迁移。
+    db_session.commit()
+    assert migrate_legacy_totp_secret(db_session, user, secret) is False
+    assert db_session.get(User, user_id).totp_secret is None
 
 
 def test_regenerate_recovery_codes_rate_limited(
