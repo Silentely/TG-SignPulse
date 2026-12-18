@@ -16,7 +16,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from backend.core.config import get_settings
+from backend.services.global_settings_secrets import (
+    GLOBAL_SETTINGS_SECRET_FIELDS,
+    build_global_settings_disk_payload,
+    decrypt_global_settings_fields,
+    encrypt_plaintext_global_settings_fields,
+)
 from backend.services.sign_task_config_inspect import validate_chats_regex_safety
+from backend.utils.atomic_io import path_write_lock
 from backend.utils.cache import TTLCache
 from backend.utils.names import validate_storage_name
 from backend.utils.storage import (
@@ -1634,7 +1641,7 @@ class GlobalSettingsMixin:
 
     def get_global_settings(self) -> Dict:
         """
-        获取全局设置
+        获取全局设置（敏感字段返回解密后的明文）。
 
         Returns:
             设置字典
@@ -1644,6 +1651,20 @@ class GlobalSettingsMixin:
         if cached is not None:
             return cached
 
+        raw_file = self._read_json_file(config_file)
+        if not isinstance(raw_file, dict):
+            raw_file = {}
+        settings, needs_migration = self._build_global_settings(raw_file)
+        self._global_settings_cache().set(str(config_file), settings)
+        if needs_migration:
+            # 旧明文敏感字段透明迁移为密文；写失败不影响本次读取
+            self._migrate_global_settings_file(config_file)
+        return settings
+
+    def _build_global_settings(
+        self, raw_file: Dict[str, Any]
+    ) -> tuple[Dict[str, Any], bool]:
+        """根据磁盘原始 JSON 构造内存设置（敏感字段解密为明文）。"""
         override_data_dir = load_data_dir_override()
         default_settings = {
             "sign_interval": None,  # None 表示使用随机 1-120 秒
@@ -1691,9 +1712,7 @@ class GlobalSettingsMixin:
             "allow_community_plugins": False,
         }
 
-        file_settings = self._read_json_file(config_file)
-        if not isinstance(file_settings, dict):
-            file_settings = {}
+        file_settings, needs_migration, _ = decrypt_global_settings_fields(raw_file)
         settings = dict(default_settings)
         settings.update(file_settings)
         # 彻底移除遗留废弃的 s3_* 历史字段
@@ -1720,8 +1739,27 @@ class GlobalSettingsMixin:
                 settings["timezone"] = get_settings().timezone
             except Exception:
                 settings.setdefault("timezone", "Asia/Hong_Kong")
-        self._global_settings_cache().set(str(config_file), settings)
-        return settings
+        return settings, needs_migration
+
+    def _migrate_global_settings_file(self, config_file: Path) -> None:
+        """将旧明文敏感字段原子迁移为密文（0600）；失败仅告警不阻塞读取。"""
+        try:
+            with path_write_lock(config_file):
+                latest = self._read_json_file(config_file)
+                if not isinstance(latest, dict):
+                    return
+                encrypted = encrypt_plaintext_global_settings_fields(latest)
+                if encrypted == latest:
+                    return
+                if not self._write_json_file(config_file, encrypted):
+                    _logger.warning(
+                        "全局设置明文敏感字段迁移加密写盘失败，将在下次读取重试"
+                    )
+        except Exception as exc:
+            _logger.warning(
+                "全局设置明文敏感字段迁移加密失败（不影响读取）: %s",
+                type(exc).__name__,
+            )
 
     def get_global_proxy(self) -> Optional[str]:
         """读取全局代理（global_proxy），未配置返回 None。
@@ -1748,10 +1786,20 @@ class GlobalSettingsMixin:
         settings = normalize_global_settings(settings)
         # 来源字段是只读观测值，任何调用方（含配置导入）都不得把它写回磁盘
         settings.pop("allow_community_plugins_source", None)
+        # 掩码占位表示保持现有凭据：不得把占位符当真实密钥加密落盘
+        for secret_field in GLOBAL_SETTINGS_SECRET_FIELDS:
+            if secret_field in settings and _is_masked_secret_value(
+                settings[secret_field]
+            ):
+                settings.pop(secret_field)
         config_file = self._get_global_settings_file()
-        # 保存前丢弃读取缓存，避免用外部编辑前的旧快照覆盖刚写入的文件
+        # 保存前丢弃读取缓存并直接读取磁盘快照，避免用外部编辑前的旧快照覆盖
         self.invalidate_global_settings_cache()
-        merged = dict(self.get_global_settings())
+        raw_disk = self._read_json_file(config_file)
+        if not isinstance(raw_disk, dict):
+            raw_disk = {}
+        merged, _ = self._build_global_settings(raw_disk)
+        merged = dict(merged)
         # source 是只读观测字段，不写盘
         gate_source = merged.pop("allow_community_plugins_source", None)
         posted_gate = "allow_community_plugins" in settings
@@ -1788,7 +1836,20 @@ class GlobalSettingsMixin:
             clear_data_dir_override()
             merged["data_dir"] = None
 
-        if not self._write_json_file(config_file, merged):
+        try:
+            disk_payload = build_global_settings_disk_payload(
+                merged=merged,
+                incoming=settings,
+                raw_disk=raw_disk,
+            )
+        except Exception as exc:
+            # 加密失败时拒绝写盘，避免把敏感明文落盘
+            _logger.error(
+                "全局设置敏感字段加密失败，拒绝写入明文: %s", type(exc).__name__
+            )
+            return False
+
+        if not self._write_json_file(config_file, disk_payload):
             return False
 
         # 写盘成功后失效缓存，保证后续读取拿到最新值

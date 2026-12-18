@@ -149,15 +149,17 @@ environment:
   "sign_interval": 1,
   "log_retention_days": 3,
   "data_dir": "/data",
-  "global_proxy": "socks5://user:pass@host:port",
+  "global_proxy": "<Fernet加密的密文>",
   "telegram_bot_notify_enabled": true,
   "telegram_bot_login_notify_enabled": true,
   "telegram_bot_task_failure_enabled": true,
-  "telegram_bot_token": "123456:ABC-DEF...",
+  "telegram_bot_token": "<Fernet加密的密文>",
   "telegram_bot_chat_id": "123456789",
   "telegram_bot_message_thread_id": null
 }
 ```
+
+> ⚠️ `telegram_bot_token`、`webdav_password`、通知 Webhook 与推送密钥（`wecom_webhook_url` / `feishu_webhook_url` / `dingtalk_webhook_url` / `discord_webhook_url` / `server_chan_send_key` / `bark_url`）、`custom_url` 与 `global_proxy` 会以 `fernet:` 密文落盘，面板读写时自动加解密；首次读取旧版明文设置文件会自动原子迁移为密文（权限 `0600`）。备份归档中同样保存密文，恢复时需保持 `APP_SECRET_KEY` 一致；密钥不匹配或密文损坏时，相关字段按未配置处理且不会误发通知。
 
 ## AI 配置文件
 
