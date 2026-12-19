@@ -8,6 +8,7 @@ import type { SignTask, UpdateSignTaskRequest } from '../../lib/api'
 import { useI18n } from '../../composables/useI18n'
 import { useToast } from '../../composables/useToast'
 import { useFormDirtyGuard } from '../../composables/useFormDirtyGuard'
+import { useSectionScrollSpy } from '../../composables/useSectionScrollSpy'
 import { getLocalizedErrorMessage } from '../../lib/types'
 import { resolveTaskAccountName } from '../../lib/task-list-map'
 
@@ -35,9 +36,36 @@ const sectionSteps = computed(() => [
   { id: 'task-section-notify', label: t('tasks.stepNotify') },
 ])
 
+const SECTION_IDS = [
+  'task-section-basic',
+  'task-section-target',
+  'task-section-flow',
+  'task-section-notify',
+] as const
+const activeSection = ref<string>(SECTION_IDS[0])
+const { start: startScrollSpy, stop: stopScrollSpy } = useSectionScrollSpy(activeSection, SECTION_IDS)
+
+const selectSection = (id: string) => {
+  activeSection.value = id
+  scrollToSection(id)
+}
+
 const scrollToSection = (id: string) => {
   document.getElementById(id)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
 }
+
+watch(
+  () => props.isOpen,
+  async (open) => {
+    stopScrollSpy()
+    if (!open) return
+    activeSection.value = SECTION_IDS[0]
+    await nextTick()
+    if (!props.isOpen) return
+    startScrollSpy()
+  },
+  { immediate: true },
+)
 
 const scrollToError = async () => {
   await nextTick()
@@ -141,8 +169,14 @@ const handleSave = async () => {
           v-for="step in sectionSteps"
           :key="step.id"
           type="button"
-          class="px-2.5 py-1 rounded-[var(--sp-radius-sm)] text-[11px] font-medium text-[var(--sp-text-secondary)] bg-[var(--sp-surface)] border border-[var(--sp-border)] hover:border-[var(--sp-accent)] hover:text-[var(--sp-accent-text)] whitespace-nowrap transition-colors cursor-pointer"
-          @click="scrollToSection(step.id)"
+          class="px-2.5 py-1 rounded-[var(--sp-radius-sm)] text-[11px] font-medium border whitespace-nowrap transition-colors cursor-pointer"
+          :class="
+            activeSection === step.id
+              ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)] border-[var(--sp-accent)]'
+              : 'bg-[var(--sp-surface)] text-[var(--sp-text-secondary)] border-[var(--sp-border)] hover:border-[var(--sp-accent)] hover:text-[var(--sp-accent-text)]'
+          "
+          :aria-current="activeSection === step.id ? 'true' : undefined"
+          @click="selectSection(step.id)"
         >
           {{ step.label }}
         </button>
