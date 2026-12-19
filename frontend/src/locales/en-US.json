@@ -987,6 +987,11 @@
     "linesSuffix": " lines",
     "detail": {
       "LOGIN_SUCCESS": "Login successful",
+      "PASSKEY_LOGIN_SUCCESS": "Signed in with a passkey",
+      "PASSKEY_LOGIN_FAILED": "Passkey sign-in failed",
+      "PASSKEY_REGISTERED": "Passkey added",
+      "PASSKEY_RENAMED": "Passkey renamed",
+      "PASSKEY_REVOKED": "Passkey revoked",
       "INVALID_USERNAME_OR_PASSWORD": "Invalid username or password",
       "TOTP_REQUIRED_OR_INVALID": "2FA code invalid or missing",
       "RATE_LIMITED": "Too many requests, rate limited"
@@ -1748,6 +1753,7 @@
     "totpQrAlt": "2FA QR code",
     "totpScanHint": "Scan the QR code below with Google Authenticator or another app:",
     "loadingQr": "Loading QR code...",
+    "totpStatusFailed": "Could not check two-step verification status.",
     "qrLoadFailed": "Failed to load the QR code. Check your network and retry.",
     "manualEntry": "Cannot scan? Enter key manually:",
     "totpVerifyHint": "After scanning, enter the 6-digit code shown in the app:",
@@ -1793,7 +1799,6 @@
       "confirmRevoke": "Confirm revocation",
       "verificationCode": "Verification or recovery code",
       "verificationHint": "You cannot reuse a verification code within two minutes. Use an unused recovery code or wait for a fresh verification code.",
-      "totpStatusFailed": "Could not check two-step verification status.",
       "totpStatusChanged": "Two-step verification has changed. Enter a verification code or recovery code and try again.",
       "verificationFailed": "Verification failed. Check your password, verification code or recovery code.",
       "limitReached": "You've reached the passkey limit.",

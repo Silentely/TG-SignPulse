@@ -25,7 +25,7 @@ const props = defineProps<{ isOpen: boolean }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 const router = useRouter()
 
-const activeTab = ref('username')
+const activeTab = ref<'username' | 'password' | 'totp' | 'passkeys'>('username')
 const form = ref({
   old_password: '',
   new_password: ''
@@ -149,6 +149,10 @@ const refreshTOTPStatus = async (token = getAuthToken()) => {
   try {
     const res = await getTOTPStatus(token)
     if (!totpStatusGuard.isCurrent(seq)) return
+    if (!res.enabled && totpEnabled.value) {
+      resetRecoveryState()
+      totpCode.value = ''
+    }
     totpEnabled.value = res.enabled
     recoveryRemaining.value = res.recovery_codes_remaining ?? 0
     totpStatus.value = 'ready'
@@ -163,36 +167,27 @@ const refreshTOTPStatus = async (token = getAuthToken()) => {
 const checkTOTP = async () => {
   const seq = totpGuard.next()
   revokeQrUrl()
+  totpSecret.value = ''
   qrLoadFailed.value = false
   const token = getAuthToken()
   const res = await refreshTOTPStatus(token)
-  if (!totpGuard.isCurrent(seq)) return
-  if (!res) {
-    qrLoadFailed.value = totpStatus.value === 'failed'
-    return
-  }
+  if (!totpGuard.isCurrent(seq) || !res || res.enabled) return
   try {
-    if (!res.enabled) {
-      recoveryCodes.value = []
-      recoveryCopied.value = false
-      showRegenerate.value = false
-      regeneratePassword.value = ''
-      // Must call setup first to generate a pending secret, then fetch QR
-      const setupRes = await setupTOTP(token)
-      if (!totpGuard.isCurrent(seq) || totpEnabled.value) return
-      totpSecret.value = setupRes.secret || ''
-      const url = await fetchTOTPQRCode(token)
-      if (!totpGuard.isCurrent(seq) || totpEnabled.value) {
-        // 过期响应的 blob URL 立即回收，防泄漏
-        try {
-          URL.revokeObjectURL(url)
-        } catch {
-          /* ignore */
-        }
-        return
+    // Must call setup first to generate a pending secret, then fetch QR
+    const setupRes = await setupTOTP(token)
+    if (!totpGuard.isCurrent(seq) || totpEnabled.value) return
+    totpSecret.value = setupRes.secret || ''
+    const url = await fetchTOTPQRCode(token)
+    if (!totpGuard.isCurrent(seq) || totpEnabled.value) {
+      // 过期响应的 blob URL 立即回收，防泄漏
+      try {
+        URL.revokeObjectURL(url)
+      } catch {
+        /* ignore */
       }
-      qrUrl.value = url
+      return
     }
+    qrUrl.value = url
   } catch (e) {
     if (!totpGuard.isCurrent(seq)) return
     devLog.error('Failed to prepare TOTP QR code', e)
@@ -202,7 +197,6 @@ const checkTOTP = async () => {
 
 watch(() => props.isOpen, (val) => {
   if (val) {
-    checkTOTP()
     checkPasskeyStatus()
   } else {
     // 关闭时使在途 TOTP 响应失效，并重置状态（恢复码仅展示一次，关闭即清除）
@@ -221,8 +215,13 @@ watch(() => props.isOpen, (val) => {
   }
 }, { immediate: true })
 
+watch(activeTab, (tab) => {
+  if (!props.isOpen) return
+  if (tab === 'totp') void checkTOTP()
+})
+
 const handleEnableTOTP = async () => {
-  if (!totpCode.value || loading.value) return
+  if (!totpCode.value || loading.value || totpStatus.value !== 'ready') return
   const token = getAuthToken()
   if (!token) return
 
@@ -249,7 +248,7 @@ const handleEnableTOTP = async () => {
 }
 
 const handleDisableTOTP = async () => {
-  if (!totpCode.value) return
+  if (!totpCode.value || loading.value || totpStatus.value !== 'ready') return
   const token = getAuthToken()
   if (!token) return
 
@@ -482,7 +481,12 @@ onUnmounted(() => {
 
     <!-- TOTP Tab -->
     <div v-else-if="activeTab === 'totp'" class="space-y-4">
-      <div v-if="totpEnabled" class="space-y-4">
+      <p v-if="totpStatus === 'loading'" role="status">{{ t('common.loading') }}</p>
+      <div v-else-if="totpStatus === 'failed'" role="alert" class="ui-alert-error flex items-center justify-between gap-3">
+        {{ t('profile.totpStatusFailed') }}
+        <button type="button" class="ui-btn-secondary" @click="checkTOTP">{{ t('common.retry') }}</button>
+      </div>
+      <div v-else-if="totpEnabled" class="space-y-4">
         <div class="flex items-center gap-2 p-3 rounded-[var(--sp-radius)] bg-[var(--sp-success-soft)] border border-[var(--sp-success)]/35">
           <div class="w-2 h-2 rounded-full bg-[var(--sp-success)] shrink-0"></div>
           <p class="text-sm text-[var(--sp-success-text)] font-medium">{{ t('profile.totpEnabled') }}</p>

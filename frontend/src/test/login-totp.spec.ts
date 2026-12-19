@@ -84,7 +84,7 @@ describe('login TOTP steps', () => {
   it('submits a complete code then stores the token and navigates', async () => {
     const wrapper = await challenge()
     mocks.login.mockResolvedValueOnce({ access_token: 'verified-token', token_type: 'bearer' })
-    await wrapper.get('#login-totp').setValue('123456')
+    await wrapper.get('#login-totp').setValue('123\u00a0456')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(mocks.login).toHaveBeenLastCalledWith({ username: 'admin', password: 'password', totp_code: '123456' })

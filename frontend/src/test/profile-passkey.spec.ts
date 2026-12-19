@@ -61,6 +61,7 @@ const passkey: api.PasskeyOut = {
 }
 const select = {
   tab: '[data-testid="profile-passkey-tab"]',
+  totpTab: 'button[role="tab"]',
   add: '[data-testid="add-passkey"]',
   rename: '[data-testid="rename-passkey"]',
   revoke: '[data-testid="revoke-passkey"]',
@@ -95,6 +96,12 @@ async function openPasskeys() {
   await mounted.wrapper.get(select.tab).trigger('click')
   await flushPromises()
   return mounted
+}
+
+async function openTotp(wrapper: VueWrapper) {
+  const tab = wrapper.findAll(select.totpTab).find(item => item.text() === i18n.global.t('profile.totp'))
+  await tab!.trigger('click')
+  await flushPromises()
 }
 
 beforeEach(() => {
@@ -142,6 +149,7 @@ describe('profile passkeys', () => {
     await flushPromises()
     expect(wrapper.find(select.tab).exists()).toBe(true)
     expect(api.listPasskeys).not.toHaveBeenCalled()
+    expect(api.getTOTPStatus).not.toHaveBeenCalled()
 
     await wrapper.setProps({ isOpen: false })
     vi.mocked(api.getPasskeyStatus).mockResolvedValueOnce({ enabled: false })
@@ -234,7 +242,7 @@ describe('profile passkeys', () => {
     expect(vi.mocked(api.registerPasskey).mock.calls[0]?.[0]).not.toHaveProperty('name')
   })
 
-  it('keeps the registration form filled when another session enables TOTP', async () => {
+  it('keeps the name and asks for fresh verification when another session enables TOTP', async () => {
     const status = vi.mocked(api.getTOTPStatus)
     status.mockResolvedValueOnce({ enabled: false, recovery_codes_remaining: 0 })
     let resolveStatus!: (result: Awaited<ReturnType<typeof api.getTOTPStatus>>) => void
@@ -258,13 +266,14 @@ describe('profile passkeys', () => {
 
     resolveStatus({ enabled: true, recovery_codes_remaining: 8 })
     await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toContain('两步验证状态已变化，请补充验证码或恢复码后重试')
-    expect((wrapper.get(select.password).element as HTMLInputElement).value).toBe(currentPassword)
+    expect(wrapper.get('[role="alert"]').text()).toBe(i18n.global.t('profile.passkeys.totpStatusChanged'))
+    expect((wrapper.get(select.password).element as HTMLInputElement).value).toBe('')
     expect((wrapper.get(select.name).element as HTMLInputElement).value).toBe(passkey.name)
     expect(wrapper.get(select.submit).attributes('disabled')).toBeDefined()
-    expect(api.setupTOTP).toHaveBeenCalledTimes(1)
-    expect(api.fetchTOTPQRCode).toHaveBeenCalledTimes(1)
+    expect(api.setupTOTP).not.toHaveBeenCalled()
+    expect(api.fetchTOTPQRCode).not.toHaveBeenCalled()
 
+    await wrapper.get(select.password).setValue(currentPassword)
     await wrapper.get(select.code).setValue(recoveryCode)
     await wrapper.get(select.form).trigger('submit')
     await flushPromises()
@@ -300,12 +309,13 @@ describe('profile passkeys', () => {
     await flushPromises()
     expect(status).toHaveBeenCalledTimes(3)
     expect(status).toHaveBeenLastCalledWith(sessionToken)
-    expect(api.setupTOTP).toHaveBeenCalledTimes(1)
-    expect(api.fetchTOTPQRCode).toHaveBeenCalledTimes(1)
-    expect(wrapper.get('[role="alert"]').text()).toContain('两步验证状态已变化，请补充验证码或恢复码后重试')
-    expect((wrapper.get(select.password).element as HTMLInputElement).value).toBe(currentPassword)
+    expect(api.setupTOTP).not.toHaveBeenCalled()
+    expect(api.fetchTOTPQRCode).not.toHaveBeenCalled()
+    expect(wrapper.get('[role="alert"]').text()).toBe(i18n.global.t('profile.passkeys.totpStatusChanged'))
+    expect((wrapper.get(select.password).element as HTMLInputElement).value).toBe('')
 
-    await wrapper.get(select.code).setValue('123456')
+    await wrapper.get(select.password).setValue(currentPassword)
+    await wrapper.get(select.code).setValue('123\u00a0456')
     await wrapper.get(select.form).trigger('submit')
     await flushPromises()
     expect(api.revokePasskey).toHaveBeenNthCalledWith(2, passkey.id,
@@ -313,6 +323,41 @@ describe('profile passkeys', () => {
     )
     expect(auth.token).toBeNull()
     expect(mocks.push).toHaveBeenCalledWith('/login')
+  })
+
+  it('prepares a QR code when another session disables TOTP', async () => {
+    vi.mocked(api.getTOTPStatus)
+      .mockResolvedValueOnce({ enabled: true, recovery_codes_remaining: 8 })
+      .mockResolvedValue({ enabled: false, recovery_codes_remaining: 0 })
+    vi.mocked(api.registerPasskeyOptions)
+      .mockRejectedValueOnce(Object.assign(new Error('PASSKEY_INVALID'), { status: 401 }))
+    const { wrapper } = await openPasskeys()
+    await wrapper.get(select.add).trigger('click')
+    await wrapper.get(select.password).setValue(currentPassword)
+    await wrapper.get(select.code).setValue('123456')
+    await wrapper.get(select.form).trigger('submit')
+    await flushPromises()
+    expect(wrapper.find(select.code).exists()).toBe(false)
+    expect(api.setupTOTP).not.toHaveBeenCalled()
+
+    await openTotp(wrapper)
+    expect(wrapper.get('img').attributes('src')).toBe('blob:profile-passkey-test')
+  })
+
+  it('refreshes the recovery code count after cancelling browser registration', async () => {
+    vi.mocked(api.getTOTPStatus)
+      .mockResolvedValueOnce({ enabled: true, recovery_codes_remaining: 8 })
+      .mockResolvedValue({ enabled: true, recovery_codes_remaining: 7 })
+    mocks.create.mockResolvedValueOnce(null)
+    const { wrapper } = await openPasskeys()
+    await wrapper.get(select.add).trigger('click')
+    await wrapper.get(select.password).setValue(currentPassword)
+    await wrapper.get(select.code).setValue(recoveryCode)
+    await wrapper.get(select.form).trigger('submit')
+    await flushPromises()
+
+    await openTotp(wrapper)
+    expect(wrapper.get('[data-testid="recovery-codes-remaining"]').text()).toBe('7')
   })
 
   it('renames a passkey and refreshes the list', async () => {

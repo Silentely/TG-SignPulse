@@ -10,7 +10,7 @@ import { useI18n } from '../composables/useI18n'
 import { useTheme } from '../composables/useTheme'
 import { getErrorCode, getLocalizedErrorMessage, type ApiError } from '../lib/types'
 import { decodeRequestOptions, getWebAuthnErrorKey, isWebAuthnSupported, serializeAssertionCredential } from '../lib/webauthn'
-import { isValidSecondFactor } from '../lib/second-factor'
+import { normalizeSecondFactor } from '../lib/second-factor'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -32,7 +32,7 @@ const passkeyError = ref('')
 const passkeyAbort = new AbortController()
 
 const usernameInput = ref<HTMLInputElement | null>(null)
-const isTotpValid = computed(() => isValidSecondFactor(totpCode.value))
+const normalizedTotp = computed(() => normalizeSecondFactor(totpCode.value))
 
 const handleTotpInput = () => {
   errorMsg.value = ''
@@ -120,10 +120,12 @@ const handlePasskeyLogin = async () => {
   const { signal } = passkeyAbort
   try {
     const { ceremony_id, options } = await loginPasskeyOptions(signal)
+    if (signal.aborted) return
     const credential = await navigator.credentials.get({
       publicKey: decodeRequestOptions(options),
       signal,
     }) as PublicKeyCredential | null
+    if (signal.aborted) return
     if (!credential) {
       passkeyMessage.value = t('passkey.errors.cancelled')
       return
@@ -153,7 +155,7 @@ const handlePasskeyLogin = async () => {
 const handleLogin = async () => {
   if (loading.value || passkeyLoading.value) return
   if (!username.value.trim() || !password.value) return
-  if (showTotp.value && !isTotpValid.value) return
+  if (showTotp.value && !normalizedTotp.value) return
   try {
     loading.value = true
     errorMsg.value = ''
@@ -163,8 +165,8 @@ const handleLogin = async () => {
       username: username.value.trim(),
       password: password.value,
     }
-    if (totpCode.value.trim()) {
-      payload.totp_code = totpCode.value.trim()
+    if (normalizedTotp.value) {
+      payload.totp_code = normalizedTotp.value
     }
     const res = await login(payload)
     if ('requires_totp' in res && res.requires_totp) {
@@ -380,7 +382,7 @@ const openGithub = () => {
 
             <button
               type="submit"
-              :disabled="loading || passkeyLoading || !username.trim() || !password || (showTotp && !isTotpValid)"
+              :disabled="loading || passkeyLoading || !username.trim() || !password || (showTotp && !normalizedTotp)"
               class="ui-btn-primary w-full mt-2 py-2.5 cursor-pointer"
             >
               <span v-if="loading" class="ui-spinner !w-4 !h-4 !border-2" />

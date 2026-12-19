@@ -987,6 +987,11 @@
     "linesSuffix": " 行",
     "detail": {
       "LOGIN_SUCCESS": "登录成功",
+      "PASSKEY_LOGIN_SUCCESS": "通行密钥登录成功",
+      "PASSKEY_LOGIN_FAILED": "通行密钥登录失败",
+      "PASSKEY_REGISTERED": "已添加通行密钥",
+      "PASSKEY_RENAMED": "已重命名通行密钥",
+      "PASSKEY_REVOKED": "已撤销通行密钥",
       "INVALID_USERNAME_OR_PASSWORD": "用户名或密码错误",
       "TOTP_REQUIRED_OR_INVALID": "两步验证码错误或缺失",
       "RATE_LIMITED": "请求过于频繁，已被限流"
@@ -1748,6 +1753,7 @@
     "totpQrAlt": "两步验证二维码",
     "totpScanHint": "请使用 Google Authenticator 或其他身份验证器扫描下方二维码：",
     "loadingQr": "加载二维码中...",
+    "totpStatusFailed": "无法获取两步验证状态。",
     "qrLoadFailed": "二维码加载失败，请检查网络后重试",
     "manualEntry": "无法扫码？手动输入密钥：",
     "totpVerifyHint": "扫描后，请输入应用上显示的6位验证码：",
@@ -1793,7 +1799,6 @@
       "confirmRevoke": "确认撤销",
       "verificationCode": "验证码或恢复码",
       "verificationHint": "已使用的验证码在两分钟内无法重复使用。你可以使用一枚未使用的恢复码，或等待新的验证码。",
-      "totpStatusFailed": "无法获取两步验证状态。",
       "totpStatusChanged": "两步验证状态已变化，请补充验证码或恢复码后重试。",
       "verificationFailed": "验证失败，请检查密码、验证码或恢复码。",
       "limitReached": "通行密钥数量已达上限。",

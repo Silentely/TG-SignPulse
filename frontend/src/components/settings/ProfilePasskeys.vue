@@ -9,7 +9,7 @@ import {
 } from '../../lib/api'
 import { getAuthToken } from '../../lib/api/core'
 import { formatDateTime } from '../../lib/datetime'
-import { isValidSecondFactor } from '../../lib/second-factor'
+import { normalizeSecondFactor } from '../../lib/second-factor'
 import { getErrorCode } from '../../lib/types'
 import { decodeCreationOptions, getWebAuthnErrorKey, serializeRegistrationCredential } from '../../lib/webauthn'
 import { useAuthStore } from '../../stores/auth'
@@ -47,13 +47,13 @@ const stepUpError = computed(() => {
     ? 'profile.passkeys.totpStatusChanged'
     : 'profile.passkeys.verificationFailed')
 })
-const isCodeValid = computed(() => isValidSecondFactor(code.value))
-const showCodeError = computed(() => Boolean(code.value.trim()) && !isCodeValid.value)
+const normalizedCode = computed(() => normalizeSecondFactor(code.value))
+const showCodeError = computed(() => Boolean(code.value.trim()) && !normalizedCode.value)
 const canSubmit = computed(() => {
   if (!action.value || busy.value || listLoading.value) return false
   if (action.value.kind === 'rename') return Boolean(name.value.trim())
   return props.totpStatus === 'ready' && Boolean(password.value) &&
-    (!props.totpEnabled || isCodeValid.value)
+    (!props.totpEnabled || Boolean(normalizedCode.value))
 })
 const isDirty = computed(() => {
   const originalName = action.value?.kind === 'rename' ? action.value.passkey.name : ''
@@ -100,6 +100,7 @@ const startAction = async (next: Action) => {
   resetAction()
   action.value = next
   if (next.kind === 'rename') name.value = next.passkey.name
+  else void props.refreshTotp()
   success.value = ''
   await nextTick()
   actionForm.value?.querySelector<HTMLElement>('input, button:not(:disabled)')?.focus()
@@ -132,7 +133,7 @@ const submit = async () => {
   const requiresTotp = props.totpEnabled
   const stepUp: PasskeyStepUp = {
     password: password.value,
-    ...(requiresTotp ? { totp_code: code.value.trim() } : {}),
+    ...(requiresTotp ? { totp_code: normalizedCode.value } : {}),
   }
   let verifyingIdentity = needsStepUp.value
 
@@ -191,6 +192,8 @@ const submit = async () => {
   } catch (cause: unknown) {
     if (disposed) return
     if (verifyingIdentity && getErrorCode(cause) === 'PASSKEY_INVALID') {
+      password.value = ''
+      code.value = ''
       rejectedWithTotp.value = requiresTotp
       await props.refreshTotp()
       return
@@ -201,7 +204,7 @@ const submit = async () => {
   } finally {
     registrationAbort = undefined
     if (!disposed) {
-      if (rejectedWithTotp.value === null) password.value = ''
+      password.value = ''
       code.value = ''
       busy.value = false
     }
@@ -308,7 +311,7 @@ defineExpose({ busy, isDirty, submit })
           {{ t('common.loading') }}
         </p>
         <div v-else-if="totpStatus === 'failed'" role="alert" class="ui-alert-error flex items-center justify-between gap-3">
-          {{ t('profile.passkeys.totpStatusFailed') }}
+          {{ t('profile.totpStatusFailed') }}
           <button type="button" class="ui-btn-secondary" @click="refreshTotp()">{{ t('common.retry') }}</button>
         </div>
         <template v-else>

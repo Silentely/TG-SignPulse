@@ -66,6 +66,11 @@ jobs:
       - name: Run E2E Test Suite
         env:
           CI: true
+          APP_PASSKEY_ENABLED: '1'
+          APP_PASSKEY_RP_ID: localhost
+          APP_PASSKEY_ORIGINS: http://localhost:5173
+          PLAYWRIGHT_PASSKEY_E2E: '1'
+          PLAYWRIGHT_BASE_URL: http://localhost:5173
         run: |
           python tests/run_e2e.py
 
