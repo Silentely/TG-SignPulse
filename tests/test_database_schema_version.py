@@ -294,3 +294,185 @@ def test_v4_database_migrates_recovery_codes_column_without_data_loss(tmp_path):
     assert row[0] == "legacy_totp"
     assert row[1] == "JBSWY3DPEHPK3PXP"
     assert int(row[2]) == 2
+
+
+def _v3_engine_with_fixtures(tmp_path, name="v3.db"):
+    """构造 v2.11.0 形态的 v3 库（无 v4/v5 结构），并写入可识别的合成数据。"""
+    from backend.models.execution import (
+        ExecutionQueueItemModel,
+        FlowCheckpointModel,
+        FlowOperationIntentModel,
+        FlowRunModel,
+        SchedulePlanModel,
+    )
+
+    db_file = tmp_path / name
+    raw = sqlite3.connect(db_file)
+    raw.execute(
+        """
+        CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username VARCHAR(50) NOT NULL UNIQUE,
+            password_hash VARCHAR(255) NOT NULL,
+            totp_secret VARCHAR(64),
+            token_epoch INTEGER NOT NULL DEFAULT 1,
+            created_at DATETIME NOT NULL
+        )
+        """
+    )
+    raw.execute(
+        "INSERT INTO users (username, password_hash, totp_secret, token_epoch, "
+        "created_at) VALUES ('fixture_v3_user', 'SYNTHETIC-HASH-NOT-REAL', NULL, 7, "
+        "'2026-12-14 12:00:00')"
+    )
+    raw.execute(
+        """
+        CREATE TABLE schema_version (
+            version INTEGER PRIMARY KEY,
+            applied_at VARCHAR(64) NOT NULL
+        )
+        """
+    )
+    for version in range(1, 4):
+        raw.execute(
+            "INSERT INTO schema_version (version, applied_at) VALUES (?, ?)",
+            (version, "2026-12-14T12:00:00Z"),
+        )
+    raw.commit()
+    raw.close()
+
+    engine = create_engine(f"sqlite:///{db_file}")
+    with engine.begin() as conn:
+        for model in (
+            ExecutionQueueItemModel,
+            SchedulePlanModel,
+            FlowRunModel,
+            FlowCheckpointModel,
+            FlowOperationIntentModel,
+        ):
+            model.__table__.create(bind=conn, checkfirst=True)
+        conn.execute(
+            text(
+                "INSERT INTO execution_queue ("
+                "job_id, account_name, task_name, trigger_source, "
+                "idempotency_key, priority, status, available_at, fencing_token, "
+                "attempt, max_attempts, payload_json, created_at, updated_at"
+                ") VALUES ("
+                "'fixture-job-v3', 'fixture_account', 'fixture_task', 'scheduled', "
+                "'fixture-idem-v3', 0, 'queued', 0.0, 0, 0, 3, '{\"fixture\":\"v3\"}', "
+                "'2026-12-14 12:00:00', '2026-12-14 12:00:00')"
+            )
+        )
+    return engine
+
+
+def test_v3_database_upgrades_to_v5_preserving_synthetic_data(tmp_path):
+    """v2.11.0 的 v3 库经当前迁移直升 v5：补齐新表/新列且旧数据保留、可重入。"""
+    engine = _v3_engine_with_fixtures(tmp_path)
+
+    inspector = inspect(engine)
+    assert "flow_debug_sessions" not in inspector.get_table_names()
+    columns = {col["name"] for col in inspector.get_columns("users")}
+    assert "totp_recovery_codes" not in columns
+    assert [int(row[0]) for row in _schema_rows(engine)] == [1, 2, 3]
+
+    database.run_migrations(engine)
+
+    inspector = inspect(engine)
+    assert "flow_debug_sessions" in inspector.get_table_names()
+    columns = {col["name"] for col in inspector.get_columns("users")}
+    assert "totp_recovery_codes" in columns
+    assert [int(row[0]) for row in _schema_rows(engine)] == [1, 2, 3, 4, 5]
+    with engine.connect() as conn:
+        user = conn.execute(
+            text(
+                "SELECT username, password_hash, token_epoch FROM users "
+                "WHERE username='fixture_v3_user'"
+            )
+        ).one()
+        assert user[0] == "fixture_v3_user"
+        assert user[1] == "SYNTHETIC-HASH-NOT-REAL"
+        assert int(user[2]) == 7
+        queued = conn.execute(
+            text(
+                "SELECT job_id, status, payload_json FROM execution_queue "
+                "WHERE job_id='fixture-job-v3'"
+            )
+        ).one()
+        assert queued[0] == "fixture-job-v3"
+        assert queued[1] == "queued"
+        assert queued[2] == '{"fixture":"v3"}'
+
+    # 幂等：再次启动不会重复登记版本或改动数据
+    database.run_migrations(engine)
+    assert [int(row[0]) for row in _schema_rows(engine)] == [1, 2, 3, 4, 5]
+    with engine.connect() as conn:
+        assert (
+            conn.execute(text("SELECT COUNT(*) FROM execution_queue")).scalar_one() == 1
+        )
+
+
+def test_v2110_schema_guard_rejects_v5_and_ledger_edit_is_not_rollback(
+    tmp_path, monkeypatch
+):
+    """SCHEMA_VERSION=3 的旧程序拒绝 v5 库；只删 schema_version 行仍留 v4/v5 结构。"""
+    engine = _fresh_engine(tmp_path, "v5_guard.db")
+    database.run_migrations(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO users (username, password_hash, token_epoch, created_at) "
+                "VALUES ('fixture_v5_user', 'SYNTHETIC-HASH-NOT-REAL', 1, "
+                "'2026-12-19 00:00:00')"
+            )
+        )
+        conn.execute(
+            text(
+                "UPDATE users SET totp_recovery_codes='[]' "
+                "WHERE username='fixture_v5_user'"
+            )
+        )
+
+    monkeypatch.setattr(database, "SCHEMA_VERSION", 3)
+    monkeypatch.setattr(
+        database,
+        "MIGRATIONS",
+        {
+            1: database._migrate_to_v1,
+            2: database._migrate_to_v2,
+            3: database._migrate_to_v3,
+        },
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="数据库 schema 版本 v5 高于当前程序支持的 v3，请升级程序版本后再启动",
+    ):
+        database.run_migrations(engine)
+    assert [int(row[0]) for row in _schema_rows(engine)] == [1, 2, 3, 4, 5]
+
+    # 只删除最高版本行仍被拒绝：只要存在 v4 记录，max(applied)=4 > 3。
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM schema_version WHERE version=5"))
+    with pytest.raises(
+        RuntimeError,
+        match="数据库 schema 版本 v4 高于当前程序支持的 v3，请升级程序版本后再启动",
+    ):
+        database.run_migrations(engine)
+
+    # 再把 4/5 都删掉：旧程序能启动，但 v4/v5 表、列与数据全部残留，不是回滚。
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM schema_version WHERE version=4"))
+    database.run_migrations(engine)
+    assert [int(row[0]) for row in _schema_rows(engine)] == [1, 2, 3]
+    inspector = inspect(engine)
+    assert "flow_debug_sessions" in inspector.get_table_names()
+    columns = {col["name"] for col in inspector.get_columns("users")}
+    assert "totp_recovery_codes" in columns
+    with engine.connect() as conn:
+        row = conn.execute(
+            text(
+                "SELECT totp_recovery_codes FROM users WHERE username='fixture_v5_user'"
+            )
+        ).one()
+        assert row[0] == "[]"

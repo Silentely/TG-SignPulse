@@ -131,6 +131,7 @@ export default defineConfig({
         items: [
           { text: "配置参考", link: "/reference/configuration" },
           { text: "运维手册", link: "/reference/ops" },
+          { text: "升级与回滚", link: "/reference/upgrade-rollback" },
           { text: "系统架构", link: "/reference/architecture" },
         ],
       },
@@ -171,6 +172,7 @@ export default defineConfig({
         items: [
           { text: "配置参考", link: "/reference/configuration" },
           { text: "运维手册", link: "/reference/ops" },
+          { text: "升级与回滚", link: "/reference/upgrade-rollback" },
           { text: "系统架构", link: "/reference/architecture" },
           { text: "设备管理", link: "/reference/device-management" },
           { text: "加群动作与风险", link: "/reference/join-chat" },

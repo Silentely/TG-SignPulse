@@ -100,6 +100,14 @@ curl -sS -H "Authorization: Bearer <token>" http://127.0.0.1:8080/api/ops/runtim
 
 更多边界说明见 [运维手册 - 上线检查清单](../reference/ops.md#上线检查清单dev--生产)。
 
+## 升级与回滚（schema v3 → v5）
+
+- **固定版本**：部署与回滚请使用明确版本标签、不可变 digest 或构建 `GIT_SHA`，不要依赖 `latest` / `dev` 等移动标签推断镜像内提交；启动后可用 `/api/ops/version` 核对。
+- **升级前备份**：停止旧容器后备份整个 `/data`（SQLite 的 `db.sqlite` 及其 `-wal`/`-shm`、`.app_secret_key`、`.global_settings.json`、`.signer/`、`sessions/` 等），并单独保存原 `APP_SECRET_KEY`。使用外部 PostgreSQL（`APP_DATABASE_URL`）时，`/data` **不包含**数据库，须另行 `pg_dump` / 快照备份。先在隔离库和隔离数据目录演练，不要拿生产卷试升级。
+- **升级行为**：从 v2.11.0（schema v3）启动当前 `dev` 会自动迁移到 schema v5（新增 `flow_debug_sessions`、`users.totp_recovery_codes`，PostgreSQL 还会把 `users.totp_secret` 扩为 `TEXT`）。v2.11.0 对 v5 数据库会拒绝启动并报 `数据库 schema 版本 v5 高于当前程序支持的 v3，请升级程序版本后再启动`。
+- **正确回滚**：停止新容器 → 恢复升级前的 `/data` 与数据库（外部 PostgreSQL 同步恢复）→ 恢复匹配的 `APP_SECRET_KEY` → 启动固定的旧版本镜像。备份之后产生的变更会丢失；仅删除新任务动作或修改 `schema_version` **不是回滚**，新表/新列与密文残留会导致旧版本异常。
+- dev 的全局设置敏感字段与 TOTP 密钥为密文，且新增了调试会话/加群等新能力；回到 v2.11.0 时必须恢复升级前数据库与配置，详见 **[升级与回滚（数据库 v3 → v5）](../reference/upgrade-rollback.md)** 与 [备份与恢复](../guide/backup-webdav.md)。
+
 ### 本地源码构建
 
 仓库根目录的 `Dockerfile` 为多阶段构建（Node 构建前端 → Python 运行时）。需要基于未发布的本地改动构建镜像时：

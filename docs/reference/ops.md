@@ -97,6 +97,13 @@ APScheduler 触发
 6. 下载为流式响应。默认单进程 SQLite 可使用面板在线恢复。也可按备份指南停服后恢复数据目录。
 7. `GET /api/ops/backup/status` 含 `webdav_configured`、`backup_target`、`auto_backup_enabled`、最近本地自动备份列表。
 
+### 数据库升级与回滚
+
+- 启动时 `main.py:on_startup` 依次执行 `init_engine()` → `Base.metadata.create_all()` → `run_migrations()`；迁移按 `schema_version` 账本从 v1 顺序补跑到程序支持的版本。当前 `dev` 为 schema v5，从 v2.11.0（v3）数据库首次启动会自动迁移到 v5。
+- 版本守卫：`current_version = max(applied)` 大于 `SCHEMA_VERSION` 时抛 `RuntimeError`（例如 v2.11.0 启动 v5 库会报 `数据库 schema 版本 v5 高于当前程序支持的 v3，请升级程序版本后再启动`），启动失败而非静默降级。
+- **回滚**：停止服务 → 同时恢复升级前应用数据与数据库（SQLite 恢复数据目录；外部 PostgreSQL 单独从 `pg_dump`/快照恢复）并保留原 `APP_SECRET_KEY` → 用固定版本/不可变 digest 的 v2.11.0 启动。备份之后的变更会丢失；编辑 `schema_version`、删除新动作/新表不是回滚。
+- 隔离验证方法、备份清单与 dev 密文/TOTP 回滚注意见 **[升级与回滚（数据库 v3 → v5）](./upgrade-rollback.md)**。
+
 ### 多实例与数据库
 
 | 变量 | 说明 |
@@ -112,7 +119,7 @@ APScheduler 触发
 1. **数据目录**：持久化挂载 `APP_DATA_DIR`（含 `db.sqlite` / `sessions` / `.signer`），确认可写。
 2. **旧 API**：`/api/tasks` 已删除；发布前可执行 `python tools/check_legacy_tasks.py` 盘点 ORM 残留。
 3. **单实例**：保持 1 个后端写进程；多副本时必须配调度锁 + 监听分片，且**同一账号 session 不共享**。
-4. **Postgres（可选）**：设置 `APP_DATABASE_URL` 时安装 `psycopg2-binary`，并先迁移 schema。
+4. **Postgres（可选）**：设置 `APP_DATABASE_URL` 时安装 `psycopg2-binary`；启动会按 `schema_version` 自动迁移，升级前单独 `pg_dump`/快照，v2.11.0 无法打开 v5 库，回滚方式见 [升级与回滚](./upgrade-rollback.md)。
 5. **反向代理**：按 [Nginx 样例](../deploy/nginx.md) 配置 SSE/WebSocket；`/api/events/*` 关闭缓冲与 access log。
 6. **健康检查**：`/healthz`、`/readyz`（含锁与只读状态）；登录后看 `/api/ops/runtime-status`。
 7. **边界冒烟**（可选）：`python scripts/prod_boundary_check.py`

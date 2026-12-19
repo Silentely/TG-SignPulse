@@ -76,6 +76,7 @@ TG-SignPulse 用来集中管理多个 Telegram 账号，并把「发送消息、
 |------|------|
 | [配置参考](reference/configuration.md) | 环境变量、数据目录、配置文件、默认行为 |
 | [运维手册](reference/ops.md) | 健康检查、日志、备份恢复、升级建议 |
+| [升级与回滚](reference/upgrade-rollback.md) | v2.11.0 → dev 数据库迁移（v3 → v5）、备份与回滚步骤 |
 | [系统架构](reference/architecture.md) | 前后端、调度器、执行引擎、数据流 |
 | [加群动作与风险](reference/join-chat.md) | JOIN_CHAT 动作、四态结果、护栏与风险声明 |
 | [开发规范](reference/development.md) | Python/前端基线、测试与变更原则 |

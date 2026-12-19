@@ -62,7 +62,7 @@ Content-Type: application/json
 
 账号或密码错误返回 HTTP `401`；验证码或恢复码错误返回 HTTP `401`，响应中的 `detail` 为 `TOTP_INVALID`；尝试次数过多返回 HTTP `429`。
 
-绑定二维码仅在调用 `POST /api/user/totp/setup` 后且绑定成功前可获取。升级或恢复数据库时请保留相同的 `APP_SECRET_KEY`（使用自动生成密钥时，须保留 `.app_secret_key`），否则已加密的 TOTP 密钥无法使用。升级前请备份数据库、设置文件和密钥，回退到不支持密文的旧版本时应同步恢复升级前备份。
+绑定二维码仅在调用 `POST /api/user/totp/setup` 后且绑定成功前可获取。升级或恢复数据库时请保留相同的 `APP_SECRET_KEY`（使用自动生成密钥时，须保留 `.app_secret_key`），否则已加密的 TOTP 密钥无法使用。升级前请备份数据库、设置文件和密钥，回退到不支持密文的旧版本时应同步恢复升级前备份。从 v2.11.0 升级到 schema v5 的版本后，v2.11.0 会拒绝打开 v5 数据库；回滚必须同时恢复升级前的数据库、设置与同一密钥，详见 https://tg.cosr.eu.org/reference/upgrade-rollback 。
 
 升级到此响应格式时，请同步更新前后端。已经打开的旧版登录页需要刷新后才能识别 `requires_totp` 响应；新版页面仍兼容旧版后端的 `TOTP_REQUIRED_OR_INVALID` 错误响应。
 

@@ -64,6 +64,10 @@ data/.admin_bootstrap_password
 
 项目**支持** Postgres，但**不强制**迁移，也未移除 SQLite 路径。
 
+## 从 v2.11.0 升级到 dev（schema v5）后如何回滚？
+
+先停服务，把升级前（v3）的数据库与应用数据备份恢复到同一位置，并保留相同的 `APP_SECRET_KEY`（或 `.app_secret_key`），再用固定的 `v2.11.0` 镜像或不可变 digest 启动。SQLite 需恢复整个数据目录（含 `db.sqlite`）；外部 PostgreSQL 需单独用 `pg_dump` / 快照恢复到干净数据库，只拷回应用卷不能回退数据库。备份之后产生的变更会丢失。不要通过删除新动作或修改 `schema_version` 冒充回滚——v2.11.0 会拒绝 v5 数据库（`数据库 schema 版本 v5 高于当前程序支持的 v3，请升级程序版本后再启动`）。隔离验证与完整步骤见 [升级与回滚](reference/upgrade-rollback.md)。
+
 ## 为什么重启后数据丢了
 
 Docker 部署时先检查是否挂载了 `/data`；挂载目录权限错误会使容器启动失败。本地直接运行时，若默认 `/data` 不可写，程序可能降级到非持久化的 `/tmp/tg-signpulse`。
