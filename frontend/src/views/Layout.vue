@@ -30,6 +30,7 @@ import { lockBodyScroll, unlockBodyScroll } from '../lib/body-scroll-lock'
 import UserProfileModal from '../components/settings/UserProfileModal.vue'
 import { devLog } from '../lib/devLog'
 import { createViewPrefetcher } from '../lib/view-prefetch'
+import { prefetchPasskeyStatus } from '../lib/passkey-status'
 
 const route = useRoute()
 const router = useRouter()
@@ -104,6 +105,7 @@ onMounted(() => {
   window.addEventListener('keydown', onKeydown)
   mobileQuery.addEventListener('change', onViewportChange)
   void loadSidebarVersion()
+  void prefetchPasskeyStatus()
   if (getAuthToken()) {
     void accountsStore.ensureAccounts().catch(() => { /* 非关键角标预热，失败静默忽略 */ })
   }

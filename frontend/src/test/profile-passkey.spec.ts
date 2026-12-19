@@ -7,6 +7,7 @@ import UserProfileModal from '../components/settings/UserProfileModal.vue'
 import { useAuthStore } from '../stores/auth'
 import * as api from '../lib/api'
 import { isWebAuthnSupported } from '../lib/webauthn'
+import { resetPasskeyStatusCacheForTests } from '../lib/passkey-status'
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
@@ -106,6 +107,7 @@ async function openTotp(wrapper: VueWrapper) {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  resetPasskeyStatusCacheForTests()
   Object.defineProperty(navigator, 'credentials', {
     configurable: true,
     value: { create: mocks.create },
@@ -144,7 +146,7 @@ afterEach(() => {
 })
 
 describe('profile passkeys', () => {
-  it('shows the passkey tab only when the backend enables it and WebAuthn is available', async () => {
+  it('always shows the passkey tab and explains how to enable it when disabled or unsupported', async () => {
     const { wrapper } = render()
     await flushPromises()
     expect(wrapper.find(select.tab).exists()).toBe(true)
@@ -155,23 +157,65 @@ describe('profile passkeys', () => {
     vi.mocked(api.getPasskeyStatus).mockResolvedValueOnce({ enabled: false })
     await wrapper.setProps({ isOpen: true })
     await flushPromises()
-    expect(wrapper.find(select.tab).exists()).toBe(false)
+    expect(wrapper.find(select.tab).exists()).toBe(true)
+    await wrapper.get(select.tab).trigger('click')
+    await flushPromises()
+    const disabledNotice = wrapper.get('[data-testid="passkey-disabled-notice"]')
+    expect(disabledNotice.text()).toContain('APP_PASSKEY_ENABLED=1')
+    expect(disabledNotice.text()).toContain('APP_PASSKEY_RP_ID')
+    expect(disabledNotice.text()).toContain('APP_PASSKEY_ORIGINS')
+    expect(api.listPasskeys).not.toHaveBeenCalled()
 
     await wrapper.setProps({ isOpen: false })
     vi.mocked(isWebAuthnSupported).mockReturnValue(false)
     vi.mocked(api.getPasskeyStatus).mockClear()
     await wrapper.setProps({ isOpen: true })
     await flushPromises()
-    expect(wrapper.find(select.tab).exists()).toBe(false)
+    expect(wrapper.find(select.tab).exists()).toBe(true)
+    await wrapper.get(select.tab).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="passkey-unsupported-notice"]').text())
+      .toBe(i18n.global.t('profile.passkeys.unsupported'))
     expect(api.getPasskeyStatus).not.toHaveBeenCalled()
   })
 
-  it('hides the tab if the public status request fails', async () => {
+  it('shows a retryable status error if the public status request fails', async () => {
     vi.mocked(api.getPasskeyStatus).mockRejectedValueOnce(new Error('network'))
     const { wrapper } = render()
     await flushPromises()
-    expect(wrapper.find(select.tab).exists()).toBe(false)
-    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    await wrapper.get(select.tab).trigger('click')
+    await flushPromises()
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain(i18n.global.t('profile.passkeys.statusFailed'))
+    expect(api.listPasskeys).not.toHaveBeenCalled()
+
+    vi.mocked(api.getPasskeyStatus).mockResolvedValueOnce({ enabled: true })
+    await alert.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find(select.add).exists()).toBe(true)
+  })
+
+  it('renders the cached passkey panel immediately on reopen while refreshing in the background', async () => {
+    const { wrapper } = render()
+    await flushPromises()
+    expect(wrapper.find(select.tab).exists()).toBe(true)
+
+    await wrapper.setProps({ isOpen: false })
+    let resolveStatus!: (result: Awaited<ReturnType<typeof api.getPasskeyStatus>>) => void
+    vi.mocked(api.getPasskeyStatus).mockReturnValueOnce(
+      new Promise((resolve) => { resolveStatus = resolve }),
+    )
+    await wrapper.setProps({ isOpen: true })
+    // 刷新请求尚未返回时，通行密钥面板已凭缓存即时挂载
+    expect(wrapper.find(select.add).exists()).toBe(true)
+    expect(api.getPasskeyStatus).toHaveBeenCalledTimes(2)
+
+    resolveStatus({ enabled: false })
+    await flushPromises()
+    expect(wrapper.find(select.add).exists()).toBe(false)
+    await wrapper.get(select.tab).trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="passkey-disabled-notice"]').exists()).toBe(true)
   })
 
   it('lists the name, dates and backup status when the tab is opened', async () => {

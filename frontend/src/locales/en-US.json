@@ -1781,6 +1781,10 @@
     "regenerateRecoveryFailed": "Failed to regenerate recovery codes",
     "passkeys": {
       "tab": "Passkeys",
+      "statusFailed": "Could not check passkey status.",
+      "disabledHint": "Passkeys are not enabled. Set these environment variables on the server and restart:",
+      "disabledRestart": "Refresh this page after restarting the service to use passkeys.",
+      "unsupported": "Passkeys are not supported in this browser or context. Use a WebAuthn-capable browser over HTTPS or localhost.",
       "listFailed": "Could not load passkeys.",
       "empty": "You haven't added any passkeys.",
       "createdAt": "Created",

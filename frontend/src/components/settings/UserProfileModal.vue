@@ -4,7 +4,8 @@ import { Copy, Download, RefreshCw } from '@lucide/vue'
 import { useRouter } from 'vue-router'
 import Modal from '../Modal.vue'
 import ProfilePasskeys from './ProfilePasskeys.vue'
-import { changePassword, changeUsername, getTOTPStatus, setupTOTP, fetchTOTPQRCode, enableTOTP, disableTOTP, regenerateRecoveryCodes, getPasskeyStatus } from '../../lib/api'
+import { changePassword, changeUsername, getTOTPStatus, setupTOTP, fetchTOTPQRCode, enableTOTP, disableTOTP, regenerateRecoveryCodes } from '../../lib/api'
+import { peekPasskeyEnabled, refreshPasskeyStatus } from '../../lib/passkey-status'
 import { getAuthToken } from '../../lib/api/core'
 import { copyToClipboard } from '../../lib/clipboard'
 import { downloadBlob } from '../../lib/download'
@@ -39,19 +40,26 @@ const usernameForm = ref({
 const loading = ref(false)
 const error = ref('')
 const successMessage = ref('')
-const passkeysEnabled = ref(false)
+type PasskeyState = 'loading' | 'enabled' | 'disabled' | 'unsupported' | 'failed'
+const passkeyState = ref<PasskeyState>('loading')
 const passkeyPanel = ref<InstanceType<typeof ProfilePasskeys> | null>(null)
 const busy = computed(() => loading.value || Boolean(passkeyPanel.value?.busy))
 const passkeyStatusGuard = useLatestResponseGuard()
 
 const checkPasskeyStatus = async () => {
   const seq = passkeyStatusGuard.next()
-  if (!isWebAuthnSupported()) return
+  if (!isWebAuthnSupported()) {
+    passkeyState.value = 'unsupported'
+    return
+  }
+  const cached = peekPasskeyEnabled()
+  if (cached !== null) passkeyState.value = cached ? 'enabled' : 'disabled'
   try {
-    const { enabled } = await getPasskeyStatus()
-    if (passkeyStatusGuard.isCurrent(seq)) passkeysEnabled.value = enabled
+    const enabled = await refreshPasskeyStatus()
+    if (passkeyStatusGuard.isCurrent(seq)) passkeyState.value = enabled ? 'enabled' : 'disabled'
   } catch {
-    // Older servers and network failures leave the tab hidden.
+    // 刷新失败时保留已缓存的可用状态，仅无缓存时展示失败态与重试。
+    if (passkeyStatusGuard.isCurrent(seq) && cached === null) passkeyState.value = 'failed'
   }
 }
 
@@ -204,7 +212,7 @@ watch(() => props.isOpen, (val) => {
     totpStatusGuard.invalidate()
     recoveryGuard.invalidate()
     passkeyStatusGuard.invalidate()
-    passkeysEnabled.value = false
+    passkeyState.value = 'loading'
     revokeQrUrl()
     totpCode.value = ''
     totpSecret.value = ''
@@ -420,7 +428,6 @@ onUnmounted(() => {
         :class="activeTab === 'totp' ? 'border-[var(--sp-accent)] text-[var(--sp-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
       >{{ t('profile.totp') }}</button>
       <button
-        v-if="passkeysEnabled"
         type="button"
         role="tab"
         data-testid="profile-passkey-tab"
@@ -638,8 +645,44 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <div v-if="activeTab === 'passkeys' && passkeyState !== 'enabled'" class="space-y-4">
+      <p v-if="passkeyState === 'loading'" role="status" class="text-sm text-[var(--sp-text-muted)]">
+        {{ t('common.loading') }}
+      </p>
+      <div
+        v-else-if="passkeyState === 'failed'"
+        role="alert"
+        class="ui-alert-error flex items-center justify-between gap-3"
+      >
+        {{ t('profile.passkeys.statusFailed') }}
+        <button type="button" class="ui-btn-secondary" @click="checkPasskeyStatus">{{ t('common.retry') }}</button>
+      </div>
+      <div
+        v-else-if="passkeyState === 'unsupported'"
+        data-testid="passkey-unsupported-notice"
+        role="status"
+        class="ui-alert-info text-xs leading-relaxed"
+      >
+        {{ t('profile.passkeys.unsupported') }}
+      </div>
+      <div
+        v-else
+        data-testid="passkey-disabled-notice"
+        role="status"
+        class="ui-alert-info space-y-2 text-xs leading-relaxed"
+      >
+        <p>{{ t('profile.passkeys.disabledHint') }}</p>
+        <ul class="space-y-1 font-mono">
+          <li><code>APP_PASSKEY_ENABLED=1</code></li>
+          <li><code>APP_PASSKEY_RP_ID=&lt;域名&gt;</code></li>
+          <li><code>APP_PASSKEY_ORIGINS=&lt;https://域名&gt;</code></li>
+        </ul>
+        <p>{{ t('profile.passkeys.disabledRestart') }}</p>
+      </div>
+    </div>
+
     <ProfilePasskeys
-      v-if="isOpen && passkeysEnabled"
+      v-if="isOpen && passkeyState === 'enabled'"
       v-show="activeTab === 'passkeys'"
       ref="passkeyPanel"
       :active="activeTab === 'passkeys'"

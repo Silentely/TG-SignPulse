@@ -4,7 +4,8 @@ import { useRouter } from 'vue-router'
 import { Globe, Moon, Sun, Eye, EyeOff, Clock, Send, Sparkles, Check, KeyRound } from '@lucide/vue'
 import Github from '../components/icons/GithubIcon.vue'
 import SignPulseMark from '../components/icons/SignPulseMark.vue'
-import { getPasskeyStatus, login, loginPasskeyOptions, verifyPasskeyLogin } from '../lib/api'
+import { login, loginPasskeyOptions, verifyPasskeyLogin } from '../lib/api'
+import { peekPasskeyEnabled, refreshPasskeyStatus } from '../lib/passkey-status'
 import { useAuthStore } from '../stores/auth'
 import { useI18n } from '../composables/useI18n'
 import { useTheme } from '../composables/useTheme'
@@ -65,8 +66,10 @@ onMounted(() => {
     return
   }
   if (isWebAuthnSupported()) {
-    void getPasskeyStatus().then(status => {
-      passkeyEnabled.value = status.enabled === true
+    const cached = peekPasskeyEnabled()
+    if (cached !== null) passkeyEnabled.value = cached
+    void refreshPasskeyStatus().then(enabled => {
+      passkeyEnabled.value = enabled
     }).catch(() => {
       passkeyEnabled.value = false
     })

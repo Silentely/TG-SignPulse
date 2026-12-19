@@ -1781,6 +1781,10 @@
     "regenerateRecoveryFailed": "重新生成恢复码失败",
     "passkeys": {
       "tab": "通行密钥",
+      "statusFailed": "无法获取通行密钥状态。",
+      "disabledHint": "通行密钥功能尚未启用。请在服务端环境变量中配置以下变量后重启服务：",
+      "disabledRestart": "重启服务后刷新本页面即可使用通行密钥功能。",
+      "unsupported": "当前浏览器或访问环境不支持通行密钥。请使用支持 WebAuthn 的浏览器，并通过 HTTPS 或 localhost 访问面板。",
       "listFailed": "通行密钥列表加载失败。",
       "empty": "尚未添加通行密钥。",
       "createdAt": "创建时间",

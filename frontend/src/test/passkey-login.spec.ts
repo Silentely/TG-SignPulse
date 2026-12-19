@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import Login from '../views/Login.vue'
 import { mockI18nPassthrough } from './composable-test-utils'
+import { resetPasskeyStatusCacheForTests } from '../lib/passkey-status'
 
 const mocks = vi.hoisted(() => ({
   login: vi.fn(), getPasskeyStatus: vi.fn(), loginPasskeyOptions: vi.fn(), verifyPasskeyLogin: vi.fn(),
@@ -30,6 +31,7 @@ async function render() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  resetPasskeyStatusCacheForTests()
   vi.stubGlobal('isSecureContext', true)
   vi.stubGlobal('PublicKeyCredential', class {})
   Object.defineProperty(navigator, 'credentials', {
