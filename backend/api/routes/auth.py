@@ -7,6 +7,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from pydantic import BaseModel
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend.core import auth as auth_core
@@ -72,9 +73,31 @@ def _append_login_log(
             )
         )
         db.commit()
+    except SQLAlchemyError as exc:
+        logger.warning("登录日志持久化失败: %s", type(exc).__name__)
+        db.rollback()
     except Exception as exc:
         db.rollback()
         logger.warning("登录日志持久化失败: %s", exc)
+
+
+def _queue_login_notification(
+    background_tasks: BackgroundTasks, request: Request, username: str
+) -> None:
+    try:
+        from backend.services.config import get_config_service
+        from backend.services.push_notifications import send_login_notification
+
+        ip_address = _resolve_request_ip(request)
+        settings = get_config_service().get_global_settings()
+        background_tasks.add_task(
+            send_login_notification,
+            settings,
+            username=username,
+            ip_address=ip_address,
+        )
+    except Exception as exc:
+        logger.warning("登录通知入队失败: %s", exc)
 
 
 _TOTP_DIGITS_RE = re.compile(r"\d{6}")
@@ -191,20 +214,7 @@ def login(
         expires_delta=timedelta(hours=get_settings().access_token_expire_hours),
         token_epoch=token_epoch,
     )
-    try:
-        from backend.services.config import get_config_service
-        from backend.services.push_notifications import send_login_notification
-
-        ip_address = _resolve_request_ip(request)
-        settings = get_config_service().get_global_settings()
-        background_tasks.add_task(
-            send_login_notification,
-            settings,
-            username=user.username,
-            ip_address=ip_address,
-        )
-    except Exception as exc:
-        logger.warning("登录通知入队失败: %s", exc)
+    _queue_login_notification(background_tasks, request, user.username)
     _append_login_log(
         db,
         username=user.username,

@@ -9,6 +9,7 @@ from backend.models.execution import (
     SchedulePlanModel,
 )
 from backend.models.login_log import LoginLog
+from backend.models.passkey import PasskeyCredential
 from backend.models.sign_task import (
     SignTaskHistoryModel,
     SignTaskModel,
@@ -27,6 +28,7 @@ __all__ = [
     "FlowOperationIntentModel",
     "FlowRunModel",
     "LoginLog",
+    "PasskeyCredential",
     "SchedulePlanModel",
     "SignTaskHistoryModel",
     "SignTaskModel",

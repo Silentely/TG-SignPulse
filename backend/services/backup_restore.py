@@ -60,6 +60,7 @@ async def _stop_restore_services() -> None:
     from backend.core.database import get_engine
     from backend.services.chatops_bot import get_chatops_worker
     from backend.services.keyword_monitor import get_keyword_monitor_service
+    from backend.services.passkeys import challenges
     from backend.services.semantic.runtime import get_active_semantic_runtime
     from backend.services.sign_tasks import get_sign_task_service
     from tg_signer.core.client import close_cached_clients
@@ -78,6 +79,7 @@ async def _stop_restore_services() -> None:
         await semantic.close()
     await close_cached_clients()
     cleanup_all_worker_processes()
+    challenges.clear()
     get_engine().dispose()
 
 

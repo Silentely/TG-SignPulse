@@ -99,10 +99,10 @@ APScheduler 触发
 
 ### 数据库升级与回滚
 
-- 启动时 `main.py:on_startup` 依次执行 `init_engine()` → `Base.metadata.create_all()` → `run_migrations()`；迁移按 `schema_version` 账本从 v1 顺序补跑到程序支持的版本。当前 `dev` 为 schema v5，从 v2.11.0（v3）数据库首次启动会自动迁移到 v5。
-- 版本守卫：`current_version = max(applied)` 大于 `SCHEMA_VERSION` 时抛 `RuntimeError`（例如 v2.11.0 启动 v5 库会报 `数据库 schema 版本 v5 高于当前程序支持的 v3，请升级程序版本后再启动`），启动失败而非静默降级。
-- **回滚**：停止服务 → 同时恢复升级前应用数据与数据库（SQLite 恢复数据目录；外部 PostgreSQL 单独从 `pg_dump`/快照恢复）并保留原 `APP_SECRET_KEY` → 用固定版本/不可变 digest 的 v2.11.0 启动。备份之后的变更会丢失；编辑 `schema_version`、删除新动作/新表不是回滚。
-- 隔离验证方法、备份清单与 dev 密文/TOTP 回滚注意见 **[升级与回滚（数据库 v3 → v5）](./upgrade-rollback.md)**。
+- 启动时 `main.py:on_startup` 依次执行 `init_engine()`、`Base.metadata.create_all()` 和 `run_migrations()`。当前 `dev` 按 `schema_version` 账本补跑 v1–v6 未执行的迁移，v6 新增 `passkey_credentials`，v2.11.0 的 v3 库可直升 v6。
+- `current_version = max(applied)` 大于 `SCHEMA_VERSION` 时启动失败。例如支持 v5 的程序读取 v6 库会报 `数据库 schema 版本 v6 高于当前程序支持的 v5，请升级程序版本后再启动`。
+- **回滚**时先停止服务，同时恢复升级前的应用数据和数据库并保留原 `APP_SECRET_KEY`，再启动与备份匹配的固定版本或不可变 digest。外部 PostgreSQL 需单独从 `pg_dump` 或快照恢复。备份之后的变更会丢失，包括新注册的 Passkey。
+- 隔离验证、备份清单和 Passkey、TOTP 回滚注意事项见 **[升级与回滚（数据库 v3 → v6）](./upgrade-rollback.md)**。
 
 ### 多实例与数据库
 
@@ -119,7 +119,7 @@ APScheduler 触发
 1. **数据目录**：持久化挂载 `APP_DATA_DIR`（含 `db.sqlite` / `sessions` / `.signer`），确认可写。
 2. **旧 API**：`/api/tasks` 已删除；发布前可执行 `python tools/check_legacy_tasks.py` 盘点 ORM 残留。
 3. **单实例**：保持 1 个后端写进程；多副本时必须配调度锁 + 监听分片，且**同一账号 session 不共享**。
-4. **Postgres（可选）**：设置 `APP_DATABASE_URL` 时安装 `psycopg2-binary`；启动会按 `schema_version` 自动迁移，升级前单独 `pg_dump`/快照，v2.11.0 无法打开 v5 库，回滚方式见 [升级与回滚](./upgrade-rollback.md)。
+4. **Postgres（可选）**。设置 `APP_DATABASE_URL` 时安装 `psycopg2-binary`。升级到 schema v6 前单独执行 `pg_dump` 或制作快照。支持 v3 和 v5 的旧程序均会拒绝 v6 库，回滚方式见 [升级与回滚](./upgrade-rollback.md)。
 5. **反向代理**：按 [Nginx 样例](../deploy/nginx.md) 配置 SSE/WebSocket；`/api/events/*` 关闭缓冲与 access log。
 6. **健康检查**：`/healthz`、`/readyz`（含锁与只读状态）；登录后看 `/api/ops/runtime-status`。
 7. **边界冒烟**（可选）：`python scripts/prod_boundary_check.py`

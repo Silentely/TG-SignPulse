@@ -9,6 +9,7 @@ from typing import Mapping, Optional
 
 from pydantic import BaseModel, Field
 
+from backend.core.passkey_config import PasskeySettings
 from backend.utils.storage import get_initial_data_dir, get_writable_base_dir
 
 
@@ -115,11 +116,13 @@ class Settings(BaseModel):
     logs_dir: Optional[Path] = None
     log_level: str = "INFO"
     enable_api_docs: bool = False
+    passkey: PasskeySettings = Field(default_factory=PasskeySettings)
 
     @classmethod
     def from_environment(cls) -> "Settings":
         env = _merged_env()
         return cls(
+            passkey=PasskeySettings.from_environment(env),
             app_name=_read_env(env, "APP_APP_NAME", "APP_NAME", default="TG-SignPulse"),
             host=_read_env(env, "APP_HOST", default="127.0.0.1"),
             port=_read_int_env(env, "APP_PORT", default=3000),

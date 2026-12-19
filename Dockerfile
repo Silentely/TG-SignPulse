@@ -59,6 +59,7 @@ RUN pip install --no-cache-dir uv && \
   rm -f /tmp/requirements.txt
 
 COPY backend /app/backend
+COPY scripts/reset_user_passkeys.py /app/scripts/reset_user_passkeys.py
 COPY tg_signer /app/tg_signer
 COPY plugins /app/plugins
 COPY community_plugins /app/community_plugins

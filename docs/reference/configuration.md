@@ -32,6 +32,27 @@
 | `APP_TRUST_PROXY_HEADERS` | 未设置 | | 设为 `1`/`true`/`yes`/`on` 时信任 `X-Forwarded-Proto` 判断 HTTPS 并下发 HSTS；仅部署在可信反向代理后可开启，纯 HTTP 自托管保持关闭 |
 | `WEB_CONCURRENCY` | `1` | | Web Worker 进程数。TG-SignPulse 采用单写进程原子文件模型，生产环境请务必保持为 `1` |
 
+### Passkey
+
+本功能目前通过后端 API 提供。默认关闭，相关端点返回 HTTP 404。生产环境启用时，请使用固定域名和浏览器信任的 HTTPS 证书。纯局域网 HTTP 部署保持 `APP_PASSKEY_ENABLED=0`。本地开发可使用 `http://localhost`。
+
+| 变量 | 默认值 | 说明 |
+|------|--------|------|
+| `APP_PASSKEY_ENABLED` | `0` | 设置为 `1` 启用 Passkey |
+| `APP_PASSKEY_POLICY` | `optional` | 当前只支持可选策略，用户可继续选择密码登录 |
+| `APP_PASSKEY_RP_ID` | 空 | 启用时必填。填写小写注册域名或其子域名，例如 `sign.example.com`。本地开发可用 `localhost` |
+| `APP_PASSKEY_ORIGINS` | 空 | 启用时必填。填写浏览器实际访问的来源，多个来源以逗号分隔，例如 `https://sign.example.com` |
+| `APP_PASSKEY_RP_NAME` | `TG-SignPulse` | 身份验证器显示的服务名称 |
+| `APP_PASSKEY_CHALLENGE_TTL_SECONDS` | `120` | 服务端一次性挑战有效期，建议设为 60 至 180 秒 |
+| `APP_PASSKEY_TIMEOUT_MS` | `60000` | 请求浏览器完成操作的超时，单位为毫秒 |
+| `APP_PASSKEY_MAX_PER_USER` | `10` | 每个用户可注册的 Passkey 数量上限 |
+
+RP ID 和来源主机名需要是注册域名或其子域名。服务启动时使用依赖内置的 Public Suffix List 快照离线校验，拒绝 `co.uk`、`com.cn`、`github.io` 等公共后缀。每个来源须精确填写为 `scheme://host[:port]`，主机名须等于 RP ID 或是同一注册域内的子域名。例如 `https://sign.example.co.uk` 可以使用 `example.co.uk` 或 `sign.example.co.uk` 作为 RP ID。RP ID 中不能有裸 IP、协议、端口、路径或通配符，来源中的默认端口应省略。开发示例为 `APP_PASSKEY_RP_ID=localhost` 和 `APP_PASSKEY_ORIGINS=http://localhost:5173`。WebAuthn 来源来自显式配置，跨域访问还需按部署配置 `APP_CORS_ALLOW_ORIGINS`。启用后，配置缺失或无效会阻止服务启动。
+
+挑战保存在服务进程内。启用时请保持单个 Web Worker，进程重启后需重新开始注册或登录。Passkey 登录要求身份验证器完成用户验证，成功后直接签发面板令牌，注册和撤销仍需复核当前密码，已启用 TOTP 的用户还需提供新的验证码或一次性恢复码。
+
+管理员可在使用同一数据库配置的服务环境中执行 `python -m scripts.reset_user_passkeys <username>`，删除该用户的全部 Passkey 并吊销现有面板令牌。服务进程会按数据库中更新后的令牌世代号拒绝旧注册挑战。旧挑战提交后即被消费，未提交的挑战按有效期过期。使用仓库的 Docker Compose 配置时，在 `app` 服务的 `environment` 中配置上述变量，应急命令为 `docker compose exec --user app app python -m scripts.reset_user_passkeys <username>`。
+
 ### 时区管理
 
 时区可通过两种方式配置：

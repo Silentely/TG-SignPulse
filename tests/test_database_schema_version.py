@@ -10,10 +10,16 @@
 import sqlite3
 
 import pytest
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy.orm import Session
 
 import backend.core.database as database
-import backend.models  # noqa: F401
+from backend.models.passkey import PasskeyCredential
+from backend.models.user import User
+from backend.services.backup_archive import (
+    create_backup_tarball,
+    extract_backup_archive,
+)
 
 
 def _fresh_engine(tmp_path, name="fresh.db"):
@@ -62,7 +68,7 @@ def test_fresh_database_records_current_version_and_is_idempotent(tmp_path):
     database.run_migrations(engine)  # 幂等：重复执行不报错、不重复登记
 
     inspector = inspect(engine)
-    assert "schema_version" in inspector.get_table_names()
+    assert {"schema_version", "passkey_credentials"} <= set(inspector.get_table_names())
     rows = _schema_rows(engine)
     assert [int(row[0]) for row in rows] == list(range(1, database.SCHEMA_VERSION + 1))
     assert {"execution_queue", "schedule_plans"} <= set(inspector.get_table_names())
@@ -137,6 +143,24 @@ def test_database_newer_than_program_is_rejected(tmp_path):
 
     with pytest.raises(RuntimeError, match="高于当前程序支持"):
         database.run_migrations(engine)
+
+
+@pytest.mark.parametrize("supported_version", [3, 5])
+def test_schema_v6_is_rejected_by_older_program(
+    tmp_path, monkeypatch, supported_version
+):
+    engine = _fresh_engine(tmp_path)
+    database.run_migrations(engine)
+    monkeypatch.setattr(database, "SCHEMA_VERSION", supported_version)
+
+    with pytest.raises(
+        RuntimeError,
+        match=rf"^数据库 schema 版本 v6 高于当前程序支持的 v{supported_version}，请升级程序版本后再启动$",
+    ):
+        database.run_migrations(engine)
+
+    assert [row[0] for row in _schema_rows(engine)] == [1, 2, 3, 4, 5, 6]
+    assert inspect(engine).has_table("passkey_credentials")
 
 
 def test_legacy_database_without_queue_tables_self_heals_and_is_reentrant(
@@ -366,8 +390,8 @@ def _v3_engine_with_fixtures(tmp_path, name="v3.db"):
     return engine
 
 
-def test_v3_database_upgrades_to_v5_preserving_synthetic_data(tmp_path):
-    """v2.11.0 的 v3 库经当前迁移直升 v5：补齐新表/新列且旧数据保留、可重入。"""
+def test_v3_database_upgrades_to_current_preserving_synthetic_data(tmp_path):
+    """v2.11.0 的 v3 库直升当前版本，补齐结构并保留旧数据。"""
     engine = _v3_engine_with_fixtures(tmp_path)
 
     inspector = inspect(engine)
@@ -382,7 +406,7 @@ def test_v3_database_upgrades_to_v5_preserving_synthetic_data(tmp_path):
     assert "flow_debug_sessions" in inspector.get_table_names()
     columns = {col["name"] for col in inspector.get_columns("users")}
     assert "totp_recovery_codes" in columns
-    assert [int(row[0]) for row in _schema_rows(engine)] == [1, 2, 3, 4, 5]
+    assert [int(row[0]) for row in _schema_rows(engine)] == [1, 2, 3, 4, 5, 6]
     with engine.connect() as conn:
         user = conn.execute(
             text(
@@ -405,19 +429,89 @@ def test_v3_database_upgrades_to_v5_preserving_synthetic_data(tmp_path):
 
     # 幂等：再次启动不会重复登记版本或改动数据
     database.run_migrations(engine)
-    assert [int(row[0]) for row in _schema_rows(engine)] == [1, 2, 3, 4, 5]
+    assert [int(row[0]) for row in _schema_rows(engine)] == [1, 2, 3, 4, 5, 6]
     with engine.connect() as conn:
         assert (
             conn.execute(text("SELECT COUNT(*) FROM execution_queue")).scalar_one() == 1
         )
 
 
+def _upgrade_to_v5(engine, monkeypatch):
+    with monkeypatch.context() as version:
+        version.setattr(database, "SCHEMA_VERSION", 5)
+        database.run_migrations(engine)
+
+
+def test_v5_backup_restore_upgrades_to_v6_and_preserves_passkey(tmp_path, monkeypatch):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    engine = _v3_engine_with_fixtures(data_dir, "db.sqlite")
+    _upgrade_to_v5(engine, monkeypatch)
+    assert [row[0] for row in _schema_rows(engine)] == [1, 2, 3, 4, 5]
+    assert not inspect(engine).has_table("passkey_credentials")
+
+    v5_backup = create_backup_tarball(
+        data_dir, tmp_path / "v5.tar.gz", paths=["db.sqlite"]
+    )
+    upgraded_dir = tmp_path / "upgraded"
+    assert extract_backup_archive(v5_backup, upgraded_dir) == 1
+    upgraded = create_engine(f"sqlite:///{upgraded_dir / 'db.sqlite'}")
+    database.run_migrations(upgraded)
+    assert [row[0] for row in _schema_rows(upgraded)] == [1, 2, 3, 4, 5, 6]
+    with Session(upgraded) as session:
+        user = session.execute(
+            select(User).where(User.username == "fixture_v3_user")
+        ).scalar_one()
+        assert user.token_epoch == 7
+        session.add(
+            PasskeyCredential(
+                user_id=user.id,
+                credential_id="fixture-credential",
+                public_key="fixture-public-key",
+                name="测试密钥",
+                aaguid="00000000-0000-0000-0000-000000000000",
+                transports=["internal"],
+                sign_count=3,
+                backup_eligible=True,
+                backup_state=True,
+            )
+        )
+        session.commit()
+
+    # 模拟表已创建但迁移记录缺失后重试，用已有记录验证幂等性。
+    with upgraded.begin() as conn:
+        conn.execute(text("DELETE FROM schema_version WHERE version=6"))
+    database.run_migrations(upgraded)
+    database.run_migrations(upgraded)
+    assert [row[0] for row in _schema_rows(upgraded)] == [1, 2, 3, 4, 5, 6]
+
+    v6_backup = create_backup_tarball(
+        upgraded_dir, tmp_path / "v6.tar.gz", paths=["db.sqlite"]
+    )
+    restored_dir = tmp_path / "restored"
+    assert extract_backup_archive(v6_backup, restored_dir) == 1
+    restored = create_engine(f"sqlite:///{restored_dir / 'db.sqlite'}")
+    database.run_migrations(restored)
+    with Session(restored) as session:
+        credential, username = session.execute(
+            select(PasskeyCredential, User.username).join(
+                User, PasskeyCredential.user_id == User.id
+            )
+        ).one()
+        assert username == "fixture_v3_user"
+        assert credential.credential_id == "fixture-credential"
+        assert credential.public_key == "fixture-public-key"
+        assert credential.transports == ["internal"]
+        assert credential.sign_count == 3
+        assert credential.backup_eligible and credential.backup_state
+
+
 def test_v2110_schema_guard_rejects_v5_and_ledger_edit_is_not_rollback(
     tmp_path, monkeypatch
 ):
     """SCHEMA_VERSION=3 的旧程序拒绝 v5 库；只删 schema_version 行仍留 v4/v5 结构。"""
-    engine = _fresh_engine(tmp_path, "v5_guard.db")
-    database.run_migrations(engine)
+    engine = _legacy_users_engine(tmp_path, "v5_guard.db")
+    _upgrade_to_v5(engine, monkeypatch)
     with engine.begin() as conn:
         conn.execute(
             text(

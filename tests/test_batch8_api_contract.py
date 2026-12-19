@@ -46,6 +46,15 @@ ADDITIVE_TOTP_RECOVERY_SCHEMAS = {
     "RegenerateRecoveryCodesResponse",
 }
 
+ADDITIVE_PASSKEY_SCHEMAS = {
+    "CeremonyResponse",
+    "PasskeyOptions",
+    "PasskeyOut",
+    "RegistrationResponse",
+    "RenamePasskey",
+    "StepUp",
+}
+
 
 ADDITIVE_CLEANUP_PATHS = {
     "/api/accounts/{account_name}/cleanup/targets",
@@ -98,6 +107,7 @@ def test_batch8_openapi_contract(section, baseline_digest):
             | ADDITIVE_CLEANUP_SCHEMAS
             | ADDITIVE_DEBUG_SCHEMAS
             | ADDITIVE_TOTP_RECOVERY_SCHEMAS
+            | ADDITIVE_PASSKEY_SCHEMAS
         )
         assert additive_schemas <= schemas.keys()
         contract = {

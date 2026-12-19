@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
+from backend.core.database import get_db
 from backend.main import _safe_request_context
 
 
@@ -111,6 +114,61 @@ class TestGlobalExceptionHandler:
         # 不应包含 Python 堆栈信息
         assert "Traceback" not in body
         assert 'File "' not in body  # 不应包含文件路径
+
+    def test_database_handler_redacts_driver_error_and_parameters(
+        self, client: TestClient, monkeypatch, caplog
+    ):
+        driver_marker = "synthetic-private-driver-text"
+        parameter_marker = "synthetic-private-statement-parameter"
+
+        def unavailable():
+            raise OperationalError(
+                "SELECT ?", (parameter_marker,), RuntimeError(driver_marker)
+            )
+
+        monkeypatch.setitem(client.app.dependency_overrides, get_db, unavailable)
+        try:
+            response = client.get(
+                "/api/auth/me", headers={"Authorization": "Bearer test"}
+            )
+        except SQLAlchemyError:
+            pytest.fail("数据库异常传出了 ASGI 异常处理器", pytrace=False)
+        assert response.status_code == 500
+        assert response.json() == {"detail": "Internal Server Error"}
+        if any(
+            marker in response.text or marker in caplog.text
+            for marker in (driver_marker, parameter_marker, "SELECT ?")
+        ):
+            pytest.fail("数据库异常处理器泄露了驱动详情或 SQL 参数", pytrace=False)
+        records = [
+            record for record in caplog.records if record.name == "backend.exception"
+        ]
+        assert records and all(record.exc_info is None for record in records)
+        assert "OperationalError" in caplog.text
+
+    def test_non_database_exception_keeps_existing_logging(
+        self, client: TestClient, monkeypatch, caplog
+    ):
+        def unavailable():
+            raise RuntimeError("synthetic-non-database-error")
+
+        monkeypatch.setitem(client.app.dependency_overrides, get_db, unavailable)
+        tolerant_client = TestClient(client.app, raise_server_exceptions=False)
+        try:
+            response = tolerant_client.get(
+                "/api/auth/me", headers={"Authorization": "Bearer test"}
+            )
+        finally:
+            tolerant_client.close()
+        assert response.status_code == 500
+        assert response.json() == {"detail": "Internal Server Error"}
+        records = [
+            record for record in caplog.records if record.name == "backend.exception"
+        ]
+        assert any(
+            record.exc_info and "synthetic-non-database-error" in record.getMessage()
+            for record in records
+        )
 
     def test_fastapi_docs_endpoints_disabled_by_default(self, client: TestClient):
         """安全加固：生产环境下默认禁用 /docs, /redoc, /openapi.json，防止接口结构外泄"""

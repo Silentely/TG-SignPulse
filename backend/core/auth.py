@@ -11,6 +11,7 @@ import pyotp
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from jwt import PyJWTError
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from backend.core.config import get_settings
@@ -163,11 +164,10 @@ def _resolve_user_from_token(token: str, db: Session) -> Optional[User]:
 
 def revoke_user_tokens(db: Session, user: User) -> int:
     """自增用户令牌世代号，使此前签发的 JWT 全部失效。返回新的世代号。"""
-    try:
-        next_epoch = int(user.token_epoch or 1) + 1
-    except (TypeError, ValueError):
-        next_epoch = 2
-    user.token_epoch = next_epoch
+    # 直接在数据库中递增，避免并发撤销从同一旧世代号写回相同的值。
+    user.token_epoch = func.coalesce(func.nullif(User.token_epoch, 0), 1) + 1
+    db.flush()
+    next_epoch = int(user.token_epoch)
     db.commit()
     return next_epoch
 

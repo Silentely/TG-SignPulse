@@ -26,7 +26,11 @@ SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
     (b"x-content-type-options", b"nosniff"),
     (b"x-frame-options", b"DENY"),
     (b"referrer-policy", b"same-origin"),
-    (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
+    (
+        b"permissions-policy",
+        b"camera=(), microphone=(), geolocation=(), "
+        b"publickey-credentials-get=(self), publickey-credentials-create=(self)",
+    ),
     (b"cross-origin-opener-policy", b"same-origin"),
     (b"content-security-policy", CONTENT_SECURITY_POLICY),
 )

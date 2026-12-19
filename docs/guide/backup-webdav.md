@@ -145,10 +145,10 @@ https://nas.your-domain.com:5006/
 ### 版本升级与回滚说明
 
 - **隔离演练**：测试者应使用隔离数据库与隔离的应用数据目录，不要直接在生产卷上试升级；测试时不要配置真实 Telegram 账号/凭据，也不要执行真实调度或 Telegram 动作。
-- **保留匹配的 pre-dev 备份**：升级到当前 `dev`（schema v5）前，保留 v2.11.0 时代的完整数据目录与数据库备份（含 `db.sqlite` 与存在的 WAL 文件）及原 `APP_SECRET_KEY` / `.app_secret_key`。需要回滚时，把备份与匹配的旧版本镜像**一起恢复**，再用固定版本标签/digest 启动 v2.11.0；**备份之后产生的变更不会保留**。
+- **保留与旧版本匹配的备份**。升级到当前 `dev`（schema v6）前，保存升级前的完整数据目录和数据库备份（含 `db.sqlite` 与存在的 WAL 文件），并保存原 `APP_SECRET_KEY` 或 `.app_secret_key`。回滚到 v2.11.0 时恢复 v3 备份，回滚到支持 v5 的旧程序时恢复 v5 备份，再用固定标签或 digest 的镜像启动。备份之后的变更会丢失，包括新注册的 Passkey。
 - **外部 PostgreSQL**：只拷贝应用卷/数据目录**不会**备份或回滚外部数据库；升级前需单独 `pg_dump` 或快照，回滚时与 `/data` 一起恢复到升级前状态。
-- **不是回滚的做法**：v2.11.0 会拒绝打开 v5 数据库（`数据库 schema 版本 v5 高于当前程序支持的 v3，请升级程序版本后再启动`）；不要删除 `schema_version` 中的 v4/v5 行或手工删新表/新列绕过，也不要仅删除任务里的新动作。dev 会加密全局设置敏感字段与 `users.totp_secret`，旧版本无法解密，必须恢复升级前数据库与设置。
-- 完整步骤、版本对照与核验记录见 [升级与回滚（数据库 v3 → v5）](/reference/upgrade-rollback)。
+- **恢复数据库和设置**。支持 v3、v5 的旧程序均会拒绝 v6 库。修改 `schema_version` 账本会留下 v6 新增的 `passkey_credentials` 等结构与数据。回到 v2.11.0 时，还需恢复该版本能读取的全局设置和 TOTP 密钥。
+- 完整步骤、版本对照与核验记录见 [升级与回滚（数据库 v3 → v6）](/reference/upgrade-rollback)。
 
 ### PostgreSQL 部署说明
 
@@ -182,7 +182,7 @@ https://nas.your-domain.com:5006/
 
 ## 相关文档
 
-- [升级与回滚（数据库 v3 → v5）](/reference/upgrade-rollback) — 版本迁移、pre-dev 备份与回滚步骤
+- [升级与回滚（数据库 v3 → v6）](/reference/upgrade-rollback) — 版本迁移、pre-dev 备份与回滚步骤
 - [运维手册](/reference/ops) — API 规格、自动化脚本备份与运维场景
 - [配置参考](/reference/configuration) — 环境变量与全局配置项全集
 - [Docker 部署](/deploy/docker) — 数据卷挂载与升级维护

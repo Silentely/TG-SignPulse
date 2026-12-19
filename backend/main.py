@@ -13,6 +13,7 @@ from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from sqlalchemy.exc import SQLAlchemyError
 
 from backend.api import router as api_router  # noqa: E402
 from backend.core.body_limit import RequestBodyLimitMiddleware  # noqa: E402
@@ -195,6 +196,18 @@ app.state.startup_errors = {}
 app.state.start_time = time.time()
 
 
+@app.exception_handler(SQLAlchemyError)
+async def database_exception_handler(request: Request, exc: SQLAlchemyError):
+    # 在 ExceptionMiddleware 内处理，避免把含 SQL 参数的异常交给 ASGI 服务器。
+    logging.getLogger("backend.exception").error(
+        "Unhandled database exception: %s", type(exc).__name__
+    )
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": "Internal Server Error"},
+    )
+
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     """全局异常处理器：仅捕获未处理的异常，不拦截 HTTPException"""
@@ -203,6 +216,8 @@ async def global_exception_handler(request: Request, exc: Exception):
 
     if isinstance(exc, FastAPIHTTPException):
         raise exc
+    if isinstance(exc, SQLAlchemyError):
+        return await database_exception_handler(request, exc)
 
     # 记录请求上下文便于复现：方法/路径/客户端 IP/脱敏 query；
     # token 等敏感查询参数（如 SSE 鉴权）一律打码，避免凭据入日志

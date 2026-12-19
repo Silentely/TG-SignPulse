@@ -92,7 +92,10 @@ def test_security_headers_applied_and_request_id_generated():
     assert headers[b"x-content-type-options"] == b"nosniff"
     assert headers[b"x-frame-options"] == b"DENY"
     assert headers[b"referrer-policy"] == b"same-origin"
-    assert headers[b"permissions-policy"] == b"camera=(), microphone=(), geolocation=()"
+    assert headers[b"permissions-policy"] == (
+        b"camera=(), microphone=(), geolocation=(), "
+        b"publickey-credentials-get=(self), publickey-credentials-create=(self)"
+    )
     assert headers[b"cross-origin-opener-policy"] == b"same-origin"
     assert headers[b"content-security-policy"] == CONTENT_SECURITY_POLICY
     assert len(headers[b"x-request-id"]) == 32
