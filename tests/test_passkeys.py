@@ -327,6 +327,11 @@ def test_localhost_and_config_defaults(monkeypatch):
         Settings.from_environment()
 
 
+def test_enabled_status_is_public(enabled):
+    reply = enabled.get(f"{LOGIN_PATH}/status")
+    assert (reply.status_code, reply.json()) == (200, {"enabled": True})
+
+
 def test_disabled_returns_404_before_auth_and_body_parsing(
     client, account, monkeypatch
 ):
@@ -335,6 +340,9 @@ def test_disabled_returns_404_before_auth_and_body_parsing(
     monkeypatch.setenv("APP_PASSKEY_ORIGINS", "https://example.github.io")
     monkeypatch.setenv("APP_PASSKEY_TIMEOUT_MS", "invalid")
     get_settings.cache_clear()
+    reply = client.get(f"{LOGIN_PATH}/status")
+    assert (reply.status_code, reply.json()) == (200, {"enabled": False})
+
     for method, path in [
         ("POST", f"{LOGIN_PATH}/options"),
         ("POST", f"{LOGIN_PATH}/verify"),

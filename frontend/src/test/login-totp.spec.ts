@@ -7,7 +7,12 @@ import { mockI18nPassthrough } from './composable-test-utils'
 const mocks = vi.hoisted(() => ({
   login: vi.fn(), setToken: vi.fn(), replace: vi.fn().mockResolvedValue(undefined),
 }))
-vi.mock('../lib/api', () => ({ login: mocks.login }))
+vi.mock('../lib/api', () => ({
+  login: mocks.login,
+  getPasskeyStatus: vi.fn().mockResolvedValue({ enabled: false }),
+  loginPasskeyOptions: vi.fn(),
+  verifyPasskeyLogin: vi.fn(),
+}))
 vi.mock('vue-router', () => ({ useRouter: () => ({ replace: mocks.replace }) }))
 vi.mock('../stores/auth', () => ({ useAuthStore: () => ({
   isAuthenticated: false, isTokenExpired: () => true, setToken: mocks.setToken,

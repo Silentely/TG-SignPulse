@@ -73,6 +73,25 @@ GET /api/sign-tasks
 Authorization: Bearer <jwt>
 ```
 
+## 浏览器通行密钥登录
+
+支持 WebAuthn 的浏览器可在启用 Passkey 的面板上使用通行密钥。使用者在设备上完成验证后，面板签发 Bearer JWT，无需再提交 TOTP。程序化访问继续使用上文的密码登录接口。
+
+| 方法和路径 | 认证 | 请求与响应 |
+|------|------|------|
+| `GET /api/auth/passkey/status` | 公开 | HTTP 200，返回 `{"enabled": true}` 或 `{"enabled": false}` |
+| `POST /api/auth/passkey/options` | 公开 | 无请求体，返回 `{ceremony_id, options}` |
+| `POST /api/auth/passkey/verify` | 公开 | 提交 `{ceremony_id, credential}`，成功返回 `{access_token, token_type}` |
+| `POST /api/user/passkeys/options` | Bearer JWT | 提交 `{password, totp_code?}`，返回 `{ceremony_id, options}` |
+| `POST /api/user/passkeys` | Bearer JWT | 提交 `{ceremony_id, credential, name?}`，返回 HTTP 201 和新增凭据的元数据 |
+| `GET /api/user/passkeys` | Bearer JWT | 返回当前用户的凭据元数据列表 |
+| `PATCH /api/user/passkeys/{id}` | Bearer JWT | 提交 `{name}`，返回改名后的凭据元数据 |
+| `DELETE /api/user/passkeys/{id}` | Bearer JWT | 提交 `{password, totp_code?}`，返回 HTTP 204，同时吊销当前用户的所有面板令牌 |
+
+登录时，用登录选项调用 `navigator.credentials.get()`，将浏览器生成的断言随原 `ceremony_id` 提交给验证接口。注册时，用注册选项调用 `navigator.credentials.create()` 并提交注册响应。两种流程都通过 WebAuthn JSON 格式传递选项和凭据，二进制字段使用 base64url 字符串。
+
+启用了 TOTP 的用户在申请注册选项及撤销时必须提供验证码或未使用的一次性恢复码。关闭 Passkey 后，除状态端点外，上述 Passkey 端点均返回 HTTP 404。部署要求见 [Passkey 配置](https://tg.cosr.eu.org/reference/configuration#passkey)。
+
 ## 受保护资源范围（逻辑 scope）
 
 面板 API 使用统一 JWT，无细粒度 OAuth scope 拆分。逻辑能力包括：

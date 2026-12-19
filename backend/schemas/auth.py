@@ -28,6 +28,10 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
 
 
+class PasskeyStatusResponse(BaseModel):
+    enabled: bool
+
+
 class UserOut(BaseModel):
     id: int
     username: str

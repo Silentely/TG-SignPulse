@@ -172,8 +172,13 @@ export function createRequestAbort(
  * 这里把 cleanup 推迟到响应体读完（或被取消/出错），覆盖 headers + body 全程。
  */
 function trackBodyAbortCleanup(res: Response, cleanup: () => void): Response {
+  // Chromium 有时为 204 暴露响应体流，但 Response 构造器禁止给 204 传入正文。
+  if (res.status === 204) {
+    cleanup();
+    return res;
+  }
   const body = res.body;
-  // 无响应体（204 / HEAD 等）没有读取阶段，立即收尾
+  // 无响应体的请求没有读取阶段，立即收尾。
   if (!body) {
     cleanup();
     return res;
@@ -207,7 +212,14 @@ function trackBodyAbortCleanup(res: Response, cleanup: () => void): Response {
  * timeoutMs 语义（本函数内）：仅约束到 headers 到达；body 读取期间的取消由
  * 外层 abort 信号继续约束（见 trackBodyAbortCleanup），错误归一化由调用方负责。
  */
-const PUBLIC_AUTH_PATHS = new Set(['/auth/login', '/auth/init', '/auth/status'])
+const PUBLIC_AUTH_PATHS = new Set([
+  '/auth/login',
+  '/auth/init',
+  '/auth/status',
+  '/auth/passkey/status',
+  '/auth/passkey/options',
+  '/auth/passkey/verify',
+])
 
 function resolveEffectiveToken(path: string, token?: string | null): string {
   // 显式传 null 表示跳过鉴权；显式传字符串优先使用（空串保持无鉴权语义）
@@ -263,6 +275,7 @@ export async function fetchWithAuth(
   if (!res.ok) {
     let errorMessage = `Request failed (${res.status})`;
     let errorCode: string | undefined;
+    let passkeyRejected = false;
     let responseText = "";
     try {
       responseText = (await res.text()).trim();
@@ -276,6 +289,8 @@ export async function fetchWithAuth(
           const detail = errorData.detail;
           if (typeof detail === "string" && detail.trim()) {
             errorMessage = detail.trim();
+            // 通行密钥复核和凭据验证失败也使用 401，用户可在当前会话重试。
+            passkeyRejected = detail === "PASSKEY_INVALID" && /^\/user\/passkeys(?:[/?]|$)/.test(path);
           } else if (Array.isArray(detail)) {
             const msgs = (detail as FastApiValidationError[])
               .map((d) => {
@@ -305,7 +320,7 @@ export async function fetchWithAuth(
       }
     }
 
-    if (res.status === 401 && effectiveToken) {
+    if (res.status === 401 && effectiveToken && !passkeyRejected) {
       redirectToLoginIfTokenMatches(effectiveToken);
     }
 

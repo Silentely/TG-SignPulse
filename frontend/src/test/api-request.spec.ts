@@ -43,6 +43,58 @@ describe('api.request - 401 处理', () => {
     expect(window.location.href).toContain('/')
   })
 
+  it('通行密钥公开接口不附带令牌，断言被拒绝时保留会话', async () => {
+    const store = useAuthStore()
+    store.setToken('existing-token')
+    mockFetch
+      .mockResolvedValueOnce(jsonResponse({ enabled: true }, 200))
+      .mockResolvedValueOnce(jsonResponse({ ceremony_id: 'login-id', options: {} }, 200))
+      .mockResolvedValueOnce(jsonResponse({ detail: 'PASSKEY_INVALID' }, 401))
+    const api = await importApi()
+    await api.getPasskeyStatus()
+    await api.loginPasskeyOptions()
+    await expect(api.verifyPasskeyLogin({
+      ceremony_id: 'login-id',
+      credential: {
+        id: 'id', rawId: 'id', type: 'public-key',
+        response: { clientDataJSON: 'data', authenticatorData: 'data', signature: 'data', userHandle: null },
+      },
+    })).rejects.toMatchObject({ status: 401, message: 'PASSKEY_INVALID' })
+    expect(mockFetch.mock.calls.map(([url]) => url)).toEqual([
+      '/api/auth/passkey/status', '/api/auth/passkey/options', '/api/auth/passkey/verify',
+    ])
+    for (const [, options] of mockFetch.mock.calls) {
+      expect(options.headers).not.toHaveProperty('Authorization')
+    }
+    expect(store.token).toBe('existing-token')
+  })
+
+  it('通行密钥业务拒绝可重试，令牌失效仍会清除会话', async () => {
+    const store = useAuthStore()
+    store.setToken('existing-token')
+    mockFetch
+      .mockResolvedValueOnce(jsonResponse({ detail: 'PASSKEY_INVALID' }, 401))
+      .mockResolvedValueOnce(jsonResponse({ detail: 'Unauthorized' }, 401))
+    const api = await importApi()
+    await expect(api.revokePasskey(1, { password: 'test-password' }, 'existing-token'))
+      .rejects.toMatchObject({ status: 401, message: 'PASSKEY_INVALID' })
+    expect(store.token).toBe('existing-token')
+    await expect(api.listPasskeys('existing-token')).rejects.toThrow('Unauthorized')
+    expect(store.token).toBeNull()
+  })
+
+  it('成功撤销的 204 在浏览器暴露空流时仍正常结束', async () => {
+    const response = new Response(null, { status: 204 })
+    Object.defineProperty(response, 'body', {
+      value: new ReadableStream({ start: controller => controller.close() }),
+    })
+    mockFetch.mockResolvedValueOnce(response)
+
+    const api = await importApi()
+    await expect(api.revokePasskey(1, { password: 'test-password' }, 'existing-token'))
+      .resolves.toBeUndefined()
+  })
+
   it('并发多个 401 只触发一次跳转闸门', async () => {
     const store = useAuthStore()
     store.setToken('expired-token')

@@ -34,7 +34,18 @@
 
 ### Passkey
 
-本功能目前通过后端 API 提供。默认关闭，相关端点返回 HTTP 404。生产环境启用时，请使用固定域名和浏览器信任的 HTTPS 证书。纯局域网 HTTP 部署保持 `APP_PASSKEY_ENABLED=0`。本地开发可使用 `http://localhost`。
+Passkey（通行密钥）是可选的面板登录方式，默认关闭。生产环境启用时，请使用固定域名和浏览器信任的 HTTPS 证书。纯局域网 HTTP 部署保持 `APP_PASSKEY_ENABLED=0`。本地开发可使用 `http://localhost`。
+
+将下面的域名替换为面板实际使用的域名，将变量设在服务运行环境中，然后重启服务。使用仓库的 Docker Compose 配置时，将变量加入 `app` 服务的 `environment`。
+
+```text
+APP_PASSKEY_ENABLED=1
+APP_PASSKEY_RP_ID=sign.example.com
+APP_PASSKEY_ORIGINS=https://sign.example.com
+WEB_CONCURRENCY=1
+```
+
+`GET /api/auth/passkey/status` 无需登录，返回 HTTP 200 和 `{"enabled": true}` 或 `{"enabled": false}`。关闭功能时，其他 Passkey 端点返回 HTTP 404。
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
@@ -49,9 +60,13 @@
 
 RP ID 和来源主机名需要是注册域名或其子域名。服务启动时使用依赖内置的 Public Suffix List 快照离线校验，拒绝 `co.uk`、`com.cn`、`github.io` 等公共后缀。每个来源须精确填写为 `scheme://host[:port]`，主机名须等于 RP ID 或是同一注册域内的子域名。例如 `https://sign.example.co.uk` 可以使用 `example.co.uk` 或 `sign.example.co.uk` 作为 RP ID。RP ID 中不能有裸 IP、协议、端口、路径或通配符，来源中的默认端口应省略。开发示例为 `APP_PASSKEY_RP_ID=localhost` 和 `APP_PASSKEY_ORIGINS=http://localhost:5173`。WebAuthn 来源来自显式配置，跨域访问还需按部署配置 `APP_CORS_ALLOW_ORIGINS`。启用后，配置缺失或无效会阻止服务启动。
 
-挑战保存在服务进程内。启用时请保持单个 Web Worker，进程重启后需重新开始注册或登录。Passkey 登录要求身份验证器完成用户验证，成功后直接签发面板令牌，注册和撤销仍需复核当前密码，已启用 TOTP 的用户还需提供新的验证码或一次性恢复码。
+启用后，在支持 WebAuthn 的浏览器中打开面板。首次使用时先用密码登录，在「个人中心 → 通行密钥」中添加通行密钥，按提示使用设备解锁方式、安全密钥或支持通行密钥的密码管理器完成验证。以后可在登录页选择「使用通行密钥登录」，完成设备验证后直接登录面板，无需再输入 TOTP 验证码。也可继续使用密码及已配置的 TOTP 或恢复码登录。
 
-管理员可在使用同一数据库配置的服务环境中执行 `python -m scripts.reset_user_passkeys <username>`，删除该用户的全部 Passkey 并吊销现有面板令牌。服务进程会按数据库中更新后的令牌世代号拒绝旧注册挑战。旧挑战提交后即被消费，未提交的挑战按有效期过期。使用仓库的 Docker Compose 配置时，在 `app` 服务的 `environment` 中配置上述变量，应急命令为 `docker compose exec --user app app python -m scripts.reset_user_passkeys <username>`。
+添加和撤销均需复核当前密码。已启用 TOTP 的用户还需输入验证码或一次性恢复码。同一个验证码在 2 分钟内不可重复使用，若刚用该验证码登录，请等验证器刷新出新码或使用未用过的恢复码。撤销通行密钥会使该用户的所有现有面板令牌失效，面板会要求重新登录。
+
+挑战保存在服务进程内。启用时请保持单个 Web Worker，进程重启后需重新开始注册或登录。
+
+如果设备丢失，可用密码和适用的 TOTP 或恢复码登录，撤销旧通行密钥并补注册。管理员可在使用同一数据库配置的服务环境中执行 `python -m scripts.reset_user_passkeys <username>`，删除该用户的全部通行密钥并吊销现有面板令牌。服务进程会按数据库中更新后的令牌世代号拒绝旧注册挑战。旧挑战提交后即被消费，未提交的挑战按有效期过期。Docker Compose 中可执行 `docker compose exec --user app app python -m scripts.reset_user_passkeys <username>`。
 
 ### 时区管理
 

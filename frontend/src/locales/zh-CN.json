@@ -1772,7 +1772,36 @@
     "regenerateRecoveryHint": "重新生成后旧恢复码立即失效。请输入当前密码确认：",
     "confirmRegenerateRecovery": "确认重新生成",
     "recoveryCodesRegenerated": "恢复码已重新生成，请保存新恢复码",
-    "regenerateRecoveryFailed": "重新生成恢复码失败"
+    "regenerateRecoveryFailed": "重新生成恢复码失败",
+    "passkeys": {
+      "tab": "通行密钥",
+      "listFailed": "通行密钥列表加载失败。",
+      "empty": "尚未添加通行密钥。",
+      "createdAt": "创建时间",
+      "lastUsedAt": "最近使用",
+      "neverUsed": "从未使用",
+      "backupStatus": "同步状态",
+      "backedUp": "已备份",
+      "backupEligible": "支持同步，尚未备份",
+      "syncUnavailable": "不支持同步",
+      "add": "添加通行密钥",
+      "name": "通行密钥名称",
+      "optionalName": "通行密钥名称（选填）",
+      "rename": "改名",
+      "revoke": "撤销",
+      "revokeConfirm": "撤销「{name}」后，所有设备上的当前会话都会失效。请验证身份以确认撤销。",
+      "confirmRevoke": "确认撤销",
+      "verificationCode": "验证码或恢复码",
+      "verificationHint": "已使用的验证码在两分钟内无法重复使用。你可以使用一枚未使用的恢复码，或等待新的验证码。",
+      "totpStatusFailed": "无法获取两步验证状态。",
+      "totpStatusChanged": "两步验证状态已变化，请补充验证码或恢复码后重试。",
+      "verificationFailed": "验证失败，请检查密码、验证码或恢复码。",
+      "limitReached": "通行密钥数量已达上限。",
+      "invalidName": "名称最多 100 个字符，且只能包含可显示的字符。",
+      "added": "已添加通行密钥。",
+      "renamed": "已更新通行密钥名称。",
+      "revoked": "通行密钥已撤销，请重新登录。"
+    }
   },
   "accountApi": {
     "advanced": "高级设置",
@@ -2055,6 +2084,12 @@
     "required": "必填"
   },
   "login": {
+    "passkey": {
+      "action": "使用通行密钥登录",
+      "waiting": "等待通行密钥验证…",
+      "hint": "使用受信任设备或密码管理器验证。",
+      "invalid": "无法验证此通行密钥。请重试或使用密码登录。"
+    },
     "subtitle": "Telegram 多账号自动化面板",
     "brandTagline": "自动签到与任务编排",
     "formTitle": "管理员登录",
@@ -2114,6 +2149,17 @@
       "timeout": "超时"
     },
     "inProgress": "运行中"
+  },
+  "passkey": {
+    "errors": {
+      "cancelled": "通行密钥操作已取消或超时。",
+      "alreadyRegistered": "此设备上的通行密钥已注册。",
+      "security": "无法验证站点身份。请检查访问地址及 HTTPS 配置。",
+      "unsupported": "当前浏览器或设备不支持此通行密钥操作。",
+      "constraint": "此设备无法满足通行密钥的验证要求。请换一台受信任设备或使用密码管理器。",
+      "rateLimited": "操作过于频繁，请稍后重试。",
+      "failed": "通行密钥操作失败，请重试。"
+    }
   },
   "language": {
     "switchToEn": "English",

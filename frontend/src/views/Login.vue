@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted, watch } from 'vue'
+import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Globe, Moon, Sun, Eye, EyeOff, Clock, Send, Sparkles, Check } from '@lucide/vue'
+import { Globe, Moon, Sun, Eye, EyeOff, Clock, Send, Sparkles, Check, KeyRound } from '@lucide/vue'
 import Github from '../components/icons/GithubIcon.vue'
 import SignPulseMark from '../components/icons/SignPulseMark.vue'
-import { login } from '../lib/api'
+import { getPasskeyStatus, login, loginPasskeyOptions, verifyPasskeyLogin } from '../lib/api'
 import { useAuthStore } from '../stores/auth'
 import { useI18n } from '../composables/useI18n'
 import { useTheme } from '../composables/useTheme'
-import { getErrorCode, getLocalizedErrorMessage } from '../lib/types'
+import { getErrorCode, getLocalizedErrorMessage, type ApiError } from '../lib/types'
+import { decodeRequestOptions, getWebAuthnErrorKey, isWebAuthnSupported, serializeAssertionCredential } from '../lib/webauthn'
+import { isValidSecondFactor } from '../lib/second-factor'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -23,15 +25,14 @@ const showPassword = ref(false)
 const errorMsg = ref('')
 const loading = ref(false)
 const totpInput = ref<HTMLInputElement | null>(null)
+const passkeyEnabled = ref(false)
+const passkeyLoading = ref(false)
+const passkeyMessage = ref('')
+const passkeyError = ref('')
+const passkeyAbort = new AbortController()
 
 const usernameInput = ref<HTMLInputElement | null>(null)
-const RECOVERY_CODE_RE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/
-const normalizeSecondFactor = (value: string) => value.replace(/[\s-]+/g, '').toUpperCase()
-const isTotpValid = computed(() => {
-  const raw = totpCode.value.trim()
-  if (/^\d{6}$/.test(raw.replace(/\s+/g, ''))) return true
-  return RECOVERY_CODE_RE.test(normalizeSecondFactor(raw))
-})
+const isTotpValid = computed(() => isValidSecondFactor(totpCode.value))
 
 const handleTotpInput = () => {
   errorMsg.value = ''
@@ -61,8 +62,18 @@ onMounted(() => {
     router.replace('/dashboard').catch(() => {
       window.location.href = '/dashboard'
     })
+    return
+  }
+  if (isWebAuthnSupported()) {
+    void getPasskeyStatus().then(status => {
+      passkeyEnabled.value = status.enabled === true
+    }).catch(() => {
+      passkeyEnabled.value = false
+    })
   }
 })
+
+onBeforeUnmount(() => passkeyAbort.abort())
 
 watch(
   () => authStore.isAuthenticated,
@@ -91,13 +102,63 @@ const mapLoginError = (detail: string): string => {
   return detail || t('login.failed')
 }
 
+const completeLogin = async (token: string) => {
+  authStore.setToken(token)
+  try {
+    await router.replace('/dashboard')
+  } catch {
+    window.location.href = '/dashboard'
+  }
+}
+
+const handlePasskeyLogin = async () => {
+  if (!passkeyEnabled.value || passkeyLoading.value || loading.value || showTotp.value) return
+  passkeyLoading.value = true
+  errorMsg.value = ''
+  passkeyError.value = ''
+  passkeyMessage.value = ''
+  const { signal } = passkeyAbort
+  try {
+    const { ceremony_id, options } = await loginPasskeyOptions(signal)
+    const credential = await navigator.credentials.get({
+      publicKey: decodeRequestOptions(options),
+      signal,
+    }) as PublicKeyCredential | null
+    if (!credential) {
+      passkeyMessage.value = t('passkey.errors.cancelled')
+      return
+    }
+    const result = await verifyPasskeyLogin({
+      ceremony_id,
+      credential: serializeAssertionCredential(credential),
+    }, signal)
+    if (!signal.aborted) await completeLogin(result.access_token)
+  } catch (e: unknown) {
+    if (signal.aborted) return
+    const browserError = getWebAuthnErrorKey(e)
+    if (browserError === 'passkey.errors.cancelled') {
+      passkeyMessage.value = t(browserError)
+    } else if ((e as ApiError | undefined)?.status === 429) {
+      passkeyError.value = t('passkey.errors.rateLimited')
+    } else if (getErrorCode(e) === 'PASSKEY_INVALID') {
+      passkeyError.value = t('login.passkey.invalid')
+    } else {
+      passkeyError.value = t(browserError ?? 'passkey.errors.failed')
+    }
+  } finally {
+    passkeyLoading.value = false
+  }
+}
+
 const handleLogin = async () => {
-  if (loading.value) return
+  if (loading.value || passkeyLoading.value) return
   if (!username.value.trim() || !password.value) return
   if (showTotp.value && !isTotpValid.value) return
   try {
     loading.value = true
     errorMsg.value = ''
+    passkeyError.value = ''
+    passkeyMessage.value = ''
     const payload: { username: string; password: string; totp_code?: string } = {
       username: username.value.trim(),
       password: password.value,
@@ -111,12 +172,7 @@ const handleLogin = async () => {
       return
     }
     if ('access_token' in res && res.access_token) {
-      authStore.setToken(res.access_token)
-      try {
-        await router.replace('/dashboard')
-      } catch {
-        window.location.href = '/dashboard'
-      }
+      await completeLogin(res.access_token)
       return
     }
   } catch (e: unknown) {
@@ -324,7 +380,7 @@ const openGithub = () => {
 
             <button
               type="submit"
-              :disabled="loading || !username.trim() || !password || (showTotp && !isTotpValid)"
+              :disabled="loading || passkeyLoading || !username.trim() || !password || (showTotp && !isTotpValid)"
               class="ui-btn-primary w-full mt-2 py-2.5 cursor-pointer"
             >
               <span v-if="loading" class="ui-spinner !w-4 !h-4 !border-2" />
@@ -341,6 +397,27 @@ const openGithub = () => {
               {{ t('login.backToCredentials') }}
             </button>
           </form>
+
+          <div v-if="passkeyEnabled && !showTotp" class="mt-5 pt-5 border-t border-[var(--sp-border-subtle)] space-y-2">
+            <button
+              type="button"
+              data-testid="login-passkey"
+              :disabled="loading || passkeyLoading"
+              :aria-busy="passkeyLoading"
+              aria-describedby="login-passkey-hint"
+              class="ui-btn-secondary w-full py-2.5 cursor-pointer"
+              @click="handlePasskeyLogin"
+            >
+              <span v-if="passkeyLoading" class="ui-spinner !w-4 !h-4 !border-2" />
+              <KeyRound v-else class="w-4 h-4" aria-hidden="true" />
+              {{ passkeyLoading ? t('login.passkey.waiting') : t('login.passkey.action') }}
+            </button>
+            <p id="login-passkey-hint" class="text-xs text-center text-[var(--sp-text-muted)]">
+              {{ t('login.passkey.hint') }}
+            </p>
+            <p v-if="passkeyMessage" role="status" class="ui-alert-info">{{ passkeyMessage }}</p>
+            <p v-if="passkeyError" role="alert" class="ui-alert-error">{{ passkeyError }}</p>
+          </div>
         </div>
 
         <div class="flex items-center justify-center md:justify-end mt-7 pt-5 border-t border-[var(--sp-border-subtle)]">

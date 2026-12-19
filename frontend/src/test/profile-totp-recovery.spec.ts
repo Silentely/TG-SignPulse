@@ -34,6 +34,7 @@ vi.mock('../lib/api', () => ({
   enableTOTP: vi.fn(),
   disableTOTP: vi.fn(),
   regenerateRecoveryCodes: vi.fn(),
+  getPasskeyStatus: vi.fn().mockResolvedValue({ enabled: false }),
 }))
 
 vi.mock('../lib/clipboard', () => ({ copyToClipboard: vi.fn() }))

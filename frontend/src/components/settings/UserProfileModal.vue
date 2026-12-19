@@ -3,7 +3,8 @@ import { computed, ref, toRef, watch, onUnmounted } from 'vue'
 import { Copy, Download, RefreshCw } from '@lucide/vue'
 import { useRouter } from 'vue-router'
 import Modal from '../Modal.vue'
-import { changePassword, changeUsername, getTOTPStatus, setupTOTP, fetchTOTPQRCode, enableTOTP, disableTOTP, regenerateRecoveryCodes } from '../../lib/api'
+import ProfilePasskeys from './ProfilePasskeys.vue'
+import { changePassword, changeUsername, getTOTPStatus, setupTOTP, fetchTOTPQRCode, enableTOTP, disableTOTP, regenerateRecoveryCodes, getPasskeyStatus } from '../../lib/api'
 import { getAuthToken } from '../../lib/api/core'
 import { copyToClipboard } from '../../lib/clipboard'
 import { downloadBlob } from '../../lib/download'
@@ -14,6 +15,7 @@ import { useAuthStore } from '../../stores/auth'
 import { getLocalizedErrorMessage } from '../../lib/types'
 import { useLatestResponseGuard } from '../../lib/latest-response'
 import { devLog } from '../../lib/devLog'
+import { isWebAuthnSupported } from '../../lib/webauthn'
 
 const { t } = useI18n()
 const toast = useToast()
@@ -37,6 +39,21 @@ const usernameForm = ref({
 const loading = ref(false)
 const error = ref('')
 const successMessage = ref('')
+const passkeysEnabled = ref(false)
+const passkeyPanel = ref<InstanceType<typeof ProfilePasskeys> | null>(null)
+const busy = computed(() => loading.value || Boolean(passkeyPanel.value?.busy))
+const passkeyStatusGuard = useLatestResponseGuard()
+
+const checkPasskeyStatus = async () => {
+  const seq = passkeyStatusGuard.next()
+  if (!isWebAuthnSupported()) return
+  try {
+    const { enabled } = await getPasskeyStatus()
+    if (passkeyStatusGuard.isCurrent(seq)) passkeysEnabled.value = enabled
+  } catch {
+    // Older servers and network failures leave the tab hidden.
+  }
+}
 
 const handleUsernameChange = async () => {
   const token = getAuthToken()
@@ -84,6 +101,7 @@ const handlePasswordChange = async () => {
 
 // TOTP logic
 const totpEnabled = ref(false)
+const totpStatus = ref<'loading' | 'ready' | 'failed'>('loading')
 const qrUrl = ref('')
 /** TOTP 二维码加载失败标记：失败时展示错误态与重试，而非永久「加载中」 */
 const qrLoadFailed = ref(false)
@@ -118,19 +136,42 @@ const revokeQrUrl = () => {
 /** TOTP 检查响应守卫：快速关开弹窗时丢弃先发的过期响应，
  * 避免旧二维码/旧 pending secret 覆盖最新状态（扫旧码启用必失败） */
 const totpGuard = useLatestResponseGuard()
+const totpStatusGuard = useLatestResponseGuard()
 const recoveryGuard = useLatestResponseGuard()
+
+const refreshTOTPStatus = async (token = getAuthToken()) => {
+  const seq = totpStatusGuard.next()
+  totpStatus.value = 'loading'
+  if (!token) {
+    totpStatus.value = 'failed'
+    return
+  }
+  try {
+    const res = await getTOTPStatus(token)
+    if (!totpStatusGuard.isCurrent(seq)) return
+    totpEnabled.value = res.enabled
+    recoveryRemaining.value = res.recovery_codes_remaining ?? 0
+    totpStatus.value = 'ready'
+    return res
+  } catch (e) {
+    if (!totpStatusGuard.isCurrent(seq)) return
+    totpStatus.value = 'failed'
+    devLog.error('Failed to get TOTP status', e)
+  }
+}
 
 const checkTOTP = async () => {
   const seq = totpGuard.next()
   revokeQrUrl()
   qrLoadFailed.value = false
   const token = getAuthToken()
-  if (!token) return
+  const res = await refreshTOTPStatus(token)
+  if (!totpGuard.isCurrent(seq)) return
+  if (!res) {
+    qrLoadFailed.value = totpStatus.value === 'failed'
+    return
+  }
   try {
-    const res = await getTOTPStatus(token)
-    if (!totpGuard.isCurrent(seq)) return
-    totpEnabled.value = res.enabled
-    recoveryRemaining.value = res.recovery_codes_remaining ?? 0
     if (!res.enabled) {
       recoveryCodes.value = []
       recoveryCopied.value = false
@@ -138,10 +179,10 @@ const checkTOTP = async () => {
       regeneratePassword.value = ''
       // Must call setup first to generate a pending secret, then fetch QR
       const setupRes = await setupTOTP(token)
-      if (!totpGuard.isCurrent(seq)) return
+      if (!totpGuard.isCurrent(seq) || totpEnabled.value) return
       totpSecret.value = setupRes.secret || ''
       const url = await fetchTOTPQRCode(token)
-      if (!totpGuard.isCurrent(seq)) {
+      if (!totpGuard.isCurrent(seq) || totpEnabled.value) {
         // 过期响应的 blob URL 立即回收，防泄漏
         try {
           URL.revokeObjectURL(url)
@@ -154,7 +195,7 @@ const checkTOTP = async () => {
     }
   } catch (e) {
     if (!totpGuard.isCurrent(seq)) return
-    devLog.error('Failed to get TOTP status', e)
+    devLog.error('Failed to prepare TOTP QR code', e)
     qrLoadFailed.value = true
   }
 }
@@ -162,10 +203,14 @@ const checkTOTP = async () => {
 watch(() => props.isOpen, (val) => {
   if (val) {
     checkTOTP()
+    checkPasskeyStatus()
   } else {
     // 关闭时使在途 TOTP 响应失效，并重置状态（恢复码仅展示一次，关闭即清除）
     totpGuard.invalidate()
+    totpStatusGuard.invalidate()
     recoveryGuard.invalidate()
+    passkeyStatusGuard.invalidate()
+    passkeysEnabled.value = false
     revokeQrUrl()
     totpCode.value = ''
     totpSecret.value = ''
@@ -174,7 +219,7 @@ watch(() => props.isOpen, (val) => {
     error.value = ''
     successMessage.value = ''
   }
-})
+}, { immediate: true })
 
 const handleEnableTOTP = async () => {
   if (!totpCode.value || loading.value) return
@@ -291,7 +336,8 @@ const isDirty = computed(() =>
     form.value.old_password.trim() ||
     form.value.new_password.trim() ||
     totpCode.value.trim() ||
-    regeneratePassword.value.trim(),
+    regeneratePassword.value.trim() ||
+    passkeyPanel.value?.isDirty,
   ),
 )
 
@@ -310,11 +356,11 @@ const { requestClose } = useFormDirtyGuard({
 })
 
 const handleClose = () => {
-  void requestClose(() => emit('close'), loading.value)
+  void requestClose(() => emit('close'), busy.value)
 }
 
 const handleShortcutSubmit = () => {
-  if (loading.value) return
+  if (busy.value) return
   if (activeTab.value === 'username' && usernameForm.value.new_username && usernameForm.value.password) {
     void handleUsernameChange()
   } else if (activeTab.value === 'password' && form.value.old_password && form.value.new_password) {
@@ -322,12 +368,16 @@ const handleShortcutSubmit = () => {
   } else if (activeTab.value === 'totp' && totpCode.value) {
     if (totpEnabled.value) void handleDisableTOTP()
     else void handleEnableTOTP()
+  } else if (activeTab.value === 'passkeys') {
+    void passkeyPanel.value?.submit()
   }
 }
 
 onUnmounted(() => {
   totpGuard.invalidate()
+  totpStatusGuard.invalidate()
   recoveryGuard.invalidate()
+  passkeyStatusGuard.invalidate()
   revokeQrUrl()
 })
 </script>
@@ -337,8 +387,8 @@ onUnmounted(() => {
     :isOpen="isOpen"
     :title="t('profile.title')"
     size="md"
-    :busy="loading"
-    :close-on-backdrop="!loading && !isDirty"
+    :busy="busy"
+    :close-on-backdrop="!busy && !isDirty"
     @close="handleClose"
     @shortcut-submit="handleShortcutSubmit"
   >
@@ -347,6 +397,7 @@ onUnmounted(() => {
         @click="activeTab = 'username'; error = ''; successMessage = ''"
         type="button"
         role="tab"
+        :disabled="passkeyPanel?.busy"
         :aria-selected="activeTab === 'username'"
         class="text-sm font-medium transition-colors whitespace-nowrap px-2.5 pb-2.5 border-b-2 -mb-px"
         :class="activeTab === 'username' ? 'border-[var(--sp-accent)] text-[var(--sp-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
@@ -355,6 +406,7 @@ onUnmounted(() => {
         @click="activeTab = 'password'; error = ''; successMessage = ''"
         type="button"
         role="tab"
+        :disabled="passkeyPanel?.busy"
         :aria-selected="activeTab === 'password'"
         class="text-sm font-medium transition-colors whitespace-nowrap px-2.5 pb-2.5 border-b-2 -mb-px"
         :class="activeTab === 'password' ? 'border-[var(--sp-accent)] text-[var(--sp-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
@@ -363,10 +415,23 @@ onUnmounted(() => {
         @click="activeTab = 'totp'; error = ''; successMessage = ''"
         type="button"
         role="tab"
+        :disabled="passkeyPanel?.busy"
         :aria-selected="activeTab === 'totp'"
         class="text-sm font-medium transition-colors whitespace-nowrap px-2.5 pb-2.5 border-b-2 -mb-px"
         :class="activeTab === 'totp' ? 'border-[var(--sp-accent)] text-[var(--sp-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
       >{{ t('profile.totp') }}</button>
+      <button
+        v-if="passkeysEnabled"
+        type="button"
+        role="tab"
+        data-testid="profile-passkey-tab"
+        aria-controls="profile-passkey-panel"
+        :disabled="busy"
+        :aria-selected="activeTab === 'passkeys'"
+        class="text-sm font-medium transition-colors whitespace-nowrap px-2.5 pb-2.5 border-b-2 -mb-px"
+        :class="activeTab === 'passkeys' ? 'border-[var(--sp-accent)] text-[var(--sp-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+        @click="activeTab = 'passkeys'; error = ''; successMessage = ''"
+      >{{ t('profile.passkeys.tab') }}</button>
     </div>
 
     <!-- Messages -->
@@ -416,7 +481,7 @@ onUnmounted(() => {
     </form>
 
     <!-- TOTP Tab -->
-    <div v-else class="space-y-4">
+    <div v-else-if="activeTab === 'totp'" class="space-y-4">
       <div v-if="totpEnabled" class="space-y-4">
         <div class="flex items-center gap-2 p-3 rounded-[var(--sp-radius)] bg-[var(--sp-success-soft)] border border-[var(--sp-success)]/35">
           <div class="w-2 h-2 rounded-full bg-[var(--sp-success)] shrink-0"></div>
@@ -569,12 +634,22 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <ProfilePasskeys
+      v-if="isOpen && passkeysEnabled"
+      v-show="activeTab === 'passkeys'"
+      ref="passkeyPanel"
+      :active="activeTab === 'passkeys'"
+      :totp-enabled="totpEnabled"
+      :totp-status="totpStatus"
+      :refresh-totp="refreshTOTPStatus"
+    />
+
     <template #footer>
       <div class="flex items-center justify-between w-full">
         <button
           type="button"
           class="ui-btn-danger !px-4 !py-2 cursor-pointer"
-          :disabled="loading"
+          :disabled="busy"
           @click="handleLogout"
         >
           {{ t('profile.logout') }}
@@ -582,7 +657,7 @@ onUnmounted(() => {
         <button
           type="button"
           class="ui-btn-secondary !px-4 !py-2 cursor-pointer"
-          :disabled="loading"
+          :disabled="busy"
           @click="handleClose"
         >
           {{ t('profile.close') }}

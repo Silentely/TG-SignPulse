@@ -6,6 +6,7 @@
  * 不对外暴露。详见 pyproject.toml per-file-ignores 的设计说明。
  */
 export * from "./auth";
+export * from "./passkeys";
 export * from "./accounts";
 export * from "./sign-tasks";
 export * from "./keyword-hits";

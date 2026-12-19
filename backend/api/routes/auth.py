@@ -36,6 +36,7 @@ from backend.models.login_log import LoginLog
 from backend.models.user import User
 from backend.schemas.auth import (
     LoginRequest,
+    PasskeyStatusResponse,
     TokenResponse,
     TOTPRequiredResponse,
     UserOut,
@@ -223,6 +224,11 @@ def login(
         detail="LOGIN_SUCCESS",
     )
     return TokenResponse(access_token=access_token)
+
+
+@router.get("/passkey/status", response_model=PasskeyStatusResponse)
+def get_passkey_status() -> PasskeyStatusResponse:
+    return PasskeyStatusResponse(enabled=get_settings().passkey.enabled)
 
 
 @router.get("/me", response_model=UserOut)

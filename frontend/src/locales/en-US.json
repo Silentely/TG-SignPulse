@@ -1772,7 +1772,36 @@
     "regenerateRecoveryHint": "Regenerating invalidates old recovery codes immediately. Enter your current password to confirm:",
     "confirmRegenerateRecovery": "Regenerate",
     "recoveryCodesRegenerated": "Recovery codes regenerated, save the new codes",
-    "regenerateRecoveryFailed": "Failed to regenerate recovery codes"
+    "regenerateRecoveryFailed": "Failed to regenerate recovery codes",
+    "passkeys": {
+      "tab": "Passkeys",
+      "listFailed": "Could not load passkeys.",
+      "empty": "You haven't added any passkeys.",
+      "createdAt": "Created",
+      "lastUsedAt": "Last used",
+      "neverUsed": "Never used",
+      "backupStatus": "Sync status",
+      "backedUp": "Backed up",
+      "backupEligible": "Sync supported, no backup yet",
+      "syncUnavailable": "Sync unavailable",
+      "add": "Add passkey",
+      "name": "Passkey name",
+      "optionalName": "Passkey name (optional)",
+      "rename": "Rename",
+      "revoke": "Revoke",
+      "revokeConfirm": "Revoking {name} will end your current sessions across all devices. Verify your identity to confirm.",
+      "confirmRevoke": "Confirm revocation",
+      "verificationCode": "Verification or recovery code",
+      "verificationHint": "You cannot reuse a verification code within two minutes. Use an unused recovery code or wait for a fresh verification code.",
+      "totpStatusFailed": "Could not check two-step verification status.",
+      "totpStatusChanged": "Two-step verification has changed. Enter a verification code or recovery code and try again.",
+      "verificationFailed": "Verification failed. Check your password, verification code or recovery code.",
+      "limitReached": "You've reached the passkey limit.",
+      "invalidName": "Use up to 100 printable characters for the name.",
+      "added": "Passkey added.",
+      "renamed": "Passkey name updated.",
+      "revoked": "Passkey revoked. Please sign in again."
+    }
   },
   "accountApi": {
     "advanced": "Advanced settings",
@@ -2055,6 +2084,12 @@
     "required": "Required"
   },
   "login": {
+    "passkey": {
+      "action": "Sign in with a passkey",
+      "waiting": "Waiting for passkey verification…",
+      "hint": "Verify using your trusted device or password manager.",
+      "invalid": "This passkey could not be verified. Try again or sign in with your password."
+    },
     "subtitle": "Telegram multi-account automation panel",
     "brandTagline": "Auto Check-in & Task Orchestrator",
     "formTitle": "Admin Sign In",
@@ -2114,6 +2149,17 @@
       "timeout": "Timed out"
     },
     "inProgress": "Running"
+  },
+  "passkey": {
+    "errors": {
+      "cancelled": "The passkey request was cancelled or timed out.",
+      "alreadyRegistered": "This device already has a registered passkey.",
+      "security": "The site could not be verified. Check the address and HTTPS configuration.",
+      "unsupported": "This browser or device does not support this passkey operation.",
+      "constraint": "This device cannot meet the passkey verification requirements. Try another trusted device or a password manager.",
+      "rateLimited": "Too many attempts. Try again later.",
+      "failed": "The passkey operation failed. Try again."
+    }
   },
   "language": {
     "switchToEn": "English",

@@ -87,3 +87,4 @@ server {
 - Dashboard 实时流使用 `EventSource`，前端先通过 Bearer JWT 请求 `POST /api/events/ticket` 换取 60 秒有效的一次性接入票据，再通过 `?ticket=` 建立 SSE 流。长效 JWT 不会落在 URL 或 access log 中。
 - `proxy_buffering off` 对 SSE 必需，否则浏览器长时间收不到事件。
 - 与 Docker 联用时，将 `upstream` 指到 compose 服务名或宿主机映射端口。
+- 启用通行密钥时，使用固定域名和浏览器信任的 HTTPS 证书，保留示例中的 `Host` 和 `X-Forwarded-Proto` 转发头，并按浏览器访问的外部地址配置 RP ID 与来源。Passkey 默认关闭，纯局域网 HTTP 部署保持关闭。详见 [Passkey 配置](../reference/configuration.md#passkey)。

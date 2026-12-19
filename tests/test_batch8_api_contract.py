@@ -50,6 +50,7 @@ ADDITIVE_PASSKEY_SCHEMAS = {
     "CeremonyResponse",
     "PasskeyOptions",
     "PasskeyOut",
+    "PasskeyStatusResponse",
     "RegistrationResponse",
     "RenamePasskey",
     "StepUp",
