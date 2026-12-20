@@ -867,10 +867,27 @@ class PluginContext:
 
         target = bot_peer or self.chat_id
         resolved = await self.app.resolve_peer(target)
+        if not isinstance(resolved, raw.types.InputPeerUser):
+            raise ValueError("打开 Web App 需要指定机器人的私聊")
+        bot = raw.types.InputUser(
+            user_id=resolved.user_id, access_hash=resolved.access_hash
+        )
+
+        if from_bot_menu and not url:
+            bot_details = await self.app.invoke(raw.functions.users.GetFullUser(id=bot))
+            bot_info = bot_details.full_user.bot_info
+            menu_button = bot_info.menu_button if bot_info is not None else None
+            if (
+                not isinstance(menu_button, raw.types.BotMenuButton)
+                or not menu_button.url
+            ):
+                raise ValueError("机器人未配置带 URL 的 Web App 菜单按钮")
+            url = menu_button.url
+
         raw_res = await self.app.invoke(
             raw.functions.messages.RequestWebView(
                 peer=resolved,
-                bot=resolved,
+                bot=bot,
                 platform=platform,
                 from_bot_menu=from_bot_menu,
                 url=url,

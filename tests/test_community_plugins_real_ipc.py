@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pyrogram import raw
 
 from tg_signer.core.plugin_host import PluginProcessHost
 from tg_signer.core.plugins import (
@@ -452,13 +454,20 @@ async def test_production_runtime_path_propagates_typed_exceptions_and_marks_att
 async def test_real_subprocess_rpc_request_web_view_success():
     """Test real subprocess worker calls request_web_view via IPC and host dispatches to mock app."""
     mock_app = MagicMock()
-    mock_app.resolve_peer = AsyncMock(return_value="peer_test_bot")
+    mock_app.resolve_peer = AsyncMock(
+        return_value=raw.types.InputPeerUser(user_id=12345, access_hash=67890)
+    )
+    menu_url = "https://api.example.com/wv"
+    menu_button = raw.types.BotMenuButton(text="Open", url=menu_url)
+    full_user_result = SimpleNamespace(
+        full_user=SimpleNamespace(bot_info=raw.types.BotInfo(menu_button=menu_button)),
+    )
     mock_raw_result = MagicMock()
     mock_raw_result.url = (
         "https://api.example.com/wv#tgWebAppData=hash%3D123&tgWebAppVersion=7.0"
     )
     mock_raw_result.query_id = 12345
-    mock_app.invoke = AsyncMock(return_value=mock_raw_result)
+    mock_app.invoke = AsyncMock(side_effect=[full_user_result, mock_raw_result])
     mock_logger = MagicMock(spec=["log"])
 
     ctx = PluginContext(
@@ -477,4 +486,10 @@ async def test_real_subprocess_rpc_request_web_view_success():
 
     result = await host.execute()
     assert result is True
-    assert mock_app.invoke.call_count == 1
+    get_full_user, request_web_view = (
+        call.args[0] for call in mock_app.invoke.await_args_list
+    )
+    assert isinstance(get_full_user, raw.functions.users.GetFullUser)
+    assert isinstance(request_web_view, raw.functions.messages.RequestWebView)
+    assert isinstance(request_web_view.bot, raw.types.InputUser)
+    assert request_web_view.url == menu_url

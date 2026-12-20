@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pyrogram import raw
 
 from tg_signer.core.plugin_host import PluginProcessHost
 from tg_signer.core.plugin_worker import ProxyPluginContext
@@ -35,10 +37,20 @@ def test_permission_canonical_map_web_app():
 
 
 @pytest.mark.asyncio
-async def test_plugin_context_request_web_view_direct():
+@pytest.mark.parametrize(
+    ("from_bot_menu", "url"),
+    [(True, None), (True, "https://app.example.com/explicit"), (False, None)],
+)
+async def test_plugin_context_request_web_view_direct(from_bot_menu, url):
     """Verify PluginContext.request_web_view parses initData parameters correctly."""
     mock_app = MagicMock()
-    mock_app.resolve_peer = AsyncMock(return_value="peer_wallet")
+    peer = raw.types.InputPeerUser(user_id=12345, access_hash=67890)
+    mock_app.resolve_peer = AsyncMock(return_value=peer)
+    menu_url = "https://app.example.com/menu"
+    menu_button = raw.types.BotMenuButton(text="Open", url=menu_url)
+    full_user_result = SimpleNamespace(
+        full_user=SimpleNamespace(bot_info=raw.types.BotInfo(menu_button=menu_button)),
+    )
 
     mock_raw_result = MagicMock()
     mock_raw_result.url = (
@@ -48,7 +60,11 @@ async def test_plugin_context_request_web_view_direct():
         "&tgWebAppVersion=7.0&tgWebAppPlatform=android"
     )
     mock_raw_result.query_id = 98765
-    mock_app.invoke = AsyncMock(return_value=mock_raw_result)
+    use_menu_url = from_bot_menu and url is None
+    responses = (
+        [full_user_result, mock_raw_result] if use_menu_url else [mock_raw_result]
+    )
+    mock_app.invoke = AsyncMock(side_effect=responses)
 
     ctx = PluginContext(
         app=mock_app,
@@ -57,7 +73,25 @@ async def test_plugin_context_request_web_view_direct():
         context_version=2,
     )
 
-    res = await ctx.request_web_view(bot_peer="wallet", from_bot_menu=True)
+    res = await ctx.request_web_view(
+        bot_peer="wallet", url=url, from_bot_menu=from_bot_menu
+    )
+
+    mock_app.resolve_peer.assert_awaited_once_with("wallet")
+    requests = [call.args[0] for call in mock_app.invoke.await_args_list]
+    if use_menu_url:
+        get_full_user, request_web_view = requests
+        assert isinstance(get_full_user, raw.functions.users.GetFullUser)
+        assert get_full_user.id is request_web_view.bot
+    else:
+        (request_web_view,) = requests
+    assert isinstance(request_web_view, raw.functions.messages.RequestWebView)
+    assert request_web_view.peer is peer
+    assert isinstance(request_web_view.bot, raw.types.InputUser)
+    assert request_web_view.bot.user_id == peer.user_id
+    assert request_web_view.bot.access_hash == peer.access_hash
+    assert request_web_view.from_bot_menu is from_bot_menu
+    assert request_web_view.url == (menu_url if use_menu_url else url)
 
     assert res["url"] == mock_raw_result.url
     assert res["query_id"] == 98765
@@ -74,6 +108,34 @@ async def test_plugin_context_request_web_view_direct():
         "signature",
         "hash",
     }
+
+
+@pytest.mark.asyncio
+async def test_plugin_context_request_web_view_requires_web_app_menu_button():
+    mock_app = MagicMock()
+    mock_app.resolve_peer = AsyncMock(
+        return_value=raw.types.InputPeerUser(user_id=12345, access_hash=67890)
+    )
+    mock_app.invoke = AsyncMock(
+        return_value=SimpleNamespace(
+            full_user=SimpleNamespace(
+                bot_info=raw.types.BotInfo(
+                    menu_button=raw.types.BotMenuButtonCommands()
+                )
+            )
+        )
+    )
+    ctx = PluginContext(
+        app=mock_app, chat_id=12345, plugin_name="test_plugin", context_version=2
+    )
+
+    with pytest.raises(ValueError, match="菜单按钮"):
+        await ctx.request_web_view(from_bot_menu=True)
+
+    mock_app.invoke.assert_awaited_once()
+    assert isinstance(
+        mock_app.invoke.await_args.args[0], raw.functions.users.GetFullUser
+    )
 
 
 @pytest.mark.asyncio
