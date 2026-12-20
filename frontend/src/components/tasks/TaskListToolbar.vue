@@ -140,7 +140,7 @@ onUnmounted(() => document.removeEventListener('click', closeTemplateMenuOnOutsi
           @input="handleSearchInput"
         >
       </div>
-      <div class="flex items-center gap-1 shrink-0 text-[11px]">
+      <div class="flex flex-wrap items-center gap-1 shrink-0 text-[11px]">
         <button
           type="button"
           class="px-2.5 py-1 rounded-[var(--sp-radius-sm)] border font-medium transition-colors cursor-pointer"

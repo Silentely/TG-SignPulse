@@ -22,6 +22,10 @@ import Modal from './Modal.vue'
 import { useI18n } from '../composables/useI18n'
 import { useTheme } from '../composables/useTheme'
 import { useAccountsStore } from '../stores/accounts'
+import { listSignTasks, type SignTask } from '../lib/api'
+import { getAuthToken } from '../lib/api/core'
+import { queryClient } from '../lib/query-client'
+import { queryKeys } from '../lib/query-keys'
 
 interface PaletteItem {
   id: string
@@ -46,11 +50,35 @@ const isOpen = ref(false)
 const query = ref('')
 const activeIndex = ref(0)
 const listRef = ref<HTMLElement | null>(null)
+const tasks = ref<SignTask[]>([])
+
+const isApplePlatform = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+const shortcutHint = isApplePlatform ? '⌘K' : 'Ctrl+K'
+
+const ensureTasksLoaded = async () => {
+  const token = getAuthToken()
+  if (!token) {
+    tasks.value = []
+    return
+  }
+  try {
+    const res = await queryClient.fetchQuery({
+      queryKey: [...queryKeys.tasks.list(), ''],
+      queryFn: () => listSignTasks(token),
+    })
+    if (Array.isArray(res)) {
+      tasks.value = res
+    }
+  } catch {
+    // 非关键快捷索引，失败静默降级
+  }
+}
 
 const open = () => {
   query.value = ''
   activeIndex.value = 0
   isOpen.value = true
+  void ensureTasksLoaded()
 }
 
 const close = () => {
@@ -72,6 +100,7 @@ const allItems = computed<PaletteItem[]>(() => {
   const actionGroup = t('commandPalette.groupActions')
   const settingsGroup = t('commandPalette.groupSettings')
   const accountsGroup = t('commandPalette.groupAccounts')
+  const tasksGroup = t('commandPalette.groupTasks')
 
   const items: PaletteItem[] = [
     {
@@ -212,27 +241,51 @@ const allItems = computed<PaletteItem[]>(() => {
     },
   ]
 
-  for (const acc of accountsStore.accounts.slice(0, 12)) {
-    items.push({
-      id: `account-${acc.name}`,
-      group: accountsGroup,
-      label: acc.name,
-      subtitle: acc.remark || undefined,
-      keywords: `${acc.name} ${acc.remark || ''} account 账号`,
-      icon: Users,
-      run: () => void router.push({ name: 'accounts', query: { account: acc.name } }),
-    })
-  }
+  const accountItems: PaletteItem[] = accountsStore.accounts.map((acc) => ({
+    id: `account-${acc.name}`,
+    group: accountsGroup,
+    label: acc.name,
+    subtitle: acc.remark || undefined,
+    keywords: `${acc.name} ${acc.remark || ''} account 账号`,
+    icon: Users,
+    run: () => void router.push({ name: 'accounts', query: { account: acc.name } }),
+  }))
 
-  return items
+  const taskItems: PaletteItem[] = tasks.value.map((task) => {
+    const tagText = Array.isArray(task.tags) ? task.tags.join(' ') : ''
+    return {
+      id: `task-${task.name}`,
+      group: tasksGroup,
+      label: task.name,
+      subtitle: task.account_name || (task.account_names?.length ? task.account_names.join(' · ') : undefined),
+      keywords: `${task.name} ${tagText} task sign 任务 签到`,
+      icon: Zap,
+      run: () => void router.push({ name: 'tasks', query: { task: task.name } }),
+    }
+  })
+
+  return [...items, ...accountItems, ...taskItems]
 })
+
+const MAX_DYNAMIC_GROUP_ITEMS = 12
 
 const filteredItems = computed(() => {
   const q = query.value.trim().toLowerCase()
-  if (!q) return allItems.value
+  const accountsGroup = t('commandPalette.groupAccounts')
+  const tasksGroup = t('commandPalette.groupTasks')
+  const dynamicCounts = new Map<string, number>()
+
   return allItems.value.filter((item) => {
-    const haystack = `${item.label} ${item.subtitle || ''} ${item.group} ${item.keywords || ''}`.toLowerCase()
-    return haystack.includes(q)
+    if (q) {
+      const haystack = `${item.label} ${item.subtitle || ''} ${item.group} ${item.keywords || ''}`.toLowerCase()
+      if (!haystack.includes(q)) return false
+    }
+    if (item.group === accountsGroup || item.group === tasksGroup) {
+      const count = dynamicCounts.get(item.group) ?? 0
+      if (count >= MAX_DYNAMIC_GROUP_ITEMS) return false
+      dynamicCounts.set(item.group, count + 1)
+    }
+    return true
   })
 })
 
@@ -251,8 +304,14 @@ const groupedItems = computed(() => {
   return groups
 })
 
-watch(filteredItems, () => {
+watch(query, () => {
   activeIndex.value = 0
+})
+
+watch(filteredItems, (list) => {
+  if (activeIndex.value >= list.length) {
+    activeIndex.value = Math.max(0, list.length - 1)
+  }
 })
 
 const executeItem = (item?: PaletteItem) => {
@@ -370,7 +429,7 @@ defineExpose({ open, close, toggle })
           <span>↵ {{ t('commandPalette.hintSelect') }}</span>
           <span>Esc {{ t('commandPalette.hintClose') }}</span>
         </div>
-        <span class="hidden sm:inline opacity-75">⌘K / Ctrl+K</span>
+        <span class="hidden sm:inline opacity-75">{{ shortcutHint }}</span>
       </div>
     </template>
   </Modal>

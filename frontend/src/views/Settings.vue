@@ -185,69 +185,71 @@ const dirtyChips = computed<Array<{ section: string; label: string }>>(() => {
 
 <template>
   <div class="max-w-7xl mx-auto pb-10">
-    <!-- 顶部粘性分组导航栏 -->
+    <!-- 顶部粘性分组导航栏与未保存横幅（统一容器对齐 52px 顶栏，避免透字缝隙与高度耦合重叠） -->
     <div
       v-if="!pageLoading && !loadFailed"
-      class="sticky top-14 z-10 -mx-1 px-1 py-2 mb-4 bg-[var(--sp-bg)]/90 backdrop-blur-md border-b border-[var(--sp-border-subtle)]"
+      class="sticky top-[52px] z-20 -mx-1 px-1 mb-4 space-y-2"
     >
-      <nav class="flex items-center gap-1.5 overflow-x-auto custom-scrollbar" :aria-label="t('nav.settings')">
-        <button
-          v-for="tab in groupTabs"
-          :key="tab.id"
-          type="button"
-          class="px-3 py-1.5 rounded-[var(--sp-radius)] text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border"
-          :aria-pressed="activeGroup === tab.id"
-          :class="
-            activeGroup === tab.id
-              ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)] border-[var(--sp-accent)]'
-              : 'bg-[var(--sp-surface)] text-[var(--sp-text-secondary)] border-[var(--sp-border)] hover:border-[var(--sp-border-strong)] hover:text-[var(--sp-text)]'
-          "
-          @click="activeGroup = tab.id"
-        >
-          {{ tab.label }}
-        </button>
-      </nav>
-    </div>
-
-    <div
-      v-if="isDirty && !pageLoading"
-      class="sticky top-[6.5rem] z-20 mb-4 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs border border-[var(--sp-warning)]/40 bg-[var(--sp-warning-soft)] rounded-[var(--sp-radius)] backdrop-blur-md text-[var(--sp-text)] shadow-[var(--sp-shadow-sm)]"
-      role="status"
-    >
-      <div class="min-w-0 flex-1">
-        <div class="font-medium text-[var(--sp-warning-text)]">{{ t('settings.unsavedBanner') }}</div>
-        <div v-if="dirtyChips.length" class="mt-1 flex items-center gap-1.5 flex-wrap">
-          <span class="text-[10px] text-[var(--sp-text-secondary)]">{{ t('settings.dirtySections') }}:</span>
+      <div class="py-2 bg-[var(--sp-bg)]/95 backdrop-blur-md border-b border-[var(--sp-border-subtle)]">
+        <nav class="flex items-center gap-1.5 overflow-x-auto custom-scrollbar" :aria-label="t('nav.settings')">
           <button
-            v-for="chip in dirtyChips"
-            :key="`${chip.section}-${chip.label}`"
+            v-for="tab in groupTabs"
+            :key="tab.id"
             type="button"
-            class="px-1.5 py-0.5 rounded-[var(--sp-radius-sm)] text-[10px] font-medium bg-[var(--sp-surface)]/80 border border-[var(--sp-warning)]/35 text-[var(--sp-text)] hover:border-[var(--sp-accent)] cursor-pointer"
-            :title="chip.section ? t('settings.dirtyJumpHint') : undefined"
-            @click="chip.section && scrollToSection(chip.section)"
+            class="px-3 py-1.5 rounded-[var(--sp-radius)] text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border"
+            :aria-pressed="activeGroup === tab.id"
+            :class="
+              activeGroup === tab.id
+                ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)] border-[var(--sp-accent)]'
+                : 'bg-[var(--sp-surface)] text-[var(--sp-text-secondary)] border-[var(--sp-border)] hover:border-[var(--sp-border-strong)] hover:text-[var(--sp-text)]'
+            "
+            @click="activeGroup = tab.id"
           >
-            {{ chip.label }}
+            {{ tab.label }}
+          </button>
+        </nav>
+      </div>
+
+      <div
+        v-if="isDirty"
+        class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs border border-[var(--sp-warning)]/40 bg-[var(--sp-warning-soft)] rounded-[var(--sp-radius)] backdrop-blur-md text-[var(--sp-text)] shadow-[var(--sp-shadow-sm)]"
+        role="status"
+      >
+        <div class="min-w-0 flex-1">
+          <div class="font-medium text-[var(--sp-warning-text)]">{{ t('settings.unsavedBanner') }}</div>
+          <div v-if="dirtyChips.length" class="mt-1 flex items-center gap-1.5 flex-wrap">
+            <span class="text-[10px] text-[var(--sp-text-secondary)]">{{ t('settings.dirtySections') }}:</span>
+            <button
+              v-for="chip in dirtyChips"
+              :key="`${chip.section}-${chip.label}`"
+              type="button"
+              class="px-1.5 py-0.5 rounded-[var(--sp-radius-sm)] text-[10px] font-medium bg-[var(--sp-surface)]/80 border border-[var(--sp-warning)]/35 text-[var(--sp-text)] hover:border-[var(--sp-accent)] cursor-pointer"
+              :title="chip.section ? t('settings.dirtyJumpHint') : undefined"
+              @click="chip.section && scrollToSection(chip.section)"
+            >
+              {{ chip.label }}
+            </button>
+          </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button
+            v-if="discardAllChanges"
+            type="button"
+            class="ui-btn-secondary !px-3 !py-1.5 !text-xs cursor-pointer"
+            :disabled="saveAllLoading || loading || botLoading || advancedLoading || tgLoading || aiLoading || aiRuntimeLoading"
+            @click="discardAllChanges()"
+          >
+            {{ t('settings.discardAllChanges') }}
+          </button>
+          <button
+            type="button"
+            class="ui-btn-primary !px-3 !py-1.5 !text-xs cursor-pointer"
+            :disabled="saveAllLoading || loading || botLoading || advancedLoading || tgLoading || aiLoading || aiRuntimeLoading"
+            @click="saveAllSettings"
+          >
+            {{ saveAllLoading ? t('common.saving') : t('settings.saveAll') }}
           </button>
         </div>
-      </div>
-      <div class="flex items-center gap-2 shrink-0">
-        <button
-          v-if="discardAllChanges"
-          type="button"
-          class="ui-btn-secondary !px-3 !py-1.5 !text-xs cursor-pointer"
-          :disabled="saveAllLoading || loading || botLoading || advancedLoading || tgLoading || aiLoading || aiRuntimeLoading"
-          @click="discardAllChanges()"
-        >
-          {{ t('settings.discardAllChanges') }}
-        </button>
-        <button
-          type="button"
-          class="ui-btn-primary !px-3 !py-1.5 !text-xs cursor-pointer"
-          :disabled="saveAllLoading || loading || botLoading || advancedLoading || tgLoading || aiLoading || aiRuntimeLoading"
-          @click="saveAllSettings"
-        >
-          {{ saveAllLoading ? t('common.saving') : t('settings.saveAll') }}
-        </button>
       </div>
     </div>
 

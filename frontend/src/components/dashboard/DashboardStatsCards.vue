@@ -48,7 +48,7 @@ const router = useRouter()
   </div>
 
   <!-- 标志性遥测状态条：一体化高密度仪表栏（替代四个孤立 KPI 卡片） -->
-  <div class="sp-telemetry-strip grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-[var(--sp-border)]">
+  <div class="sp-telemetry-strip grid grid-cols-2 lg:grid-cols-4 gap-px !bg-[var(--sp-border)]">
     <button
       v-for="stat in stats"
       :key="stat.key"

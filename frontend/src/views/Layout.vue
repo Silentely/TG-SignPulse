@@ -42,6 +42,8 @@ const isMobileMenuOpen = ref(false)
 const showProfileModal = ref(false)
 const commandPaletteRef = ref<InstanceType<typeof CommandPalette> | null>(null)
 const sidebarVersion = ref('')
+const isApplePlatform = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+const commandShortcutLabel = isApplePlatform ? '⌘K' : 'Ctrl+K'
 
 const unhealthyAccountsCount = computed(() =>
   accountsStore.accounts.filter((a) => a.status === 'invalid' || Boolean(a.needs_relogin)).length,
@@ -326,7 +328,7 @@ const handleNavClick = () => {
           >
             <Search class="w-3.5 h-3.5 shrink-0" />
             <span class="hidden md:inline">{{ t('common.shortcutSearch') }}</span>
-            <kbd class="px-1.5 py-0.5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] text-[10px] font-mono leading-none">⌘K</kbd>
+            <kbd class="px-1.5 py-0.5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] text-[10px] font-mono leading-none">{{ commandShortcutLabel }}</kbd>
           </button>
           <div class="flex items-center gap-0.5 p-0.5 rounded-[var(--sp-radius-md)] border border-[var(--sp-border-subtle)] bg-[var(--sp-surface)]/80">
             <button

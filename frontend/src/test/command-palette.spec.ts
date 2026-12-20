@@ -5,9 +5,17 @@ import { nextTick, ref } from 'vue'
 const mockPush = vi.fn()
 const mockToggleTheme = vi.fn()
 const mockToggleLanguage = vi.fn()
+const mockListSignTasks = vi.fn()
+const mockGetAuthToken = vi.fn(() => 'test-token')
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: mockPush }),
+}))
+vi.mock('../lib/api', () => ({
+  listSignTasks: (...args: unknown[]) => mockListSignTasks(...args),
+}))
+vi.mock('../lib/api/core', () => ({
+  getAuthToken: () => mockGetAuthToken(),
 }))
 vi.mock('../composables/useI18n', () => ({
   useI18n: () => ({ t: (k: string) => k, toggleLanguage: mockToggleLanguage }),
@@ -24,6 +32,8 @@ vi.mock('../stores/accounts', () => ({
   }),
 }))
 
+import { flushPromises } from '@vue/test-utils'
+import { queryClient } from '../lib/query-client'
 import CommandPalette from '../components/CommandPalette.vue'
 
 const fireKeydown = (target: EventTarget, init: KeyboardEventInit) => {
@@ -34,6 +44,9 @@ describe('CommandPalette', () => {
   beforeEach(() => {
     document.body.innerHTML = ''
     vi.clearAllMocks()
+    queryClient.clear()
+    mockGetAuthToken.mockReturnValue('test-token')
+    mockListSignTasks.mockResolvedValue([])
     Element.prototype.scrollIntoView = vi.fn()
   })
 
@@ -91,6 +104,41 @@ describe('CommandPalette', () => {
     fireKeydown(window, { key: 'Escape' })
     await nextTick()
     expect(document.body.querySelector('input[type="search"]')).toBeNull()
+
+    wrapper.unmount()
+  })
+
+  it('loads tasks lazily, searches beyond the initial 12 items, and navigates to matched task', async () => {
+    const manyTasks = Array.from({ length: 15 }, (_, i) => ({
+      name: i === 14 ? 'deep_checkin_task' : `daily_task_${i + 1}`,
+      account_name: 'alpha_acc',
+      tags: i === 14 ? ['vip'] : [],
+    }))
+    mockListSignTasks.mockResolvedValueOnce(manyTasks)
+
+    const wrapper = mount(CommandPalette, { attachTo: document.body })
+    fireKeydown(window, { key: 'k', ctrlKey: true })
+    await flushPromises()
+    await nextTick()
+
+    const input = document.body.querySelector<HTMLInputElement>('input[type="search"]')
+    expect(input).toBeTruthy()
+
+    input!.value = 'deep_checkin'
+    input!.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+
+    const options = document.body.querySelectorAll('[role="option"]')
+    expect(options.length).toBe(1)
+    expect(options[0]?.textContent).toContain('deep_checkin_task')
+
+    fireKeydown(input!, { key: 'Enter' })
+    await nextTick()
+
+    expect(mockPush).toHaveBeenCalledWith({
+      name: 'tasks',
+      query: { task: 'deep_checkin_task' },
+    })
 
     wrapper.unmount()
   })

@@ -51,6 +51,12 @@ const accountLabel = computed(() => {
   return names ? t('tasks.accountNames', { names }) : ''
 })
 
+const hasMultipleRunAccounts = computed(() => {
+  const { raw } = props.task
+  if (raw.account_name === '*' || raw.account_names?.includes('*')) return true
+  return resolveTaskAccountNames(props.task).length > 1
+})
+
 const cancelKey = () => {
   const ar = props.taskActiveRun
   return `${props.task.name}:${ar?.account_name || ''}`
@@ -218,6 +224,8 @@ const runTaskBusy = computed(() => Boolean(props.runBusyKey?.startsWith(`${props
             : (!task.enabled ? t('tasks.pausedHint')
               : (task.raw.execution_mode === 'listen' ? t('tasks.executeListenHint') : t('tasks.executeNow')))"
           :disabled="!task.enabled || task.raw.execution_mode === 'listen' || hasInvalidAccount || runTaskBusy"
+          :aria-haspopup="hasMultipleRunAccounts ? 'menu' : undefined"
+          :aria-expanded="hasMultipleRunAccounts ? Boolean(runMenuOpen) : undefined"
           @click="task.enabled && task.raw.execution_mode !== 'listen' && !hasInvalidAccount && !runTaskBusy && emit('run', task)"
         >
           <span
@@ -230,15 +238,18 @@ const runTaskBusy = computed(() => Boolean(props.runBusyKey?.startsWith(`${props
         </button>
         <div
           v-if="runMenuOpen"
-          class="absolute top-full left-0 mt-1 z-50 min-w-[140px] ui-dropdown shadow-[var(--sp-shadow-md)] py-1"
+          role="menu"
+          :aria-label="t('tasks.selectAccount')"
+          class="absolute top-full left-0 mt-1 z-50 min-w-[140px] max-w-[240px] max-h-60 overflow-y-auto custom-scrollbar ui-dropdown shadow-[var(--sp-shadow-md)] py-1"
         >
-          <div class="px-3 py-1.5 text-[10px] text-[var(--sp-text-muted)] font-medium uppercase tracking-wide border-b border-[var(--sp-border)]">
+          <div class="sticky top-0 bg-[var(--sp-surface-elevated)] px-3 py-1.5 text-[10px] text-[var(--sp-text-muted)] font-medium uppercase tracking-wide border-b border-[var(--sp-border)]">
             {{ t('tasks.selectAccount') }}
           </div>
           <button
             v-for="acc in (runMenuAccounts || [])"
             :key="acc"
             type="button"
+            role="menuitem"
             class="w-full text-left px-3 py-1.5 text-xs text-[var(--sp-text)] hover:bg-[var(--sp-surface-muted)] transition-colors truncate disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             :disabled="runBusyKey === `${task.name}:${acc}`"
             @click="runBusyKey !== `${task.name}:${acc}` && emit('run-account', task, acc)"

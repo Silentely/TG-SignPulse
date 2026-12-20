@@ -71,8 +71,8 @@ const openFailureCategory = (category: string) => {
   <div class="space-y-6 max-w-7xl mx-auto">
     <!-- Page Loading skeleton（与一体化状态条 + 8:4 + 7:5 布局对齐） -->
     <div v-if="pageLoading" class="space-y-6" aria-busy="true" aria-live="polite">
-      <div class="sp-telemetry-strip">
-        <div v-for="i in 4" :key="i" class="sp-telemetry-cell min-h-[84px] space-y-3">
+      <div class="sp-telemetry-strip grid grid-cols-2 lg:grid-cols-4 gap-px !bg-[var(--sp-border)]">
+        <div v-for="i in 4" :key="i" class="sp-telemetry-cell px-4 sm:px-5 py-4 min-h-[88px] space-y-3">
           <div class="ui-skeleton h-3 w-16" />
           <div class="ui-skeleton h-7 w-20" />
         </div>

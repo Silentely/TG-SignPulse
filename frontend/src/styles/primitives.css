@@ -40,13 +40,14 @@
 }
 .sp-telemetry-cell {
   position: relative;
+  background: var(--sp-surface);
   transition: background-color 0.15s var(--sp-ease);
 }
 .sp-telemetry-cell:hover {
   background: var(--sp-surface-subtle);
 }
 .dark .sp-telemetry-cell:hover {
-  background: rgba(56, 217, 197, 0.04);
+  background: color-mix(in srgb, var(--sp-accent-text) 6%, var(--sp-surface));
 }
 .sp-telemetry-cell::before {
   content: "";
