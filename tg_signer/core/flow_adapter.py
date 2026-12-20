@@ -13,6 +13,7 @@ import random
 import re
 from typing import Any, Optional
 
+from tg_signer.compat import ChatType
 from tg_signer.config import (
     ACTION_MODEL_MAP,
     ClickKeyboardByTextAction,
@@ -420,6 +421,7 @@ class TelegramNodeExecutor:
             runner_context = getattr(self.runner, "context", None)
             if runner_context is not None:
                 runner_context._action_already_satisfied = False
+            context.system.pop("last_private_text_send", None)
             context.system["last_action_started_at"] = _t.time()
             next_action = self.compat.resolve_next_action(node)
             step_timeout = getattr(node, "timeout_seconds", None)
@@ -453,6 +455,16 @@ class TelegramNodeExecutor:
                 if msg_id:
                     context.system["last_sent_message_id"] = msg_id
                     context.system["last_message_id"] = msg_id
+                    sent_chat = getattr(res, "chat", None)
+                    if isinstance(exec_action, SendTextAction) and getattr(
+                        sent_chat, "type", None
+                    ) in {ChatType.BOT, ChatType.PRIVATE}:
+                        # 简短发送回执中的机器人会话也可能标记为 PRIVATE。
+                        context.system["last_private_text_send"] = [
+                            node.id,
+                            sent_chat.id,
+                            msg_id,
+                        ]
                 handled_id = getattr(runner_context, "last_handled_message_id", None)
                 if handled_id:
                     context.system["last_handled_message_id"] = handled_id

@@ -239,9 +239,15 @@ class PulseFlowEngine:
     - 结构化执行性能与健康度指标度量 (metrics)
     """
 
-    def __init__(self, event_bus: Optional[TelegramEventBus] = None):
+    def __init__(
+        self,
+        event_bus: Optional[TelegramEventBus] = None,
+        *,
+        recover_bot_replies: Callable[[int, int], Awaitable[int]] | None = None,
+    ):
         self._compiled_regexes: OrderedDict[str, Pattern] = OrderedDict()
         self._event_bus = event_bus
+        self._recover_bot_replies = recover_bot_replies
 
     def _compile_regex(self, pattern: str) -> Pattern:
         if pattern not in self._compiled_regexes:
@@ -1625,6 +1631,9 @@ class PulseFlowEngine:
 
         try:
             deadline = time.perf_counter() + timeout
+            history_checked = False
+            # 预留一次轻量回查，同时给随后到达的实时更新留出处理时间。
+            recovery_budget = min(2.0, timeout / 2)
             while True:
                 gap = _delivery_gap()
                 if gap is not None:
@@ -1632,9 +1641,47 @@ class PulseFlowEngine:
                 remaining = deadline - time.perf_counter()
                 if remaining <= 0:
                     return _handle_timeout()
+                recover = self._recover_bot_replies
+                sent = ctx.system.get("last_private_text_send")
+                can_recover = (
+                    recover is not None
+                    and not history_checked
+                    and not unmatched_replies
+                    and thread_id is None
+                    and (node.event_type or "ANY").upper()
+                    in {"ANY", "ALL", "NEW_MESSAGE"}
+                    and sent is not None
+                    and sent[0] == node.action_node_id
+                    and str(sent[1]) == str(chat_id)
+                )
+                queue_empty = queue.empty()
+                if can_recover and queue_empty and remaining <= recovery_budget:
+                    history_checked = True
+                    try:
+                        recovered = await asyncio.wait_for(
+                            recover(sent[1], sent[2]), timeout=remaining / 2
+                        )
+                    except asyncio.TimeoutError:
+                        _log_msg("回查机器人私聊历史超时", level="WARNING")
+                    except Exception as exc:
+                        _log_msg(
+                            f"回查机器人私聊历史失败（{type(exc).__name__}）",
+                            level="WARNING",
+                        )
+                    else:
+                        if recovered:
+                            _log_msg(f"从机器人私聊历史补收 {recovered} 条回复")
+                    continue
+                wait_seconds = (
+                    remaining - recovery_budget
+                    if can_recover and queue_empty
+                    else remaining
+                )
                 try:
-                    event = await asyncio.wait_for(queue.get(), timeout=remaining)
+                    event = await asyncio.wait_for(queue.get(), timeout=wait_seconds)
                 except asyncio.TimeoutError:
+                    if wait_seconds < remaining:
+                        continue
                     return _delivery_gap() or _handle_timeout()
 
                 gap = _delivery_gap()
@@ -1890,6 +1937,7 @@ class PulseFlowEngine:
                         min_msg_id = new_sent_id
                         deadline = time.perf_counter() + timeout
                         unmatched_replies.clear()
+                        history_checked = False
                         continue
                     else:
                         fail_msg = f"关键词要求重试，已重试 {retry_count} 次，最后一次返回：{clean_reply}"

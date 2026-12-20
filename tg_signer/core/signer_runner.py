@@ -1484,7 +1484,7 @@ class SignerRunnerMixin:
                     button_snapshot=snapshot_inline_buttons(message),
                     text_links=snapshot_text_links(message),
                 )
-                SignerRunnerMixin._track_event_publish(
+                return SignerRunnerMixin._track_event_publish(
                     self, bus.publish(ev, include_legacy_scope=has_unthreaded_chat)
                 )
             except Exception:
@@ -1495,6 +1495,32 @@ class SignerRunnerMixin:
 
     async def on_edited_message(self, client, message: Message):
         await self._on_message(client, message, is_edit=True)
+
+    async def _recover_bot_replies(self, chat_id: int, sent_message_id: int) -> int:
+        replies = []
+        async for message in self.app.get_chat_history(chat_id, limit=10):
+            if message.id <= sent_message_id:
+                break
+            if getattr(message, "outgoing", False):
+                # 同账号从其他客户端发出了新消息，无法判定无引用回复属于哪次指令。
+                return 0
+            sender = getattr(message, "from_user", None)
+            if (
+                getattr(getattr(message, "chat", None), "id", None) == chat_id
+                and getattr(sender, "id", None) == chat_id
+                and getattr(sender, "is_bot", False)
+                and getattr(message, "reply_to_message_id", None)
+                in (None, sent_message_id)
+                and (message.text or message.caption)
+            ):
+                replies.append(message)
+        recovered = 0
+        for message in reversed(replies):
+            publication = await self._on_message(self.app, message)
+            if publication is not None:
+                await publication
+                recovered += 1
+        return recovered
 
     async def _run_durable_pulseflow(
         self,
@@ -1656,7 +1682,9 @@ class SignerRunnerMixin:
 
             bus = TelegramEventBus()
             self._event_bus = bus
-            engine = PulseFlowEngine(event_bus=bus)
+            engine = PulseFlowEngine(
+                event_bus=bus, recover_bot_replies=self._recover_bot_replies
+            )
             last_error: Optional[Exception] = None
             flow_succeeded = False
 

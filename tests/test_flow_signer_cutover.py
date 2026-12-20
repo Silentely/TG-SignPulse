@@ -1,14 +1,91 @@
 # tests/test_flow_signer_cutover.py
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tg_signer.compat import ChatType
 from tg_signer.config import (
     SendTextAction,
     SignChatV3,
 )
 from tg_signer.context_vars import task_retry_count_var
+from tg_signer.core.flow_models import ExecutionGraph
 from tg_signer.core.runtime import UserSigner
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "delivery", ["history", "live", "old", "other_command", "human"]
+)
+async def test_private_bot_busy_reply_recovery(delivery, monkeypatch):
+    chat = SignChatV3(
+        chat_id=88888,
+        actions=[
+            SendTextAction(
+                text="/checkin",
+                wait_for_reply=True,
+                reply_success_patterns=["签到成功"],
+                reply_retry_keywords=["当前签到人数较多"],
+                reply_retry_max_attempts=1,
+            )
+        ],
+        execution_engine="v4",
+    )
+    graph = ExecutionGraph.compile(chat)
+    wait = graph.nodes["step_0_wait"]
+    wait.timeout_seconds = 0.1
+    wait.retry_interval = 0.001
+    monkeypatch.setattr(ExecutionGraph, "compile", lambda chat: graph)
+
+    signer = UserSigner.__new__(UserSigner)
+    signer._account = "test_acc"
+    signer.context = signer.ensure_ctx()
+    signer.context.sign_chats[chat.chat_id].append(chat)
+    signer.log = MagicMock()
+    target = SimpleNamespace(
+        id=chat.chat_id, type=ChatType.PRIVATE if delivery == "human" else ChatType.BOT
+    )
+    send_receipt_chat = SimpleNamespace(id=target.id, type=ChatType.PRIVATE)
+    sends = 0
+    history_requests = 0
+    reply = None
+
+    async def send(chat, action, next_action=None):
+        nonlocal sends, reply
+        sends += 1
+        sent_id = sends * 10
+        reply = SimpleNamespace(
+            id=sent_id - 1 if delivery == "old" else sent_id + 1,
+            chat=target,
+            from_user=SimpleNamespace(id=target.id, is_bot=delivery != "human"),
+            reply_to_message_id=sent_id - 2 if delivery == "other_command" else None,
+            outgoing=False,
+            text="当前签到人数较多，请 10 秒后再试。" if sends == 1 else "签到成功",
+        )
+        if delivery == "live":
+            await signer.on_message(signer.app, reply)
+        return SimpleNamespace(id=sent_id, chat=send_receipt_chat)
+
+    async def history(chat_id, *, limit):
+        nonlocal history_requests
+        assert chat_id == target.id
+        history_requests += 1
+        yield reply
+
+    signer.wait_for = send
+    signer.app = SimpleNamespace(get_chat_history=history)
+
+    if delivery in {"old", "other_command", "human"}:
+        with pytest.raises(RuntimeError, match="未收到机器人的任何回复消息"):
+            await signer._run_pulseflow_chat(chat)
+        assert sends == 1
+        assert history_requests == 1
+    else:
+        assert await signer._run_pulseflow_chat(chat) is True
+        assert signer.context.last_received_text == "签到成功"
+        assert sends == 2
+        assert history_requests == (2 if delivery == "history" else 0)
 
 
 @pytest.mark.asyncio
