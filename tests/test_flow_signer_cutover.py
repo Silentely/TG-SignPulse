@@ -16,7 +16,7 @@ from tg_signer.core.runtime import UserSigner
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "delivery", ["history", "live", "old", "other_command", "human"]
+    "delivery", ["history", "late_history", "live", "old", "other_command", "human"]
 )
 async def test_private_bot_busy_reply_recovery(delivery, monkeypatch):
     chat = SignChatV3(
@@ -34,7 +34,7 @@ async def test_private_bot_busy_reply_recovery(delivery, monkeypatch):
     )
     graph = ExecutionGraph.compile(chat)
     wait = graph.nodes["step_0_wait"]
-    wait.timeout_seconds = 0.1
+    wait.timeout_seconds = 0.2
     wait.retry_interval = 0.001
     monkeypatch.setattr(ExecutionGraph, "compile", lambda chat: graph)
 
@@ -71,7 +71,8 @@ async def test_private_bot_busy_reply_recovery(delivery, monkeypatch):
         nonlocal history_requests
         assert chat_id == target.id
         history_requests += 1
-        yield reply
+        if delivery != "late_history" or history_requests % 2 == 0:
+            yield reply
 
     signer.wait_for = send
     signer.app = SimpleNamespace(get_chat_history=history)
@@ -80,12 +81,14 @@ async def test_private_bot_busy_reply_recovery(delivery, monkeypatch):
         with pytest.raises(RuntimeError, match="未收到机器人的任何回复消息"):
             await signer._run_pulseflow_chat(chat)
         assert sends == 1
-        assert history_requests == 1
+        assert history_requests == 2
     else:
         assert await signer._run_pulseflow_chat(chat) is True
         assert signer.context.last_received_text == "签到成功"
         assert sends == 2
-        assert history_requests == (2 if delivery == "history" else 0)
+        assert (
+            history_requests == {"history": 2, "late_history": 4, "live": 0}[delivery]
+        )
 
 
 @pytest.mark.asyncio

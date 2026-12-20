@@ -303,7 +303,8 @@ async def test_handler_registration_ordering_and_updated_ids(monkeypatch, tmp_pa
 
     added_handlers = []
 
-    def mock_add_handler(handler):
+    def mock_add_handler(handler, group=0):
+        assert group != 0
         fake_client.calls.append(("add_handler", handler))
         added_handlers.append(handler)
         return handler

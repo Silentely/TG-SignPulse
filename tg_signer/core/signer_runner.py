@@ -43,6 +43,7 @@ from tg_signer.log_utils import safe_text_preview
 from tg_signer.utils import read_positive_float_env, read_positive_int_env
 
 logger = logging.getLogger("tg_signer.runtime.runner")
+SIGN_REPLY_HANDLER_GROUP = -1
 
 
 def _copy_action_with(action, **kwargs):
@@ -1316,17 +1317,20 @@ class SignerRunnerMixin:
                                     pass
                                 if isinstance(c.chat_id, int):
                                     current_chat_ids.append(str(c.chat_id))
+                            # 共享客户端的同一分组只执行首个匹配的处理器。
                             message_handler_ref = self.app.add_handler(
                                 MessageHandler(
                                     self.on_message,
                                     filters.chat(current_chat_ids),
-                                )
+                                ),
+                                group=SIGN_REPLY_HANDLER_GROUP,
                             )
                             edited_handler_ref = self.app.add_handler(
                                 EditedMessageHandler(
                                     self.on_edited_message,
                                     filters.chat(current_chat_ids),
-                                )
+                                ),
+                                group=SIGN_REPLY_HANDLER_GROUP,
                             )
                         now = get_now()
                         now_date_str = str(now.date())

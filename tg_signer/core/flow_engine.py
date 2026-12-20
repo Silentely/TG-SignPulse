@@ -1631,9 +1631,8 @@ class PulseFlowEngine:
 
         try:
             deadline = time.perf_counter() + timeout
-            history_checked = False
-            # 预留一次轻量回查，同时给随后到达的实时更新留出处理时间。
-            recovery_budget = min(2.0, timeout / 2)
+            history_checks = 0
+            recovery_windows = (min(5.0, timeout / 2), min(1.0, timeout / 4))
             while True:
                 gap = _delivery_gap()
                 if gap is not None:
@@ -1645,7 +1644,7 @@ class PulseFlowEngine:
                 sent = ctx.system.get("last_private_text_send")
                 can_recover = (
                     recover is not None
-                    and not history_checked
+                    and history_checks < len(recovery_windows)
                     and not unmatched_replies
                     and thread_id is None
                     and (node.event_type or "ANY").upper()
@@ -1654,9 +1653,10 @@ class PulseFlowEngine:
                     and sent[0] == node.action_node_id
                     and str(sent[1]) == str(chat_id)
                 )
+                recovery_window = recovery_windows[history_checks] if can_recover else 0
                 queue_empty = queue.empty()
-                if can_recover and queue_empty and remaining <= recovery_budget:
-                    history_checked = True
+                if can_recover and queue_empty and remaining <= recovery_window:
+                    history_checks += 1
                     try:
                         recovered = await asyncio.wait_for(
                             recover(sent[1], sent[2]), timeout=remaining / 2
@@ -1671,9 +1671,11 @@ class PulseFlowEngine:
                     else:
                         if recovered:
                             _log_msg(f"从机器人私聊历史补收 {recovered} 条回复")
+                        else:
+                            _log_msg("回查机器人私聊历史未找到符合本次指令的回复")
                     continue
                 wait_seconds = (
-                    remaining - recovery_budget
+                    remaining - recovery_window
                     if can_recover and queue_empty
                     else remaining
                 )
@@ -1937,7 +1939,7 @@ class PulseFlowEngine:
                         min_msg_id = new_sent_id
                         deadline = time.perf_counter() + timeout
                         unmatched_replies.clear()
-                        history_checked = False
+                        history_checks = 0
                         continue
                     else:
                         fail_msg = f"关键词要求重试，已重试 {retry_count} 次，最后一次返回：{clean_reply}"

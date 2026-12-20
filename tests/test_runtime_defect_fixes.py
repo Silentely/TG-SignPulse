@@ -101,8 +101,8 @@ async def test_normal_run_uses_async_context_manager_and_does_not_loop_on_only_o
         async def stop(self):
             self.stop_calls += 1
 
-        def add_handler(self, handler):
-            return (handler, 0)
+        def add_handler(self, handler, group=0):
+            return (handler, group)
 
         def remove_handler(self, *args):
             return None
