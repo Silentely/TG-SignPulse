@@ -343,6 +343,54 @@ async def test_claim_requires_explicit_success_response(tmp_path, response, reas
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("status", [403, 503])
+async def test_claim_rejects_non_2xx_response_even_when_body_reports_success(
+    tmp_path, status
+):
+    ctx = _make_plugin_ctx(
+        params={"claim_url": "https://claim.example.test/v1/claim"},
+        store=PluginStore(tmp_path / "storage.db"),
+    )
+    ctx.request_web_view = AsyncMock(return_value={"init_data_raw": "signed-data"})
+
+    with patch(
+        "community_plugins.mini_app_claim.main._claim_http_request",
+        return_value=(status, {}, b'{"success":true}'),
+    ):
+        assert await handle_mini_app_claim(ctx) is False
+
+    assert await ctx.storage.get("last_claim_status") == "failed"
+    assert f"HTTP {status}" in await ctx.storage.get("last_claim_error")
+
+
+@pytest.mark.asyncio
+async def test_claim_extracts_original_init_data_from_webview_url(tmp_path):
+    ctx = _make_plugin_ctx(
+        params={"claim_url": "https://claim.example.test/v1/claim"},
+        store=PluginStore(tmp_path / "storage.db"),
+    )
+    init_data = "query_id=test&user=one%2Btwo%26three&hash=sample"
+    ctx.request_web_view = AsyncMock(
+        return_value={
+            "url": (
+                "https://app.example.test/#tgWebAppPlatform=android"
+                f"&tgWebAppData={urllib.parse.quote(init_data, safe='')}"
+                "&tgWebAppVersion=8.0"
+            )
+        }
+    )
+
+    with patch(
+        "community_plugins.mini_app_claim.main._perform_http_post",
+        return_value={"success": True},
+    ) as post:
+        assert await handle_mini_app_claim(ctx) is True
+
+    assert post.call_args.args[1] == {"init_data": init_data}
+    assert post.call_args.args[2]["X-Telegram-Init-Data"] == init_data
+
+
+@pytest.mark.asyncio
 async def test_claim_runtime_rejects_plaintext_endpoint_before_request(tmp_path):
     ctx = _make_plugin_ctx(
         params={"claim_url": "http://claim.example.test/v1/claim"},

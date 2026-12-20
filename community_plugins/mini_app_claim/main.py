@@ -327,6 +327,9 @@ def _perform_http_post(
             current_url = next_url
             continue
 
+        if not 200 <= status < 300:
+            raise ValueError(f"HTTP {status}")
+
         try:
             return json.loads(content.decode("utf-8"))
         except Exception:
@@ -463,13 +466,12 @@ async def handle_mini_app_claim(ctx: PluginContext) -> bool:
 
     init_data_raw = webview_res.get("init_data_raw")
     if not init_data_raw:
-        raw_url = webview_res.get("url", "")
-        if "#tgWebAppData=" in raw_url:
-            fragment = raw_url.split("#", 1)[1]
-            data_part = fragment.split("tgWebAppData=", 1)[1]
-            if "&" in data_part:
-                data_part = data_part.split("&", 1)[0]
-            init_data_raw = urllib.parse.unquote(data_part)
+        fragment = webview_res.get("url", "").partition("#")[2]
+        for parameter in fragment.split("&"):
+            name, separator, value = parameter.partition("=")
+            if separator and name == "tgWebAppData":
+                init_data_raw = urllib.parse.unquote(value)
+                break
 
     if not init_data_raw:
         ctx.log("[mini_app_claim] 未能解析到有效的 init_data_raw 凭证", level="ERROR")

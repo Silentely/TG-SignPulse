@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
+from urllib.parse import quote
 
 import pytest
 from pyrogram import raw
@@ -107,6 +109,62 @@ async def test_plugin_context_request_web_view_direct(from_bot_menu, url):
         "auth_date",
         "signature",
         "hash",
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("theme_params", [{}, {"bg_color": "#ffffff"}])
+async def test_plugin_context_request_web_view_serializes_theme_params(theme_params):
+    async def invoke(request):
+        assert request.write()
+        assert isinstance(request.theme_params, raw.types.DataJSON)
+        assert json.loads(request.theme_params.data) == theme_params
+        return SimpleNamespace(url="https://app.example.test")
+
+    ctx = PluginContext(
+        app=SimpleNamespace(
+            resolve_peer=AsyncMock(
+                return_value=raw.types.InputPeerUser(user_id=12345, access_hash=67890)
+            ),
+            invoke=invoke,
+        ),
+        chat_id=12345,
+        plugin_name="test_plugin",
+        context_version=2,
+    )
+
+    await ctx.request_web_view(
+        url="https://app.example.test", theme_params=theme_params
+    )
+
+
+@pytest.mark.asyncio
+async def test_plugin_context_request_web_view_extracts_only_init_data():
+    init_data = "query_id=test&user=one%2Btwo%26three&hash=sample"
+    url = (
+        "https://app.example.test/#prefix_tgWebAppData=ignored"
+        f"&tgWebAppData={quote(init_data, safe='')}"
+        "&tgWebAppPlatform=android&tgWebAppVersion=8.0"
+    )
+    ctx = PluginContext(
+        app=SimpleNamespace(
+            resolve_peer=AsyncMock(
+                return_value=raw.types.InputPeerUser(user_id=12345, access_hash=67890)
+            ),
+            invoke=AsyncMock(return_value=SimpleNamespace(url=url)),
+        ),
+        chat_id=12345,
+        plugin_name="test_plugin",
+        context_version=2,
+    )
+
+    result = await ctx.request_web_view(url="https://app.example.test")
+
+    assert result["init_data_raw"] == init_data
+    assert result["init_data_params"] == {
+        "query_id": "test",
+        "user": "one+two&three",
+        "hash": "sample",
     }
 
 
