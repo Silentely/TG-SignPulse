@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from pyrogram import raw
 
 from backend.services.telegram.login_phone import TelegramPhoneLoginMixin
 from backend.services.telegram.login_qr import TelegramQrLoginMixin
@@ -415,6 +417,151 @@ async def test_submit_qr_password_keeps_foreign_lock_locked(qr_service):
     assert client.disconnect_calls == 1
 
     lock.release()
+
+
+@pytest.mark.asyncio
+async def test_qr_start_uses_resolved_credentials_when_advanced_settings_are_omitted(
+    qr_service, monkeypatch
+):
+    monkeypatch.setattr(
+        qr_service,
+        "_normalize_login_token_expires",
+        TelegramPhoneLoginMixin._normalize_login_token_expires,
+        raising=False,
+    )
+    api_id = 12345
+    api_hash = "a" * 32
+    monkeypatch.delenv("TG_API_ID", raising=False)
+    monkeypatch.delenv("TG_API_HASH", raising=False)
+    monkeypatch.setattr(
+        "backend.utils.tg_session.get_account_credentials", lambda _: {}
+    )
+    monkeypatch.setattr(
+        "backend.services.telegram.login_qr.get_session_mode", lambda: "string"
+    )
+    monkeypatch.setattr(
+        "backend.services.telegram.login_qr.get_global_semaphore", _SemaphoreStub
+    )
+    monkeypatch.setattr("tg_signer.core.close_client_by_name", AsyncMock())
+
+    config_service = MagicMock()
+    config_service.get_telegram_config.return_value = {
+        "api_id": api_id,
+        "api_hash": api_hash,
+    }
+    config_service.get_global_proxy.return_value = None
+    config_service.require_proxy_for_telegram.return_value = False
+    monkeypatch.setattr(
+        "backend.services.config.get_config_service", lambda: config_service
+    )
+
+    async def invoke(request):
+        assert isinstance(request, raw.functions.auth.ExportLoginToken)
+        assert request.write()
+        assert (request.api_id, request.api_hash) == (api_id, api_hash)
+        return raw.types.auth.LoginToken(expires=int(time.time()) + 60, token=b"qr")
+
+    client = _FakeLoginClient(connected=False)
+    client.initialize = AsyncMock()
+    client.add_handler = MagicMock(return_value=None)
+    client.invoke = AsyncMock(side_effect=invoke)
+    client_factory = MagicMock(return_value=client)
+    monkeypatch.setattr("pyrogram.Client", client_factory)
+
+    result = await qr_service.start_qr_login("new_qr_account")
+    try:
+        assert result["qr_uri"] == "tg://login?token=cXI="
+        assert client_factory.call_args.kwargs["api_id"] == api_id
+        assert client_factory.call_args.kwargs["api_hash"] == api_hash
+        client.invoke.assert_awaited_once()
+    finally:
+        await qr_service._cleanup_qr_login(result["login_id"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["constructor", "cancel_connect"])
+async def test_qr_start_releases_lock_and_allows_retry(
+    qr_service, monkeypatch, failure
+):
+    account = "qr_start_retry"
+    lock = get_account_lock(account)
+    monkeypatch.setattr(
+        qr_service,
+        "_normalize_login_token_expires",
+        TelegramPhoneLoginMixin._normalize_login_token_expires,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        "backend.services.telegram.login_qr.get_session_mode", lambda: "string"
+    )
+    monkeypatch.setattr(
+        "backend.services.telegram.login_qr.get_global_semaphore", _SemaphoreStub
+    )
+    monkeypatch.setattr("tg_signer.core.close_client_by_name", AsyncMock())
+    config_service = MagicMock()
+    config_service.get_global_proxy.return_value = None
+    config_service.require_proxy_for_telegram.return_value = False
+    monkeypatch.setattr(
+        "backend.services.config.get_config_service", lambda: config_service
+    )
+
+    retry_client = _FakeLoginClient(connected=False)
+    retry_client.initialize = AsyncMock()
+    retry_client.add_handler = MagicMock(return_value=None)
+    retry_client.invoke = AsyncMock(
+        return_value=raw.types.auth.LoginToken(
+            expires=int(time.time()) + 60, token=b"qr"
+        )
+    )
+    connect_started = asyncio.Event()
+    interrupted_client = _FakeLoginClient(connected=False)
+
+    async def connect():
+        connect_started.set()
+        await asyncio.Future()
+
+    interrupted_client.connect = connect
+    first_result = (
+        RuntimeError("client construction failed")
+        if failure == "constructor"
+        else interrupted_client
+    )
+    monkeypatch.setattr(
+        "pyrogram.Client", MagicMock(side_effect=[first_result, retry_client])
+    )
+
+    async def start():
+        return await qr_service.start_qr_login(account, api_id=12345, api_hash="a" * 32)
+
+    if failure == "constructor":
+        with pytest.raises(
+            (RuntimeError, ValueError), match="client construction failed"
+        ):
+            await start()
+    else:
+        pending = asyncio.create_task(start())
+        try:
+            await asyncio.wait_for(connect_started.wait(), timeout=3)
+            assert lock.locked()
+        finally:
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+
+    try:
+        assert not lock.locked()
+        assert not _qr_login_sessions
+        result = await asyncio.wait_for(start(), timeout=3)
+        try:
+            assert result["qr_uri"] == "tg://login?token=cXI="
+            assert lock.locked()
+            retry_client.invoke.assert_awaited_once()
+        finally:
+            await qr_service._cleanup_qr_login(result["login_id"])
+        assert not lock.locked()
+    finally:
+        if lock.locked():
+            lock.release()
 
 
 @pytest.mark.asyncio

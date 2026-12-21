@@ -24,7 +24,7 @@ type DebugExport = Omit<ApiSchema<'DebugExport'>, 'actions' | 'steps'> & {
   steps?: FlowStep[]
 }
 
-const base = '/sign-tasks/debug/sessions'
+const base = '/debug-sessions'
 const sessionPath = (id: string) => `${base}/${encodeURIComponent(id)}`
 // 一张卡可能包含 3600 秒回复等待、300 秒延时和动作执行预算。
 const STEP_TIMEOUT_MS = 75 * 60_000

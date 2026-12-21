@@ -8,6 +8,7 @@ import {
   resolveDebugStep,
   stepDebugSession,
 } from '../lib/api/debug-sessions'
+import type { OpenApiPaths } from '../lib/api/openapi-types'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -28,7 +29,7 @@ it('发送版本化调试请求，并编码会话路径', async () => {
   await exportDebugSession('a/b')
   await cancelDebugSession('a/b', cancel)
 
-  const base = '/api/sign-tasks/debug/sessions'
+  const base = '/api/debug-sessions' satisfies keyof OpenApiPaths
   const session = `${base}/a%2Fb`
   expect(fetch.mock.calls.map((args) => {
     const [url, init] = args as unknown as [string, RequestInit]

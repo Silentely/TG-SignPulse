@@ -574,31 +574,30 @@ class TelegramQrLoginMixin:
             if value.get("account_name") == account_name:
                 await self._cleanup_qr_login(key)
 
+        login_id = None
+        staging_base = None
+        client = None
+        started = False
         try:
-            await asyncio.wait_for(account_lock.acquire(), timeout=15.0)
-        except asyncio.TimeoutError:
-            raise ValueError(f"账号 {account_name} 正在被后台任务占用，请稍后再试")
-        lock_lease.mark_owned()
+            try:
+                await asyncio.wait_for(lock_lease.acquire(), timeout=15.0)
+            except asyncio.TimeoutError:
+                raise ValueError(
+                    f"账号 {account_name} 正在被后台任务占用，请稍后再试"
+                ) from None
 
-        def _release_account_lock() -> None:
-            lock_lease.release()
+            # 清理后台客户端
+            with contextlib.suppress(Exception):
+                await close_client_by_name(account_name, workdir=self.session_dir)
 
-        # 清理后台客户端
-        try:
-            await close_client_by_name(account_name, workdir=self.session_dir)
-        except Exception:
-            pass
+            # API credentials：高级设置显式凭据优先，留空回退账号/全局解析链
+            from backend.services.config import get_config_service
+            from backend.services.telegram.credentials import (
+                parse_credential_pair,
+                resolve_telegram_credentials,
+            )
 
-        # API credentials：高级设置显式凭据优先，留空回退账号/全局解析链
-        from backend.services.config import get_config_service
-
-        config_service = get_config_service()
-        from backend.services.telegram.credentials import (
-            parse_credential_pair,
-            resolve_telegram_credentials,
-        )
-
-        try:
+            config_service = get_config_service()
             provided_pair = parse_credential_pair(
                 api_id, api_hash, source="account", account_name=account_name
             )
@@ -613,58 +612,37 @@ class TelegramQrLoginMixin:
             )
             api_id_value = credentials.api_id
             api_hash_value = credentials.api_hash
-        except ValueError as exc:
-            _release_account_lock()
-            raise ValueError(str(exc)) from None
 
-        if not proxy:
-            global_proxy = config_service.get_global_proxy()
-            if global_proxy:
-                proxy = global_proxy
-
-        proxy_dict = build_proxy_dict(proxy) if proxy else None
-        if proxy and not proxy_dict:
-            _release_account_lock()
-            raise ValueError(
-                "PROXY_INVALID_BLOCKED: Configured proxy string is invalid"
-            )
-        if config_service.require_proxy_for_telegram() and not proxy_dict:
-            _release_account_lock()
-            raise ValueError(
-                "PROXY_REQUIRED_BLOCKED: Global policy requires a proxy for Telegram connections"
-            )
-
-        if proxy_dict:
-            try:
+            if not proxy:
+                proxy = config_service.get_global_proxy()
+            proxy_dict = build_proxy_dict(proxy) if proxy else None
+            if proxy and not proxy_dict:
+                raise ValueError(
+                    "PROXY_INVALID_BLOCKED: Configured proxy string is invalid"
+                )
+            if config_service.require_proxy_for_telegram() and not proxy_dict:
+                raise ValueError(
+                    "PROXY_REQUIRED_BLOCKED: Global policy requires a proxy for Telegram connections"
+                )
+            if proxy_dict:
                 await self.verify_account_proxy(account_name, proxy_dict)
-            except Exception:
-                _release_account_lock()
-                raise
 
-        # 登录使用暂存 Session：授权成功后才原子替换正式文件，
-        # 失败/过期时保留账号原有 Session。
-        login_id = secrets.token_urlsafe(16)
-        staging_base = None
-        if session_mode == "file":
-            staging_base = self.session_dir / (
-                f".qr_{account_name}_{login_id.replace('-', '')[:12]}"
+            # 登录使用暂存 Session，授权成功后才原子替换正式文件。
+            login_id = secrets.token_urlsafe(16)
+            if session_mode == "file":
+                staging_base = self.session_dir / (
+                    f".qr_{account_name}_{login_id.replace('-', '')[:12]}"
+                )
+            session_path = str(staging_base or self.session_dir / account_name)
+            client = Client(
+                name=session_path,
+                api_id=api_id_value,
+                api_hash=api_hash_value,
+                proxy=proxy_dict,
+                in_memory=session_mode == "string",
+                no_updates=False,  # QR 登录依赖 UpdateLoginToken
             )
-            session_path = str(staging_base)
-        else:
-            session_path = str(self.session_dir / account_name)
 
-        client_kwargs = {
-            "name": session_path,
-            "api_id": api_id_value,
-            "api_hash": api_hash_value,
-            "proxy": proxy_dict,
-            "in_memory": session_mode == "string",
-        }
-        # QR 登录依赖 UpdateLoginToken，必须启用 updates（无论 session 模式）
-        client_kwargs["no_updates"] = False
-        client = Client(**client_kwargs)
-
-        try:
             async with global_semaphore:
                 await client.connect()
 
@@ -677,7 +655,7 @@ class TelegramQrLoginMixin:
 
                 result = await client.invoke(
                     raw.functions.auth.ExportLoginToken(
-                        api_id=api_id, api_hash=api_hash, except_ids=[]
+                        api_id=api_id_value, api_hash=api_hash_value, except_ids=[]
                     )
                 )
 
@@ -772,6 +750,7 @@ class TelegramQrLoginMixin:
                 description=f"QR login expiry watcher {login_id}",
             )
 
+            started = True
             return {
                 "login_id": login_id,
                 "qr_uri": qr_uri,
@@ -779,27 +758,32 @@ class TelegramQrLoginMixin:
             }
 
         except FloodWait as e:
-            try:
-                await client.disconnect()
-            except Exception:
-                pass
-            if staging_base is not None:
-                from backend.utils.tg_session import cleanup_staging_session
-
-                cleanup_staging_session(staging_base)
-            _release_account_lock()
             raise ValueError(f"请求过于频繁，请等待 {e.value} 秒后重试")
+        except ValueError:
+            raise
         except Exception as e:
-            try:
-                await client.disconnect()
-            except Exception:
-                pass
-            if staging_base is not None:
-                from backend.utils.tg_session import cleanup_staging_session
-
-                cleanup_staging_session(staging_base)
-            _release_account_lock()
             raise ValueError(f"获取二维码失败: {str(e)}")
+        finally:
+            if not started and lock_lease.owned:
+                try:
+                    if login_id is not None and login_id in _qr_login_sessions:
+                        await self._cleanup_qr_login(login_id)
+                    elif client is not None:
+                        try:
+                            await client.disconnect()
+                        except Exception:
+                            # connect 可能在打开存储后、标记已连接前被取消。
+                            with contextlib.suppress(Exception):
+                                await client.storage.close()
+                finally:
+                    try:
+                        if staging_base is not None:
+                            from backend.utils.tg_session import cleanup_staging_session
+
+                            cleanup_staging_session(staging_base)
+                    finally:
+                        if lock_lease.owned:
+                            lock_lease.release()
 
     async def get_qr_login_status(self, login_id: str) -> Dict[str, Any]:
         from pyrogram import raw
