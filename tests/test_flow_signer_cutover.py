@@ -10,36 +10,75 @@ from tg_signer.config import (
     SignChatV3,
 )
 from tg_signer.context_vars import task_retry_count_var
+from tg_signer.core.flow_checkpoint_adapter import InMemoryCheckpointSink
+from tg_signer.core.flow_durable_binding import (
+    DurableRunBinding,
+    reset_durable_binding,
+    set_durable_binding,
+)
 from tg_signer.core.flow_models import ExecutionGraph
+from tg_signer.core.flow_side_effects import InMemoryOperationIntentSink
+from tg_signer.core.operation_receipts import mark_operation_attempted
 from tg_signer.core.runtime import UserSigner
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("config_source", ["actions", "panel_steps", "durable_steps"])
 @pytest.mark.parametrize(
     "delivery", ["history", "late_history", "live", "old", "other_command", "human"]
 )
-async def test_private_bot_busy_reply_recovery(delivery, monkeypatch):
+async def test_private_bot_busy_reply_recovery(delivery, config_source, monkeypatch):
+    actions = [
+        SendTextAction(
+            text="/checkin",
+            wait_for_reply=True,
+            reply_success_patterns=["签到成功"],
+            reply_retry_keywords=["当前签到人数较多"],
+            reply_retry_max_attempts=1,
+        )
+    ]
+    panel_steps = [
+        {
+            "step_id": "step_0",
+            "node_type": "action",
+            "action_type": "SEND_TEXT",
+            "params": {"text": "/checkin"},
+            "next_step_id": "step_0_wait",
+        },
+        {
+            "step_id": "step_0_wait",
+            "node_type": "wait_event",
+            "event_type": "ANY",
+            "timeout_seconds": 30,
+            "success_patterns": ["签到成功"],
+            "retry_keywords": ["当前签到人数较多"],
+            "retry_interval": 11,
+            "max_retries": 1,
+            "next_step_id": "COMPLETE",
+            "on_failure_step_id": "FAIL",
+        },
+    ]
     chat = SignChatV3(
         chat_id=88888,
-        actions=[
-            SendTextAction(
-                text="/checkin",
-                wait_for_reply=True,
-                reply_success_patterns=["签到成功"],
-                reply_retry_keywords=["当前签到人数较多"],
-                reply_retry_max_attempts=1,
-            )
-        ],
         execution_engine="v4",
+        **(
+            {"actions": actions}
+            if config_source == "actions"
+            else {"steps": panel_steps}
+        ),
     )
     graph = ExecutionGraph.compile(chat)
     wait = graph.nodes["step_0_wait"]
+    if config_source != "actions":
+        assert wait.action_node_id is None
+        assert wait.retry_interval == 11
     wait.timeout_seconds = 0.2
     wait.retry_interval = 0.001
     monkeypatch.setattr(ExecutionGraph, "compile", lambda chat: graph)
 
     signer = UserSigner.__new__(UserSigner)
     signer._account = "test_acc"
+    signer.task_name = "checkin"
     signer.context = signer.ensure_ctx()
     signer.context.sign_chats[chat.chat_id].append(chat)
     signer.log = MagicMock()
@@ -53,6 +92,8 @@ async def test_private_bot_busy_reply_recovery(delivery, monkeypatch):
 
     async def send(chat, action, next_action=None):
         nonlocal sends, reply
+        mark_operation_attempted()
+        signer.context.pulseflow_side_effect_started = True
         sends += 1
         sent_id = sends * 10
         reply = SimpleNamespace(
@@ -77,13 +118,31 @@ async def test_private_bot_busy_reply_recovery(delivery, monkeypatch):
     signer.wait_for = send
     signer.app = SimpleNamespace(get_chat_history=history)
 
+    binding = (
+        DurableRunBinding(
+            run_id="test-reply-recovery",
+            account_name=signer._account,
+            task_name=signer.task_name,
+            checkpoint_sink=InMemoryCheckpointSink(),
+            intent_sink=InMemoryOperationIntentSink(),
+        )
+        if config_source == "durable_steps"
+        else None
+    )
+    token = set_durable_binding(binding)
+    try:
+        if delivery in {"old", "other_command", "human"}:
+            with pytest.raises(RuntimeError, match="未收到机器人的任何回复消息"):
+                await signer._run_pulseflow_chat(chat)
+        else:
+            assert await signer._run_pulseflow_chat(chat) is True
+    finally:
+        reset_durable_binding(token)
+
     if delivery in {"old", "other_command", "human"}:
-        with pytest.raises(RuntimeError, match="未收到机器人的任何回复消息"):
-            await signer._run_pulseflow_chat(chat)
         assert sends == 1
         assert history_requests == 2
     else:
-        assert await signer._run_pulseflow_chat(chat) is True
         assert signer.context.last_received_text == "签到成功"
         assert sends == 2
         assert (

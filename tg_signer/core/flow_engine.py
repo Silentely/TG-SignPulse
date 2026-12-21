@@ -1633,6 +1633,17 @@ class PulseFlowEngine:
             deadline = time.perf_counter() + timeout
             history_checks = 0
             recovery_windows = (min(5.0, timeout / 2), min(1.0, timeout / 4))
+            recovery_action_id = node.action_node_id
+            if not recovery_action_id and graph is not None and ctx.step_history:
+                # 面板保存的等待步骤可能省略关联。只接受本轮直接进入等待的成功动作。
+                previous = ctx.step_history[-1]
+                predecessor = graph.nodes.get(previous.node_id)
+                if (
+                    previous.status == NodeStatus.SUCCESS
+                    and isinstance(predecessor, ActionNode)
+                    and predecessor.next_node_id == node.id
+                ):
+                    recovery_action_id = predecessor.id
             while True:
                 gap = _delivery_gap()
                 if gap is not None:
@@ -1650,7 +1661,7 @@ class PulseFlowEngine:
                     and (node.event_type or "ANY").upper()
                     in {"ANY", "ALL", "NEW_MESSAGE"}
                     and sent is not None
-                    and sent[0] == node.action_node_id
+                    and sent[0] == recovery_action_id
                     and str(sent[1]) == str(chat_id)
                 )
                 recovery_window = recovery_windows[history_checks] if can_recover else 0
