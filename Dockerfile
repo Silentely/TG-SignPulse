@@ -15,20 +15,10 @@ RUN pnpm --dir frontend run build
 # Python 3.11：与 .github/workflows/docker.yml 的测试基线、uv.lock 解析目标一致。
 FROM python:3.11-slim AS production
 
-# Version and build time metadata injected via build args (e.g. CI / Docker build).
-ARG APP_VERSION=dev
-ARG GIT_SHA=unknown
-ARG GIT_BRANCH=unknown
-ARG BUILD_TIME=unknown
-
 ENV PYTHONDONTWRITEBYTECODE=1 \
   PYTHONUNBUFFERED=1 \
   TZ=Asia/Shanghai \
-  TG_SIGNER_DATA_DIR=/data \
-  APP_VERSION=${APP_VERSION} \
-  GIT_SHA=${GIT_SHA} \
-  GIT_BRANCH=${GIT_BRANCH} \
-  BUILD_TIME=${BUILD_TIME}
+  TG_SIGNER_DATA_DIR=/data
 
 WORKDIR /app
 
@@ -83,6 +73,16 @@ RUN chmod +x /entrypoint.sh
 
 # 运行期由 entrypoint.sh 降权至 app (10001:10001) 并启动同 UID 的 tini 和 Uvicorn。
 # 入口保持 root 以便在启动时自动自愈挂载卷中历史文件的属主与读写权限（兼容旧版本平滑升级）。
+
+# CI build metadata changes independently of the dependency and package layers.
+ARG APP_VERSION=dev
+ARG GIT_SHA=unknown
+ARG GIT_BRANCH=unknown
+ARG BUILD_TIME=unknown
+ENV APP_VERSION=${APP_VERSION} \
+  GIT_SHA=${GIT_SHA} \
+  GIT_BRANCH=${GIT_BRANCH} \
+  BUILD_TIME=${BUILD_TIME}
 
 EXPOSE 8080
 

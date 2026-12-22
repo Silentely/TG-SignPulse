@@ -7,6 +7,14 @@ on:
       - "tg_signer/**"
       - "tests/**"
       - "frontend/**"
+      - ".dockerignore"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "docs/package.json"
+      - "scripts/reset_user_passkeys.py"
+      - "plugins/**"
+      - "community_plugins/**"
       - "Dockerfile"
       - "docker-compose.yml"
       - "docker/**"
@@ -22,6 +30,14 @@ on:
       - "tests/**"
       - "tools/**"
       - "frontend/**"
+      - ".dockerignore"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "docs/package.json"
+      - "scripts/reset_user_passkeys.py"
+      - "plugins/**"
+      - "community_plugins/**"
       - "Dockerfile"
       - "docker-compose.yml"
       - ".nvmrc"
@@ -36,12 +52,10 @@ on:
 
 permissions:
   contents: read
-  packages: write
-  actions: write  # cleanup-old-runs 删除本工作流历史运行记录
 
 concurrency:
-  group: docker-build-${{ github.ref }}
-  cancel-in-progress: true
+  group: docker-build-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -56,6 +70,7 @@ jobs:
         with:
           python-version: "3.11"
           cache: "pip"
+          cache-dependency-path: uv.lock
 
       # 从 uv.lock 导出固定版本安装，与 Docker 生产镜像共用同一份依赖解析结果，
       # 避免「CI 绿、镜像里同一组合挂掉」的漂移（曾因 fastapi 0.109.2 + httpx 0.28
@@ -101,6 +116,7 @@ jobs:
             --ignore=tools --timeout=60 \
             --cov=tg_signer --cov=backend \
             --cov-append \
+            --durations=15 \
             --cov-fail-under=40 \
             --cov-report=xml:coverage.xml \
             --cov-report=term-missing
@@ -137,51 +153,19 @@ jobs:
         run: pnpm test
 
   docker-smoke:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    name: Docker smoke (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 18
     permissions:
       contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(startsWith(github.ref, 'refs/tags/v') && '[{"arch":"amd64","runner":"ubuntu-24.04"},{"arch":"arm64","runner":"ubuntu-24.04-arm"}]' || '[{"arch":"amd64","runner":"ubuntu-24.04"}]') }}
     steps:
       - uses: actions/checkout@v5
-
       - uses: docker/setup-buildx-action@v4
-
-      - name: Build local smoke image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          load: true
-          tags: tg-signpulse:smoke
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Verify standalone container
-        run: bash docker/smoke.sh tg-signpulse:smoke
-
-  # 镜像构建：
-  # - main 分支推送：main + main-<sha>（稳定主干滚动镜像）
-  # - v* 标签：vX.Y.Z + latest（正式发版，多架构）
-  # - dev 分支：dev + dev-<sha>（预发滚动镜像）
-  build-and-push:
-    needs: [test, frontend-test, docker-smoke]
-    if: >
-      github.event_name == 'workflow_dispatch' ||
-      startsWith(github.ref, 'refs/tags/v') ||
-      github.ref == 'refs/heads/main' ||
-      github.ref == 'refs/heads/dev'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-        # 仅正式 tag 启用 QEMU（ARM）
-        if: startsWith(github.ref, 'refs/tags/v')
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
 
       - name: Compute image tags
         id: vars
@@ -191,12 +175,7 @@ jobs:
           image="ghcr.io/${owner}/tg-signpulse"
           short_sha="${GITHUB_SHA::12}"
 
-          # 平台：正式 tag 双架构；main / dev / 手动触发仅 amd64
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            echo "platforms=linux/amd64,linux/arm64" >> "${GITHUB_OUTPUT}"
-          else
-            echo "platforms=linux/amd64" >> "${GITHUB_OUTPUT}"
-          fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
 
           # 镜像标签策略：
           # - v* tag：正式发版 → vX.Y.Z + latest
@@ -250,107 +229,168 @@ jobs:
           echo "app_version=${app_version}" >> "${GITHUB_OUTPUT}"
           echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "${GITHUB_OUTPUT}"
 
-      - name: Login to GHCR
-        uses: docker/login-action@v4
+      - uses: docker/login-action@v4
+        if: github.event_name != 'pull_request'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push
+      - name: Build standalone image once
+        id: build
         uses: docker/build-push-action@v7
         with:
           context: .
-          push: true
-          platforms: ${{ steps.vars.outputs.platforms }}
-          tags: ${{ steps.vars.outputs.tags }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          platforms: linux/${{ matrix.arch }}
+          load: ${{ github.event_name == 'pull_request' }}
+          tags: ${{ github.event_name == 'pull_request' && 'tg-signpulse:smoke' || '' }}
+          outputs: ${{ github.event_name != 'pull_request' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', steps.vars.outputs.image) || '' }}
+          cache-from: type=gha,scope=tg-signpulse-${{ matrix.arch }}
+          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode=max,scope=tg-signpulse-{0}', matrix.arch) || '' }}
           build-args: |
             GIT_SHA=${{ github.sha }}
             GIT_BRANCH=${{ github.ref_name }}
             APP_VERSION=${{ steps.vars.outputs.app_version }}
             BUILD_TIME=${{ steps.vars.outputs.build_time }}
 
-  # 每次本工作流运行结束后清理历史：至少保留最近 3 次已完成记录，并删除 3 天前的其余记录。
-  # 无 schedule；不依赖构建是否成功/跳过。
-  cleanup-old-runs:
-    name: Cleanup old workflow runs
-    needs: [test, frontend-test, docker-smoke, build-and-push]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Delete old Docker Image runs
+      - name: Verify standalone container
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          WORKFLOW_FILE: docker.yml
-          KEEP_MINIMUM: "3"
-          RETAIN_DAYS: "3"
-          CURRENT_RUN_ID: ${{ github.run_id }}
+          REPOSITORY: ${{ steps.vars.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          image=tg-signpulse:smoke
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+            image="$REPOSITORY@$DIGEST"
+            docker pull "$image"
+          fi
+          bash docker/smoke.sh "$image"
+
+      - name: Record verified digest
+        if: github.event_name != 'pull_request'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p digests
+          printf '%s\n' "$DIGEST" > digests/${{ matrix.arch }}
+      - uses: actions/upload-artifact@v6
+        if: github.event_name != 'pull_request'
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digests/${{ matrix.arch }}
+          retention-days: 3
+          if-no-files-found: error
+
+  build-and-push:
+    needs: [test, frontend-test, docker-smoke]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: tg-signpulse-promotion-${{ startsWith(github.ref, 'refs/tags/') && 'release' || github.ref }}
+      queue: max
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Compute image tags
+        id: vars
         shell: bash
         run: |
-          set -euo pipefail
+          owner="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          image="ghcr.io/${owner}/tg-signpulse"
+          short_sha="${GITHUB_SHA::12}"
 
-          echo "Listing completed runs for workflow ${WORKFLOW_FILE} (keep>=${KEEP_MINIMUM}, retain_days=${RETAIN_DAYS})"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
 
-          # 按时间倒序，最多取 100 条已完成运行
-          runs_json="$(
-            gh run list \
-              --repo "${GH_REPO}" \
-              --workflow "${WORKFLOW_FILE}" \
-              --status completed \
-              --limit 100 \
-              --json databaseId,createdAt,displayTitle,conclusion
-          )"
-
-          count="$(echo "${runs_json}" | jq 'length')"
-          echo "Found ${count} completed run(s)"
-          if [[ "${count}" -eq 0 ]]; then
-            echo "Nothing to clean"
-            exit 0
+          # 镜像标签策略：
+          # - v* tag：正式发版 → vX.Y.Z + latest
+          # - main 分支：main + main-<sha>
+          # - dev 分支：dev + dev-<sha>
+          # - workflow_dispatch：按当前 ref 走对应分支规则
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            {
+              echo "tags<<EOF"
+              echo "${image}:${GITHUB_REF_NAME}"
+              echo "${image}:latest"
+              echo "EOF"
+            } >> "${GITHUB_OUTPUT}"
+          elif [[ "${GITHUB_REF_NAME}" == "main" ]]; then
+            {
+              echo "tags<<EOF"
+              echo "${image}:main"
+              echo "${image}:main-${short_sha}"
+              echo "EOF"
+            } >> "${GITHUB_OUTPUT}"
+          elif [[ "${GITHUB_REF_NAME}" == "dev" ]]; then
+            {
+              echo "tags<<EOF"
+              echo "${image}:dev"
+              echo "${image}:dev-${short_sha}"
+              echo "EOF"
+            } >> "${GITHUB_OUTPUT}"
+          else
+            safe_ref="$(echo "${GITHUB_REF_NAME}" | tr '[:upper:]' '[:lower:]' | sed 's#[^a-z0-9._-]#-#g')"
+            {
+              echo "tags<<EOF"
+              echo "${image}:test-${safe_ref}"
+              echo "${image}:test-${short_sha}"
+              echo "EOF"
+            } >> "${GITHUB_OUTPUT}"
           fi
 
-          now_epoch="$(date -u +%s)"
-          cutoff_epoch="$((now_epoch - RETAIN_DAYS * 86400))"
-          deleted=0
-          kept=0
-          skipped_young=0
-
-          # 索引 0 为最新：前 KEEP_MINIMUM 条始终保留；其余仅当 createdAt 早于 cutoff 时删除
-          while IFS=$'\t' read -r run_id created_at; do
-            [[ -n "${run_id}" ]] || continue
-            # 绝不删除当前这次运行（正常为 in_progress，一般不在 completed 列表里）
-            if [[ "${run_id}" == "${CURRENT_RUN_ID}" ]]; then
-              echo "Skip current run ${run_id}"
-              continue
+          # 版本号：tag 用 ref 名；否则从 tg_signer/version.py 读取 __version__
+          # 注意：勿在 YAML run 块内嵌套含引号的 Python heredoc，会导致 workflow 解析失败
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            app_version="${GITHUB_REF_NAME}"
+          else
+            app_version="$(sed -n 's/^__version__[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' tg_signer/version.py | head -1)"
+            if [[ -z "${app_version}" ]]; then
+              app_version="$(sed -n "s/^__version__[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" tg_signer/version.py | head -1)"
             fi
-
-            kept=$((kept + 1))
-            if [[ "${kept}" -le "${KEEP_MINIMUM}" ]]; then
-              echo "Keep recent #${kept}: ${run_id} (${created_at})"
-              continue
+            if [[ -z "${app_version}" ]]; then
+              app_version="0.0.0"
             fi
+          fi
+          echo "app_version=${app_version}" >> "${GITHUB_OUTPUT}"
+          echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "${GITHUB_OUTPUT}"
 
-            created_epoch="$(date -u -d "${created_at}" +%s 2>/dev/null || date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "${created_at}" +%s 2>/dev/null || echo 0)"
-            if [[ "${created_epoch}" -eq 0 ]]; then
-              echo "Skip unparsable date for run ${run_id}: ${created_at}"
-              continue
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+      - name: Publish smoke-tested manifests
+        env:
+          IMAGE: ${{ steps.vars.outputs.image }}
+          TAGS: ${{ steps.vars.outputs.tags }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/* ]]; then
+            current=$(git ls-remote --exit-code origin "$GITHUB_REF")
+            if [[ "${current%%$'\t'*}" != "$GITHUB_SHA" ]]; then
+              echo "::notice::A newer commit is already the branch head"
+              exit 0
             fi
-
-            if [[ "${created_epoch}" -ge "${cutoff_epoch}" ]]; then
-              echo "Keep (within ${RETAIN_DAYS}d): ${run_id} (${created_at})"
-              skipped_young=$((skipped_young + 1))
-              continue
-            fi
-
-            echo "Delete old run ${run_id} (${created_at})"
-            if gh api --method DELETE "repos/${GH_REPO}/actions/runs/${run_id}" >/dev/null; then
-              deleted=$((deleted + 1))
-            else
-              echo "Warning: failed to delete run ${run_id}" >&2
-            fi
-          done < <(echo "${runs_json}" | jq -r '.[] | "\(.databaseId)\t\(.createdAt)"')
-
-          echo "Cleanup done: deleted=${deleted}, recent_kept_slots=${KEEP_MINIMUM}, young_extra_kept=${skipped_young}"
+          fi
+          platforms=(amd64)
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then platforms+=(arm64); fi
+          sources=()
+          for platform in "${platforms[@]}"; do
+            digest=$(cat "digests/$platform")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            sources+=("$IMAGE@$digest")
+          done
+          args=()
+          while IFS= read -r tag; do
+            [[ -n "$tag" ]] && args+=(--tag "$tag")
+          done <<< "$TAGS"
+          test "${#args[@]}" -gt 0
+          docker buildx imagetools create --prefer-index=false "${args[@]}" "${sources[@]}"
