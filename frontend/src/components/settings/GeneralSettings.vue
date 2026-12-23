@@ -62,21 +62,17 @@ const onStringInput = (key: keyof SettingsFormState, e: Event) => {
 
 <template>
   <section class="ui-card p-6">
-    <div class="mb-6 border-b border-[var(--sp-border)] pb-3 flex items-center justify-between gap-3">
-      <div class="flex items-start gap-3 min-w-0">
-        <span class="ui-section-icon" aria-hidden="true"><Settings2 class="w-3.5 h-3.5" /></span>
-        <div class="min-w-0">
-          <h2 class="text-base font-medium text-[var(--sp-text)] font-semibold">{{ t('settings.general') }}</h2>
-          <p class="text-[10px] text-[var(--sp-text-muted)] mt-1">{{ t('settings.generalDesc') }}</p>
-        </div>
+    <div class="mb-5 border-b border-[var(--sp-border)] pb-3 flex items-start sm:items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <span class="ui-section-icon shrink-0" aria-hidden="true"><Settings2 class="w-3.5 h-3.5" /></span>
+        <h2 class="text-base font-semibold text-[var(--sp-text)] break-words sm:truncate" :title="t('settings.general')">{{ t('settings.general') }}</h2>
       </div>
       <span v-if="loading" class="text-xs text-[var(--sp-text-muted)] shrink-0">{{ t('common.saving') }}</span>
     </div>
-    <div class="space-y-5">
+    <div class="space-y-4">
       <div class="space-y-1.5">
-        <label class="ui-label" for="settings-log-retention">{{ t('settings.logRetention') }}</label>
-        <input id="settings-log-retention" :value="modelValue.logDays" @input="onNumberInput('logDays', $event)" type="number" :placeholder="t('settings.logRetentionPlaceholder')" class="ui-input">
-        <p class="text-[10px] text-[var(--sp-text-muted)]">{{ t('settings.logRetentionHint') }}</p>
+        <label class="ui-label" for="settings-log-retention" :title="t('settings.logRetentionHint')">{{ t('settings.logRetention') }}</label>
+        <input id="settings-log-retention" :value="modelValue.logDays" @input="onNumberInput('logDays', $event)" type="number" :placeholder="t('settings.logRetentionPlaceholder')" :title="t('settings.logRetentionHint')" class="ui-input">
       </div>
       <div class="space-y-1.5">
         <label class="ui-label" for="settings-data-dir">{{ t('settings.dataDir') }}</label>
@@ -88,7 +84,7 @@ const onStringInput = (key: keyof SettingsFormState, e: Event) => {
       </div>
       <div class="flex items-center justify-between gap-3">
         <div>
-          <label class="text-xs text-[var(--sp-text-secondary)] block" for="settings-require-proxy-for-telegram">{{ t('settings.requireProxyForTelegram') }}</label>
+          <label class="text-xs font-medium text-[var(--sp-text-secondary)] block" for="settings-require-proxy-for-telegram">{{ t('settings.requireProxyForTelegram') }}</label>
           <p class="text-[10px] text-[var(--sp-text-muted)] mt-1">{{ t('settings.requireProxyForTelegramHint') }}</p>
         </div>
         <button
@@ -109,22 +105,21 @@ const onStringInput = (key: keyof SettingsFormState, e: Event) => {
         <input id="settings-concurrency" :value="modelValue.concurrency" @input="onNumberInput('concurrency', $event)" type="number" min="1" max="10" :placeholder="t('settings.concurrencyPlaceholder')" class="ui-input">
       </div>
       <div class="space-y-1.5">
-        <label class="ui-label" for="settings-sign-interval">{{ t('settings.signInterval') }}</label>
-        <input id="settings-sign-interval" :value="modelValue.checkInterval" @input="onStringInput('checkInterval', $event)" type="number" min="0" max="3600" :placeholder="t('settings.signIntervalPlaceholder')" class="ui-input">
-        <p class="text-[10px] text-[var(--sp-text-muted)]">{{ t('settings.signIntervalHint') }}</p>
+        <label class="ui-label" for="settings-sign-interval" :title="t('settings.signIntervalHint')">{{ t('settings.signInterval') }}</label>
+        <input id="settings-sign-interval" :value="modelValue.checkInterval" @input="onStringInput('checkInterval', $event)" type="number" min="0" max="3600" :placeholder="t('settings.signIntervalPlaceholder')" :title="t('settings.signIntervalHint')" aria-describedby="settings-sign-interval-hint" class="ui-input">
+        <span id="settings-sign-interval-hint" class="sr-only">{{ t('settings.signIntervalHint') }}</span>
       </div>
       <div class="p-3.5 bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] rounded-[var(--sp-radius-sm)] space-y-3">
         <div class="flex items-center justify-between gap-3">
-          <div>
-            <label class="text-xs text-[var(--sp-text-secondary)] block">{{ t('settings.deviceKeepalive') }}</label>
-            <p class="text-[10px] text-[var(--sp-text-muted)] mt-1">{{ t('settings.deviceKeepaliveDesc') }}</p>
-          </div>
+          <label class="text-xs font-medium text-[var(--sp-text-secondary)] block" for="settings-device-keepalive-days" :title="t('settings.deviceKeepaliveDesc')">{{ t('settings.deviceKeepalive') }}</label>
+          <span id="settings-device-keepalive-desc" class="sr-only">{{ t('settings.deviceKeepaliveDesc') }}</span>
           <button
             type="button"
             class="ui-switch"
             role="switch"
             :aria-label="t('settings.deviceKeepalive')"
             :aria-checked="modelValue.deviceKeepaliveEnabled"
+            aria-describedby="settings-device-keepalive-desc"
             :class="modelValue.deviceKeepaliveEnabled ? 'ui-switch-on' : ''"
             @click="update('deviceKeepaliveEnabled', !modelValue.deviceKeepaliveEnabled)"
           >
@@ -132,12 +127,12 @@ const onStringInput = (key: keyof SettingsFormState, e: Event) => {
           </button>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2">
-          <input :value="modelValue.deviceKeepaliveIntervalDays" @input="onNumberInput('deviceKeepaliveIntervalDays', $event)" type="number" min="1" max="170" :disabled="!modelValue.deviceKeepaliveEnabled" class="ui-input disabled:opacity-50">
+          <input id="settings-device-keepalive-days" :value="modelValue.deviceKeepaliveIntervalDays" @input="onNumberInput('deviceKeepaliveIntervalDays', $event)" type="number" min="1" max="170" :disabled="!modelValue.deviceKeepaliveEnabled" aria-describedby="settings-device-keepalive-hint" class="ui-input disabled:opacity-50">
           <button type="button" class="ui-btn-secondary !px-3 !py-2 !text-xs" :disabled="keepaliveLoading" @click="emit('run-keepalive')">
             {{ keepaliveLoading ? t('common.saving') : t('settings.keepaliveNow') }}
           </button>
         </div>
-        <p class="text-[10px] text-[var(--sp-text-muted)]">{{ t('settings.deviceKeepaliveIntervalHint') }}</p>
+        <p id="settings-device-keepalive-hint" class="text-[10px] text-[var(--sp-text-muted)]">{{ t('settings.deviceKeepaliveIntervalHint') }}</p>
       </div>
       <div class="space-y-1.5">
         <label class="ui-label">{{ t('settings.timezone') }}</label>

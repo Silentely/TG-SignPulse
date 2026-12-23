@@ -214,14 +214,11 @@ defineExpose({
 
 <template>
   <section class="ui-card p-6">
-    <!-- 头部区：标题、说明与右上角测试连接按钮 -->
-    <div class="mb-6 border-b border-[var(--sp-border)] pb-3 flex items-center justify-between gap-3">
-      <div class="flex items-start gap-3 min-w-0">
-        <span class="ui-section-icon" aria-hidden="true"><Cpu class="w-3.5 h-3.5" /></span>
-        <div class="min-w-0">
-          <h2 class="text-base font-semibold text-[var(--sp-text)]">{{ t('settings.jevConfig') }}</h2>
-          <p class="text-[10px] text-[var(--sp-text-muted)] mt-1">{{ t('settings.jevDesc') }}</p>
-        </div>
+    <!-- 头部区：标题与右上角测试连接按钮 -->
+    <div class="mb-5 border-b border-[var(--sp-border)] pb-3 flex items-start sm:items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <span class="ui-section-icon shrink-0" aria-hidden="true"><Cpu class="w-3.5 h-3.5" /></span>
+        <h2 class="text-base font-semibold text-[var(--sp-text)] break-words sm:truncate" :title="t('settings.jevConfig')">{{ t('settings.jevConfig') }}</h2>
       </div>
       <button
         type="button"
@@ -234,20 +231,20 @@ defineExpose({
     </div>
 
     <!-- 表单区 -->
-    <div class="space-y-5">
+    <div class="space-y-4">
       <!-- 0. 启用总开关 -->
       <div class="p-3.5 bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] rounded-[var(--sp-radius-sm)] flex items-center justify-between gap-3">
-        <div>
-          <label class="text-xs font-medium text-[var(--sp-text)] block">{{ t('settings.jevEnable') }}</label>
-          <p class="text-[10px] text-[var(--sp-text-muted)] mt-0.5">{{ t('settings.jevEnableDesc') }}</p>
-        </div>
+        <label class="text-xs font-medium text-[var(--sp-text)] block" for="jev-enable-switch" :title="t('settings.jevEnableDesc')">{{ t('settings.jevEnable') }}</label>
+        <span id="jev-enable-desc" class="sr-only">{{ t('settings.jevEnableDesc') }}</span>
         <button
+          id="jev-enable-switch"
           type="button"
-          class="ui-switch"
+          class="ui-switch shrink-0"
           role="switch"
           data-testid="jev-enable-switch"
           :aria-label="t('settings.jevEnable')"
           :aria-checked="form.enabled"
+          aria-describedby="jev-enable-desc"
           :class="form.enabled ? 'ui-switch-on' : ''"
           @click="form.enabled = !form.enabled"
         >

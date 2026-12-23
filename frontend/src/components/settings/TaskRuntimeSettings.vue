@@ -39,53 +39,46 @@ const onNumberInput = (key: NumberKey, e: Event) => {
 
 <template>
   <section class="ui-card p-6">
-    <div class="mb-6 border-b border-[var(--sp-border)] pb-3 flex items-center justify-between gap-3">
-      <div class="flex items-start gap-3 min-w-0">
-        <span class="ui-section-icon" aria-hidden="true"><Settings2 class="w-3.5 h-3.5" /></span>
-        <div class="min-w-0">
-          <h2 class="text-base font-medium text-[var(--sp-text)] font-semibold">{{ t('settings.taskRuntime') }}</h2>
-          <p class="text-[10px] text-[var(--sp-text-muted)] mt-1">{{ t('settings.taskRuntimeDesc') }}</p>
-        </div>
+    <div class="mb-5 border-b border-[var(--sp-border)] pb-3 flex items-start sm:items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <span class="ui-section-icon shrink-0" aria-hidden="true"><Settings2 class="w-3.5 h-3.5" /></span>
+        <h2 class="text-base font-semibold text-[var(--sp-text)] break-words sm:truncate" :title="t('settings.taskRuntime')">{{ t('settings.taskRuntime') }}</h2>
       </div>
       <span v-if="loading" class="text-xs text-[var(--sp-text-muted)] shrink-0">{{ t('common.saving') }}</span>
     </div>
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-      <div class="space-y-1">
-        <label class="text-[10px] text-[var(--sp-text-muted)]" for="ai-exectimeout">{{ t('settings.execTimeout') }}</label>
-        <input id="ai-exectimeout" :value="modelValue.execTimeout" @input="onNumberInput('execTimeout', $event)" type="number" min="30" max="3600" :placeholder="t('settings.execTimeoutPlaceholder')" class="ui-input" />
-        <SettingsFieldHint :text="t('settings.execTimeoutHint')" />
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div class="space-y-1.5">
+        <label class="ui-label" for="ai-exectimeout" :title="t('settings.execTimeoutHint')">{{ t('settings.execTimeout') }}</label>
+        <input id="ai-exectimeout" :value="modelValue.execTimeout" @input="onNumberInput('execTimeout', $event)" type="number" min="30" max="3600" :placeholder="t('settings.execTimeoutPlaceholder')" :title="t('settings.execTimeoutHint')" class="ui-input" />
       </div>
-      <div class="space-y-1">
-        <label class="text-[10px] text-[var(--sp-text-muted)]" for="ai-accountcooldown">{{ t('settings.accountCooldown') }}</label>
-        <input id="ai-accountcooldown" :value="modelValue.accountCooldown" @input="onNumberInput('accountCooldown', $event)" type="number" min="0" max="600" :placeholder="t('settings.accountCooldownPlaceholder')" class="ui-input" />
-        <SettingsFieldHint :text="t('settings.accountCooldownHint')" />
+      <div class="space-y-1.5">
+        <label class="ui-label" for="ai-accountcooldown" :title="t('settings.accountCooldownHint')">{{ t('settings.accountCooldown') }}</label>
+        <input id="ai-accountcooldown" :value="modelValue.accountCooldown" @input="onNumberInput('accountCooldown', $event)" type="number" min="0" max="600" :placeholder="t('settings.accountCooldownPlaceholder')" :title="t('settings.accountCooldownHint')" class="ui-input" />
       </div>
-      <div class="space-y-1">
-        <label class="text-[10px] text-[var(--sp-text-muted)]" for="ai-flowretry">{{ t('settings.flowRetry') }}</label>
-        <input id="ai-flowretry" :value="modelValue.flowRetry" @input="onNumberInput('flowRetry', $event)" type="number" min="1" max="10" :placeholder="t('settings.flowRetryPlaceholder')" class="ui-input" />
-        <SettingsFieldHint :text="t('settings.flowRetryHint')" />
+      <div class="space-y-1.5">
+        <label class="ui-label" for="ai-flowretry">{{ t('settings.flowRetry') }}</label>
+        <input id="ai-flowretry" :value="modelValue.flowRetry" @input="onNumberInput('flowRetry', $event)" type="number" min="1" max="10" :placeholder="t('settings.flowRetryPlaceholder')" aria-describedby="ai-flowretry-hint" class="ui-input" />
+        <SettingsFieldHint id="ai-flowretry-hint" :text="t('settings.flowRetryHint')" />
       </div>
-      <div class="space-y-1">
-        <label class="text-[10px] text-[var(--sp-text-muted)]" for="ai-historymaxage">{{ t('settings.historyMaxAge') }}</label>
-        <input id="ai-historymaxage" :value="modelValue.historyMaxAge" @input="onNumberInput('historyMaxAge', $event)" type="number" min="1" max="90" :placeholder="t('settings.historyMaxAgePlaceholder')" class="ui-input" />
-        <SettingsFieldHint :text="t('settings.historyMaxAgeHint')" />
+      <div class="space-y-1.5">
+        <label class="ui-label" for="ai-historymaxage" :title="t('settings.historyMaxAgeHint')">{{ t('settings.historyMaxAge') }}</label>
+        <input id="ai-historymaxage" :value="modelValue.historyMaxAge" @input="onNumberInput('historyMaxAge', $event)" type="number" min="1" max="90" :placeholder="t('settings.historyMaxAgePlaceholder')" :title="t('settings.historyMaxAgeHint')" class="ui-input" />
       </div>
-      <div class="space-y-1">
-        <label class="text-[10px] text-[var(--sp-text-muted)]" for="ai-aivisiontimeout">{{ t('settings.aiVisionTimeout') }}</label>
-        <input id="ai-aivisiontimeout" :value="modelValue.aiVisionTimeout" @input="onNumberInput('aiVisionTimeout', $event)" type="number" min="3" max="120" :placeholder="t('settings.aiVisionTimeoutPlaceholder')" class="ui-input" />
-        <SettingsFieldHint :text="t('settings.aiVisionTimeoutHint')" />
+      <div class="space-y-1.5">
+        <label class="ui-label" for="ai-aivisiontimeout" :title="t('settings.aiVisionTimeoutHint')">{{ t('settings.aiVisionTimeout') }}</label>
+        <input id="ai-aivisiontimeout" :value="modelValue.aiVisionTimeout" @input="onNumberInput('aiVisionTimeout', $event)" type="number" min="3" max="120" :placeholder="t('settings.aiVisionTimeoutPlaceholder')" :title="t('settings.aiVisionTimeoutHint')" class="ui-input" />
       </div>
-      <div class="space-y-1">
-        <label class="text-[10px] text-[var(--sp-text-muted)]" for="ai-aivisionretry">{{ t('settings.aiVisionRetry') }}</label>
-        <input id="ai-aivisionretry" :value="modelValue.aiVisionRetry" @input="onNumberInput('aiVisionRetry', $event)" type="number" min="1" max="8" :placeholder="t('settings.aiVisionRetryPlaceholder')" class="ui-input" />
-        <SettingsFieldHint :text="t('settings.aiVisionRetryHint')" />
+      <div class="space-y-1.5">
+        <label class="ui-label" for="ai-aivisionretry" :title="t('settings.aiVisionRetryHint')">{{ t('settings.aiVisionRetry') }}</label>
+        <input id="ai-aivisionretry" :value="modelValue.aiVisionRetry" @input="onNumberInput('aiVisionRetry', $event)" type="number" min="1" max="8" :placeholder="t('settings.aiVisionRetryPlaceholder')" :title="t('settings.aiVisionRetryHint')" class="ui-input" />
       </div>
-      <div class="space-y-1 sm:col-span-2">
-        <label class="text-[10px] text-[var(--sp-text-muted)]" for="ai-aivisionreasoning">{{ t('settings.aiVisionReasoningEffort') }}</label>
+      <div class="space-y-1.5 sm:col-span-2">
+        <label class="ui-label" for="ai-aivisionreasoning">{{ t('settings.aiVisionReasoningEffort') }}</label>
         <CustomSelect
           id="ai-aivisionreasoning"
           :model-value="modelValue.aiVisionReasoningEffort || ''"
           :aria-label="t('settings.aiVisionReasoningEffort')"
+          aria-describedby="ai-aivisionreasoning-hint"
           :options="[
             { label: t('settings.aiVisionReasoningEffortDefault'), value: '' },
             { label: 'low', value: 'low' },
@@ -95,10 +88,10 @@ const onNumberInput = (key: NumberKey, e: Event) => {
           ]"
           @update:model-value="(val) => update('aiVisionReasoningEffort', String(val))"
         />
-        <SettingsFieldHint :text="t('settings.aiVisionReasoningEffortHint')" />
+        <SettingsFieldHint id="ai-aivisionreasoning-hint" :text="t('settings.aiVisionReasoningEffortHint')" />
       </div>
     </div>
-    <div class="pt-2">
+    <div class="pt-5">
       <button type="button" class="ui-btn-primary w-full py-2.5" :disabled="loading" @click="emit('save')">{{ loading ? t('common.saving') : t('settings.saveTaskRuntime') }}</button>
     </div>
   </section>

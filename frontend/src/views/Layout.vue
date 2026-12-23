@@ -221,15 +221,13 @@ const handleNavClick = () => {
         <SignPulseMark size="sm" />
         <div class="min-w-0 flex-1">
           <div class="font-mono font-semibold tracking-wide text-[var(--sp-text)] text-[12.5px] leading-none">TG-SignPulse</div>
-          <div class="text-[10px] text-[var(--sp-text-muted)] mt-1 tracking-wide truncate">
+          <div v-if="sidebarVersion" class="text-[10px] text-[var(--sp-text-muted)] mt-1 tracking-wide truncate">
             <button
-              v-if="sidebarVersion"
               type="button"
               class="inline-flex items-center px-1.5 py-0.5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)] text-[var(--sp-text-muted)] font-mono hover:text-[var(--sp-accent-text)] transition-colors cursor-pointer"
               :title="t('settings.aboutTitle')"
               @click="goSettingsAbout"
             >{{ sidebarVersion }}</button>
-            <span v-else>{{ t('common.brandSubtitle') }}</span>
           </div>
         </div>
         <!-- 仅移动端抽屉显示关闭；提高可点区域与层级 -->
@@ -321,13 +319,12 @@ const handleNavClick = () => {
         <div class="flex items-center gap-2">
           <button
             type="button"
-            class="hidden sm:inline-flex items-center gap-2 h-8 px-2.5 rounded-[var(--sp-radius-md)] border border-[var(--sp-border-subtle)] bg-[var(--sp-surface)]/80 hover:border-[var(--sp-border-strong)] text-xs text-[var(--sp-text-muted)] hover:text-[var(--sp-text)] transition-colors cursor-pointer"
+            class="hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[var(--sp-radius-md)] border border-[var(--sp-border-subtle)] bg-[var(--sp-surface)]/80 hover:border-[var(--sp-border-strong)] text-xs text-[var(--sp-text-muted)] hover:text-[var(--sp-text)] transition-colors cursor-pointer"
             :title="t('commandPalette.title')"
             :aria-label="t('commandPalette.title')"
             @click="commandPaletteRef?.open()"
           >
             <Search class="w-3.5 h-3.5 shrink-0" />
-            <span class="hidden md:inline">{{ t('common.shortcutSearch') }}</span>
             <kbd class="px-1.5 py-0.5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] text-[10px] font-mono leading-none">{{ commandShortcutLabel }}</kbd>
           </button>
           <div class="flex items-center gap-0.5 p-0.5 rounded-[var(--sp-radius-md)] border border-[var(--sp-border-subtle)] bg-[var(--sp-surface)]/80">

@@ -303,9 +303,6 @@ const openGithub = () => {
             <p class="text-xs text-[var(--sp-text-muted)] mt-1.5 leading-relaxed md:hidden">
               {{ t('login.subtitle') }}
             </p>
-            <p class="hidden md:block text-xs text-[var(--sp-text-muted)] mt-1.5 leading-relaxed">
-              {{ t('login.formHint') }}
-            </p>
           </div>
 
           <form class="space-y-4" @submit.prevent="handleLogin">
@@ -409,6 +406,7 @@ const openGithub = () => {
               data-testid="login-passkey"
               :disabled="loading || passkeyLoading"
               :aria-busy="passkeyLoading"
+              :title="t('login.passkey.hint')"
               aria-describedby="login-passkey-hint"
               class="ui-btn-secondary w-full py-2.5 cursor-pointer"
               @click="handlePasskeyLogin"
@@ -417,7 +415,7 @@ const openGithub = () => {
               <KeyRound v-else class="w-4 h-4" aria-hidden="true" />
               {{ passkeyLoading ? t('login.passkey.waiting') : t('login.passkey.action') }}
             </button>
-            <p id="login-passkey-hint" class="text-xs text-center text-[var(--sp-text-muted)]">
+            <p id="login-passkey-hint" class="sr-only">
               {{ t('login.passkey.hint') }}
             </p>
             <p v-if="passkeyMessage" role="status" class="ui-alert-info">{{ passkeyMessage }}</p>

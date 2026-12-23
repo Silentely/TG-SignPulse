@@ -148,8 +148,8 @@ const {
           <span>{{ t('settings.pluginsHomepage') }}</span>
         </a>
       </div>
-      <p class="text-[var(--sp-text-secondary)] text-[11px] leading-relaxed">
-        {{ plugin.description || t('settings.pluginsNoDesc') }}
+      <p v-if="plugin.description" class="text-[var(--sp-text-secondary)] text-[11px] leading-relaxed">
+        {{ plugin.description }}
       </p>
       <div v-if="plugin.source_path" class="text-[10px] text-[var(--sp-text-muted)] font-mono truncate max-w-lg">
         {{ plugin.source_path }}
@@ -205,9 +205,10 @@ const {
         <div
           v-if="plugin.recent_results && plugin.recent_results.length > 0"
           class="flex items-center gap-1 py-0.5"
+          role="img"
+          :aria-label="t('settings.pluginsRecentRunsPulse')"
           :title="t('settings.pluginsRecentRunsPulse')"
         >
-          <span class="text-[10px] text-[var(--sp-text-muted)] font-mono mr-1">{{ t('settings.pluginsRecentRunsPulseLabel') }}:</span>
           <span
             v-for="(res, rIdx) in plugin.recent_results"
             :key="rIdx"

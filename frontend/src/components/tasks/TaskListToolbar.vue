@@ -260,8 +260,9 @@ onUnmounted(() => document.removeEventListener('click', closeTemplateMenuOnOutsi
     <div
       v-if="allTags && allTags.length > 0"
       class="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-[var(--sp-border)] text-[11px]"
+      role="group"
+      :aria-label="t('tasks.tagsLabel')"
     >
-      <span class="text-[10px] text-[var(--sp-text-muted)] shrink-0">{{ t('tasks.tagsLabel') || '标签' }}:</span>
       <button
         v-for="tag in allTags"
         :key="tag"
@@ -284,10 +285,11 @@ onUnmounted(() => document.removeEventListener('click', closeTemplateMenuOnOutsi
       </button>
     </div>
     <div
-      v-if="hasListFilters"
-      class="flex flex-wrap items-center gap-1.5 pt-0.5 border-t border-[var(--sp-border)]"
+      v-if="hasListFilters && (searchQuery.trim() || modeFilter !== 'all' || failedOnly || accountFilter)"
+      class="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-[var(--sp-border)]"
+      role="group"
+      :aria-label="t('common.activeFilters')"
     >
-      <span class="text-[10px] text-[var(--sp-text-muted)] shrink-0">{{ t('common.activeFilters') }}</span>
       <FilterChip
         v-if="searchQuery.trim()"
         tone="sky"
@@ -317,13 +319,6 @@ onUnmounted(() => document.removeEventListener('click', closeTemplateMenuOnOutsi
         @clear="emit('update:failedOnly', false)"
       >
         {{ t('tasks.filterFailedOnly') }}
-      </FilterChip>
-      <FilterChip
-        v-if="selectedTag"
-        tone="teal"
-        @clear="emit('update:selectedTag', '')"
-      >
-        #{{ selectedTag }}
       </FilterChip>
       <FilterChip
         v-if="accountFilter"

@@ -150,7 +150,6 @@ const {
         v-if="activeTab === 'tasks' && (filterCategory || filterTask.trim() || filterStatus || filterAccount || filterDate)"
         class="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-[var(--sp-border)]"
       >
-        <span class="text-[10px] text-[var(--sp-text-muted)] shrink-0">{{ t('common.activeFilters') }}</span>
         <FilterChip
           v-if="filterAccount"
           tone="sky"

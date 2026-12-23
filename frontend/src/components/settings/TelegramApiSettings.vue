@@ -46,17 +46,14 @@ const onInput = (key: keyof TgFormState, e: Event) => {
 
 <template>
   <section class="ui-card p-6">
-    <div class="mb-6 border-b border-[var(--sp-border)] pb-3 flex items-center justify-between gap-3">
-      <div class="flex items-start gap-3 min-w-0">
-        <span class="ui-section-icon" aria-hidden="true"><KeyRound class="w-3.5 h-3.5" /></span>
-        <div class="min-w-0">
-          <h2 class="text-base font-medium text-[var(--sp-text)] font-semibold">{{ t('settings.tgApi') }}</h2>
-          <p class="text-[10px] text-[var(--sp-text-muted)] mt-1">{{ t('settings.tgApiDesc') }}</p>
-        </div>
+    <div class="mb-5 border-b border-[var(--sp-border)] pb-3 flex items-start sm:items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <span class="ui-section-icon shrink-0" aria-hidden="true"><KeyRound class="w-3.5 h-3.5" /></span>
+        <h2 class="text-base font-semibold text-[var(--sp-text)] break-words sm:truncate" :title="t('settings.tgApi')">{{ t('settings.tgApi') }}</h2>
       </div>
       <button type="button" class="ui-btn-secondary !px-3 !py-1 !text-xs shrink-0" :disabled="loading" @click="emit('reset')">{{ t('settings.resetDefault') }}</button>
     </div>
-    <div class="space-y-5">
+    <div class="space-y-4">
       <div class="space-y-1.5">
         <label class="ui-label" for="settings-api-id">{{ t('settings.apiId') }}</label>
         <!-- API ID 不是密钥，直接明文展示，无显隐按钮 -->
@@ -70,9 +67,6 @@ const onInput = (key: keyof TgFormState, e: Event) => {
             <EyeOff v-if="reveal.tgApiHash" class="w-4 h-4" /><Eye v-else class="w-4 h-4" />
           </button>
         </div>
-        <p v-if="hasApiHash && !modelValue.api_hash" class="text-[10px] text-[var(--sp-text-muted)] leading-relaxed">
-          {{ t('settings.apiHashStoredHint') }}
-        </p>
       </div>
       <div class="p-3 rounded-[var(--sp-radius)] bg-[var(--sp-warning-soft)] border border-[var(--sp-warning)]/35 text-xs text-[var(--sp-warning-text)] leading-relaxed">
         <p>

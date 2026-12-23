@@ -268,19 +268,14 @@ onMounted(() => {
 
 <template>
   <section class="ui-card p-6">
-    <div class="mb-6 border-b border-[var(--sp-border)] pb-3 flex items-center justify-between gap-3">
-      <div class="flex items-start gap-3 min-w-0">
-        <span class="ui-section-icon" aria-hidden="true">
+    <div class="mb-5 border-b border-[var(--sp-border)] pb-3 flex items-start sm:items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <span class="ui-section-icon shrink-0" aria-hidden="true">
           <BookOpen class="w-3.5 h-3.5" />
         </span>
-        <div class="min-w-0">
-          <h2 class="text-base font-medium text-[var(--sp-text)] font-semibold">
-            {{ t('settings.dataDict') }}
-          </h2>
-          <p class="text-[10px] text-[var(--sp-text-muted)] mt-1">
-            {{ t('settings.dataDictDesc') }}
-          </p>
-        </div>
+        <h2 class="text-base font-semibold text-[var(--sp-text)] break-words sm:truncate" :title="t('settings.dataDict')">
+          {{ t('settings.dataDict') }}
+        </h2>
       </div>
       <button
         type="button"
@@ -295,27 +290,27 @@ onMounted(() => {
     <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-5 lg:gap-6 items-start">
       <!-- 左栏：使用概览 + 内置字典 -->
       <div class="min-w-0 space-y-4">
-        <div class="grid grid-cols-3 gap-2">
-          <div class="p-2.5 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] min-w-0">
+        <div class="grid grid-cols-3 divide-x divide-[var(--sp-border)] border-y border-[var(--sp-border-subtle)] py-2.5">
+          <div class="pr-2.5 min-w-0">
             <div class="flex items-center gap-1 text-[10px] text-[var(--sp-text-muted)]">
               <BarChart3 class="w-3 h-3 shrink-0" aria-hidden="true" />
               <span class="truncate">{{ t('settings.dataDictStatsDicts') }}</span>
             </div>
-            <div class="mt-1 text-base font-semibold text-[var(--sp-text)] tabular-nums">{{ dicts.length || 0 }}</div>
+            <div class="mt-0.5 text-base font-mono font-semibold text-[var(--sp-text)] tabular-nums">{{ dicts.length || 0 }}</div>
           </div>
-          <div class="p-2.5 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] min-w-0">
+          <div class="px-2.5 min-w-0">
             <div class="flex items-center gap-1 text-[10px] text-[var(--sp-text-muted)]">
               <Layers class="w-3 h-3 shrink-0" aria-hidden="true" />
               <span class="truncate">{{ t('settings.dataDictStatsEntries') }}</span>
             </div>
-            <div class="mt-1 text-base font-semibold text-[var(--sp-text)] tabular-nums">{{ totalEntries }}</div>
+            <div class="mt-0.5 text-base font-mono font-semibold text-[var(--sp-text)] tabular-nums">{{ totalEntries }}</div>
           </div>
-          <div class="p-2.5 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] min-w-0">
+          <div class="pl-2.5 min-w-0">
             <div class="flex items-center gap-1 text-[10px] text-[var(--sp-text-muted)]">
               <Gauge class="w-3 h-3 shrink-0" aria-hidden="true" />
               <span class="truncate">{{ t('settings.dataDictStatsDraws') }}</span>
             </div>
-            <div class="mt-1 text-base font-semibold text-[var(--sp-text)] tabular-nums">
+            <div class="mt-0.5 text-base font-mono font-semibold text-[var(--sp-text)] tabular-nums">
               <span v-if="stats">{{ stats.total }}</span>
               <span v-else-if="statsLoading" class="text-[var(--sp-text-muted)]">…</span>
               <span v-else class="text-[var(--sp-text-muted)]" :title="t('settings.dataDictStatsLoadFailed')">—</span>

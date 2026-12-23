@@ -58,9 +58,10 @@ const {
     <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 p-3 bg-[var(--sp-surface-muted)] rounded-[var(--sp-radius-lg)] border border-[var(--sp-border)]">
       <div class="flex items-center gap-2 flex-wrap text-xs">
         <Globe class="w-4 h-4 text-[var(--sp-accent)] shrink-0" />
-        <span class="font-medium text-[var(--sp-text-secondary)]">{{ t('settings.marketSourceLabel') }}:</span>
         <select
           v-model="marketSourceType"
+          :aria-label="t('settings.marketSourceLabel')"
+          :title="marketSourceConfig?.active_url || t('settings.marketSourceLabel')"
           class="ui-select !py-1 !pl-2.5 !pr-8 !text-xs !w-auto"
           @change="handleSourceChange"
         >
@@ -86,9 +87,6 @@ const {
             <Save class="w-3 h-3" />
           </button>
         </div>
-        <span v-if="marketSourceConfig?.active_url" class="text-[10px] text-[var(--sp-text-secondary)] truncate max-w-xs hidden sm:inline" :title="marketSourceConfig.active_url">
-          ({{ marketSourceConfig.active_url }})
-        </span>
       </div>
 
       <div class="flex items-center gap-2 shrink-0">
@@ -145,18 +143,16 @@ const {
 
       <div class="flex items-center gap-3 flex-wrap w-full lg:w-auto justify-between lg:justify-end">
         <!-- 排序选择 -->
-        <div class="flex items-center gap-1.5 text-xs text-[var(--sp-text-muted)]">
-          <span class="text-[11px] shrink-0">{{ t('settings.marketSortLabel') }}:</span>
-          <select
-            v-model="marketSortBy"
-            class="ui-select !py-1 !pl-2.5 !pr-8 !text-xs !w-auto"
-          >
-            <option value="default">{{ t('settings.marketSortDefault') }}</option>
-            <option value="updated">{{ t('settings.marketSortUpdated') }}</option>
-            <option value="name">{{ t('settings.marketSortName') }}</option>
-            <option value="status">{{ t('settings.marketSortStatus') }}</option>
-          </select>
-        </div>
+        <select
+          v-model="marketSortBy"
+          :aria-label="t('settings.marketSortLabel')"
+          class="ui-select !py-1 !pl-2.5 !pr-8 !text-xs !w-auto"
+        >
+          <option value="default">{{ t('settings.marketSortDefault') }}</option>
+          <option value="updated">{{ t('settings.marketSortUpdated') }}</option>
+          <option value="name">{{ t('settings.marketSortName') }}</option>
+          <option value="status">{{ t('settings.marketSortStatus') }}</option>
+        </select>
 
         <!-- 状态过滤器 -->
         <div class="flex items-center gap-1 flex-wrap text-xs">
@@ -313,8 +309,8 @@ const {
           </div>
 
           <!-- 描述 -->
-          <p class="text-xs text-[var(--sp-text-secondary)] line-clamp-2 min-h-[2.5rem]">
-            {{ p.description || t('settings.pluginsNoDesc') }}
+          <p v-if="p.description" class="text-xs text-[var(--sp-text-secondary)] line-clamp-2">
+            {{ p.description }}
           </p>
 
           <!-- 已安装但被社区开关停用：说明可在插件列表手动启用 -->

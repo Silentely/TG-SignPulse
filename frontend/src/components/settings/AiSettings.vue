@@ -90,20 +90,18 @@ const removeFallbackProvider = (index: number) => {
 
 <template>
   <section class="ui-card p-6">
-    <div class="mb-6 border-b border-[var(--sp-border)] pb-3 flex items-center justify-between gap-3">
-      <div class="flex items-start gap-3 min-w-0">
-        <span class="ui-section-icon" aria-hidden="true"><Sparkles class="w-3.5 h-3.5" /></span>
-        <div class="min-w-0">
-          <h2 class="text-base font-medium text-[var(--sp-text)] font-semibold">{{ t('settings.aiConfig') }}</h2>
-          <p class="text-[10px] text-[var(--sp-text-muted)] mt-1">{{ t('settings.aiDesc') }}</p>
-        </div>
+    <div class="mb-5 border-b border-[var(--sp-border)] pb-3 flex items-start sm:items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <span class="ui-section-icon shrink-0" aria-hidden="true"><Sparkles class="w-3.5 h-3.5" /></span>
+        <h2 class="text-base font-semibold text-[var(--sp-text)] break-words sm:truncate" :title="t('settings.aiConfig')">{{ t('settings.aiConfig') }}</h2>
       </div>
       <div class="flex items-center gap-2 shrink-0">
-        <span class="text-[10px] text-[var(--sp-text-muted)] hidden sm:inline">{{ t('settings.testAiSavedNote') }}</span>
+        <span id="ai-test-saved-note" class="text-[10px] text-[var(--sp-text-muted)] hidden sm:inline">{{ t('settings.testAiSavedNote') }}</span>
         <button
           type="button"
           class="ui-btn-secondary !px-3 !py-1 !text-xs shrink-0"
           :title="t('settings.testAiSavedNote')"
+          aria-describedby="ai-test-saved-note"
           :disabled="aiLoading"
           @click="emit('test-ai')"
         >
@@ -111,7 +109,7 @@ const removeFallbackProvider = (index: number) => {
         </button>
       </div>
     </div>
-    <div class="space-y-5">
+    <div class="space-y-4">
       <!-- 提供商类型选择 -->
       <div class="space-y-1.5">
         <label class="ui-label" for="ai-provider">{{ t('settings.aiProvider') }}</label>
@@ -189,10 +187,7 @@ const removeFallbackProvider = (index: number) => {
       </div>
       <!-- 备用 AI 节点（故障转移）：主节点失败后按顺序尝试 -->
       <div class="pt-4 border-t border-[var(--sp-border)] space-y-2.5">
-        <div>
-          <h3 class="text-sm font-semibold text-[var(--sp-text)]">{{ t('settings.fallbackProviders') }}</h3>
-          <p class="text-[10px] text-[var(--sp-text-muted)] mt-1">{{ t('settings.fallbackProvidersDesc') }}</p>
-        </div>
+        <h3 class="text-sm font-semibold text-[var(--sp-text)]" :title="t('settings.fallbackProvidersDesc')">{{ t('settings.fallbackProviders') }}</h3>
         <div v-for="(p, idx) in fallbackProviders()" :key="idx" class="p-3 bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)] rounded-[var(--sp-radius)] space-y-2">
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <input

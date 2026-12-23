@@ -91,13 +91,10 @@ const onArchiveImport = (file: File) => {
 <template>
   <section class="ui-card p-6">
     <!-- Header -->
-    <div class="mb-5 border-b border-[var(--sp-border)] pb-3 flex items-start justify-between gap-3">
-      <div class="flex items-start gap-3">
-        <span class="ui-section-icon" aria-hidden="true"><Database class="w-3.5 h-3.5" /></span>
-        <div>
-          <h2 class="text-base font-medium text-[var(--sp-text)] font-semibold">{{ t('settings.dataManagement') }}</h2>
-          <p class="text-[11px] text-[var(--sp-text-muted)] mt-0.5">{{ t('settings.dataManagementDesc') }}</p>
-        </div>
+    <div class="mb-5 border-b border-[var(--sp-border)] pb-3 flex items-start sm:items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <span class="ui-section-icon shrink-0" aria-hidden="true"><Database class="w-3.5 h-3.5" /></span>
+        <h2 class="text-base font-semibold text-[var(--sp-text)] break-words sm:truncate" :title="t('settings.dataManagement')">{{ t('settings.dataManagement') }}</h2>
       </div>
       <!-- 快速灾难恢复指引入口 -->
       <button
@@ -170,15 +167,17 @@ const onArchiveImport = (file: File) => {
       <div class="p-4 bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.015] border border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] space-y-4">
         <div class="flex items-center justify-between gap-3">
           <div>
-            <label class="text-xs font-medium text-[var(--sp-text-secondary)] block">{{ t('settings.autoBackup') }}</label>
-            <p class="text-[11px] text-[var(--sp-text-muted)] mt-0.5 leading-relaxed">{{ t('settings.autoBackupDesc') }}</p>
+            <label class="text-xs font-medium text-[var(--sp-text-secondary)] block" for="settings-auto-backup-switch">{{ t('settings.autoBackup') }}</label>
+            <p id="settings-auto-backup-desc" class="text-[11px] text-[var(--sp-text-muted)] mt-0.5 leading-relaxed">{{ t('settings.autoBackupDesc') }}</p>
           </div>
           <button
+            id="settings-auto-backup-switch"
             type="button"
-            class="ui-switch"
+            class="ui-switch shrink-0"
             role="switch"
             :aria-label="t('settings.autoBackup')"
             :aria-checked="modelValue.autoBackupEnabled"
+            aria-describedby="settings-auto-backup-desc"
             :class="modelValue.autoBackupEnabled ? 'ui-switch-on' : ''"
             @click="update('autoBackupEnabled', !modelValue.autoBackupEnabled)"
           >
@@ -188,30 +187,36 @@ const onArchiveImport = (file: File) => {
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
           <div class="space-y-1">
-            <label class="text-xs text-[var(--sp-text-secondary)]">{{ t('settings.autoBackupInterval') }}</label>
+            <label class="text-xs text-[var(--sp-text-secondary)]" for="settings-auto-backup-interval" :title="t('settings.autoBackupIntervalHint')">{{ t('settings.autoBackupInterval') }}</label>
             <input
+              id="settings-auto-backup-interval"
               :value="modelValue.autoBackupInterval"
               @input="onNumberInput('autoBackupInterval', $event)"
               type="number"
               min="1"
               max="168"
+              :title="t('settings.autoBackupIntervalHint')"
+              aria-describedby="settings-auto-backup-interval-hint"
               class="ui-input"
               :disabled="!modelValue.autoBackupEnabled"
             />
-            <p class="text-[10px] text-[var(--sp-text-muted)]">{{ t('settings.autoBackupIntervalHint') }}</p>
+            <span id="settings-auto-backup-interval-hint" class="sr-only">{{ t('settings.autoBackupIntervalHint') }}</span>
           </div>
           <div class="space-y-1">
-            <label class="text-xs text-[var(--sp-text-secondary)]">{{ t('settings.autoBackupKeep') }}</label>
+            <label class="text-xs text-[var(--sp-text-secondary)]" for="settings-auto-backup-keep" :title="t('settings.autoBackupKeepHint')">{{ t('settings.autoBackupKeep') }}</label>
             <input
+              id="settings-auto-backup-keep"
               :value="modelValue.autoBackupKeep"
               @input="onNumberInput('autoBackupKeep', $event)"
               type="number"
               min="1"
               max="30"
+              :title="t('settings.autoBackupKeepHint')"
+              aria-describedby="settings-auto-backup-keep-hint"
               class="ui-input"
               :disabled="!modelValue.autoBackupEnabled"
             />
-            <p class="text-[10px] text-[var(--sp-text-muted)]">{{ t('settings.autoBackupKeepHint') }}</p>
+            <span id="settings-auto-backup-keep-hint" class="sr-only">{{ t('settings.autoBackupKeepHint') }}</span>
           </div>
         </div>
 

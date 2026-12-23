@@ -496,7 +496,7 @@ const goTasks = (name: string) => {
       }"
     >
       <div class="flex justify-between items-start mb-4 gap-2">
-        <div class="flex items-center gap-3 truncate max-w-[65%]">
+        <div class="flex items-start gap-3 truncate max-w-[65%]">
           <div class="w-10 h-10 shrink-0 bg-[var(--sp-surface-muted)] rounded-[var(--sp-radius)] flex items-center justify-center text-xs text-[var(--sp-text-secondary)] font-mono font-medium border border-[var(--sp-border)] overflow-hidden">
             <img
               v-if="acc.avatarUrl"
@@ -510,7 +510,7 @@ const goTasks = (name: string) => {
           </div>
           <div class="truncate">
             <div class="text-sm font-medium text-[var(--sp-text)] truncate" :title="acc.name">{{ acc.name }}</div>
-            <div class="text-xs text-[var(--sp-text-muted)] mt-0.5 font-mono truncate" :title="acc.remark || t('accounts.noRemark')">{{ acc.remark || t('accounts.noRemark') }}</div>
+            <div v-if="acc.remark" class="text-xs text-[var(--sp-text-muted)] mt-0.5 font-mono truncate" :title="acc.remark">{{ acc.remark }}</div>
           </div>
         </div>
 

@@ -129,23 +129,23 @@ const hoveredPoint = computed(() => {
     </div>
 
     <!-- 指标汇总一览 -->
-    <div class="grid grid-cols-3 gap-2 sm:gap-3 py-1">
-      <div class="bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] p-2.5 rounded-[var(--sp-radius)]">
-        <span class="text-[11px] text-[var(--sp-text-muted)] block mb-1">{{ t('dashboard.trendsTotalRuns') }}</span>
-        <span class="text-lg sm:text-xl font-mono font-semibold text-[var(--sp-text)]">
+    <div class="grid grid-cols-3 divide-x divide-[var(--sp-border)] border-y border-[var(--sp-border-subtle)] py-2.5">
+      <div class="pr-3 min-w-0">
+        <span class="text-[11px] text-[var(--sp-text-muted)] block mb-0.5 truncate" :title="t('dashboard.trendsTotalRuns')">{{ t('dashboard.trendsTotalRuns') }}</span>
+        <span class="text-lg sm:text-xl font-mono font-semibold sp-tabular text-[var(--sp-text)]">
           {{ trendsData?.total_runs ?? 0 }}
         </span>
       </div>
-      <div class="bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] p-2.5 rounded-[var(--sp-radius)]">
-        <span class="text-[11px] text-[var(--sp-text-muted)] block mb-1">{{ t('dashboard.trendsSuccessRate') }}</span>
-        <span class="text-lg sm:text-xl font-mono font-semibold text-[var(--sp-success-text)]">
+      <div class="px-3 min-w-0">
+        <span class="text-[11px] text-[var(--sp-text-muted)] block mb-0.5 truncate" :title="t('dashboard.trendsSuccessRate')">{{ t('dashboard.trendsSuccessRate') }}</span>
+        <span class="text-lg sm:text-xl font-mono font-semibold sp-tabular text-[var(--sp-success-text)]">
           {{ trendsData ? Math.round(trendsData.overall_success_rate * 100) : 100 }}%
         </span>
       </div>
-      <div class="bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] p-2.5 rounded-[var(--sp-radius)]">
-        <span class="text-[11px] text-[var(--sp-text-muted)] block mb-1">{{ t('dashboard.trendsFailedRuns') }}</span>
+      <div class="pl-3 min-w-0">
+        <span class="text-[11px] text-[var(--sp-text-muted)] block mb-0.5 truncate" :title="t('dashboard.trendsFailedRuns')">{{ t('dashboard.trendsFailedRuns') }}</span>
         <span
-          class="text-lg sm:text-xl font-mono font-semibold"
+          class="text-lg sm:text-xl font-mono font-semibold sp-tabular"
           :class="(trendsData?.total_failed ?? 0) > 0 ? 'text-[var(--sp-danger-text)]' : 'text-[var(--sp-text)]'"
         >
           {{ trendsData?.total_failed ?? 0 }}

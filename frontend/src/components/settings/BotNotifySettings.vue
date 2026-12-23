@@ -48,13 +48,10 @@ const onCheckbox = (key: keyof SettingsFormState, e: Event) => {
 
 <template>
   <section class="ui-card p-6">
-    <div class="mb-6 border-b border-[var(--sp-border)] pb-3 flex items-center justify-between gap-3">
-      <div class="flex items-start gap-3 min-w-0">
-        <span class="ui-section-icon" aria-hidden="true"><Bot class="w-3.5 h-3.5" /></span>
-        <div class="min-w-0">
-          <h2 class="text-base font-medium text-[var(--sp-text)] font-semibold">{{ t('settings.botNotify') }}</h2>
-          <p class="text-[10px] text-[var(--sp-text-muted)] mt-1">{{ t('settings.botDesc') }}</p>
-        </div>
+    <div class="mb-5 border-b border-[var(--sp-border)] pb-3 flex items-start sm:items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <span class="ui-section-icon shrink-0" aria-hidden="true"><Bot class="w-3.5 h-3.5" /></span>
+        <h2 class="text-base font-semibold text-[var(--sp-text)] break-words sm:truncate" :title="t('settings.botNotify')">{{ t('settings.botNotify') }}</h2>
       </div>
       <button
         type="button"
@@ -69,7 +66,7 @@ const onCheckbox = (key: keyof SettingsFormState, e: Event) => {
       </button>
     </div>
 
-    <div class="space-y-5">
+    <div class="space-y-4">
       <div class="space-y-1.5">
         <label class="ui-label" for="bot-token">{{ t('settings.botToken') }}</label>
         <div class="relative">
@@ -110,16 +107,16 @@ const onCheckbox = (key: keyof SettingsFormState, e: Event) => {
       </div>
       <div class="p-3.5 bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] rounded-[var(--sp-radius-sm)] space-y-3">
         <div class="flex items-center justify-between gap-3">
-          <div>
-            <label class="text-xs text-[var(--sp-text-secondary)] block">{{ t('settings.quietHours') }}</label>
-            <p class="text-[10px] text-[var(--sp-text-muted)] mt-1">{{ t('settings.quietHoursDesc') }}</p>
-          </div>
+          <label class="text-xs font-medium text-[var(--sp-text-secondary)] block" for="bot-quiet-enabled" :title="t('settings.quietHoursDesc')">{{ t('settings.quietHours') }}</label>
+          <span id="bot-quiet-hours-desc" class="sr-only">{{ t('settings.quietHoursDesc') }}</span>
           <button
+            id="bot-quiet-enabled"
             type="button"
-            class="ui-switch"
+            class="ui-switch shrink-0"
             role="switch"
             :aria-label="t('settings.quietHours')"
             :aria-checked="modelValue.quietEnabled"
+            aria-describedby="bot-quiet-hours-desc"
             :class="modelValue.quietEnabled ? 'ui-switch-on' : ''"
             @click="update('quietEnabled', !modelValue.quietEnabled)"
           >
@@ -140,7 +137,7 @@ const onCheckbox = (key: keyof SettingsFormState, e: Event) => {
       <div class="p-3.5 bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] rounded-[var(--sp-radius-sm)] space-y-3">
         <div class="flex items-center justify-between gap-3">
           <div>
-            <label class="text-xs text-[var(--sp-text-secondary)] block" for="bot-chatops-enabled">{{ t('settings.chatops') }}</label>
+            <label class="text-xs font-medium text-[var(--sp-text-secondary)] block" for="bot-chatops-enabled">{{ t('settings.chatops') }}</label>
             <p class="text-[10px] text-[var(--sp-text-muted)] mt-1">{{ t('settings.chatopsDesc') }}</p>
           </div>
           <button

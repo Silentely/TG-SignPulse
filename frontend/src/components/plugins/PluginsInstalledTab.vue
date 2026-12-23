@@ -100,16 +100,16 @@ const {
       </div>
     </div>
 
-    <!-- 挂载目录与说明 -->
-    <div class="mb-4 p-3 rounded-[var(--sp-radius-lg)] border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] text-xs text-[var(--sp-text-secondary)] space-y-1">
-      <div class="flex items-center gap-1.5 font-medium text-[var(--sp-info-text)]">
-        <Folder class="w-3.5 h-3.5 shrink-0" />
+    <!-- 挂载目录与热重载说明（默认折叠，保持工具条紧凑） -->
+    <details class="mb-4 rounded-[var(--sp-radius-lg)] border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] px-3 py-2 text-xs text-[var(--sp-text-secondary)]">
+      <summary class="cursor-pointer list-none flex items-center gap-1.5 font-medium text-[var(--sp-info-text)] select-none">
+        <Folder class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
         <span>{{ t('settings.pluginsMountTipTitle') }}</span>
-      </div>
-      <p class="text-[11px] leading-relaxed text-[var(--sp-text-muted)]">
+      </summary>
+      <p class="mt-1.5 text-[11px] leading-relaxed text-[var(--sp-text-muted)]">
         {{ t('settings.pluginsMountTip') }}
       </p>
-    </div>
+    </details>
 
     <!-- 搜索与筛选工具条 -->
     <div class="mb-4 space-y-2.5">
