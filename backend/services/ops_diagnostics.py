@@ -650,8 +650,19 @@ async def _invoke_ai_diagnose_llm(
     )
     base_url = str(ai_config.get("base_url") or "").strip()
     api_key = str(ai_config.get("api_key") or "").strip()
-    model = str(ai_config.get("model") or "gpt-4o-mini").strip()
     allow_private = bool(ai_config.get("allow_private_endpoints", False))
+
+    # 未配置模型时按提供商解析默认模型，与主 AI 执行链路（ai_tools.DEFAULT_MODEL /
+    # config 保存时 Cloudflare 回落)保持一致；Cloudflare 使用 @cf/* 视觉模型。
+    raw_model = str(ai_config.get("model") or "").strip()
+    if raw_model:
+        model = raw_model
+    elif provider_type == "cloudflare":
+        model = "@cf/meta/llama-3.2-11b-vision-instruct"
+    else:
+        from tg_signer.ai_tools import DEFAULT_MODEL
+
+        model = DEFAULT_MODEL
 
     if not base_url and provider_type in ("openai", "openai_compatible"):
         base_url = "https://api.openai.com/v1"

@@ -104,7 +104,8 @@ if current_version > SCHEMA_VERSION:
 
 当前 `dev` 相对 v2.11.0 增加了多项依赖新数据格式的能力，v2.11.0 不识别或无法解密，因此必须恢复升级前数据库与设置：
 
-- **全局设置密文**：`.global_settings.json` 中的 `telegram_bot_token`、`webdav_password`、`wecom_webhook_url`、`feishu_webhook_url`、`dingtalk_webhook_url`、`discord_webhook_url`、`server_chan_send_key`、`bark_url`、`custom_url`、`global_proxy` 共 10 个字段在 dev 中落盘为 `fernet:` 密文；v2.11.0 不会解密这些值，回滚后 Bot/WebDAV/通知配置将不可用。恢复升级前 `.global_settings.json` 或整个数据目录。
+- **密码哈希升级为 Argon2id**：`dev` 的新密码默认使用 `$argon2id$` 哈希，历史 bcrypt 密文会在密码验证成功后透明升级。v2.11.0 只认识 bcrypt，无法校验 Argon2id 密文，回滚后需恢复升级前数据库（`users.password_hash`），或确认旧版本能读取升级后的哈希。
+- **全局设置密文**：`.global_settings.json` 中的 `telegram_bot_token`、`webdav_password`、`wecom_webhook_url`、`feishu_webhook_url`、`dingtalk_webhook_url`、`discord_webhook_url`、`server_chan_send_key`、`bark_url`、`custom_url`、`apprise_urls`、`global_proxy` 共 11 个字段在 dev 中落盘为 `fernet:` 密文，其中 `apprise_urls` 为通知聚合渠道新增字段；v2.11.0 不会解密这些值，回滚后 Bot/WebDAV/通知配置将不可用。恢复升级前 `.global_settings.json` 或整个数据目录。
 - **TOTP 密钥加密**：`users.totp_secret` 在 dev 中为 `fernet:` 密文（长度可超过旧版 `VARCHAR(64)`）。v2.11.0 会把密文当作 base32 密钥验证，登录二步验证失败。
 - **一次性恢复码**：`users.totp_recovery_codes` 列及 8 个恢复码仅 dev 支持；v2.11.0 不识别，回滚后须恢复升级前 TOTP 配置。
 - **Passkey**。v6 把注册凭据存入 `passkey_credentials`。回到 v5 或更早版本时，使用匹配的升级前备份，并使用密码及适用的 TOTP 或恢复码登录。备份之后注册的 Passkey 会随数据库恢复丢失，重新升级后需重新注册。关闭 Passkey 只影响认证功能，数据库仍保持 schema v6。

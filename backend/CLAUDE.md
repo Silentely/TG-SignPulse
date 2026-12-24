@@ -29,7 +29,7 @@
 | `core/config.py` | Settings 配置模型，环境变量读取 |
 | `core/database.py` | SQLAlchemy 引擎初始化，Session 管理 |
 | `core/auth.py` | JWT 创建/验证，用户认证依赖 |
-| `core/security.py` | bcrypt 密码哈希 |
+| `core/security.py` | Argon2id 密码哈希（兼容历史 bcrypt 校验与透明升级） |
 | `core/rate_limit.py` | 内存速率限制器（含过期桶清扫；活动封锁持久化到数据目录 `.rate_limit_blocks.json`） |
 | `core/rate_limit_middleware.py` | 敏感路由/通用 API 前置 ASGI 限流中间件 |
 | `core/security_headers.py` | 纯 ASGI 安全响应头、CSP、HSTS、请求 ID 与 API `no-store` 中间件 |
@@ -73,10 +73,10 @@ uvicorn backend.main:app --host 127.0.0.1 --port 8080
 |------|------|-------------|------|
 | `/api/auth` | `auth.py` | 3 | 登录、当前用户、重置 TOTP |
 | `/api/user` | `user.py` | 9 | 密码/用户名/TOTP 等用户设置 |
-| `/api/accounts` | `accounts.py` | 24 | 账号 CRUD、登录、状态 Job、设备、官方消息、头像、日志 |
+| `/api/accounts` | `accounts.py` | 26 | 账号 CRUD、登录、状态 Job、设备、官方消息、头像、日志、会话重置与文件夹对话解析 |
 | `/api/sign-tasks` | `sign_tasks_v2.py` | 20 + 1 WS | 签到任务主路径（CRUD/执行/日志/日历/对话） |
-| `/api/task-templates` | `task_templates.py` | 5 | 任务模板管理、复制与引用查询 |
-| `/api/ops` | `ops.py` | 10 | 调度预览、备份/WebDAV、内存、运行时、版本 |
+| `/api/task-templates` | `task_templates.py` | 7 | 任务模板管理、复制、引用查询与分享导入导出 |
+| `/api/ops` | `ops.py` | 12 | 调度预览、备份/WebDAV、内存、运行时、版本、一键体检与 AI 排障 |
 | `/api/logs` | `logs.py` | 7 | 登录审计、任务历史日志 |
 | `/api/config` | `config.py` | 17 | 全局设置、AI、Telegram API、导入导出 |
 | `/api/events` | `events.py` | 2 | SSE 签到历史事件流 + 流接入票据签发 |
@@ -100,14 +100,14 @@ uvicorn backend.main:app --host 127.0.0.1 --port 8080
 
 ### 路由详情摘要
 
-#### `accounts.py` — 24 端点（`/api/accounts`）
+#### `accounts.py` — 26 端点（`/api/accounts`）
 
 | 类别 | 说明 |
 |------|------|
 | 登录 | 手机验证码请求/提交、QR 启动/状态/密码/取消 |
-| 账号 | 列表、详情、更新、删除、存在性、设备、官方消息、头像 |
+| 账号 | 列表、详情、更新、删除、存在性、设备、官方消息、头像、会话备份重置（`POST /{name}/session/reset`）、文件夹对话解析（`GET /{name}/folders/{id}/chats`） |
 | 状态 | 批量状态检查 + Job 增删查消 |
-| 日志 | 最近日志、账号历史、清理、导出 |
+| 日志 | 最近日志、账号历史、清理、流式导出 |
 
 #### `sign_tasks_v2.py` — 主路径
 
@@ -122,7 +122,7 @@ uvicorn backend.main:app --host 127.0.0.1 --port 8080
 
 支持 `account_names` 与通配符 `*` 聚合模式；日历接口要求显式 `account_name`，不接受 `*`。
 
-#### `task_templates.py` — 5 端点
+#### `task_templates.py` — 7 端点
 
 模板列出/创建/更新，`POST /{template_id}/duplicate` 复制模板，`GET /{template_id}/tasks` 查询引用任务；更新时校验合并后的任务配置，失败项通过 `warnings` 返回。
 
@@ -130,9 +130,9 @@ uvicorn backend.main:app --host 127.0.0.1 --port 8080
 
 全局设置 / 设备保活手动执行 / Bot 测试；Telegram API 读写重置；AI 读写测试删除；单任务与全量导入导出及预览。
 
-#### `ops.py` — 10 端点
+#### `ops.py` — 12 端点
 
-`/scheduled-jobs`、`/backup/status|export`、WebDAV test/list/download、`/memory`、`/runtime-status`、`/version`、`/version/check`。
+`/scheduled-jobs`、`/backup/status|export`、WebDAV test/list/download、`/memory`、`/runtime-status`、`/version`、`/version/check`、`/health-audit`（只读一键体检）、`/ai-diagnose`（强脱敏只读 AI 排障）。
 
 备份落点：配置 WebDAV 时走 WebDAV 远端备份；未配置或显式指定 target=download 时回退为浏览器下载流。
 

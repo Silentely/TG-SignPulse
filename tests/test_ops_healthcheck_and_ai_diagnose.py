@@ -230,3 +230,41 @@ async def test_ai_diagnose_uses_saved_private_endpoint_policy(allow_private):
 
     assert result == "ok"
     assert dispatch.await_args.kwargs["providers"][0].allow_private is allow_private
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider", "explicit_model", "expected_model"),
+    [
+        # OpenAI 兼容：未填模型回落 DEFAULT_MODEL (gpt-5-nano)，而非陈旧的 gpt-4o-mini
+        ("openai", "", "gpt-5-nano"),
+        ("openai_compatible", None, "gpt-5-nano"),
+        # Cloudflare：未填模型回落 @cf/* 视觉模型，避免发给 OpenAI 把默认模型误用
+        ("cloudflare", "", "@cf/meta/llama-3.2-11b-vision-instruct"),
+        # 显式填写的模型必须原样保留
+        ("anthropic", "claude-3-5-sonnet", "claude-3-5-sonnet"),
+    ],
+)
+async def test_ai_diagnose_resolves_provider_default_model(
+    provider, explicit_model, expected_model
+):
+    """AI 排障在未配置模型时按提供商解析默认模型，保证与主 AI 链路默认模型一致。"""
+    from backend.services.ops_diagnostics import _invoke_ai_diagnose_llm
+
+    cfg: dict = {"api_key": "test-key", "provider": provider}
+    if explicit_model is not None:
+        cfg["model"] = explicit_model
+    else:
+        cfg.pop("model", None)
+
+    with patch(
+        "tg_signer.ai_failover.AIProviderManager.dispatch_request",
+        new=AsyncMock(return_value={"choices": [{"message": {"content": "ok"}}]}),
+    ) as dispatch:
+        result = await _invoke_ai_diagnose_llm(cfg, "system", "question")
+
+    assert result == "ok"
+    payload = dispatch.await_args.kwargs["payload"]
+    provider_cfg = dispatch.await_args.kwargs["providers"][0]
+    assert payload["model"] == expected_model
+    assert provider_cfg.model == expected_model

@@ -106,7 +106,7 @@ TG-SignPulse 是 Telegram 多账号自动化管理面板，把签到、消息交
 - **实时日志流（SSE & WebSocket）**：仪表盘 SSE 实时推送与任务运行 WebSocket 流，实时展示等待锁、冷却、执行中各 phase 状态。
 - **多维度检索与过滤**：支持按账号、任务、时间范围、成功/失败状态，以及 17 类失败分类标签快速筛选。
 - **WebDAV 云端加密备份**：内置坚果云、Nextcloud 等快捷预设，支持定时自动上传 `.spbak` 加密备份包或本地下载完整归档。
-- **多渠道通知矩阵**：支持 Telegram Bot、企业微信、飞书机器人、钉钉、Discord Webhook，提供静默时段与失败告警保护。
+- **多渠道通知矩阵**：支持 Telegram Bot、企业微信、飞书机器人、钉钉、Discord Webhook 与 Apprise 聚合推送，提供静默时段与失败告警保护。
 
 <p align="center">
   <img src="/screenshots/settings.png" alt="系统设置与 WebDAV 云端备份" style="border-radius: 8px; border: 1px solid var(--vp-c-divider);">
