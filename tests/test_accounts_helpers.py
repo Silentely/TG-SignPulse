@@ -352,6 +352,125 @@ async def test_safe_close_client_cleans_stopping_session_and_pending_tasks():
 
 
 @pytest.mark.asyncio
+async def test_safe_close_client_cleans_residual_session_after_primary_stop_success():
+    """主关闭路径正常返回但 session 仍处 STOPPING 时，仍须收尾残留连接与任务。"""
+    import asyncio
+
+    from tg_signer.core.client import _safe_close_client
+
+    pending_task = asyncio.create_task(asyncio.sleep(60))
+    recv_task = asyncio.create_task(asyncio.sleep(60))
+    await asyncio.sleep(0)
+
+    class FakeConnection:
+        def __init__(self):
+            self.closed = False
+
+        async def close(self):
+            self.closed = True
+
+    main_connection = FakeConnection()
+    media_connection = FakeConnection()
+
+    class ResidualSession:
+        def __init__(self, connection):
+            self.state = "STOPPING"
+            self.connection = connection
+            self.recv_task = recv_task
+            self.pending_tasks = {pending_task}
+            self.ping_task_event = asyncio.Event()
+
+        async def stop(self):
+            # STOPPING 状态下直接返回，模拟前一次 stop 未完成收尾。
+            return
+
+    main_session = ResidualSession(main_connection)
+    media_session = ResidualSession(media_connection)
+
+    class NormalStoppingClient:
+        def __init__(self):
+            self.is_connected = True
+            self.is_initialized = True
+            self.session = main_session
+            self.media_sessions = {1: media_session}
+
+        async def stop(self):
+            # 模拟 Pyrogram 正常退出：清空引用并标记断开，但底层 session 仍 STOPPING。
+            self.media_sessions.clear()
+            self.session = None
+            self.is_initialized = False
+            self.is_connected = False
+
+    client = NormalStoppingClient()
+    await _safe_close_client(client, timeout=0.2)
+
+    assert main_connection.closed is True
+    assert media_connection.closed is True
+    assert recv_task.cancelled()
+    assert pending_task.cancelled()
+    assert client.is_connected is False
+
+
+@pytest.mark.asyncio
+async def test_safe_close_client_does_not_retry_disconnect_when_primary_disconnect_failed():
+    """主路径已调用 disconnect() 并抛出 ConnectionError 时，兜底不得重复调用 disconnect()。"""
+    from tg_signer.core.client import _safe_close_client
+
+    class DisconnectFailingClient:
+        def __init__(self):
+            self.is_connected = True
+            self.is_initialized = False
+            self.session = None
+            self.disconnect_calls = 0
+
+        async def disconnect(self):
+            self.disconnect_calls += 1
+            raise ConnectionError("disconnect failed")
+
+    client = DisconnectFailingClient()
+    await _safe_close_client(client, timeout=0.2)
+
+    assert client.disconnect_calls == 1
+    assert client.is_connected is True
+
+
+@pytest.mark.asyncio
+async def test_safe_close_client_keeps_connected_when_session_cleanup_fails():
+    """session 收尾未确认成功时不得误复位 is_connected。"""
+    import asyncio
+
+    from tg_signer.core.client import _safe_close_client
+
+    class BrokenConnection:
+        async def close(self):
+            raise RuntimeError("close failed")
+
+    class BrokenSession:
+        def __init__(self):
+            self.connection = BrokenConnection()
+            self.ping_task_event = asyncio.Event()
+
+        async def stop(self):
+            raise RuntimeError("stop failed")
+
+    class BrokenClient:
+        def __init__(self):
+            self.is_connected = True
+            self.is_initialized = True
+            self.session = BrokenSession()
+
+        async def stop(self):
+            raise RuntimeError("dispatcher stop failed")
+
+    client = BrokenClient()
+    await _safe_close_client(client, timeout=0.2)
+
+    assert client.session is None
+    assert client.is_initialized is False
+    assert client.is_connected is True
+
+
+@pytest.mark.asyncio
 async def test_safe_close_client_cancelled_error_tears_down_before_closing_storage():
     """外部取消 _safe_close_client() 时，必须先完成强制清理再关库并重新抛出 CancelledError。"""
     import asyncio
