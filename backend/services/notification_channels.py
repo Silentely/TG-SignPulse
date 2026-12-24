@@ -26,6 +26,7 @@ NOTIFY_CHANNELS: Dict[str, NotifyChannel] = {
     "feishu": NotifyChannel("feishu", "飞书", "feishu_webhook_url"),
     "dingtalk": NotifyChannel("dingtalk", "钉钉", "dingtalk_webhook_url"),
     "discord": NotifyChannel("discord", "Discord", "discord_webhook_url"),
+    "apprise": NotifyChannel("apprise", "Apprise 聚合推送", "apprise_urls"),
 }
 
 

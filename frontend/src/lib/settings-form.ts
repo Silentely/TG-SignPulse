@@ -32,6 +32,10 @@ export type SettingsFormState = {
   chatopsEnabled: boolean
   /** ChatOps 管理员 user_id 白名单（逗号分隔） */
   chatopsAdminIds: string
+  /** Apprise 聚合推送多行 URL（留空不修改） */
+  appriseUrls?: string
+  /** 显式请求清空 Apprise URL 列表（保存时向后端下发 null） */
+  appriseUrlsClearRequested?: boolean
   timezone: string
   execTimeout: string | number
   accountCooldown: string | number
@@ -131,7 +135,21 @@ export function buildGeneralPayload(s: SettingsFormState): {
   }
 }
 
-export function buildBotPayload(s: SettingsFormState) {
+export function buildBotPayload(s: SettingsFormState): {
+  telegram_bot_notify_enabled: boolean
+  telegram_bot_login_notify_enabled: boolean
+  telegram_bot_task_failure_enabled: boolean
+  telegram_bot_task_success_enabled: boolean
+  telegram_bot_quiet_hours_enabled: boolean
+  telegram_bot_quiet_hours_start: string
+  telegram_bot_quiet_hours_end: string
+  telegram_bot_token?: string
+  telegram_bot_chat_id: string | null
+  telegram_bot_message_thread_id: number | null
+  telegram_bot_chatops_enabled: boolean
+  telegram_bot_admin_user_ids: string | null
+  apprise_urls?: string | null
+} {
   return {
     telegram_bot_notify_enabled: s.botEnabled,
     telegram_bot_login_notify_enabled: s.botLoginNotify,
@@ -146,6 +164,12 @@ export function buildBotPayload(s: SettingsFormState) {
     telegram_bot_message_thread_id: emptyToNull(s.botThreadId),
     telegram_bot_chatops_enabled: !!s.chatopsEnabled,
     telegram_bot_admin_user_ids: s.chatopsAdminIds.trim() || null,
+    // Apprise 多行 URL：显式清除下发 null，非空覆盖，留空保留服务端已有密文
+    ...(s.appriseUrlsClearRequested
+      ? { apprise_urls: null }
+      : (s.appriseUrls || '').trim()
+        ? { apprise_urls: (s.appriseUrls || '').trim() }
+        : {}),
   }
 }
 
@@ -225,6 +249,8 @@ export function snapSection(
         botThreadId: s.botThreadId,
         chatopsEnabled: s.chatopsEnabled,
         chatopsAdminIds: s.chatopsAdminIds,
+        appriseUrls: (s.appriseUrls || '').trim() ? '***set***' : '',
+        appriseUrlsClearRequested: !!s.appriseUrlsClearRequested,
       })
     case 'advanced':
       return JSON.stringify({
@@ -341,6 +367,7 @@ export function applyGlobalSettingsToForm(
     telegram_bot_message_thread_id?: number | null
     telegram_bot_chatops_enabled?: boolean
     telegram_bot_admin_user_ids?: string | null
+    apprise_urls_set?: boolean
     timezone?: string
     sign_task_execution_timeout?: number | null
     sign_task_account_cooldown?: number | null
@@ -364,6 +391,7 @@ export function applyGlobalSettingsToForm(
   },
 ): {
   botTokenSet: boolean
+  appriseUrlsSet: boolean
   webdavPasswordSet: boolean
   proxySet: boolean
 } {
@@ -389,6 +417,8 @@ export function applyGlobalSettingsToForm(
   s.botThreadId = res.telegram_bot_message_thread_id ? String(res.telegram_bot_message_thread_id) : ''
   s.chatopsEnabled = !!res.telegram_bot_chatops_enabled
   s.chatopsAdminIds = res.telegram_bot_admin_user_ids || ''
+  s.appriseUrls = ''
+  s.appriseUrlsClearRequested = false
   s.timezone = res.timezone || 'Asia/Hong_Kong'
   s.execTimeout = res.sign_task_execution_timeout ?? ''
   s.accountCooldown = res.sign_task_account_cooldown ?? ''
@@ -410,6 +440,7 @@ export function applyGlobalSettingsToForm(
   s.backupTarget = bt === 'webdav' ? 'webdav' : 'auto'
   return {
     botTokenSet: !!res.telegram_bot_token_set,
+    appriseUrlsSet: !!res.apprise_urls_set,
     webdavPasswordSet: !!res.webdav_password_set,
     proxySet: !!res.global_proxy_set,
   }

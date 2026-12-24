@@ -16,6 +16,8 @@ const props = defineProps<{
   modelValue: SettingsFormState
   /** 服务端是否已保存 Bot Token */
   botTokenSet?: boolean
+  /** 服务端是否已保存 Apprise URL 列表 */
+  appriseUrlsSet?: boolean
   /** 密钥显隐（仅 botToken） */
   reveal: Pick<RevealSecrets, 'botToken'>
   /** 保存中 */
@@ -43,6 +45,24 @@ const onStringInput = (key: keyof SettingsFormState, e: Event) => {
 
 const onCheckbox = (key: keyof SettingsFormState, e: Event) => {
   update(key, (e.target as HTMLInputElement).checked as never)
+}
+
+const onAppriseInput = (e: Event) => {
+  const val = (e.target as HTMLTextAreaElement).value
+  emit('update:modelValue', {
+    ...props.modelValue,
+    appriseUrls: val,
+    appriseUrlsClearRequested: false,
+  })
+}
+
+const toggleClearApprise = () => {
+  const next = !props.modelValue.appriseUrlsClearRequested
+  emit('update:modelValue', {
+    ...props.modelValue,
+    appriseUrls: next ? '' : props.modelValue.appriseUrls || '',
+    appriseUrlsClearRequested: next,
+  })
 }
 </script>
 
@@ -158,6 +178,35 @@ const onCheckbox = (key: keyof SettingsFormState, e: Event) => {
           <input id="bot-chatops-admin-ids" :value="modelValue.chatopsAdminIds" @input="onStringInput('chatopsAdminIds', $event)" type="text" :placeholder="t('settings.chatopsAdminIdsPlaceholder')" class="ui-input" />
           <p class="text-[10px] text-[var(--sp-text-muted)]">{{ t('settings.chatopsAdminIdsHint') }}</p>
         </div>
+      </div>
+      <div class="p-3.5 bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] rounded-[var(--sp-radius-sm)] space-y-2.5">
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            <label class="text-xs font-medium text-[var(--sp-text-secondary)] block" for="bot-apprise-urls">{{ t('settings.appriseUrls') }}</label>
+            <p class="text-[10px] text-[var(--sp-text-muted)] mt-1">{{ t('settings.appriseUrlsDesc') }}</p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0" v-if="appriseUrlsSet">
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--sp-surface)] border border-[var(--sp-border)] text-[var(--sp-text-secondary)]">
+              {{ modelValue.appriseUrlsClearRequested ? t('settings.appriseUrlsClearPending') : t('settings.appriseUrlsConfigured') }}
+            </span>
+            <button
+              type="button"
+              class="text-[10px] text-[var(--sp-danger)] hover:underline cursor-pointer"
+              @click="toggleClearApprise"
+            >
+              {{ modelValue.appriseUrlsClearRequested ? t('common.cancel') : t('settings.appriseUrlsClear') }}
+            </button>
+          </div>
+        </div>
+        <textarea
+          id="bot-apprise-urls"
+          rows="3"
+          :value="modelValue.appriseUrls || ''"
+          :disabled="!!modelValue.appriseUrlsClearRequested"
+          @input="onAppriseInput"
+          :placeholder="appriseUrlsSet ? t('settings.appriseUrlsSavedHint') : t('settings.appriseUrlsPlaceholder')"
+          class="ui-input font-mono text-xs resize-y min-h-[72px]"
+        />
       </div>
       <div class="pt-2 flex flex-col sm:flex-row gap-2">
         <button type="button" class="ui-btn-primary flex-1 py-2.5" :disabled="botLoading" @click="emit('save')">{{ botLoading ? t('common.saving') : t('settings.saveChanges') }}</button>

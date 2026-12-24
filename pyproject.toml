@@ -64,6 +64,11 @@ speedup = [
 postgres = [
     "psycopg2-binary>=2.9.9",
 ]
+# 统一外部通知聚合渠道（Apprise）：Docker 镜像默认内置 --extra notify，
+# 源码部署保持可选，未安装时优雅降级返回 APPRISE_NOT_INSTALLED。
+notify = [
+    "apprise>=1.9.0",
+]
 # GUI 相关可选依赖：opentele 在导入期硬依赖 PyQt5 与 telethon，
 # 仅用于本地 Telegram Desktop (tdata) 会话转换，无头服务端不需要。
 # 安装：pip install "tg-signer[gui]" / uv sync --extra gui

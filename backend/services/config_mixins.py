@@ -374,6 +374,22 @@ def normalize_global_settings(settings: Dict[str, Any]) -> Dict[str, Any]:
             else:
                 normalized[key] = str(raw_v).strip()
 
+    # Apprise 多行 URL 列表：None 表示清除，空串表示保持原值，非空按行归一化并限制上限 20 条
+    if "apprise_urls" in normalized:
+        raw_apprise = normalized["apprise_urls"]
+        if raw_apprise is None:
+            normalized["apprise_urls"] = None
+        else:
+            lines = [
+                line.strip() for line in str(raw_apprise).splitlines() if line.strip()
+            ]
+            if not lines:
+                normalized.pop("apprise_urls")
+            elif len(lines) > 20:
+                raise ValueError("Apprise URL 数量不能超过 20 条")
+            else:
+                normalized["apprise_urls"] = "\n".join(lines)
+
     if "backup_target" in normalized:
         target_val = str(normalized["backup_target"] or "").strip().lower()
         if target_val in {"auto", "webdav"}:
@@ -655,6 +671,7 @@ _SECRET_FIELD_NAMES = frozenset(
         "webdav_password",
         "telegram_bot_token",
         "server_chan_send_key",
+        "apprise_urls",
     }
 )
 

@@ -177,6 +177,9 @@ export interface GlobalSettings {
   telegram_bot_chatops_enabled?: boolean;
   /** ChatOps 管理员 user_id 白名单（逗号分隔） */
   telegram_bot_admin_user_ids?: string | null;
+  /** Apprise 聚合推送多行 URL（GET 不回传明文；null 显式清除） */
+  apprise_urls?: string | null;
+  apprise_urls_set?: boolean;
   timezone?: string;
   execution_engine?: string;
   sign_task_execution_timeout?: number | null;

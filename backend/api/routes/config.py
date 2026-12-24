@@ -13,7 +13,7 @@ from fastapi import (
     Response,
     status,
 )
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, validator
 
 from backend.core.auth import get_current_user
 from backend.models.user import User
@@ -350,7 +350,17 @@ class GlobalSettingsRequest(BaseModel):
     server_chan_send_key: Optional[str] = None
     bark_url: Optional[str] = None
     custom_url: Optional[str] = None
+    apprise_urls: Optional[str] = None
     execution_engine: Optional[Literal["v3", "v4"]] = None
+
+    @validator("apprise_urls")
+    def _validate_apprise_urls_limit(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        lines = [line.strip() for line in str(v).splitlines() if line.strip()]
+        if len(lines) > 20:
+            raise ValueError("Apprise URL 数量不能超过 20 条")
+        return v
 
 
 class GlobalSettingsResponse(BaseModel):
@@ -419,6 +429,8 @@ class GlobalSettingsResponse(BaseModel):
     bark_url_set: bool = False
     custom_url: Optional[str] = None
     custom_url_set: bool = False
+    apprise_urls: Optional[str] = None
+    apprise_urls_set: bool = False
     execution_engine: str = "v4"
 
 

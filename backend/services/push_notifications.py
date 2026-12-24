@@ -816,6 +816,218 @@ async def send_discord_message(webhook_url: str, title: str, text: str) -> None:
     )
 
 
+_APPRISE_BLOCKED_SCHEMES = frozenset(
+    {
+        "file",
+        "dbus",
+        "glib",
+        "gio",
+        "kde",
+        "macosx",
+        "windows",
+        "gnome",
+        "syslog",
+        "rsyslog",
+        "local",
+        "ftp",
+        "sftp",
+        "ssh",
+        "exec",
+        "cmd",
+        "shell",
+    }
+)
+
+# 已知 SaaS 托管服务（Apprise 内部硬编码上游公网域名，URL authority 为凭据/ID 而非网络主机）
+_APPRISE_SAAS_TOKEN_SCHEMES = frozenset(
+    {
+        "tgram",
+        "discord",
+        "slack",
+        "pover",
+        "pushover",
+        "pbul",
+        "pushbullet",
+        "schan",
+        "serverchan",
+        "dingtalk",
+        "feishu",
+        "wecom",
+        "wxpusher",
+    }
+)
+
+_RE_GENERIC_URL = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s\x27\x22]+")
+_RE_INLINE_SECRET_KV = re.compile(
+    r"(\b(?:key|token|access_token|sendkey|secret|password|apikey|api_key)\s*[=:]\s*)[^\s&,;\x27\x22]+",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_apprise_error(exc: Any, url: str) -> str:
+    """脱敏 Apprise 发送异常，确保不泄露任意 scheme URL 及其路径/凭据。"""
+    text = sanitize_push_error(exc, secret_urls=(url,))
+    if url and url in text:
+        text = text.replace(url, "[REDACTED_URL]")
+    text = _RE_GENERIC_URL.sub(
+        lambda m: f"{m.group(0).split('://', 1)[0]}://[REDACTED]",
+        text,
+    )
+    text = _RE_INLINE_SECRET_KV.sub(r"\g<1>[REDACTED]", text)
+    return text
+
+
+def _validate_apprise_url(url: str) -> None:
+    """逐条校验 Apprise 目标 URL，防止 file:// 本地读取与 SSRF 访问内网/元数据服务。"""
+    from tg_signer.utils import validate_public_http_url
+
+    parsed = urlparse(url)
+    scheme = (parsed.scheme or "").strip().lower()
+    if not scheme:
+        raise ValueError("缺少 URL 协议头")
+    if scheme in _APPRISE_BLOCKED_SCHEMES:
+        raise ValueError(f"安全限制：禁止使用 {scheme}:// 协议")
+
+    if scheme in ("http", "https"):
+        validate_public_http_url(url)
+        return
+
+    try:
+        hostname = parsed.hostname or ""
+    except ValueError:
+        # 例如 tgram://123456:ABC-DEF/chat_id 中的冒号会被 urlparse 误判为端口
+        hostname = ""
+
+    if scheme in _APPRISE_SAAS_TOKEN_SCHEMES:
+        # 即使属于已知 SaaS 协议，若 authority 显式写成回环/私有 IP 或 localhost 仍拒绝
+        if hostname:
+            lower_host = hostname.lower()
+            if lower_host == "localhost" or lower_host.endswith(".localhost"):
+                raise ValueError("安全限制：禁止请求本地主机")
+            try:
+                import ipaddress
+
+                ip_obj = ipaddress.ip_address(hostname)
+                if not ip_obj.is_global:
+                    raise ValueError("安全限制：禁止请求私有或内网地址")
+            except ValueError as exc:
+                if "安全限制" in str(exc):
+                    raise
+        return
+
+    if not hostname:
+        raise ValueError("无效的 Apprise 目标主机名")
+
+    host_for_url = f"[{hostname}]" if ":" in hostname else hostname
+    validate_public_http_url(f"https://{host_for_url}")
+
+
+async def send_apprise_notification(
+    urls_text: str,
+    title: str,
+    body: str,
+    *,
+    timeout: float = 15.0,
+    max_urls: int = 20,
+    max_concurrency: int = 4,
+) -> dict[str, Any]:
+    """通过 Apprise 向多条外部通知 URL 并发推送消息。
+
+    - 未安装 ``apprise`` 时优雅降级返回 ``APPRISE_NOT_INSTALLED``，绝不抛 ImportError
+    - 逐条执行 SSRF 与协议校验（禁止 file:// 与内网/metadata 地址）
+    - 超过 ``max_urls`` 的多余 URL 自动跳过并记入 skipped
+    - 使用有界并发信号量与单条超时隔离每条 URL 的成败，错误信息严格脱敏
+    """
+    raw_lines = [
+        line.strip() for line in str(urls_text or "").splitlines() if line.strip()
+    ]
+    if not raw_lines:
+        return {"sent": 0, "failed": 0, "skipped": 0, "errors": []}
+
+    try:
+        import apprise  # type: ignore[import-not-found]
+    except ImportError:
+        logger.warning(
+            "未安装可选依赖 apprise（APPRISE_NOT_INSTALLED），跳过 Apprise 通知渠道"
+        )
+        return {
+            "sent": 0,
+            "failed": 0,
+            "skipped": len(raw_lines),
+            "errors": ["APPRISE_NOT_INSTALLED"],
+        }
+
+    skipped = 0
+    errors: list[str] = []
+
+    if len(raw_lines) > max_urls:
+        overflow = len(raw_lines) - max_urls
+        skipped += overflow
+        errors.append(f"超过单次最大 URL 上限 ({max_urls})，已跳过多余 {overflow} 条")
+        raw_lines = raw_lines[:max_urls]
+
+    valid_urls: list[str] = []
+    for url in raw_lines:
+        try:
+            _validate_apprise_url(url)
+            valid_urls.append(url)
+        except Exception as exc:
+            skipped += 1
+            errors.append(f"URL 被拒绝: {_sanitize_apprise_error(exc, url)}")
+
+    if not valid_urls:
+        return {"sent": 0, "failed": 0, "skipped": skipped, "errors": errors}
+
+    sem = asyncio.Semaphore(max(1, int(max_concurrency)))
+    sent = 0
+    failed = 0
+
+    def _notify_one_sync(target_url: str) -> bool:
+        apobj = apprise.Apprise()
+        if not apobj.add(target_url):
+            raise ValueError("Apprise 无法解析目标 URL")
+        return bool(apobj.notify(title=title, body=body))
+
+    async def _dispatch_one(target_url: str) -> tuple[bool, Optional[str]]:
+        async with sem:
+            try:
+                ok = await asyncio.wait_for(
+                    asyncio.to_thread(_notify_one_sync, target_url),
+                    timeout=timeout,
+                )
+                if ok:
+                    return True, None
+                return False, "Apprise 发送返回失败"
+            except asyncio.TimeoutError:
+                return False, f"Apprise 发送超时 (>{timeout}s)"
+            except Exception as exc:
+                return False, _sanitize_apprise_error(exc, target_url)
+
+    outcomes = await asyncio.gather(*(_dispatch_one(u) for u in valid_urls))
+    for ok, err in outcomes:
+        if ok:
+            sent += 1
+        else:
+            failed += 1
+            if err:
+                errors.append(err)
+
+    return {"sent": sent, "failed": failed, "skipped": skipped, "errors": errors}
+
+
+async def _send_apprise_channel(urls_text: str, title: str, text: str) -> None:
+    """矩阵分发层的 Apprise 适配器：记录告警但不抛异常，确保其余渠道继续执行。"""
+    result = await send_apprise_notification(urls_text, title, text)
+    if result.get("errors"):
+        logger.warning(
+            "Apprise 通知部分或全部未送达 (sent=%d, failed=%d, skipped=%d): %s",
+            result.get("sent", 0),
+            result.get("failed", 0),
+            result.get("skipped", 0),
+            "; ".join(result["errors"][:5]),
+        )
+
+
 async def dispatch_matrix_notification(
     settings: Dict[str, Any],
     *,
@@ -824,7 +1036,7 @@ async def dispatch_matrix_notification(
     footer: str = "",
     channel_ids: Optional[list[str]] = None,
 ) -> None:
-    """统一向外部 Webhook 矩阵(企业微信、飞书、钉钉、Discord)分发通知。
+    """统一向外部 Webhook 矩阵(企业微信、飞书、钉钉、Discord、Apprise)分发通知。
 
     ``channel_ids`` 为 None 时保持原行为(向所有已配置的渠道发送);
     传入列表时只发送任务选中的渠道,缺失或未知的渠道记日志后跳过,绝不整体失败。
@@ -851,6 +1063,7 @@ async def dispatch_matrix_notification(
         "feishu": send_feishu_message,
         "dingtalk": send_dingtalk_message,
         "discord": send_discord_message,
+        "apprise": _send_apprise_channel,
     }
 
     if channel_ids is None:

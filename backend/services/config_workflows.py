@@ -29,6 +29,7 @@ _SECRET_SETTINGS = (
     "server_chan_send_key",
     "bark_url",
     "custom_url",
+    "apprise_urls",
 )
 _IMPORT_COUNTS = {
     "signs_imported": "sign tasks imported",

@@ -117,10 +117,12 @@ def _contract_digest(contract):
         # AIConfigRequest.allow_private_endpoints、AIConfigResponse.allow_private_endpoints、
         # AITestResponse.latency_ms / error_summary；
         # Phase 2 仅在既有 LoginStartResponse 纯新增可选字段 session_reset_notice；
+        # Phase 4 仅在既有 GlobalSettingsRequest / GlobalSettingsResponse 纯新增可选字段
+        # apprise_urls / apprise_urls_set；
         # 上述既有 schema 继续纳入稳定契约摘要。
         (
             "components",
-            "efa182c8f7b705811bcaed5c714f299d0069b25bd78f2f1b8a44b65865088c46",
+            "3e2ada9d4f851ac2e71883e009927f9eeadd375c3c222ced67894697be73371b",
         ),
     ],
 )
