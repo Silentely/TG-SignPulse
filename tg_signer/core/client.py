@@ -870,7 +870,9 @@ async def _force_stop_session(session: Any, deadline: float) -> None:
     await _cancel_tasks_bounded(session_tasks, deadline)
 
 
-async def _force_teardown_client(client: Any, timeout: float = 2.5) -> None:
+async def _force_teardown_client(
+    client: Any, timeout: float = 2.5, *, retry_disconnect: bool = True
+) -> None:
     """在 client.stop() 超时、失败或被取消后强制清理 Pyrogram 后台任务与会话连接。
 
     Pyrogram 的 ``Dispatcher.stop()`` 会向 ``updates_queue`` 队尾投递哨兵并等待
@@ -967,22 +969,32 @@ async def _force_teardown_client(client: Any, timeout: float = 2.5) -> None:
             pass
 
     if getattr(client, "is_connected", False):
-        if session is None and hasattr(client, "disconnect"):
+        disconnected = session is not None or not hasattr(client, "disconnect")
+        if session is None and retry_disconnect and hasattr(client, "disconnect"):
             try:
                 res = client.disconnect()
                 if asyncio.iscoroutine(res):
-                    await _await_coroutine_bounded(res, deadline)
+                    disconnected = await _await_coroutine_bounded(res, deadline)
+                else:
+                    disconnected = True
+            except Exception:
+                disconnected = False
+        if disconnected:
+            try:
+                client.is_connected = False
             except Exception:
                 pass
-        try:
-            client.is_connected = False
-        except Exception:
-            pass
 
 
-async def _run_shielded_teardown(client: Any, timeout: float) -> bool:
+async def _run_shielded_teardown(
+    client: Any, timeout: float, *, retry_disconnect: bool = True
+) -> bool:
     """在强制清理期间屏蔽外层取消，防止未停任务就关闭 storage；返回期间是否收到取消。"""
-    teardown_task = asyncio.create_task(_force_teardown_client(client, timeout=timeout))
+    teardown_task = asyncio.create_task(
+        _force_teardown_client(
+            client, timeout=timeout, retry_disconnect=retry_disconnect
+        )
+    )
     teardown_task.add_done_callback(_consume_task_exception)
     cancelled = False
     while not teardown_task.done():
@@ -1010,20 +1022,27 @@ async def _safe_close_client(
         return
 
     fallback_timeout = max(0.5, min(timeout / 2, 2.5))
+    primary_used_disconnect = False
     try:
         if (
             getattr(client, "is_connected", False)
             and getattr(client, "is_initialized", None) is False
             and hasattr(client, "disconnect")
         ):
+            primary_used_disconnect = True
             await asyncio.wait_for(client.disconnect(), timeout=timeout)
         elif hasattr(client, "stop"):
             await asyncio.wait_for(client.stop(), timeout=timeout)
         elif hasattr(client, "disconnect") and getattr(client, "is_connected", False):
+            primary_used_disconnect = True
             await asyncio.wait_for(client.disconnect(), timeout=timeout)
     except asyncio.CancelledError:
         # 外部取消不能绕过清理直接进 finally 关库，先完成有界强制清理再重新抛出
-        await _run_shielded_teardown(client, timeout=fallback_timeout)
+        await _run_shielded_teardown(
+            client,
+            timeout=fallback_timeout,
+            retry_disconnect=not primary_used_disconnect,
+        )
         raise
     except ConnectionError:
         # Pyrogram 在未初始化时调用 stop() 会抛出 ConnectionError("Client is already terminated")
@@ -1032,16 +1051,29 @@ async def _safe_close_client(
             if hasattr(client, "disconnect") and getattr(client, "is_connected", False):
                 await asyncio.wait_for(client.disconnect(), timeout=fallback_timeout)
         except asyncio.CancelledError:
-            await _run_shielded_teardown(client, timeout=fallback_timeout)
+            await _run_shielded_teardown(
+                client, timeout=fallback_timeout, retry_disconnect=False
+            )
             raise
         except Exception:
             disconnect_failed = True
         if disconnect_failed or _has_live_background_resources(client):
-            if await _run_shielded_teardown(client, timeout=fallback_timeout):
+            can_retry_disconnect = not primary_used_disconnect and bool(
+                getattr(client, "is_initialized", False)
+            )
+            if await _run_shielded_teardown(
+                client,
+                timeout=fallback_timeout,
+                retry_disconnect=can_retry_disconnect,
+            ):
                 raise asyncio.CancelledError()
     except Exception as e:
         logger.warning("安全关闭客户端失败 (%s): %s", type(e).__name__, e)
-        if await _run_shielded_teardown(client, timeout=fallback_timeout):
+        if await _run_shielded_teardown(
+            client,
+            timeout=fallback_timeout,
+            retry_disconnect=not primary_used_disconnect,
+        ):
             raise asyncio.CancelledError()
     finally:
         try:
