@@ -191,3 +191,55 @@ def test_snapshot_has_memory_fields():
     assert snap.rss_mb > 0
     assert snap.vms_mb >= 0
     assert snap.available_mb >= 0
+
+
+def test_do_gc_calls_trim_process_memory_before_resampling(monkeypatch):
+    """GC 后应调用 _trim_process_memory 并在其后重新采样 RSS。"""
+    from backend.utils import memory_monitor as mm
+
+    calls = []
+
+    def fake_gc_collect():
+        calls.append("gc_collect")
+        return 7
+
+    def fake_trim():
+        calls.append("malloc_trim")
+        return True
+
+    monkeypatch.setattr(mm.gc, "collect", fake_gc_collect)
+    monkeypatch.setattr(mm, "_trim_process_memory", fake_trim)
+
+    monitor = MemoryMonitor(threshold_mb=10_000, max_history=5)
+    original_memory_info = monitor._process.memory_info
+
+    def tracked_memory_info():
+        calls.append("memory_info")
+        return original_memory_info()
+
+    monkeypatch.setattr(monitor._process, "memory_info", tracked_memory_info)
+
+    record = monitor.force_gc()
+    assert record.collected_objects == 7
+    assert calls == ["memory_info", "gc_collect", "malloc_trim", "memory_info"]
+
+
+def test_trim_process_memory_skips_on_non_linux(monkeypatch):
+    """非 Linux 平台应静默跳过并返回 False。"""
+    from backend.utils import memory_monitor as mm
+
+    monkeypatch.setattr(mm.sys, "platform", "darwin")
+    assert mm._trim_process_memory() is False
+
+
+def test_trim_process_memory_handles_missing_glibc(monkeypatch):
+    """缺少 libc.so.6 或 malloc_trim（如 musl）时应安全返回 False。"""
+    from backend.utils import memory_monitor as mm
+
+    monkeypatch.setattr(mm.sys, "platform", "linux")
+
+    def raise_oserror(_name):
+        raise OSError("libc.so.6 not found")
+
+    monkeypatch.setattr(mm.ctypes, "CDLL", raise_oserror)
+    assert mm._trim_process_memory() is False

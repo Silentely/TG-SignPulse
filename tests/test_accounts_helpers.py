@@ -125,3 +125,225 @@ async def test_safe_close_client_handles_initialized_client():
     client = InitializedClient()
     await _safe_close_client(client)
     assert client.stopped is True
+
+
+@pytest.mark.asyncio
+async def test_safe_close_client_force_teardown_on_stop_timeout():
+    """stop() 超时时必须强行停止 session/media_sessions 并取消后台任务，避免僵尸客户端泄漏。"""
+    import asyncio
+    from types import SimpleNamespace
+
+    from tg_signer.core.client import _safe_close_client
+
+    events = []
+
+    class FakeSession:
+        def __init__(self, name: str):
+            self.name = name
+            self.stopped = False
+
+        async def stop(self):
+            self.stopped = True
+            events.append(f"session_stop:{self.name}")
+
+    class FakeStorage:
+        def __init__(self):
+            self.closed = False
+
+        async def close(self):
+            self.closed = True
+            events.append("storage_close")
+
+    worker_cancelled = asyncio.Event()
+    watchdog_cancelled = asyncio.Event()
+
+    async def fake_worker():
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            worker_cancelled.set()
+            events.append("worker_cancelled")
+            raise
+
+    async def fake_watchdog():
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            watchdog_cancelled.set()
+            events.append("watchdog_cancelled")
+            raise
+
+    updates_queue = asyncio.Queue()
+    updates_queue.put_nowait(("upd1", {}, {}))
+    updates_queue.put_nowait(("upd2", {}, {}))
+
+    worker1 = asyncio.create_task(fake_worker())
+    worker2 = asyncio.create_task(fake_worker())
+    watchdog = asyncio.create_task(fake_watchdog())
+    await asyncio.sleep(0)
+
+    main_session = FakeSession("main")
+    media_session = FakeSession("media")
+    storage = FakeStorage()
+
+    class HangingInitializedClient:
+        def __init__(self):
+            self.is_connected = True
+            self.is_initialized = True
+            self.session = main_session
+            self.media_sessions = {1: media_session}
+            self.updates_watchdog_event = asyncio.Event()
+            self.updates_watchdog_task = watchdog
+            self.dispatcher = SimpleNamespace(
+                handler_worker_tasks=[worker1, worker2],
+                groups={0: ["handler"]},
+                locks_list=[asyncio.Lock()],
+                updates_queue=updates_queue,
+            )
+            self.storage = storage
+
+        async def stop(self):
+            # 模拟 Dispatcher.stop() 等待积压队列超时
+            await asyncio.sleep(10)
+
+        async def disconnect(self):
+            if self.is_initialized:
+                raise ConnectionError("Can't disconnect an initialized client")
+
+    client = HangingInitializedClient()
+    await _safe_close_client(client, timeout=0.05)
+
+    assert main_session.stopped is True
+    assert media_session.stopped is True
+    assert client.session is None
+    assert client.media_sessions == {}
+    assert watchdog.done() and watchdog_cancelled.is_set()
+    assert client.updates_watchdog_task is None
+    assert client.updates_watchdog_event.is_set()
+    assert worker1.done() and worker2.done() and worker_cancelled.is_set()
+    assert client.dispatcher.handler_worker_tasks == []
+    assert client.dispatcher.groups == {}
+    assert client.dispatcher.locks_list == []
+    assert updates_queue.empty()
+    assert client.is_initialized is False
+    assert client.is_connected is False
+    assert storage.closed is True
+    # 存储关闭必须在主会话停止和 worker 取消之后，防止 Cannot operate on a closed database
+    assert events.index("session_stop:main") < events.index("storage_close")
+    assert events.index("worker_cancelled") < events.index("storage_close")
+
+
+@pytest.mark.asyncio
+async def test_safe_close_client_cancels_hanging_session_tasks():
+    """若 session.stop() 自身也超时，应主动关闭底层连接并取消 ping/recv/network 任务。"""
+    import asyncio
+
+    from tg_signer.core.client import _safe_close_client
+
+    ping_task = asyncio.create_task(asyncio.sleep(60))
+    recv_task = asyncio.create_task(asyncio.sleep(60))
+    await asyncio.sleep(0)
+
+    class FakeConnection:
+        def __init__(self):
+            self.closed = False
+
+        async def close(self):
+            self.closed = True
+
+    conn = FakeConnection()
+
+    class HangingSession:
+        def __init__(self):
+            self.ping_task_event = asyncio.Event()
+            self.connection = conn
+            self.ping_task = ping_task
+            self.recv_task = recv_task
+
+        async def stop(self):
+            await asyncio.sleep(10)
+
+    class BrokenClient:
+        def __init__(self):
+            self.is_connected = True
+            self.is_initialized = True
+            self.session = HangingSession()
+
+        async def stop(self):
+            raise RuntimeError("stop boom")
+
+    client = BrokenClient()
+    await _safe_close_client(client, timeout=0.1)
+
+    assert conn.closed is True
+    assert ping_task.cancelled()
+    assert recv_task.cancelled()
+    assert client.session is None
+    assert client.is_initialized is False
+    assert client.is_connected is False
+
+
+@pytest.mark.asyncio
+async def test_safe_close_client_resets_initialized_before_fallback_disconnect():
+    """无底层 session 的客户端在 stop() 失败后，应先复位 is_initialized 再调用 disconnect()。"""
+    from tg_signer.core.client import _safe_close_client
+
+    class MinimalInitializedClient:
+        def __init__(self):
+            self.is_connected = True
+            self.is_initialized = True
+            self.disconnected = False
+
+        async def stop(self):
+            raise TimeoutError("stop timed out")
+
+        async def disconnect(self):
+            if self.is_initialized:
+                raise ConnectionError("Can't disconnect an initialized client")
+            self.disconnected = True
+            self.is_connected = False
+
+    client = MinimalInitializedClient()
+    await _safe_close_client(client, timeout=0.05)
+
+    assert client.is_initialized is False
+    assert client.disconnected is True
+    assert client.is_connected is False
+
+
+@pytest.mark.asyncio
+async def test_safe_close_client_connection_error_falls_back_to_force_teardown():
+    """ConnectionError 兜底 disconnect() 仍失败时，应进入强制清理而非静默泄漏。"""
+    import asyncio
+    from types import SimpleNamespace
+
+    from tg_signer.core.client import _safe_close_client
+
+    worker = asyncio.create_task(asyncio.sleep(60))
+    await asyncio.sleep(0)
+
+    class StubbornClient:
+        def __init__(self):
+            self.is_connected = True
+            self.is_initialized = True
+            self.dispatcher = SimpleNamespace(
+                handler_worker_tasks=[worker],
+                groups={},
+                locks_list=[],
+                updates_queue=asyncio.Queue(),
+            )
+
+        async def stop(self):
+            raise ConnectionError("stop failed while still initialized")
+
+        async def disconnect(self):
+            if self.is_initialized:
+                raise ConnectionError("Can't disconnect an initialized client")
+            self.is_connected = False
+
+    client = StubbornClient()
+    await _safe_close_client(client, timeout=0.05)
+
+    assert worker.cancelled()
+    assert client.is_initialized is False
+    assert client.is_connected is False
