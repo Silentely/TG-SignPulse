@@ -80,6 +80,18 @@ ADDITIVE_PHASE2_SCHEMAS = {
     "AccountSessionResetResponse",
     "FolderChatItem",
 }
+# Phase 3 新增全局体检、脱敏只读 AI 排障与任务模板分享导出端点（纯新增路径与 schema）
+ADDITIVE_PHASE3_OPS_PATHS = {
+    "/api/ops/health-audit",
+    "/api/ops/ai-diagnose",
+}
+ADDITIVE_PHASE3_SCHEMAS = {
+    "AIDiagnoseRequest",
+    "AIDiagnoseResponse",
+    "HealthAuditCheckOut",
+    "HealthAuditResponse",
+    "TemplateExportOut",
+}
 
 
 def _contract_digest(contract):
@@ -125,6 +137,7 @@ def test_batch8_openapi_contract(section, baseline_digest):
             | ADDITIVE_TOTP_RECOVERY_SCHEMAS
             | ADDITIVE_PASSKEY_SCHEMAS
             | ADDITIVE_PHASE2_SCHEMAS
+            | ADDITIVE_PHASE3_SCHEMAS
         )
         assert additive_schemas <= schemas.keys()
         contract = {
@@ -137,14 +150,20 @@ def test_batch8_openapi_contract(section, baseline_digest):
         }
     else:
         prefix = f"/api/{section}"
-        additive_account_paths = ADDITIVE_CLEANUP_PATHS | ADDITIVE_PHASE2_PATHS
-        if section == "accounts":
-            assert additive_account_paths <= schema["paths"].keys()
+        additive_paths = (
+            (ADDITIVE_CLEANUP_PATHS | ADDITIVE_PHASE2_PATHS)
+            if section == "accounts"
+            else ADDITIVE_PHASE3_OPS_PATHS
+            if section == "ops"
+            else set()
+        )
+        if additive_paths:
+            assert additive_paths <= schema["paths"].keys()
         contract = {
             path: operations
             for path, operations in schema["paths"].items()
             if (path == prefix or path.startswith(prefix + "/"))
-            and path not in additive_account_paths
+            and path not in additive_paths
         }
     assert _contract_digest(contract) == baseline_digest
 
@@ -153,10 +172,11 @@ def test_runtime_diagnostics_is_the_only_change_to_ops_contract():
     from backend.main import app
 
     paths = app.openapi()["paths"]
+    allowed_additive_ops = {RUNTIME_DIAGNOSTICS_PATH} | ADDITIVE_PHASE3_OPS_PATHS
     existing_ops = {
         path: operations
         for path, operations in paths.items()
-        if path.startswith("/api/ops/") and path != RUNTIME_DIAGNOSTICS_PATH
+        if path.startswith("/api/ops/") and path not in allowed_additive_ops
     }
     assert _contract_digest(existing_ops) == BASELINE_OPS_DIGEST
 

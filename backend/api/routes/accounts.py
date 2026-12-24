@@ -1171,12 +1171,46 @@ def clear_account_logs(
         )
 
 
+def _iter_account_log_export_chunks(
+    account_name: str,
+    history,
+    *,
+    chunk_size_chars: int = 8192,
+):
+    """按固定缓冲块流式生成账号日志 UTF-8 字节流，避免大日志全量拼成单个内存字符串。"""
+    buffer: list[str] = [f"账号日志: {account_name}\n", "=" * 40 + "\n\n"]
+    buffered_len = sum(len(part) for part in buffer)
+
+    for item in history:
+        time_str = str(item.get("time") or "").replace("T", " ")[:19]
+        status_text = "成功" if item.get("success") else "失败"
+        entry_parts = [
+            f"[{time_str}] 任务: {item.get('task_name')} | 状态: {status_text}\n"
+        ]
+        msg = item.get("message")
+        if msg:
+            entry_parts.append(f"消息: {msg}\n")
+        entry_parts.append("-" * 20 + "\n")
+        entry_text = "".join(entry_parts)
+        buffer.append(entry_text)
+        buffered_len += len(entry_text)
+        if buffered_len >= chunk_size_chars:
+            yield "".join(buffer).encode("utf-8")
+            buffer.clear()
+            buffered_len = 0
+
+    if buffer:
+        yield "".join(buffer).encode("utf-8")
+
+
 @router.get("/{account_name}/logs/export")
 def export_account_logs(
     account_name: str, current_user: User = Depends(get_current_user)
 ):
     """导出账号日志为 txt 文件"""
-    from fastapi.responses import Response
+    from datetime import datetime, timezone
+
+    from fastapi.responses import StreamingResponse
 
     from backend.services.sign_tasks import get_sign_task_service
 
@@ -1187,26 +1221,13 @@ def export_account_logs(
 
     history = get_sign_task_service().get_account_history_logs(account_name, limit=None)
 
-    content = f"账号日志: {account_name}\n"
-    content += "=" * 40 + "\n\n"
-
-    for item in history:
-        time_str = item.get("time", "").replace("T", " ")[:19]
-        status_text = "成功" if item.get("success") else "失败"
-        content += f"[{time_str}] 任务: {item.get('task_name')} | 状态: {status_text}\n"
-        if item.get("message"):
-            content += f"消息: {item.get('message')}\n"
-        content += "-" * 20 + "\n"
-
-    from datetime import datetime, timezone
-
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     safe_acc = (
         "".join(c for c in account_name if c.isalnum() or c in ("-", "_")) or "account"
     )
     filename = f"{safe_acc}_logs_{stamp}.txt"
-    return Response(
-        content=content,
+    return StreamingResponse(
+        _iter_account_log_export_chunks(account_name, history),
         media_type="text/plain; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

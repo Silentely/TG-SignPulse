@@ -22,7 +22,11 @@ from backend.core.auth import (
 )
 from backend.core.database import get_db
 from backend.core.rate_limit import get_client_identifier, get_rate_limiter
-from backend.core.security import hash_password, verify_password
+from backend.core.security import (
+    hash_password,
+    rehash_user_password_if_needed,
+    verify_password,
+)
 from backend.core.totp import (
     TotpSecretError,
     build_recovery_records,
@@ -202,6 +206,7 @@ def change_username(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="密码错误",
         )
+    rehash_user_password_if_needed(db, current_user, request.password)
 
     if new_username == current_user.username:
         return ChangeUsernameResponse(success=True, message="用户名未变更")
@@ -453,6 +458,7 @@ def regenerate_recovery_codes(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="密码错误",
         )
+    rehash_user_password_if_needed(db, current_user, request.password or "")
 
     recovery_codes = generate_recovery_codes()
     try:

@@ -39,6 +39,7 @@ dependencies = [
     "idna>=3",
     "tldextract==5.3.1",
     "bcrypt",
+    "argon2-cffi>=23.1.0",
     "qrcode[pil]",
     "cryptography",
     "filelock",
@@ -114,6 +115,9 @@ ignore = [
 testpaths = ["tests"]
 norecursedirs = [".*", "data", "frontend", "dist", "build", "node_modules"]
 asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "perf: performance scale benchmark (skipped unless SCALE_BENCH_FULL=1)",
+]
 # 默认只输出终端摘要与 XML（CI 使用）；HTML 报告体积大、仅供本地排查，
 # 需要时显式追加：pytest --cov-report=html:htmlcov
 addopts = "--cov=tg_signer --cov=backend --cov-report=term-missing --cov-report=xml:coverage.xml"

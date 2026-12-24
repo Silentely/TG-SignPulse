@@ -38,7 +38,7 @@ from backend.core.config import get_settings
 from backend.core.database import get_db
 from backend.core.passkey_config import PasskeySettings
 from backend.core.rate_limit import compose_rate_limit_key, get_rate_limiter
-from backend.core.security import verify_password
+from backend.core.security import rehash_user_password_if_needed, verify_password
 from backend.models.passkey import PasskeyCredential
 from backend.models.user import User
 from backend.schemas.auth import TokenResponse
@@ -143,6 +143,7 @@ def _step_up(db: Session, user: User, payload: StepUp) -> RegistrationOwner:
     owner = RegistrationOwner.from_user(user)
     if not verify_password(payload.password, user.password_hash):
         raise _invalid()
+    rehash_user_password_if_needed(db, user, payload.password)
     if owner.totp_enabled and not (
         payload.totp_code and _verify_login_second_factor(db, user, payload.totp_code)
     ):

@@ -48,9 +48,13 @@ from backend.services.backup_restore import (
     restore_archive,
 )
 from backend.services.ops_diagnostics import (
+    AIDiagnoseTimeoutError,
+    AINotConfiguredError,
     get_runtime_diagnostics,
     get_runtime_status,
     get_scheduled_jobs,
+    run_ai_diagnose,
+    run_health_audit,
 )
 
 logger = logging.getLogger("backend.ops")
@@ -501,3 +505,64 @@ def get_trends(
 
     service = SignTaskService()
     return service.get_history_trends(days=days)
+
+
+class HealthAuditCheckOut(BaseModel):
+    id: str
+    category: str
+    status: str = Field(..., description="ok / warn / error")
+    title: str
+    detail: str
+    action_hint: str = ""
+
+
+class HealthAuditResponse(BaseModel):
+    score: int
+    checks: List[HealthAuditCheckOut]
+
+
+class AIDiagnoseRequest(BaseModel):
+    account_name: Optional[str] = Field(None, max_length=128)
+    task_name: Optional[str] = Field(None, max_length=128)
+    log_excerpt: Optional[str] = Field(None, max_length=50000)
+    question: Optional[str] = Field(None, max_length=2000)
+
+
+class AIDiagnoseResponse(BaseModel):
+    root_cause: str
+    confidence: str
+    suggestions: List[str] = Field(default_factory=list)
+    sanitized_context_bytes: int
+
+
+@router.get("/health-audit", response_model=HealthAuditResponse)
+async def health_audit(current_user: User = Depends(get_current_user)):
+    """全局只读一键体检。"""
+    return HealthAuditResponse(**(await asyncio.to_thread(run_health_audit)))
+
+
+@router.post("/ai-diagnose", response_model=AIDiagnoseResponse)
+async def ai_diagnose(
+    payload: AIDiagnoseRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """强脱敏只读 AI 排障：未配 AI 返回 400，上游超时返回 504，绝不改写任何配置。"""
+    try:
+        result = await run_ai_diagnose(
+            account_name=payload.account_name,
+            task_name=payload.task_name,
+            log_excerpt=payload.log_excerpt,
+            question=payload.question,
+        )
+    except AINotConfiguredError as exc:
+        raise HTTPException(status_code=400, detail="AI_NOT_CONFIGURED") from exc
+    except (AIDiagnoseTimeoutError, asyncio.TimeoutError, TimeoutError) as exc:
+        raise HTTPException(status_code=504, detail="AI_DIAGNOSE_TIMEOUT") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.warning("AI 排障调用失败 (%s): %s", type(exc).__name__, exc)
+        raise HTTPException(
+            status_code=502, detail="AI_DIAGNOSE_UPSTREAM_FAILED"
+        ) from exc
+    return AIDiagnoseResponse(**result)

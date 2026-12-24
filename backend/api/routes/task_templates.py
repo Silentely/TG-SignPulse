@@ -15,8 +15,10 @@ from pydantic import BaseModel, Field
 from backend.core.auth import get_current_user
 from backend.services.sign_task_templates import (
     TaskTemplateStore,
+    export_template_payload,
     list_tasks_using_template,
     sync_template_to_tasks,
+    validate_and_normalize_import_payload,
 )
 from backend.services.sign_tasks import get_sign_task_service
 
@@ -65,9 +67,45 @@ class TemplateTaskReference(BaseModel):
     enabled: bool
 
 
+class TemplateExportOut(BaseModel):
+    schema_version: int
+    kind: str
+    name: str
+    description: str = ""
+    fields: Dict[str, Any] = Field(default_factory=dict)
+
+
 @router.get("", response_model=List[TemplateOut])
 def list_templates(current_user=Depends(get_current_user)):
     return _get_store().list_templates()
+
+
+@router.post("/import", response_model=TemplateOut, status_code=status.HTTP_201_CREATED)
+def import_template(
+    payload: Dict[str, Any],
+    current_user=Depends(get_current_user),
+):
+    """严格校验并导入分享的任务模板 JSON（未知字段、敏感字段、ReDoS 或超限返回 422）。"""
+    try:
+        normalized = validate_and_normalize_import_payload(payload)
+        return _get_store().create_template(
+            name=normalized["name"],
+            description=normalized["description"],
+            fields=normalized["fields"],
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+
+
+@router.get("/{template_id}/export", response_model=TemplateExportOut)
+def export_template(template_id: str, current_user=Depends(get_current_user)):
+    """按递归白名单脱敏导出任务模板 JSON。"""
+    source = _get_store().get_template(template_id)
+    if source is None:
+        raise HTTPException(status_code=404, detail="TEMPLATE_NOT_FOUND")
+    return export_template_payload(source)
 
 
 @router.post("", response_model=TemplateOut, status_code=status.HTTP_201_CREATED)
