@@ -19,6 +19,7 @@ from backend.api.routes.accounts_schemas import (
     AccountInfo,
     AccountListResponse,
     AccountLogItem,
+    AccountSessionResetResponse,
     AccountStatusCheckRequest,
     AccountStatusCheckResponse,
     AccountStatusItem,
@@ -27,6 +28,7 @@ from backend.api.routes.accounts_schemas import (
     AccountUpdateResponse,
     ClearAccountLogsResponse,
     DeleteAccountResponse,
+    FolderChatItem,
     FolderItem,
     ImportSessionRequest,
     ImportSessionResponse,
@@ -762,6 +764,49 @@ async def delete_account(
         )
 
 
+@router.post(
+    "/{account_name}/session/reset", response_model=AccountSessionResetResponse
+)
+async def reset_account_session(
+    account_name: str, current_user: User = Depends(get_current_user)
+):
+    """安全备份并重置指定账号的会话，标记为需要重新登录。"""
+    try:
+        account_name = validate_storage_name(account_name, field_name="account_name")
+        result = await get_telegram_service().reset_account_session(
+            account_name, reason="manual"
+        )
+        return AccountSessionResetResponse(**result)
+    except HTTPException:
+        raise
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="ACCOUNT_NOT_FOUND",
+        )
+    except AccountLockTimeout:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="ACCOUNT_BUSY",
+        )
+    except ValueError as e:
+        if "ACCOUNT_BUSY" in str(e):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="ACCOUNT_BUSY",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )
+    except Exception as e:
+        logger.error("重置账号会话失败 account=%s: %s", account_name, e, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="ACCOUNT_SESSION_RESET_FAILED",
+        )
+
+
 @router.get("/{account_name}/exists")
 def check_account_exists(
     account_name: str, current_user: User = Depends(get_current_user)
@@ -1199,6 +1244,58 @@ async def list_account_folders(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
         logger.warning("获取文件夹列表失败 %s: %s", account_name, e)
+        return []
+
+
+@router.get(
+    "/{account_name}/folders/{folder_id}/chats",
+    response_model=list[FolderChatItem],
+)
+async def list_account_folder_chats(
+    account_name: str,
+    folder_id: str,
+    timeout_seconds: float = 12.0,
+    current_user: User = Depends(get_current_user),
+):
+    """解析指定文件夹内的对话列表（补全未缓存标题与类型）。"""
+    try:
+        account_name = validate_storage_name(account_name, field_name="account_name")
+        if not get_telegram_service().account_exists(account_name):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="账号不存在",
+            )
+        target_folder_id: int | str
+        try:
+            target_folder_id = int(folder_id)
+        except ValueError:
+            target_folder_id = folder_id
+
+        chats = await get_telegram_service().list_folder_chats(
+            account_name,
+            folder_id=target_folder_id,
+            timeout_seconds=timeout_seconds,
+        )
+        return [FolderChatItem(**item) for item in chats]
+    except HTTPException:
+        raise
+    except LookupError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="FOLDER_NOT_FOUND",
+        )
+    except AccountLockTimeout:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="ACCOUNT_BUSY",
+        )
+    except (asyncio.TimeoutError, TimeoutError) as e:
+        logger.warning("获取文件夹对话超时 %s/%s: %s", account_name, folder_id, e)
+        return []
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except Exception as e:
+        logger.warning("获取文件夹对话失败 %s/%s: %s", account_name, folder_id, e)
         return []
 
 

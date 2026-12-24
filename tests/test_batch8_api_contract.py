@@ -70,6 +70,16 @@ ADDITIVE_CLEANUP_SCHEMAS = {
     "CleanupTarget",
     "CleanupTargetsResponse",
 }
+# Phase 2 新增账号会话手动重置与文件夹未缓存对话解析端点（纯新增路径与 schema）；
+# 既有 LoginStartResponse 纯新增可选字段 session_reset_notice，继续纳入稳定 components 摘要。
+ADDITIVE_PHASE2_PATHS = {
+    "/api/accounts/{account_name}/session/reset",
+    "/api/accounts/{account_name}/folders/{folder_id}/chats",
+}
+ADDITIVE_PHASE2_SCHEMAS = {
+    "AccountSessionResetResponse",
+    "FolderChatItem",
+}
 
 
 def _contract_digest(contract):
@@ -93,10 +103,12 @@ def _contract_digest(contract):
         ("plugins", "e05b3ad0ded5e61f16ffcd157f58ea4531d967a5aea70d503a86c55fc10ffe2e"),
         # Phase 1 原生多协议 AI 与 SSRF 守卫仅在既有 3 个 schema 纯新增字段：
         # AIConfigRequest.allow_private_endpoints、AIConfigResponse.allow_private_endpoints、
-        # AITestResponse.latency_ms / error_summary；三者继续纳入稳定契约摘要。
+        # AITestResponse.latency_ms / error_summary；
+        # Phase 2 仅在既有 LoginStartResponse 纯新增可选字段 session_reset_notice；
+        # 上述既有 schema 继续纳入稳定契约摘要。
         (
             "components",
-            "462daa6cd89dc4c5f2523cdd08f2a60ef3021f7c923c1070b46300e488ac2fd2",
+            "efa182c8f7b705811bcaed5c714f299d0069b25bd78f2f1b8a44b65865088c46",
         ),
     ],
 )
@@ -112,6 +124,7 @@ def test_batch8_openapi_contract(section, baseline_digest):
             | ADDITIVE_DEBUG_SCHEMAS
             | ADDITIVE_TOTP_RECOVERY_SCHEMAS
             | ADDITIVE_PASSKEY_SCHEMAS
+            | ADDITIVE_PHASE2_SCHEMAS
         )
         assert additive_schemas <= schemas.keys()
         contract = {
@@ -124,13 +137,14 @@ def test_batch8_openapi_contract(section, baseline_digest):
         }
     else:
         prefix = f"/api/{section}"
+        additive_account_paths = ADDITIVE_CLEANUP_PATHS | ADDITIVE_PHASE2_PATHS
         if section == "accounts":
-            assert ADDITIVE_CLEANUP_PATHS <= schema["paths"].keys()
+            assert additive_account_paths <= schema["paths"].keys()
         contract = {
             path: operations
             for path, operations in schema["paths"].items()
             if (path == prefix or path.startswith(prefix + "/"))
-            and path not in ADDITIVE_CLEANUP_PATHS
+            and path not in additive_account_paths
         }
     assert _contract_digest(contract) == baseline_digest
 

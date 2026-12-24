@@ -30,6 +30,14 @@ export interface LoginStartResponse {
   phone_number: string;
   account_name: string;
   message: string;
+  session_reset_notice?: string | null;
+}
+
+export interface AccountSessionResetResponse {
+  ok: boolean;
+  backed_up: boolean;
+  backup_dir?: string | null;
+  message: string;
 }
 
 export interface LoginVerifyRequest extends AccountApiCredentialsInput {
@@ -241,6 +249,15 @@ export const deleteAccount = (token: string, accountName: string) =>
   request<{ success: boolean; message: string }>(`/accounts/${encodeURIComponent(accountName)}`, {
     method: "DELETE",
   }, token);
+
+export const resetAccountSession = (token: string, accountName: string) =>
+  request<AccountSessionResetResponse>(
+    `/accounts/${encodeURIComponent(accountName)}/session/reset`,
+    {
+      method: "POST",
+    },
+    token,
+  );
 
 export const listAccountDevices = (token: string, accountName: string) =>
   request<{ devices: AccountDeviceInfo[]; total: number }>(
@@ -469,6 +486,14 @@ export interface FolderItem {
   exclude_archived?: boolean;
 }
 
+export interface FolderChatItem {
+  id: number;
+  title: string;
+  username?: string | null;
+  type: string;
+  pinned?: boolean;
+}
+
 export interface TopicItem {
   id: number;
   title: string;
@@ -483,6 +508,18 @@ export interface TopicItem {
 export const listAccountFolders = (token: string, accountName: string) =>
   request<FolderItem[]>(
     `/accounts/${encodeURIComponent(accountName)}/folders`,
+    {},
+    token,
+    MEDIUM_TIMEOUT_MS,
+  );
+
+export const listFolderChats = (
+  token: string,
+  accountName: string,
+  folderId: number | string,
+) =>
+  request<FolderChatItem[]>(
+    `/accounts/${encodeURIComponent(accountName)}/folders/${encodeURIComponent(String(folderId))}/chats`,
     {},
     token,
     MEDIUM_TIMEOUT_MS,

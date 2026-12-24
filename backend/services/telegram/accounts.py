@@ -997,6 +997,71 @@ class TelegramAccountsMixin:
             assert_account_idle(tasks, account_name)
             return await self._delete_account_unlocked(account_name)
 
+    async def reset_account_session(
+        self,
+        account_name: str,
+        *,
+        reason: str = "manual",
+    ) -> Dict[str, Any]:
+        """在账号锁与空闲校验保护下，安全备份并重置账号会话，标记 needs_relogin。"""
+        account_name = self._normalize_account_name(account_name)
+        if (
+            not self.account_exists(account_name)
+            and account_name not in list_account_names()
+        ):
+            raise FileNotFoundError("账号不存在")
+
+        from backend.services.account_lifecycle import assert_account_idle
+        from backend.services.account_session_recovery import (
+            backup_and_reset_account_session,
+        )
+        from backend.services.sign_tasks import get_sign_task_service
+
+        tasks = get_sign_task_service()
+        assert_account_idle(tasks, account_name)
+
+        async with acquire_account_lock_with_timeout(account_name, timeout=5.0):
+            assert_account_idle(tasks, account_name)
+
+            # 清理该账号残留的登录事务（不重复释放当前持有的账号锁）
+            for store in (_login_sessions, _qr_login_sessions):
+                for key, value in list(store.items()):
+                    if (
+                        isinstance(value, dict)
+                        and str(value.get("account_name") or "").strip() == account_name
+                    ):
+                        old_client = value.get("client")
+                        if old_client is not None:
+                            with contextlib.suppress(Exception):
+                                await old_client.disconnect()
+                        store.pop(key, None)
+
+            result = await backup_and_reset_account_session(
+                self.session_dir,
+                account_name,
+                session_mode=get_session_mode(),
+                reason=reason,
+                trigger="manual",
+            )
+            set_account_status(
+                account_name,
+                status="invalid",
+                message="会话已安全备份并重置，请重新登录",
+                code="SESSION_RESET",
+                needs_relogin=True,
+            )
+            self._accounts_cache = None
+            return {
+                "ok": True,
+                "backed_up": bool(result.get("backed_up")),
+                "backup_dir": result.get("backup_dir"),
+                "message": (
+                    "会话已安全备份并重置，请重新登录"
+                    if result.get("backed_up")
+                    else "未发现现有会话文件，已重置会话状态，请重新登录"
+                ),
+            }
+
     async def _delete_account_unlocked(self, account_name: str) -> bool:
         """Delete only Telegram session material for legacy API compatibility."""
         from tg_signer.core import close_client_by_name

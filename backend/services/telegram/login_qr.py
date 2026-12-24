@@ -10,6 +10,10 @@ import secrets
 import time
 from typing import Any, Dict, Optional
 
+from backend.services.account_session_recovery import (
+    backup_and_reset_account_session,
+    is_session_invalid_error,
+)
 from backend.services.telegram.sessions import (
     _cleanup_expired_login_sessions,
     _qr_login_sessions,
@@ -402,6 +406,30 @@ class TelegramQrLoginMixin:
             "username": getattr(user, "username", None),
         }
 
+    async def _backup_existing_session_before_qr_persist(
+        self, account_name: Optional[str]
+    ) -> None:
+        """扫码落地覆盖已有正式会话前，先留档备份防止旧会话丢失。"""
+        if not account_name or not getattr(self, "session_dir", None):
+            return
+        try:
+            session_dir = self.session_dir
+            has_existing = (session_dir / f"{account_name}.session").is_file() or (
+                session_dir / f"{account_name}.session_string"
+            ).is_file()
+            if has_existing:
+                await backup_and_reset_account_session(
+                    session_dir,
+                    account_name,
+                    session_mode=get_session_mode(),
+                    reason="qr_relogin_overwrite",
+                    trigger="login_qr_persist",
+                )
+        except Exception as exc:
+            logger.warning(
+                "扫码登录覆盖前备份旧会话失败 account=%s: %s", account_name, exc
+            )
+
     async def _persist_qr_authorized(
         self, client, data: Dict[str, Any], login_id: str, user
     ) -> Any:
@@ -423,6 +451,9 @@ class TelegramQrLoginMixin:
             # 密码」判定会把已授权会话误报为需要密码，进而对已授权会话调用
             # check_password 导致登录失败。
             await self._apply_migrate_auth(client, data)
+            await self._backup_existing_session_before_qr_persist(
+                data.get("account_name")
+            )
             await self._persist_client_session(
                 client, data.get("account_name"), data.get("proxy"), login_session=data
             )
@@ -497,6 +528,7 @@ class TelegramQrLoginMixin:
             me = user_fallback
 
         await self._apply_migrate_auth(client, data)
+        await self._backup_existing_session_before_qr_persist(data.get("account_name"))
         await self._persist_client_session(
             client, data.get("account_name"), data.get("proxy"), login_session=data
         )
@@ -628,36 +660,84 @@ class TelegramQrLoginMixin:
                 await self.verify_account_proxy(account_name, proxy_dict)
 
             # 登录使用暂存 Session，授权成功后才原子替换正式文件。
+            # 若扫码初始化阶段遇到作废会话，最多自动备份重置 1 次后重试。
             login_id = secrets.token_urlsafe(16)
-            if session_mode == "file":
-                staging_base = self.session_dir / (
-                    f".qr_{account_name}_{login_id.replace('-', '')[:12]}"
-                )
-            session_path = str(staging_base or self.session_dir / account_name)
-            client = Client(
-                name=session_path,
-                api_id=api_id_value,
-                api_hash=api_hash_value,
-                proxy=proxy_dict,
-                in_memory=session_mode == "string",
-                no_updates=False,  # QR 登录依赖 UpdateLoginToken
-            )
 
-            async with global_semaphore:
-                await client.connect()
-
-                if hasattr(client, "storage") and getattr(client.storage, "conn", None):
-                    try:
-                        client.storage.conn.execute("PRAGMA journal_mode=WAL")
-                        client.storage.conn.execute("PRAGMA busy_timeout=30000")
-                    except Exception:
-                        pass
-
-                result = await client.invoke(
-                    raw.functions.auth.ExportLoginToken(
-                        api_id=api_id_value, api_hash=api_hash_value, except_ids=[]
+            def _build_qr_client():
+                local_staging = None
+                if session_mode == "file":
+                    local_staging = self.session_dir / (
+                        f".qr_{account_name}_{secrets.token_hex(6)}"
                     )
+                local_session_path = str(
+                    local_staging or self.session_dir / account_name
                 )
+                return (
+                    Client(
+                        name=local_session_path,
+                        api_id=api_id_value,
+                        api_hash=api_hash_value,
+                        proxy=proxy_dict,
+                        in_memory=session_mode == "string",
+                        no_updates=False,  # QR 登录依赖 UpdateLoginToken
+                    ),
+                    local_staging,
+                )
+
+            client, staging_base = _build_qr_client()
+            auto_healed = False
+
+            while True:
+                try:
+                    async with global_semaphore:
+                        await client.connect()
+
+                        if hasattr(client, "storage") and getattr(
+                            client.storage, "conn", None
+                        ):
+                            try:
+                                client.storage.conn.execute("PRAGMA journal_mode=WAL")
+                                client.storage.conn.execute("PRAGMA busy_timeout=30000")
+                            except Exception:
+                                pass
+
+                        result = await client.invoke(
+                            raw.functions.auth.ExportLoginToken(
+                                api_id=api_id_value,
+                                api_hash=api_hash_value,
+                                except_ids=[],
+                            )
+                        )
+                    break
+                except FloodWait:
+                    raise
+                except Exception as exc:
+                    if not auto_healed and is_session_invalid_error(exc):
+                        auto_healed = True
+                        logger.warning(
+                            "扫码登录初始化遇到作废会话，执行单次自动备份重置后重试 account=%s: %s",
+                            account_name,
+                            exc,
+                        )
+                        try:
+                            await client.disconnect()
+                        except Exception:
+                            with contextlib.suppress(Exception):
+                                await client.storage.close()
+                        if staging_base is not None:
+                            from backend.utils.tg_session import cleanup_staging_session
+
+                            cleanup_staging_session(staging_base)
+                        await backup_and_reset_account_session(
+                            self.session_dir,
+                            account_name,
+                            session_mode=session_mode,
+                            reason="QR_LOGIN_SESSION_INVALID",
+                            trigger="login_qr_auto_heal",
+                        )
+                        client, staging_base = _build_qr_client()
+                        continue
+                    raise
 
             token_bytes = getattr(result, "token", None)
             if not token_bytes:

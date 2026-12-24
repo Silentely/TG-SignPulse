@@ -239,6 +239,195 @@ class TelegramDialogDiscoveryMixin:
                 except Exception:
                     pass
 
+    @staticmethod
+    def _normalize_chat_type(raw_type: Any) -> str:
+        if raw_type is None:
+            return "unknown"
+        text = str(raw_type).strip()
+        if "." in text:
+            text = text.rsplit(".", 1)[-1]
+        return text.lower() or "unknown"
+
+    @staticmethod
+    def _extract_chat_title(chat: Any, fallback_id: int) -> str:
+        title = getattr(chat, "title", None)
+        if isinstance(title, str) and title.strip():
+            return title.strip()
+        first = getattr(chat, "first_name", None) or ""
+        last = getattr(chat, "last_name", None) or ""
+        full_name = f"{first} {last}".strip()
+        if full_name:
+            return full_name
+        username = getattr(chat, "username", None)
+        if isinstance(username, str) and username.strip():
+            return f"@{username.strip().lstrip('@')}"
+        return str(fallback_id)
+
+    async def list_folder_chats(
+        self,
+        account_name: str,
+        folder_id: Union[int, str],
+        timeout_seconds: float = 12.0,
+    ) -> List[Dict[str, Any]]:
+        """解析指定文件夹内的对话详情：支持 include/pinned/exclude、去重、复用缓存并补全未缓存标题。"""
+        account_name = self._normalize_account_name(account_name)
+        if not self.account_exists(account_name):
+            raise ValueError("账号不存在")
+
+        from backend.core.config import get_settings
+        from backend.services.sign_task_chats import load_chats_cache_file
+
+        cache_file = (
+            get_settings().resolve_workdir() / account_name / "chats_cache.json"
+        )
+        cached_list = load_chats_cache_file(cache_file) or []
+        cached_by_id: Dict[int, Dict[str, Any]] = {}
+        for item in cached_list:
+            if not isinstance(item, dict):
+                continue
+            try:
+                cid = int(item["id"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            cached_by_id[cid] = item
+
+        client, proxy_dict = self._build_account_client(account_name, no_updates=True)
+        await self.verify_account_proxy(account_name, proxy_dict)
+
+        timeout_seconds = max(1.0, min(float(timeout_seconds or 12.0), 30.0))
+        need_disconnect = False
+        try:
+            async with acquire_account_lock_with_timeout(
+                account_name, timeout=timeout_seconds
+            ):
+                if not getattr(client, "is_connected", False):
+                    await client.connect()
+                    need_disconnect = True
+
+                result = await asyncio.wait_for(
+                    client.invoke(raw.functions.messages.GetDialogFilters()),
+                    timeout=timeout_seconds,
+                )
+                raw_filters = getattr(result, "filters", None)
+                if raw_filters is None:
+                    raw_filters = result if isinstance(result, list) else []
+                folders = parse_dialog_filters(raw_filters)
+
+                target_folder = next(
+                    (f for f in folders if str(f.get("id")) == str(folder_id)),
+                    None,
+                )
+                if target_folder is None:
+                    raise LookupError(f"FOLDER_NOT_FOUND: {folder_id}")
+
+                excluded_ids: set[int] = set()
+                for raw_peer in target_folder.get("exclude_peers") or []:
+                    try:
+                        excluded_ids.add(int(raw_peer))
+                    except (TypeError, ValueError):
+                        continue
+
+                if str(target_folder.get("id")) == "all":
+                    return [
+                        {
+                            "id": cid,
+                            "title": str(
+                                item.get("title") or item.get("username") or cid
+                            ),
+                            "username": item.get("username"),
+                            "type": str(item.get("type") or "unknown"),
+                            "pinned": False,
+                        }
+                        for cid, item in cached_by_id.items()
+                        if cid not in excluded_ids
+                    ]
+
+                ordered_peers: List[tuple[int, bool]] = []
+                seen_ids: set[int] = set()
+                for peer_list, is_pinned in (
+                    (target_folder.get("pinned_peers") or [], True),
+                    (target_folder.get("include_peers") or [], False),
+                ):
+                    for raw_peer in peer_list:
+                        try:
+                            peer_id = int(raw_peer)
+                        except (TypeError, ValueError):
+                            continue
+                        if peer_id in excluded_ids or peer_id in seen_ids:
+                            continue
+                        seen_ids.add(peer_id)
+                        ordered_peers.append((peer_id, is_pinned))
+
+                resolved_chats: List[Dict[str, Any]] = []
+                per_peer_timeout = min(5.0, timeout_seconds)
+                for peer_id, is_pinned in ordered_peers:
+                    cached = cached_by_id.get(peer_id)
+                    if cached and (cached.get("title") or cached.get("username")):
+                        resolved_chats.append(
+                            {
+                                "id": peer_id,
+                                "title": str(
+                                    cached.get("title")
+                                    or cached.get("username")
+                                    or peer_id
+                                ),
+                                "username": cached.get("username"),
+                                "type": str(cached.get("type") or "unknown"),
+                                "pinned": is_pinned,
+                            }
+                        )
+                        continue
+
+                    try:
+                        chat = await asyncio.wait_for(
+                            client.get_chat(peer_id), timeout=per_peer_timeout
+                        )
+                    except Exception as exc:
+                        logger.debug(
+                            "解析文件夹未缓存 Peer 失败 account=%s folder=%s peer=%s: %s",
+                            account_name,
+                            folder_id,
+                            peer_id,
+                            exc,
+                        )
+                        continue
+
+                    if (
+                        chat is None
+                        or getattr(chat, "is_deleted", False) is True
+                        or getattr(chat, "is_deactivated", False) is True
+                    ):
+                        continue
+
+                    chat_id = getattr(chat, "id", None)
+                    try:
+                        resolved_id = int(chat_id) if chat_id is not None else peer_id
+                    except (TypeError, ValueError):
+                        resolved_id = peer_id
+
+                    resolved_chats.append(
+                        {
+                            "id": resolved_id,
+                            "title": self._extract_chat_title(chat, resolved_id),
+                            "username": getattr(chat, "username", None),
+                            "type": self._normalize_chat_type(
+                                getattr(chat, "type", None)
+                            ),
+                            "pinned": is_pinned,
+                        }
+                    )
+
+                return resolved_chats
+        except AccountLockTimeout as e:
+            logger.warning("获取文件夹对话获取锁超时 %s: %s", account_name, e)
+            raise AccountLockTimeout("ACCOUNT_BUSY") from e
+        finally:
+            if need_disconnect:
+                try:
+                    await client.disconnect()
+                except Exception:
+                    pass
+
     async def list_forum_topics(
         self,
         account_name: str,

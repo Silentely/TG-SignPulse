@@ -6,7 +6,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { AlertTriangle, Folder, MessageSquare, RefreshCw } from '@lucide/vue'
 import CustomSelect from '../CustomSelect.vue'
 import type { ChatInfo, FolderItem, ResolvedTaskTarget, SignTaskChat, TopicItem } from '../../lib/api'
-import { listAccountFolders, listForumTopics, resolveTaskTarget } from '../../lib/api'
+import { listAccountFolders, listFolderChats, listForumTopics, resolveTaskTarget } from '../../lib/api'
 import { getAuthToken } from '../../lib/api/core'
 import { getErrorCode } from '../../lib/types'
 import { useI18n } from '../../composables/useI18n'
@@ -186,11 +186,14 @@ const onChatIdUpdate = (id: number) => {
 const folders = ref<FolderItem[]>([])
 const foldersLoading = ref(false)
 const selectedFolderId = ref<string | number>('all')
+const folderHydratedChats = ref<Record<string, ChatInfo[]>>({})
+const folderHydrating = ref(false)
 
 const loadFolders = async (accountName: string) => {
   if (!accountName) {
     folders.value = []
     selectedFolderId.value = 'all'
+    folderHydratedChats.value = {}
     return
   }
   const token = getAuthToken()
@@ -206,12 +209,56 @@ const loadFolders = async (accountName: string) => {
   }
 }
 
+const hydrateFolderUncachedChats = async (accountName: string, folderId: string | number) => {
+  if (!accountName || !folderId || folderId === 'all') return
+  const folder = folders.value.find((f) => String(f.id) === String(folderId))
+  if (!folder) return
+
+  const key = `${accountName}::${String(folderId)}`
+  if (folderHydratedChats.value[key]) return
+
+  const excluded = new Set((folder.exclude_peers || []).map(String))
+  const cachedIds = new Set(props.availableChats.map((c) => String(c.id)))
+  const folderPeers = [...(folder.pinned_peers || []), ...(folder.include_peers || [])].map(String)
+  const hasUncached = folderPeers.some((pid) => !excluded.has(pid) && !cachedIds.has(pid))
+  if (!hasUncached) return
+
+  const token = getAuthToken()
+  if (!token) return
+  folderHydrating.value = true
+  try {
+    const resolved = await listFolderChats(token, accountName, folder.id)
+    folderHydratedChats.value = {
+      ...folderHydratedChats.value,
+      [key]: (resolved || []).map((item) => ({
+        id: item.id,
+        title: item.title,
+        username: item.username ?? undefined,
+        type: item.type || 'unknown',
+      })),
+    }
+  } catch {
+    // 补全失败时静默回退至本地缓存过滤结果
+  } finally {
+    folderHydrating.value = false
+  }
+}
+
 watch(
   () => props.selectedAccount,
   (newAcc) => {
+    selectedFolderId.value = 'all'
+    folderHydratedChats.value = {}
     loadFolders(newAcc)
   },
   { immediate: true },
+)
+
+watch(
+  () => selectedFolderId.value,
+  (folderId) => {
+    void hydrateFolderUncachedChats(props.selectedAccount, folderId)
+  },
 )
 
 const filteredAvailableChats = computed(() => {
@@ -226,12 +273,25 @@ const filteredAvailableChats = computed(() => {
   )
   const excluded = new Set((folder.exclude_peers || []).map(String))
 
-  if (allowed.size > 0) {
-    return props.availableChats.filter(
-      (c) => allowed.has(String(c.id)) && !excluded.has(String(c.id)),
-    )
+  const baseList = allowed.size > 0
+    ? props.availableChats.filter(
+        (c) => allowed.has(String(c.id)) && !excluded.has(String(c.id)),
+      )
+    : props.availableChats.filter((c) => !excluded.has(String(c.id)))
+
+  const hydrated = folderHydratedChats.value[`${props.selectedAccount}::${String(folder.id)}`]
+  if (!hydrated?.length) return baseList
+
+  const seen = new Set(baseList.map((c) => String(c.id)))
+  const merged = [...baseList]
+  for (const item of hydrated) {
+    const idKey = String(item.id)
+    if (!seen.has(idKey) && !excluded.has(idKey)) {
+      seen.add(idKey)
+      merged.push(item)
+    }
   }
-  return props.availableChats.filter((c) => !excluded.has(String(c.id)))
+  return merged
 })
 
 const selectOptions = computed(() => {

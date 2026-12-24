@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Play, FileText, Edit2, Trash2, Plus, QrCode, Phone, Zap, MonitorSmartphone, MessageCircle, CheckCircle2, AlertTriangle, Search, RefreshCw, XCircle, X, Users } from '@lucide/vue'
+import { Play, FileText, Edit2, Trash2, Plus, QrCode, Phone, Zap, MonitorSmartphone, MessageCircle, CheckCircle2, AlertTriangle, Search, RefreshCw, RotateCcw, XCircle, X, Users } from '@lucide/vue'
 import {
   fetchAccountAvatar,
 } from '../lib/api'
@@ -9,13 +9,19 @@ import { getAuthToken } from '../lib/api/core'
 import { useLatestResponseGuard } from '../lib/latest-response'
 import { useI18n } from '../composables/useI18n'
 import { useToast } from '../composables/useToast'
+import { useConfirm } from '../composables/useConfirm'
 import { useSearchShortcut } from '../composables/useSearchShortcut'
 import { useAccountsStore } from '../stores/accounts'
 import { useAccountBatchCheck } from '../composables/useAccountBatchCheck'
 import type { AccountUiItem } from '../lib/types'
 import { notifyApiError } from '../lib/notify'
 import AccountImpactModal from '../components/accounts/AccountImpactModal.vue'
-import { previewAccountChange, applyAccountChange, type AccountChangePlan } from '../lib/api/accounts'
+import {
+  previewAccountChange,
+  applyAccountChange,
+  resetAccountSession,
+  type AccountChangePlan,
+} from '../lib/api/accounts'
 import AddAccountModal from '../components/accounts/AddAccountModal.vue'
 import EditAccountModal from '../components/accounts/EditAccountModal.vue'
 import DeviceManagerModal from '../components/accounts/DeviceManagerModal.vue'
@@ -36,6 +42,7 @@ const router = useRouter()
 const route = useRoute()
 const { t } = useI18n()
 const toast = useToast()
+const confirmDialog = useConfirm()
 const accountsStore = useAccountsStore()
 const accounts = ref<AccountUiItem[]>([])
 const pageLoading = ref(true)
@@ -173,7 +180,29 @@ onUnmounted(() => {
 const changePlan = ref<AccountChangePlan | null>(null)
 const changeLoading = ref(false)
 const deletingPreviewName = ref('')
+const resettingSessionName = ref('')
 const changeError = ref('')
+
+const handleResetSession = async (name: string) => {
+  if (resettingSessionName.value) return
+  const ok = await confirmDialog.confirm({
+    title: t('accounts.resetSessionConfirmTitle'),
+    message: t('accounts.resetSessionConfirmMessage', { name }),
+    confirmText: t('accounts.resetSession'),
+    danger: true,
+    onConfirm: async () => {
+      resettingSessionName.value = name
+      try {
+        const res = await resetAccountSession(getAuthToken(), name)
+        toast.success(res.message || t('accounts.resetSessionSuccess'))
+        await loadAccounts()
+      } finally {
+        resettingSessionName.value = ''
+      }
+    },
+  })
+  if (!ok) return
+}
 const handleDelete = async (name: string) => {
   if (deletingPreviewName.value) return
   deletingPreviewName.value = name
@@ -567,7 +596,7 @@ const goTasks = (name: string) => {
             <span>{{ t('accounts.editBtn') }}</span>
           </button>
         </div>
-        <div class="grid grid-cols-3 gap-1 pt-1 border-t border-[var(--sp-border-subtle)]">
+        <div class="grid grid-cols-4 gap-1 pt-1 border-t border-[var(--sp-border-subtle)]">
           <button type="button" class="ui-row-action ui-row-action--stack" :title="t('accounts.devices')" @click="openDevices(acc.name)">
             <MonitorSmartphone class="w-3.5 h-3.5" />
             <span>{{ t('accounts.devicesShort') }}</span>
@@ -575,6 +604,17 @@ const goTasks = (name: string) => {
           <button type="button" class="ui-row-action ui-row-action--stack" :title="t('accounts.officialMessages')" @click="openOfficialMessages(acc.name)">
             <MessageCircle class="w-3.5 h-3.5" />
             <span>{{ t('accounts.officialMessagesShort') }}</span>
+          </button>
+          <button
+            type="button"
+            class="ui-row-action ui-row-action--stack"
+            :disabled="resettingSessionName === acc.name"
+            :title="t('accounts.resetSession')"
+            @click="handleResetSession(acc.name)"
+          >
+            <span v-if="resettingSessionName === acc.name" class="ui-spinner !w-3.5 !h-3.5 !border-2" />
+            <RotateCcw v-else class="w-3.5 h-3.5" />
+            <span>{{ t('accounts.resetSessionShort') }}</span>
           </button>
           <button
             type="button"
