@@ -828,7 +828,6 @@ async def _force_stop_session(session: Any, deadline: float) -> None:
     """尽力停止 Pyrogram Session；若 stop() 超时或失败则强制关闭连接并取消后台任务。"""
     if session is None:
         return
-    stopped_cleanly = False
     if hasattr(session, "stop"):
         # 为兜底关闭连接与取消后台任务预留预算，避免 session.stop() 耗尽整个 deadline
         rem = _remaining_timeout(deadline)
@@ -836,16 +835,12 @@ async def _force_stop_session(session: Any, deadline: float) -> None:
         try:
             res = session.stop()
             if asyncio.iscoroutine(res):
-                stopped_cleanly = await _await_coroutine_bounded(res, stop_deadline)
-            else:
-                stopped_cleanly = True
+                await _await_coroutine_bounded(res, stop_deadline)
         except Exception:
             pass
 
-    if stopped_cleanly:
-        return
-
-    # stop() 超时或异常：主动置位 ping 事件、关闭底层连接并取消残留任务
+    # 即使 stop() 正常返回，也检查并收尾残留资源。Kurigram 的 Session.stop()
+    # 在状态为 STOPPING 时会直接返回，此时前一次 stop 可能尚未关闭连接。
     ping_event = getattr(session, "ping_task_event", None)
     if ping_event is not None and hasattr(ping_event, "set"):
         try:
@@ -867,6 +862,12 @@ async def _force_stop_session(session: Any, deadline: float) -> None:
         getattr(session, task_attr, None)
         for task_attr in ("ping_task", "recv_task", "network_task")
     ]
+    pending_tasks = getattr(session, "pending_tasks", None)
+    if pending_tasks is not None:
+        try:
+            session_tasks.extend(list(pending_tasks))
+        except (TypeError, RuntimeError):
+            pass
     await _cancel_tasks_bounded(session_tasks, deadline)
 
 

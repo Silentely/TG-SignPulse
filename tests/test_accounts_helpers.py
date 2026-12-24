@@ -298,6 +298,60 @@ async def test_safe_close_client_cancels_hanging_session_tasks():
 
 
 @pytest.mark.asyncio
+async def test_safe_close_client_cleans_stopping_session_and_pending_tasks():
+    """STOPPING 状态下重复 stop() 返回时仍须关闭连接并取消 pending_tasks。"""
+    import asyncio
+
+    from tg_signer.core.client import _safe_close_client
+
+    pending_task = asyncio.create_task(asyncio.sleep(60))
+    recv_task = asyncio.create_task(asyncio.sleep(60))
+    await asyncio.sleep(0)
+
+    class FakeConnection:
+        def __init__(self):
+            self.closed = False
+
+        async def close(self):
+            self.closed = True
+
+    connection = FakeConnection()
+
+    class StoppingSession:
+        def __init__(self):
+            self.state = "STOPPING"
+            self.connection = connection
+            self.recv_task = recv_task
+            self.pending_tasks = {pending_task}
+            self.ping_task_event = asyncio.Event()
+
+        async def stop(self):
+            # Kurigram 在 STOPPING 状态下重复调用 stop() 会直接返回。
+            return
+
+    session = StoppingSession()
+
+    class StoppingClient:
+        def __init__(self):
+            self.is_connected = True
+            self.is_initialized = True
+            self.session = session
+
+        async def stop(self):
+            raise RuntimeError("dispatcher stop failed")
+
+    client = StoppingClient()
+    await _safe_close_client(client, timeout=0.2)
+
+    assert connection.closed is True
+    assert recv_task.cancelled()
+    assert pending_task.cancelled()
+    assert client.session is None
+    assert client.is_initialized is False
+    assert client.is_connected is False
+
+
+@pytest.mark.asyncio
 async def test_safe_close_client_cancelled_error_tears_down_before_closing_storage():
     """外部取消 _safe_close_client() 时，必须先完成强制清理再关库并重新抛出 CancelledError。"""
     import asyncio
