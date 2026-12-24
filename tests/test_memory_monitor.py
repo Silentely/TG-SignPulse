@@ -234,6 +234,8 @@ def test_trim_process_memory_skips_on_non_linux(monkeypatch):
 
 def test_trim_process_memory_handles_missing_glibc(monkeypatch):
     """缺少 libc.so.6 或 malloc_trim（如 musl）时应安全返回 False。"""
+    from types import SimpleNamespace
+
     from backend.utils import memory_monitor as mm
 
     monkeypatch.setattr(mm.sys, "platform", "linux")
@@ -242,4 +244,8 @@ def test_trim_process_memory_handles_missing_glibc(monkeypatch):
         raise OSError("libc.so.6 not found")
 
     monkeypatch.setattr(mm.ctypes, "CDLL", raise_oserror)
+    assert mm._trim_process_memory() is False
+
+    # 覆盖 libc 存在但未导出 malloc_trim 的场景（AttributeError 分支）
+    monkeypatch.setattr(mm.ctypes, "CDLL", lambda _name: SimpleNamespace())
     assert mm._trim_process_memory() is False
