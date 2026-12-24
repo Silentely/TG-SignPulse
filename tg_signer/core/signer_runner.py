@@ -799,6 +799,7 @@ class SignerRunnerMixin:
             )
 
     async def _run_config_chats(self, config) -> list[dict]:
+        from tg_signer.ai_protocols import AIResponseTruncatedError
         from tg_signer.core.run_results import aggregate_target_status
 
         targets = []
@@ -840,15 +841,25 @@ class SignerRunnerMixin:
                     or getattr(self.context, "stop_reason", None)
                     or str(exc)
                 )
+                failure_category = (
+                    "account_unavailable"
+                    if is_account_err
+                    else (
+                        getattr(exc, "failure_code", None)
+                        or (
+                            "ai_response_truncated"
+                            if isinstance(exc, AIResponseTruncatedError)
+                            else "target_failed"
+                        )
+                    )
+                )
                 target.update(
                     execution_status="aborted" if is_account_err else "failed",
                     business_status="failed"
                     if is_account_err
                     or str(getattr(exc, "failure_code", "")).startswith("join_chat_")
                     else ("unknown" if unknown else "failed"),
-                    failure_category="account_unavailable"
-                    if is_account_err
-                    else (getattr(exc, "failure_code", None) or "target_failed"),
+                    failure_category=failure_category,
                     retry_safe=not (is_account_err or unknown),
                     error=str(exc),
                     stop_reason=stop_reason if is_account_err else None,
@@ -882,10 +893,19 @@ class SignerRunnerMixin:
                 continue
             finally:
                 targets.append(target)
-                # Always clear chat messages to prevent memory accumulation
-                self.context.chat_messages[
-                    chat_scope_key(chat.chat_id, chat.message_thread_id)
-                ].clear()
+                scope_key = chat_scope_key(chat.chat_id, chat.message_thread_id)
+                # Always clear chat messages & per-chat waiters to prevent memory accumulation
+                if scope_key in self.context.chat_messages:
+                    self.context.chat_messages[scope_key].clear()
+                self.context.waiting_message = None
+                waiters = getattr(self, "_delayed_keyboard_waiters", None)
+                if isinstance(waiters, dict):
+                    for wkey in [
+                        k
+                        for k in waiters
+                        if isinstance(k, tuple) and k and k[0] == scope_key
+                    ]:
+                        waiters.pop(wkey, None)
 
             await asyncio.sleep(config.sign_interval)
 

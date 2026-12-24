@@ -10,7 +10,7 @@ const supportedActions = new Set([
   '1', '2', '3', '4', '5', '6', '7', '10',
   'SEND_TEXT', 'SEND_DICE', 'CLICK_KEYBOARD_BY_TEXT', 'CHOOSE_OPTION_BY_IMAGE',
   'REPLY_BY_CALCULATION_PROBLEM', 'REPLY_BY_IMAGE_RECOGNITION',
-  'CLICK_BUTTON_BY_CALCULATION_PROBLEM', 'JOIN_CHAT',
+  'CLICK_BUTTON_BY_CALCULATION_PROBLEM', 'JOIN_CHAT', 'REPLY_BY_POETRY',
 ])
 
 export function isLinearDebugTarget(chat?: SignTaskChat): boolean {

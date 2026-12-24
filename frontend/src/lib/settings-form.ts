@@ -56,16 +56,18 @@ export type SettingsFormState = {
 export type TgFormState = { api_id: string; api_hash: string }
 
 export type AiFormState = {
-  provider?: 'openai' | 'cloudflare'
+  provider?: 'openai' | 'openai_responses' | 'anthropic' | 'gemini' | 'cloudflare'
   cloudflare_account_id?: string
   cloudflare_account_id_masked?: string | null
   base_url: string
   model: string
   api_key: string
   api_key_masked?: string | null
+  allow_private_endpoints?: boolean
   /** 备用 AI 节点（故障转移）：api_key 留空表示沿用已保存密钥 */
   fallback_providers: Array<{
     id?: string
+    provider?: 'openai' | 'openai_responses' | 'anthropic' | 'gemini' | 'cloudflare'
     base_url: string
     model: string
     api_key: string
@@ -250,6 +252,7 @@ export function snapSection(
         model: ai.model,
         api_key: ai.api_key ? '***set***' : '',
         fallback_providers: (ai.fallback_providers || []).map((p) => ({
+          provider: p.provider || 'openai',
           base_url: p.base_url,
           model: p.model,
           api_key: p.api_key ? '***set***' : (p.api_key_masked || ''),

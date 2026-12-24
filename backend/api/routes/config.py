@@ -19,6 +19,7 @@ from backend.core.auth import get_current_user
 from backend.models.user import User
 from backend.services import config_workflows
 from backend.services.config import get_config_service
+from tg_signer.ai_protocols import VALID_AI_PROVIDERS
 
 router = APIRouter()
 
@@ -186,10 +187,11 @@ class AIConfigRequest(BaseModel):
     api_key: Optional[str] = None
     base_url: Optional[str] = None
     model: Optional[str] = None
-    # 备用 AI 节点列表（故障转移）：每项含 base_url/api_key/model
+    # 备用 AI 节点列表（故障转移）：每项含 base_url/api_key/model[/provider]
     fallback_providers: Optional[list[dict[str, Any]]] = None
     provider: Optional[str] = None
     cloudflare_account_id: Optional[str] = None
+    allow_private_endpoints: Optional[bool] = None
 
 
 class AIConfigResponse(BaseModel):
@@ -203,6 +205,7 @@ class AIConfigResponse(BaseModel):
     fallback_providers: list[dict[str, Any]] = Field(default_factory=list)
     provider: Optional[str] = "openai"
     cloudflare_account_id_masked: Optional[str] = None
+    allow_private_endpoints: bool = False
 
 
 class AIConfigSaveResponse(BaseModel):
@@ -214,6 +217,8 @@ class AITestResponse(BaseModel):
     success: bool
     message: str
     model_used: Optional[str] = None
+    latency_ms: Optional[int] = None
+    error_summary: Optional[str] = None
 
 
 @router.get("/ai", response_model=AIConfigResponse)
@@ -233,14 +238,10 @@ def save_ai_config(
     request: AIConfigRequest, current_user: User = Depends(get_current_user)
 ):
     try:
-        # P4 校验：只允许 openai 或 cloudflare，非法值直接返回 400
-        if request.provider is not None and request.provider not in (
-            "openai",
-            "cloudflare",
-        ):
+        if request.provider is not None and request.provider not in VALID_AI_PROVIDERS:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"不支持的 AI 提供商: {request.provider}，仅支持 openai 或 cloudflare",
+                detail=f"不支持的 AI 提供商: {request.provider}",
             )
         if not get_config_service().save_ai_config(
             api_key=request.api_key,
@@ -249,6 +250,7 @@ def save_ai_config(
             fallback_providers=request.fallback_providers,
             provider=request.provider,
             cloudflare_account_id=request.cloudflare_account_id,
+            allow_private_endpoints=request.allow_private_endpoints,
         ):
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

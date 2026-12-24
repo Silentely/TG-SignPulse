@@ -26,6 +26,7 @@ EFFECTS = {
         "send_message",
     ],
     SupportAction.JOIN_CHAT: ["join_chat"],
+    SupportAction.REPLY_BY_POETRY: ["call_ai", "click_button", "send_message"],
 }
 
 MAX_REPLY_SECONDS = 3600

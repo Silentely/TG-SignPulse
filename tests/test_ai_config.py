@@ -91,20 +91,32 @@ class TestSaveAiConfigEncryption:
         assert raw["model"] == "gpt-4o"
 
     def test_save_without_key_preserves_existing(self, isolated_env: Path):
-        """仅更新 model/base_url 时不得破坏已有密钥"""
+        """不改 base_url 仅更新 model 时沿用已有密钥；修改 base_url 且无新 key 时报错且不改写磁盘"""
         service = ConfigService()
         service.save_ai_config(
             api_key="sk-original-key", base_url="https://a.example", model="gpt-4o"
         )
-        service.save_ai_config(
-            api_key=None, base_url="https://b.example", model="gpt-4o-mini"
-        )
+        config_file = service.workdir / ".openai_config.json"
+        raw_before = config_file.read_text(encoding="utf-8")
 
+        # 仅改 model（base_url 不变）应保留旧密钥
+        service.save_ai_config(
+            api_key=None, base_url="https://a.example", model="gpt-4o-mini"
+        )
         config = service.get_ai_config()
         assert config is not None
         assert config["api_key"] == "sk-original-key"
-        assert config["base_url"] == "https://b.example"
+        assert config["base_url"] == "https://a.example"
         assert config["model"] == "gpt-4o-mini"
+
+        # 修改 base_url 且不提供新 key 必须触发 D1 守卫，且不改写磁盘
+        raw_after_model = config_file.read_text(encoding="utf-8")
+        assert raw_after_model != raw_before
+        with pytest.raises(ValueError, match="AI_KEY_REQUIRED_ON_BASE_URL_CHANGE"):
+            service.save_ai_config(
+                api_key=None, base_url="https://b.example", model="gpt-4o-mini"
+            )
+        assert config_file.read_text(encoding="utf-8") == raw_after_model
 
 
 class TestGetAiConfig:
@@ -166,7 +178,7 @@ class TestAiConfigDecryptFailed:
     def test_save_without_key_keeps_ciphertext_when_decrypt_failed(
         self, isolated_env: Path
     ):
-        """解密失败时仅更新 model/base_url 应保留磁盘密文，不要求重填 Key"""
+        """解密失败时仅更新 model 应保留磁盘密文；修改 base_url 且无新 key 时报错且不改写磁盘"""
         service = ConfigService()
         service.save_ai_config(
             api_key="sk-original", base_url="https://a.example", model="gpt-4o"
@@ -179,14 +191,25 @@ class TestAiConfigDecryptFailed:
             side_effect=Exception("wrong key"),
         ):
             ok = service.save_ai_config(
-                api_key=None, base_url="https://b.example", model="gpt-4o-mini"
+                api_key=None, base_url="https://a.example", model="gpt-4o-mini"
             )
 
         assert ok is True
         raw = json.loads(config_file.read_text(encoding="utf-8"))
         assert raw["api_key"] == cipher_before, "密文应原样保留"
-        assert raw["base_url"] == "https://b.example"
+        assert raw["base_url"] == "https://a.example"
         assert raw["model"] == "gpt-4o-mini"
+
+        disk_snapshot = config_file.read_text(encoding="utf-8")
+        with patch(
+            "tg_signer.security.decrypt_secret",
+            side_effect=Exception("wrong key"),
+        ):
+            with pytest.raises(ValueError, match="AI_KEY_REQUIRED_ON_BASE_URL_CHANGE"):
+                service.save_ai_config(
+                    api_key=None, base_url="https://b.example", model="gpt-4o-mini"
+                )
+        assert config_file.read_text(encoding="utf-8") == disk_snapshot
 
     def test_save_new_key_replaces_after_decrypt_failed(self, isolated_env: Path):
         """解密失败后提供新 Key 应重新加密写入"""

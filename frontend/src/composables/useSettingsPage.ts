@@ -393,7 +393,7 @@ export function useSettingsPage() {
       }
 
       if (aiRes && aiRes.has_config) {
-        aiConfig.value.provider = (aiRes.provider as 'openai' | 'cloudflare') || 'openai'
+        aiConfig.value.provider = aiRes.provider || 'openai'
         aiConfig.value.cloudflare_account_id = ''
         aiConfig.value.cloudflare_account_id_masked = aiRes.cloudflare_account_id_masked ?? null
         aiConfig.value.base_url = aiRes.base_url || ''
@@ -403,10 +403,12 @@ export function useSettingsPage() {
             : 'gpt-5-nano'
         )
         aiConfig.value.api_key_masked = aiRes.api_key_masked ?? null
+        aiConfig.value.allow_private_endpoints = !!aiRes.allow_private_endpoints
         aiKeyDecryptFailed.value = !!aiRes.api_key_decrypt_failed
         aiConfig.value.fallback_providers = (aiRes.fallback_providers || []).map(
           (p) => ({
             id: p.id,
+            provider: p.provider,
             base_url: p.base_url || '',
             model: p.model || '',
             api_key: '',

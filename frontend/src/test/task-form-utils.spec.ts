@@ -533,3 +533,25 @@ describe('JOIN_CHAT form payload', () => {
     expect(buildActions([form])).toEqual([{ action: 10, chat: '-1001234567' }])
   })
 })
+
+describe('REPLY_BY_POETRY form payload', () => {
+  it.each(['REPLY_BY_POETRY', '11', 11])('round-trips REPLY_BY_POETRY action type %s with reply_mode and ai_prompt', (actionType) => {
+    const params = { ai_prompt: '只回复下句', reply_mode: 'button' as const }
+    const [form] = parseStepsToActions([{ step_id: 'poetry', node_type: 'action', action_type: actionType, params }])!
+    expect(form).toMatchObject({
+      type: 'poetry_reply', aiPrompt: '只回复下句', replyMode: 'button',
+    })
+    expect(buildActions([form])).toEqual([{ action: 11, ...params }])
+    expect(actionsToFlowSteps(buildActions([form]))[0]).toMatchObject({
+      action_type: 'REPLY_BY_POETRY', params,
+    })
+  })
+
+  it('omits default auto reply_mode when building action 11 payload', () => {
+    const [form] = parseActions([{ action: 11, ai_prompt: '补全诗句', reply_mode: 'text' }])
+    expect(form).toMatchObject({ type: 'poetry_reply', aiPrompt: '补全诗句', replyMode: 'text' })
+    expect(buildActions([form])).toEqual([{ action: 11, ai_prompt: '补全诗句', reply_mode: 'text' }])
+    form.replyMode = 'auto'
+    expect(buildActions([form])).toEqual([{ action: 11, ai_prompt: '补全诗句' }])
+  })
+})

@@ -91,9 +91,12 @@ def _contract_digest(contract):
         ),
         ("config", "1325bafa4f69a639e8d372e3c0daa924e4b91bcb35cdc71b2a747d22255af8b5"),
         ("plugins", "e05b3ad0ded5e61f16ffcd157f58ea4531d967a5aea70d503a86c55fc10ffe2e"),
+        # Phase 1 原生多协议 AI 与 SSRF 守卫仅在既有 3 个 schema 纯新增字段：
+        # AIConfigRequest.allow_private_endpoints、AIConfigResponse.allow_private_endpoints、
+        # AITestResponse.latency_ms / error_summary；三者继续纳入稳定契约摘要。
         (
             "components",
-            "5a1d5aacfd8252309d71faee61ca6ecde228ce8564167702fb6e6da07c374d9a",
+            "462daa6cd89dc4c5f2523cdd08f2a60ef3021f7c923c1070b46300e488ac2fd2",
         ),
     ],
 )

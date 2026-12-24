@@ -91,6 +91,7 @@ export function useSettingsSave(options: {
             .filter((p) => (p.base_url || '').trim() || (p.api_key || '').trim())
             .map((p) => ({
               id: p.id,
+              ...(p.provider ? { provider: p.provider } : {}),
               base_url: p.base_url || undefined,
               model: p.model || undefined,
               // 留空表示沿用已保存密钥，不发送该字段
@@ -106,6 +107,9 @@ export function useSettingsSave(options: {
           : (ai.base_url || undefined),
       model: ai.model || undefined,
       api_key: ai.api_key || undefined,
+      ...(ai.allow_private_endpoints !== undefined
+        ? { allow_private_endpoints: ai.allow_private_endpoints }
+        : {}),
       fallback_providers: fallbackPayload,
     })
 

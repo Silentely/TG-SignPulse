@@ -700,7 +700,8 @@ def get_proxy(proxy: str = None):
     val = raw.strip()
     if not val:
         return None
-    if "://" not in val:
+    has_explicit_scheme = "://" in val
+    if not has_explicit_scheme:
         if "@" in val:
             val = f"socks5://{val}"
         else:
@@ -717,8 +718,15 @@ def get_proxy(proxy: str = None):
     except (ValueError, AttributeError):
         return None
     scheme = (r.scheme or "").lower()
-    if not (scheme in {"http", "https", "socks4", "socks5"} and r.hostname and port):
+    if scheme not in {"http", "https", "socks4", "socks5"} or not r.hostname:
         return None
+    if port is None:
+        if has_explicit_scheme and scheme in {"socks4", "socks5"}:
+            port = 1080
+        else:
+            if scheme in {"http", "https"}:
+                logger.warning("HTTP/HTTPS 代理必须显式指定端口（不支持省略端口）")
+            return None
     if not (1 <= port <= 65535):
         return None
     return {

@@ -74,20 +74,32 @@ def normalize_proxy_url(raw: str) -> str:
     return f"socks5://{value}"
 
 
-def build_proxy_dict(raw: str) -> Optional[dict]:
-    value = normalize_proxy_url(raw)
-    if not value:
-        return None
+def validate_proxy_url(raw: str) -> dict:
+    """校验并解析代理 URL；SOCKS4/SOCKS5 省略端口默认 1080，HTTP/HTTPS 省略端口明确报错。"""
+    raw_stripped = (raw or "").strip()
+    if not raw_stripped:
+        raise ValueError("代理地址不能为空")
+    has_explicit_scheme = "://" in raw_stripped
+    value = normalize_proxy_url(raw_stripped)
     try:
         parsed = urlparse(value)
         port = parsed.port
-    except (ValueError, AttributeError):
-        return None
+    except (ValueError, AttributeError) as exc:
+        raise ValueError(f"代理地址格式无效: {exc}") from exc
     scheme = (parsed.scheme or "").lower()
-    if not (scheme in SUPPORTED_PROXY_SCHEMES and parsed.hostname and port):
-        return None
+    if scheme not in SUPPORTED_PROXY_SCHEMES:
+        raise ValueError(f"不支持的代理协议: {scheme or '<empty>'}")
+    if not parsed.hostname:
+        raise ValueError("代理地址缺少主机名")
+    if port is None:
+        if has_explicit_scheme and scheme in {"socks4", "socks5"}:
+            port = 1080
+        elif scheme in {"http", "https"}:
+            raise ValueError("HTTP/HTTPS 代理必须显式指定端口号（不支持省略端口）")
+        else:
+            raise ValueError("代理地址缺少端口号")
     if not (1 <= port <= 65535):
-        return None
+        raise ValueError(f"代理端口号超出范围 (1-65535): {port}")
     proxy = {
         "scheme": scheme,
         "hostname": parsed.hostname,
@@ -98,6 +110,15 @@ def build_proxy_dict(raw: str) -> Optional[dict]:
     if parsed.password:
         proxy["password"] = urllib.parse.unquote(parsed.password)
     return proxy
+
+
+def build_proxy_dict(raw: str) -> Optional[dict]:
+    if not raw or not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        return validate_proxy_url(raw)
+    except ValueError:
+        return None
 
 
 def _format_host_for_url(hostname: str) -> str:

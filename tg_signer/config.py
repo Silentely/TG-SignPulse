@@ -184,7 +184,8 @@ class SupportAction(int, Enum):
     CLICK_BUTTON_BY_CALCULATION_PROBLEM = 7  # AI calculation then click button
     KEYWORD_NOTIFY = 8  # Listen for keywords
     JOIN_CHAT = 10
-    CUSTOM_PLUGIN = 99  # 自定义插件动作（11-98 预留给未来官方通用动作）
+    REPLY_BY_POETRY = 11  # AI 诗词填空
+    CUSTOM_PLUGIN = 99  # 自定义插件动作（12-98 预留给未来官方通用动作）
 
     @property
     def desc(self):
@@ -198,6 +199,7 @@ class SupportAction(int, Enum):
             SupportAction.CLICK_BUTTON_BY_CALCULATION_PROBLEM: "AI calculation then click button",
             SupportAction.KEYWORD_NOTIFY: "关键词监听",
             SupportAction.JOIN_CHAT: "加入群组或频道",
+            SupportAction.REPLY_BY_POETRY: "AI 诗词填空",
             SupportAction.CUSTOM_PLUGIN: "自定义插件",
         }[self]
 
@@ -316,6 +318,14 @@ class ChooseOptionByImageAction(SignAction):
         SupportAction.CHOOSE_OPTION_BY_IMAGE
     )
     ai_prompt: Optional[str] = None
+    allow_separate_keyboard: bool = True
+    keyboard_wait_seconds: float = Field(5.0, ge=0.0, le=60.0)
+
+
+class ReplyByPoetryAction(SignAction):
+    action: Literal[SupportAction.REPLY_BY_POETRY] = SupportAction.REPLY_BY_POETRY
+    ai_prompt: Optional[str] = None
+    reply_mode: Literal["auto", "text", "button"] = "auto"
 
 
 class ReplyByCalculationProblemAction(SignAction):
@@ -407,6 +417,7 @@ ActionT: TypeAlias = Union[
     ClickButtonByCalculationProblemAction,
     KeywordNotifyAction,
     JoinChatAction,
+    ReplyByPoetryAction,
     PluginAction,
 ]
 
@@ -692,6 +703,7 @@ ACTION_MODEL_MAP: Dict[SupportAction, Type[SignAction]] = {
     SupportAction.CLICK_BUTTON_BY_CALCULATION_PROBLEM: ClickButtonByCalculationProblemAction,
     SupportAction.KEYWORD_NOTIFY: KeywordNotifyAction,
     SupportAction.JOIN_CHAT: JoinChatAction,
+    SupportAction.REPLY_BY_POETRY: ReplyByPoetryAction,
     SupportAction.CUSTOM_PLUGIN: PluginAction,
 }
 
@@ -896,6 +908,7 @@ class SignChatV3(BaseJSONConfig):
             SupportAction.REPLY_BY_CALCULATION_PROBLEM,
             SupportAction.REPLY_BY_IMAGE_RECOGNITION,
             SupportAction.CLICK_BUTTON_BY_CALCULATION_PROBLEM,
+            SupportAction.REPLY_BY_POETRY,
         }
         ai_action_vals = {a.value for a in ai_actions}
         ai_action_names = {a.name for a in ai_actions}
@@ -962,6 +975,7 @@ class SignChatV3(BaseJSONConfig):
             SupportAction.REPLY_BY_CALCULATION_PROBLEM,
             SupportAction.REPLY_BY_IMAGE_RECOGNITION,
             SupportAction.CLICK_BUTTON_BY_CALCULATION_PROBLEM,
+            SupportAction.REPLY_BY_POETRY,
             SupportAction.KEYWORD_NOTIFY,
         }
         resp_vals = {a.value for a in response_actions}

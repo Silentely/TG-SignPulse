@@ -40,6 +40,7 @@ export interface FlowActionParams {
   text?: string
   dice?: string
   ai_prompt?: string
+  reply_mode?: 'auto' | 'text' | 'button'
   bot_username?: string
   command_prefix?: string
   chat?: string | number
