@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Trash2, RefreshCw, Download, CheckCircle2, XCircle, AlertTriangle, ExternalLink } from '@lucide/vue'
+import { Trash2, RefreshCw, Download, CheckCircle2, XCircle, AlertTriangle, ExternalLink, Activity, Sparkles } from '@lucide/vue'
 import { useI18n } from '../composables/useI18n'
 import { useLogsPage } from '../composables/useLogsPage'
 import { useSearchShortcut } from '../composables/useSearchShortcut'
@@ -13,11 +13,34 @@ import FilterChip from '../components/FilterChip.vue'
 import FilterEmptyState from '../components/FilterEmptyState.vue'
 import PageRetry from '../components/PageRetry.vue'
 import TaskRuleSuggestionsPanel from '../components/tasks/TaskRuleSuggestionsPanel.vue'
+import OpsDiagnosticsModal from '../components/ops/OpsDiagnosticsModal.vue'
 
 const { t } = useI18n()
 const router = useRouter()
 const searchInputRef = ref<HTMLInputElement | null>(null)
 useSearchShortcut(searchInputRef)
+
+const opsDiagnosticsOpen = ref(false)
+const opsDiagnosticsAccount = ref('')
+const opsDiagnosticsTask = ref('')
+const opsDiagnosticsExcerpt = ref('')
+
+const openGlobalDiagnostics = () => {
+  opsDiagnosticsAccount.value = filterAccount.value || ''
+  opsDiagnosticsTask.value = filterTask.value.trim() || ''
+  opsDiagnosticsExcerpt.value = ''
+  opsDiagnosticsOpen.value = true
+}
+
+const openAiDiagnoseFromDetail = () => {
+  if (!selectedLog.value) return
+  opsDiagnosticsAccount.value = selectedLog.value.account || ''
+  opsDiagnosticsTask.value = selectedLog.value.task || ''
+  const lines = logDetail.value?.flow_logs || []
+  opsDiagnosticsExcerpt.value =
+    lines.length > 0 ? lines.join('\n') : (logDetail.value?.message || selectedLog.value.text || '')
+  opsDiagnosticsOpen.value = true
+}
 
 const openTaskFromDetail = () => {
   if (!selectedLog.value?.task) return
@@ -90,6 +113,15 @@ const {
       </div>
 
       <div class="flex items-center gap-0.5 p-0.5 mb-1.5 rounded-[var(--sp-radius)] border border-[var(--sp-border-subtle)] bg-[var(--sp-surface)]">
+        <button
+          type="button"
+          class="ui-icon-btn cursor-pointer"
+          :title="t('logs.opsDiagnosticsTitle')"
+          :aria-label="t('logs.opsDiagnosticsTitle')"
+          @click="openGlobalDiagnostics"
+        >
+          <Activity class="w-4 h-4" />
+        </button>
         <button
           type="button"
           class="ui-icon-btn disabled:opacity-50 cursor-pointer"
@@ -400,6 +432,15 @@ const {
 
       <template #footer>
         <button
+          v-if="selectedLog"
+          type="button"
+          class="ui-btn-secondary !px-3.5 !py-1.5 !text-xs inline-flex items-center gap-1.5 cursor-pointer"
+          @click="openAiDiagnoseFromDetail"
+        >
+          <Sparkles class="w-3.5 h-3.5" />
+          {{ t('logs.opsAiDiagnose') }}
+        </button>
+        <button
           v-if="selectedLog?.task"
           type="button"
           class="ui-btn-secondary !px-3.5 !py-1.5 !text-xs inline-flex items-center gap-1.5 cursor-pointer"
@@ -417,5 +458,13 @@ const {
         </button>
       </template>
     </Modal>
+
+    <OpsDiagnosticsModal
+      :isOpen="opsDiagnosticsOpen"
+      :initialAccount="opsDiagnosticsAccount"
+      :initialTask="opsDiagnosticsTask"
+      :initialLogExcerpt="opsDiagnosticsExcerpt"
+      @close="opsDiagnosticsOpen = false"
+    />
   </div>
 </template>

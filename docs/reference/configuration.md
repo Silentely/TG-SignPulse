@@ -195,7 +195,7 @@ environment:
 }
 ```
 
-> ⚠️ `telegram_bot_token`、`webdav_password`、通知 Webhook 与推送密钥（`wecom_webhook_url` / `feishu_webhook_url` / `dingtalk_webhook_url` / `discord_webhook_url` / `server_chan_send_key` / `bark_url`）、`custom_url` 与 `global_proxy` 会以 `fernet:` 密文落盘，面板读写时自动加解密；首次读取旧版明文设置文件会自动原子迁移为密文（权限 `0600`）。备份归档中同样保存密文，恢复时需保持 `APP_SECRET_KEY` 一致；密钥不匹配或密文损坏时，相关字段按未配置处理且不会误发通知。
+> ⚠️ `telegram_bot_token`、`webdav_password`、通知 Webhook 与推送密钥（`wecom_webhook_url` / `feishu_webhook_url` / `dingtalk_webhook_url` / `discord_webhook_url` / `server_chan_send_key` / `bark_url` / `apprise_urls`）、`custom_url` 与 `global_proxy` 会以 `fernet:` 密文落盘，面板读写时自动加解密；首次读取旧版明文设置文件会自动原子迁移为密文（权限 `0600`）。备份归档中同样保存密文，恢复时需保持 `APP_SECRET_KEY` 一致；密钥不匹配或密文损坏时，相关字段按未配置处理且不会误发通知。
 
 ## AI 配置文件
 
@@ -336,6 +336,7 @@ environment:
 | `sign_task_history_max_age_days` | 历史保留天数 |
 | `ai_vision_timeout` / `ai_vision_retry_attempts` / `ai_vision_reasoning_effort` | AI 视觉超时、重试次数与思考度（可选 `low` / `medium` / `high` / `none`） |
 | `telegram_bot_task_success_enabled` | 任务成功通知 |
+| `apprise_urls` | Apprise 聚合推送 URL 列表（多行字符串，每行一个 URL，最多 20 条，加密落盘；仅允许内置 HTTP 通知协议与公网地址）。任务可通过 `notify_channel_ids` 选择 `apprise` 渠道分发 |
 | `telegram_bot_quiet_hours_*` | 静默时段 |
 | `telegram_bot_chatops_enabled` / `telegram_bot_admin_user_ids` | Bot 远程指令（ChatOps）开关与管理员 user_id 白名单（逗号分隔）；白名单留空时不校验发送者身份 |
 | `auto_backup_enabled` / `interval_hours` / `keep` | 自动备份（开启状态、执行间隔小时数与保留快照份数） |

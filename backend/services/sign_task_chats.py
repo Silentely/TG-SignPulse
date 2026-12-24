@@ -478,14 +478,41 @@ async def cleanup_invalid_session_and_chat_cache(
     account_name: str,
     *,
     signs_dir: Path,
+    reason: str = "SESSION_INVALID",
 ) -> None:
-    """删除账号 session 并清理 chats 缓存。"""
+    """安全备份并重置失效账号 session、标记 needs_relogin，并清理 chats 缓存。"""
     try:
+        from backend.core.config import get_settings
+        from backend.services.account_session_recovery import (
+            backup_and_reset_account_session,
+        )
         from backend.services.telegram import get_telegram_service
+        from backend.utils.tg_session import get_session_mode, set_account_status
 
-        await get_telegram_service().delete_account(account_name)
+        tg_service = get_telegram_service()
+        session_dir = getattr(tg_service, "session_dir", None)
+        if session_dir is None:
+            session_dir = get_settings().resolve_session_dir()
+
+        await backup_and_reset_account_session(
+            Path(session_dir),
+            account_name,
+            session_mode=get_session_mode(),
+            reason=reason,
+            trigger="background",
+        )
+        set_account_status(
+            account_name,
+            status="invalid",
+            message="会话已失效，已安全备份并清理，请重新登录",
+            code="SESSION_INVALID",
+            needs_relogin=True,
+        )
+        tg_service._accounts_cache = None
     except Exception as e:
-        _fetch_logger.debug("清理无效 Session 失败: %s", e)
+        _fetch_logger.warning(
+            "安全备份清理无效 Session 失败 account=%s: %s", account_name, e
+        )
     try:
         cache_file = signs_dir / account_name / "chats_cache.json"
         if cache_file.exists():
@@ -667,7 +694,7 @@ async def refresh_account_chats(
                         e,
                     )
                     await cleanup_invalid_session_and_chat_cache(
-                        account_name, signs_dir=signs_dir
+                        account_name, signs_dir=signs_dir, reason=str(e)[:120]
                     )
                     raise ValueError(f"账号 {account_name} 登录已失效，请重新登录")
             else:

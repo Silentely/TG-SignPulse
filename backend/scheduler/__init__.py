@@ -989,13 +989,14 @@ async def _sync_jobs() -> None:
                         or previous[1:] != current[1:]
                     ):
                         changed_ids.add(job_id)
-                _apply_sign_task_snapshot(
+                schedule_failures = _apply_sign_task_snapshot(
                     active_scheduler,
                     scan.tasks,
                     jobs_after_scan.keys(),
                     changed_ids,
                     desired_tz,
                 )
+                service.set_scheduler_sync_failures(schedule_failures)
                 return
         _tz_logger.debug("任务配置在扫描期间持续变更，延后调度同步")
     finally:
@@ -1010,11 +1011,14 @@ def _apply_sign_task_snapshot(
     job_ids: Collection[str],
     changed_ids: set[str],
     desired_tz: str,
-) -> None:
+) -> list[dict[str, str]]:
     from apscheduler.jobstores.base import JobLookupError
+
+    from backend.utils.time import utc_now_iso
 
     existing_ids = {job_id for job_id in job_ids if job_id.startswith("sign-")}
     desired_ids = set()
+    schedule_failures: list[dict[str, str]] = []
 
     for st in sign_tasks:
         account_name = str(st.get("account_name") or "").strip()
@@ -1126,9 +1130,25 @@ def _apply_sign_task_snapshot(
             logging.getLogger("backend.scheduler").warning(
                 "Error scheduling sign task %s: %s", task_name, e
             )
-        except Exception:
+            schedule_failures.append(
+                {
+                    "task_name": task_name,
+                    "account_name": account_name,
+                    "error": f"{type(e).__name__}: {e}",
+                    "detected_at": utc_now_iso(),
+                }
+            )
+        except Exception as e:
             logging.getLogger("backend.scheduler").exception(
                 "调度签到任务 %s 发生未知异常", task_name
+            )
+            schedule_failures.append(
+                {
+                    "task_name": task_name,
+                    "account_name": account_name,
+                    "error": f"{type(e).__name__}: {e}",
+                    "detected_at": utc_now_iso(),
+                }
             )
 
     # remove obsolete jobs
@@ -1158,6 +1178,8 @@ def _apply_sign_task_snapshot(
                     scheduler.remove_job(jid)
                 except JobLookupError:
                     pass
+
+    return schedule_failures
 
 
 async def init_scheduler(sync_on_startup: bool = True) -> AsyncIOScheduler:

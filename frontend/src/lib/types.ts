@@ -113,6 +113,7 @@ export type TaskActionType =
   | 'calc_send'
   | 'vision_send'
   | 'calc_click'
+  | 'poetry_reply'
   | 'bot_cmd'
   | 'join_chat'
   | 'delay'
@@ -138,6 +139,7 @@ export interface TaskActionItem {
   type: TaskActionType;
   value: string;
   aiPrompt: string;
+  replyMode?: 'auto' | 'text' | 'button';
   /** 该范围延时来自独立流程节点。 */
   standaloneDelay?: boolean;
   commandPrefix?: string;
@@ -174,6 +176,7 @@ export interface RawTaskAction {
   dice?: string;
   delay?: number | string;
   ai_prompt?: string;
+  reply_mode?: 'auto' | 'text' | 'button';
   bot_username?: string;
   command_prefix?: string;
   chat?: string | number;
@@ -219,6 +222,7 @@ export interface BuiltAction {
   dice?: string;
   delay?: string;
   ai_prompt?: string;
+  reply_mode?: 'auto' | 'text' | 'button';
   bot_username?: string;
   command_prefix?: string;
   chat?: string | number;

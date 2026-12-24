@@ -70,6 +70,28 @@ ADDITIVE_CLEANUP_SCHEMAS = {
     "CleanupTarget",
     "CleanupTargetsResponse",
 }
+# Phase 2 新增账号会话手动重置与文件夹未缓存对话解析端点（纯新增路径与 schema）；
+# 既有 LoginStartResponse 纯新增可选字段 session_reset_notice，继续纳入稳定 components 摘要。
+ADDITIVE_PHASE2_PATHS = {
+    "/api/accounts/{account_name}/session/reset",
+    "/api/accounts/{account_name}/folders/{folder_id}/chats",
+}
+ADDITIVE_PHASE2_SCHEMAS = {
+    "AccountSessionResetResponse",
+    "FolderChatItem",
+}
+# Phase 3 新增全局体检、脱敏只读 AI 排障与任务模板分享导出端点（纯新增路径与 schema）
+ADDITIVE_PHASE3_OPS_PATHS = {
+    "/api/ops/health-audit",
+    "/api/ops/ai-diagnose",
+}
+ADDITIVE_PHASE3_SCHEMAS = {
+    "AIDiagnoseRequest",
+    "AIDiagnoseResponse",
+    "HealthAuditCheckOut",
+    "HealthAuditResponse",
+    "TemplateExportOut",
+}
 
 
 def _contract_digest(contract):
@@ -91,9 +113,16 @@ def _contract_digest(contract):
         ),
         ("config", "1325bafa4f69a639e8d372e3c0daa924e4b91bcb35cdc71b2a747d22255af8b5"),
         ("plugins", "e05b3ad0ded5e61f16ffcd157f58ea4531d967a5aea70d503a86c55fc10ffe2e"),
+        # Phase 1 原生多协议 AI 与 SSRF 守卫仅在既有 3 个 schema 纯新增字段：
+        # AIConfigRequest.allow_private_endpoints、AIConfigResponse.allow_private_endpoints、
+        # AITestResponse.latency_ms / error_summary；
+        # Phase 2 仅在既有 LoginStartResponse 纯新增可选字段 session_reset_notice；
+        # Phase 4 仅在既有 GlobalSettingsRequest / GlobalSettingsResponse 纯新增可选字段
+        # apprise_urls / apprise_urls_set；
+        # 上述既有 schema 继续纳入稳定契约摘要。
         (
             "components",
-            "5a1d5aacfd8252309d71faee61ca6ecde228ce8564167702fb6e6da07c374d9a",
+            "3e2ada9d4f851ac2e71883e009927f9eeadd375c3c222ced67894697be73371b",
         ),
     ],
 )
@@ -109,6 +138,8 @@ def test_batch8_openapi_contract(section, baseline_digest):
             | ADDITIVE_DEBUG_SCHEMAS
             | ADDITIVE_TOTP_RECOVERY_SCHEMAS
             | ADDITIVE_PASSKEY_SCHEMAS
+            | ADDITIVE_PHASE2_SCHEMAS
+            | ADDITIVE_PHASE3_SCHEMAS
         )
         assert additive_schemas <= schemas.keys()
         contract = {
@@ -121,13 +152,20 @@ def test_batch8_openapi_contract(section, baseline_digest):
         }
     else:
         prefix = f"/api/{section}"
-        if section == "accounts":
-            assert ADDITIVE_CLEANUP_PATHS <= schema["paths"].keys()
+        additive_paths = (
+            (ADDITIVE_CLEANUP_PATHS | ADDITIVE_PHASE2_PATHS)
+            if section == "accounts"
+            else ADDITIVE_PHASE3_OPS_PATHS
+            if section == "ops"
+            else set()
+        )
+        if additive_paths:
+            assert additive_paths <= schema["paths"].keys()
         contract = {
             path: operations
             for path, operations in schema["paths"].items()
             if (path == prefix or path.startswith(prefix + "/"))
-            and path not in ADDITIVE_CLEANUP_PATHS
+            and path not in additive_paths
         }
     assert _contract_digest(contract) == baseline_digest
 
@@ -136,10 +174,11 @@ def test_runtime_diagnostics_is_the_only_change_to_ops_contract():
     from backend.main import app
 
     paths = app.openapi()["paths"]
+    allowed_additive_ops = {RUNTIME_DIAGNOSTICS_PATH} | ADDITIVE_PHASE3_OPS_PATHS
     existing_ops = {
         path: operations
         for path, operations in paths.items()
-        if path.startswith("/api/ops/") and path != RUNTIME_DIAGNOSTICS_PATH
+        if path.startswith("/api/ops/") and path not in allowed_additive_ops
     }
     assert _contract_digest(existing_ops) == BASELINE_OPS_DIGEST
 

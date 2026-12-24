@@ -23,6 +23,11 @@ if TYPE_CHECKING:
 
 from cryptography.fernet import InvalidToken
 
+from tg_signer.ai_protocols import (
+    NATIVE_HTTP_AI_PROVIDERS,
+    AIResponseTruncatedError,
+    allow_private_ai_endpoints,
+)
 from tg_signer.context_vars import interactive_debug
 from tg_signer.log_utils import safe_text_preview
 from tg_signer.security import decrypt_secret, encrypt_secret
@@ -52,13 +57,15 @@ def parse_fallback_providers(raw: Any) -> list[dict]:
             continue
         base_url = item.get("base_url")
         model = item.get("model")
-        providers.append(
-            {
-                "api_key": api_key,
-                "base_url": str(base_url).strip() if base_url else None,
-                "model": str(model).strip() if model else None,
-            }
-        )
+        provider = item.get("provider") or item.get("provider_type")
+        parsed_item: dict[str, Any] = {
+            "api_key": api_key,
+            "base_url": str(base_url).strip() if base_url else None,
+            "model": str(model).strip() if model else None,
+        }
+        if provider and str(provider).strip():
+            parsed_item["provider"] = str(provider).strip().lower()
+        providers.append(parsed_item)
     return providers
 
 
@@ -346,7 +353,10 @@ class OpenAIConfig(TypedDict, total=False):
     api_key: Required[str]
     base_url: Optional[str]
     model: Optional[str]
-    # 备用 AI 节点（故障转移）：每项含 base_url/api_key/model
+    provider: Optional[str]
+    cloudflare_account_id: Optional[str]
+    allow_private_endpoints: Optional[bool]
+    # 备用 AI 节点（故障转移）：每项含 base_url/api_key/model[/provider]
     fallback_providers: Optional[list[dict]]
 
 
@@ -781,7 +791,12 @@ class AITools:
         ):
             self.base_url = f"https://api.cloudflare.com/client/v4/accounts/{self.cloudflare_account_id}/ai"
 
-        if self._is_cloudflare_vision():
+        self.allow_private_endpoints = bool(
+            cfg.get("allow_private_endpoints")
+            if cfg.get("allow_private_endpoints") is not None
+            else allow_private_ai_endpoints()
+        )
+        if self._is_cloudflare_vision() or self.provider in NATIVE_HTTP_AI_PROVIDERS:
             self.client = None
         else:
             self.client = get_openai_client(
@@ -1940,6 +1955,8 @@ class AITools:
                 max_tokens=max_tokens,
                 expect_json=expect_json,
             )
+        except AIResponseTruncatedError:
+            raise
         except Exception as primary_exc:
             if interactive_debug.get() or not self._fallback_entries:
                 raise
@@ -1978,6 +1995,7 @@ class AITools:
             self._fallback_entries,
             default_model=model or self.default_model,
             timeout=timeout,
+            allow_private=getattr(self, "allow_private_endpoints", False),
         )
         if not providers:
             raise primary_exc
@@ -2007,6 +2025,79 @@ class AITools:
         raise RuntimeError(
             f"AI 主节点与全部备用节点均失败: {last_error}"
         ) from primary_exc
+
+    async def _run_native_protocol_completion(
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, Any]],
+        temperature: float,
+        max_tokens: int,
+        expect_json: bool,
+    ):
+        """原生协议（openai_responses / anthropic / gemini）统一经由 AIProviderManager 调度。
+
+        复用截断翻倍 max_tokens 重试策略，重试耗尽仍被截断时抛出 AIResponseTruncatedError。
+        """
+        from tg_signer.core.ai_failover import (
+            AIProviderManager,
+            ProviderConfig,
+            as_attribute_object,
+        )
+
+        target_model = model or self.default_model
+        timeout = self._ai_timeout()
+        provider = ProviderConfig(
+            id=f"primary-{self.provider}",
+            base_url=self.base_url,
+            api_key=self.api_key,
+            model=target_model,
+            timeout=timeout,
+            provider_type=str(self.provider),
+            allow_private=getattr(self, "allow_private_endpoints", False),
+        )
+        attempts = 1 if interactive_debug.get() else self._vision_retry_attempts()
+        current_tokens = max_tokens
+        reasoning_effort = self._vision_reasoning_effort()
+        manager = AIProviderManager(total_deadline=max(timeout + 2.0, 10.0))
+
+        for attempt in range(1, attempts + 1):
+            payload: dict[str, Any] = {
+                "messages": messages,
+                "model": target_model,
+                "max_tokens": current_tokens,
+            }
+            if temperature is not None and not prefers_max_completion_tokens(
+                target_model
+            ):
+                payload["temperature"] = temperature
+            if expect_json:
+                payload["response_format"] = {"type": "json_object"}
+            if reasoning_effort:
+                payload["reasoning_effort"] = reasoning_effort
+
+            try:
+                data = await manager.dispatch_request(
+                    payload, [provider], abort_on_config_error=True
+                )
+                return as_attribute_object(data)
+            except AIResponseTruncatedError:
+                if attempt < attempts and current_tokens < _VISION_MAX_TOKENS_CAP:
+                    current_tokens = min(current_tokens * 2, _VISION_MAX_TOKENS_CAP)
+                    logger.warning(
+                        "原生协议 AI 输出被截断，放宽输出预算重试 (%d/%d) | provider=%s model=%s budget=%d",
+                        attempt,
+                        attempts,
+                        self.provider,
+                        target_model,
+                        current_tokens,
+                    )
+                    continue
+                raise
+
+        raise AIResponseTruncatedError(
+            f"原生协议 AI 输出在 max_tokens={current_tokens} 内被截断 | provider={self.provider} model={target_model}"
+        )
 
     async def _run_visual_completion_with_client(
         self,
@@ -2098,6 +2189,15 @@ class AITools:
                 raw_cf, provider_type="cloudflare", model=model
             )
             return as_attribute_object(normalized)
+
+        if getattr(self, "provider", None) in NATIVE_HTTP_AI_PROVIDERS:
+            return await self._run_native_protocol_completion(
+                model=model,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                expect_json=expect_json,
+            )
 
         stages = self._build_visual_request_stages(
             messages=messages,
@@ -2234,7 +2334,7 @@ class AITools:
                         if "max_tokens" in kwargs
                         else "max_completion_tokens"
                     )
-                    raise RuntimeError(
+                    raise AIResponseTruncatedError(
                         f"AI 视觉输出在 {token_key}={current_tokens} 内被截断 | model={model}"
                     )
 

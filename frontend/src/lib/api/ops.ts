@@ -340,3 +340,45 @@ export const getRunbookDiagnosis = (token: string, accountName: string, taskName
     {},
     token,
   );
+
+export interface HealthAuditCheck {
+  id: string;
+  category: string;
+  status: "ok" | "warn" | "error" | string;
+  title: string;
+  detail: string;
+  action_hint: string;
+}
+
+export interface HealthAuditResponse {
+  score: number;
+  checks: HealthAuditCheck[];
+}
+
+export interface AIDiagnoseRequest {
+  account_name?: string;
+  task_name?: string;
+  log_excerpt?: string;
+  question?: string;
+}
+
+export interface AIDiagnoseResponse {
+  root_cause: string;
+  confidence: "high" | "medium" | "low" | string;
+  suggestions: string[];
+  sanitized_context_bytes: number;
+}
+
+export const getHealthAudit = (token: string) =>
+  request<HealthAuditResponse>("/ops/health-audit", {}, token);
+
+export const runAiDiagnose = (token: string, payload: AIDiagnoseRequest) =>
+  request<AIDiagnoseResponse>(
+    "/ops/ai-diagnose",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token,
+    MEDIUM_TIMEOUT_MS,
+  );

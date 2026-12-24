@@ -39,6 +39,7 @@ ALL_SECRETS = {
     "server_chan_send_key": "SCT-SECRET-KEY-123",
     "bark_url": "https://api.day.app/bark-device-key/title",
     "custom_url": "https://example.com/notify?token=custom-secret-key",
+    "apprise_urls": "https://hooks.example.com/notify?token=apprise-secret-key",
     "global_proxy": "socks5://proxy-user:proxy-secret-pass@127.0.0.1:1080",
 }
 
@@ -53,6 +54,7 @@ SECRET_NEEDLES = (
     "SCT-SECRET-KEY-123",
     "bark-device-key",
     "custom-secret-key",
+    "apprise-secret-key",
     "proxy-secret-pass",
 )
 

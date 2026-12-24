@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from backend.core.config import get_settings
 from backend.core.database import get_db
-from backend.core.security import verify_password
+from backend.core.security import rehash_user_password_if_needed, verify_password
 from backend.models.user import User
 from backend.utils.time import utc_now
 
@@ -115,6 +115,7 @@ def authenticate_user(db: Session, username: str, password: str) -> Optional[Use
         return None
     if not verify_password(password, user.password_hash):
         return None
+    rehash_user_password_if_needed(db, user, password)
     return user
 
 

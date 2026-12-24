@@ -83,7 +83,11 @@ const handleSendCode = async () => {
     phoneCodeHash.value = res.phone_code_hash
     codeSent.value = true
     emit('update:activeSession', true)
-    toast.info(t('addAccount.codeSent'))
+    if (res.session_reset_notice) {
+      toast.warning(res.session_reset_notice)
+    } else {
+      toast.info(t('addAccount.codeSent'))
+    }
     startCodeCountdown()
     await nextTick()
     codeInputRef.value?.focus()

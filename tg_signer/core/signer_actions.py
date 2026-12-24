@@ -35,6 +35,7 @@ from tg_signer.config import (
     PluginAction,
     ReplyByCalculationProblemAction,
     ReplyByImageRecognitionAction,
+    ReplyByPoetryAction,
     SendDiceAction,
     SendTextAction,
     SignChatV3,
@@ -538,6 +539,110 @@ class SignerActionsMixin:
             return True
         return False
 
+    async def _reply_by_poetry(self, action: ReplyByPoetryAction, message):
+        question_text = _get_message_text(message)
+        if not question_text:
+            return False
+
+        self._log_received_target_message(message)
+        clickable_buttons = collect_clickable_buttons(message)
+        reply_mode = getattr(action, "reply_mode", "auto") or "auto"
+        use_button = reply_mode == "button" or (
+            reply_mode == "auto" and bool(clickable_buttons)
+        )
+        default_poetry_prompt = (
+            "你是一个中文古诗词填空验证助手。根据题目给出的上句、下句或空缺提示，"
+            "准确补全对应的诗句内容，只输出答案本身，不要任何解释、标点前缀或多余文字。"
+        )
+        ai_prompt = (
+            action.ai_prompt.strip()
+            if (action.ai_prompt or "").strip()
+            else default_poetry_prompt
+        )
+        model = self.get_ai_tools().default_model
+
+        if use_button:
+            if not clickable_buttons:
+                self.log("诗词填空按钮模式未找到可点击按钮", level="WARNING")
+                return False
+            options = [button_text for _, _, button_text in clickable_buttons]
+            self.log("AI 正在分析诗词填空并匹配按钮")
+            result_indexes = await self._execute_ai_action(
+                method="choose_options_by_text",
+                ai_call=lambda: self.get_ai_tools().choose_options_by_text(
+                    question_text,
+                    list(enumerate(options, start=1)),
+                    system_prompt=ai_prompt,
+                ),
+                model=model,
+                request_meta={
+                    "query_chars": len(question_text),
+                    "options_count": len(options),
+                    "custom_prompt": bool((action.ai_prompt or "").strip()),
+                    "question_preview": question_text,
+                    "options_preview": options,
+                },
+                result_meta=lambda result, _elapsed_ms: {
+                    "result_type": "list",
+                    "result_count": len(result or []),
+                },
+                action_log="AI 正在分析诗词填空并匹配按钮",
+                empty_result_log="AI 未返回可点击诗词选项",
+                result_empty_check=lambda r: bool(r),
+            )
+            if not result_indexes:
+                return False
+            clicked = 0
+            for result_index in result_indexes:
+                if result_index == 0:
+                    selected_idx = 0
+                elif 1 <= result_index <= len(options):
+                    selected_idx = result_index - 1
+                elif 0 <= result_index < len(options):
+                    selected_idx = result_index
+                else:
+                    continue
+                button_kind, target_btn, text = clickable_buttons[selected_idx]
+                if button_kind == "inline":
+                    if await self._click_inline_button(message, target_btn):
+                        clicked += 1
+                else:
+                    await self.send_message(message.chat.id, text)
+                    clicked += 1
+            return clicked > 0
+
+        self.log("AI 正在分析诗词填空题")
+        answer = await self._execute_ai_action(
+            method="calculate_problem",
+            ai_call=lambda: self.get_ai_tools().calculate_problem(
+                question_text,
+                system_prompt=ai_prompt,
+            ),
+            model=model,
+            request_meta={
+                "query_chars": len(question_text),
+                "custom_prompt": bool((action.ai_prompt or "").strip()),
+                "question_preview": question_text,
+            },
+            result_meta=lambda result, _elapsed_ms: {
+                "response_chars": len(result or ""),
+                "selected_options": [],
+            },
+            action_log="AI 正在分析诗词填空题",
+            empty_result_log="AI 未返回有效诗词答案",
+            result_empty_check=lambda r: (r or "").strip(),
+        )
+        if answer is None:
+            return False
+        answer = answer.strip()
+        if not answer:
+            return False
+        async with simulate_typing_action(
+            getattr(self, "app", None), message.chat.id, answer
+        ):
+            await self.send_message(message.chat.id, answer)
+        return True
+
     async def _reply_by_image_recognition(
         self, action: ReplyByImageRecognitionAction, message
     ):
@@ -949,12 +1054,124 @@ class SignerActionsMixin:
 
         return None
 
+    @staticmethod
+    def _get_message_sender_identity(msg: Any) -> tuple[str, Any] | None:
+        if msg is None:
+            return None
+        from_user = getattr(msg, "from_user", None)
+        if from_user is not None and getattr(from_user, "id", None) is not None:
+            return ("user", from_user.id)
+        sender_chat = getattr(msg, "sender_chat", None)
+        if sender_chat is not None and getattr(sender_chat, "id", None) is not None:
+            return ("chat", sender_chat.id)
+        return None
+
+    async def _wait_for_delayed_keyboard_message(
+        self,
+        photo_message: Any,
+        *,
+        wait_seconds: float,
+    ) -> Any | None:
+        """先收到纯图片消息后，在有限窗口内等待同发送者的下一条含按钮消息。"""
+        chat_id = getattr(getattr(photo_message, "chat", None), "id", None)
+        if (
+            chat_id is None
+            or not hasattr(self, "context")
+            or not hasattr(self.context, "chat_messages")
+        ):
+            return None
+
+        thread_id = getattr(photo_message, "message_thread_id", None) or getattr(
+            photo_message, "reply_to_top_message_id", None
+        )
+        scope_key = chat_scope_key(chat_id, thread_id)
+        photo_id = getattr(photo_message, "id", None)
+        photo_sender = self._get_message_sender_identity(photo_message)
+
+        waiters = getattr(self, "_delayed_keyboard_waiters", None)
+        if waiters is None:
+            waiters = {}
+            self._delayed_keyboard_waiters = waiters
+        waiter_key = (
+            scope_key,
+            photo_id if photo_id is not None else id(photo_message),
+        )
+        waiter_event = asyncio.Event()
+        waiters[waiter_key] = waiter_event
+
+        deadline = time.perf_counter() + max(0.0, float(wait_seconds))
+        try:
+            while True:
+                messages_dict = self.context.chat_messages.get(scope_key) or {}
+                for cand in list(messages_dict.values()):
+                    if cand is None or cand is photo_message:
+                        continue
+                    cand_id = getattr(cand, "id", None)
+                    if (
+                        isinstance(photo_id, int)
+                        and isinstance(cand_id, int)
+                        and cand_id <= photo_id
+                    ):
+                        continue
+                    cand_sender = self._get_message_sender_identity(cand)
+                    if photo_sender is not None and cand_sender is not None:
+                        if cand_sender != photo_sender:
+                            continue
+                    elif photo_sender is not None or cand_sender is not None:
+                        continue
+                    if collect_clickable_buttons(cand):
+                        if cand_id is not None and cand_id in messages_dict:
+                            messages_dict[cand_id] = None
+                        return cand
+
+                remaining = deadline - time.perf_counter()
+                if remaining <= 0:
+                    return None
+                try:
+                    await asyncio.wait_for(
+                        waiter_event.wait(), timeout=min(0.05, remaining)
+                    )
+                    waiter_event.clear()
+                except asyncio.TimeoutError:
+                    pass
+        finally:
+            waiters.pop(waiter_key, None)
+
     async def _choose_option_by_image(self, action: ChooseOptionByImageAction, message):
         clickable_buttons = collect_clickable_buttons(message)
-        if not clickable_buttons:
-            return False
-
         target_photo_msg = message if getattr(message, "photo", None) else None
+
+        if not clickable_buttons:
+            # 先图后按钮：收到纯图片无按钮时，若允许分离键盘则在有限窗口内等待后续同发送者按钮消息
+            if (
+                target_photo_msg is not None
+                and getattr(action, "allow_separate_keyboard", True)
+                and float(getattr(action, "keyboard_wait_seconds", 5.0) or 0.0) > 0
+            ):
+                wait_secs = float(getattr(action, "keyboard_wait_seconds", 5.0))
+                self.log(
+                    f"分离式验证码：收到纯图片消息 (id={getattr(message, 'id', None)})，"
+                    f"等待同发送者按钮消息（最多 {wait_secs:g}s）",
+                    level="INFO",
+                )
+                delayed_btn_msg = await self._wait_for_delayed_keyboard_message(
+                    message, wait_seconds=wait_secs
+                )
+                if delayed_btn_msg is None:
+                    self.log(
+                        "分离式验证码：等待后续按钮消息超时，放弃本次图片匹配",
+                        level="WARNING",
+                    )
+                    return False
+                message = delayed_btn_msg
+                clickable_buttons = collect_clickable_buttons(message)
+                self.log(
+                    f"分离式验证码：收到后续按钮消息 (id={getattr(message, 'id', None)})，开始匹配图片选项",
+                    level="INFO",
+                )
+            else:
+                return False
+
         if target_photo_msg is None:
             chat_id = getattr(getattr(message, "chat", None), "id", None)
             thread_id = getattr(message, "message_thread_id", None) or getattr(
@@ -1249,6 +1466,7 @@ class SignerActionsMixin:
                     ReplyByCalculationProblemAction,
                     ReplyByImageRecognitionAction,
                     ClickButtonByCalculationProblemAction,
+                    ReplyByPoetryAction,
                 ),
             ):
                 ai_default = read_positive_float_env(
@@ -1684,6 +1902,8 @@ class SignerActionsMixin:
                         ok = await self._click_button_by_calculation_problem(
                             action, message
                         )
+                    elif isinstance(action, ReplyByPoetryAction):
+                        ok = await self._reply_by_poetry(action, message)
                     elif isinstance(action, PluginAction):
                         ok = await self._dispatch_reactive_plugin_message(
                             action, chat, message, eff_timeout, is_history=False
@@ -1708,6 +1928,7 @@ class SignerActionsMixin:
                     ChooseOptionByImageAction,
                     ReplyByImageRecognitionAction,
                     ClickButtonByCalculationProblemAction,
+                    ReplyByPoetryAction,
                     PluginAction,
                 ),
             ):
@@ -1741,6 +1962,8 @@ class SignerActionsMixin:
                             ok = await self._click_button_by_calculation_problem(
                                 action, message
                             )
+                        elif isinstance(action, ReplyByPoetryAction):
+                            ok = await self._reply_by_poetry(action, message)
                         elif isinstance(action, PluginAction):
                             ok = await self._dispatch_reactive_plugin_message(
                                 action, chat, message, eff_timeout, is_history=True

@@ -7,6 +7,8 @@ import { useI18n } from '../../composables/useI18n'
 import { useToast } from '../../composables/useToast'
 import {
   duplicateTaskTemplate,
+  exportTaskTemplate,
+  importTaskTemplate,
   listTaskTemplates,
   listTemplateTaskReferences,
   updateTaskTemplate,
@@ -34,6 +36,9 @@ const fieldsJson = ref('')
 const validationError = ref('')
 const warnings = ref<string[]>([])
 const editorHeading = ref<HTMLElement | null>(null)
+const showImportPanel = ref(false)
+const importJsonText = ref('')
+const importError = ref('')
 
 const formatFields = (template: TaskTemplate) => JSON.stringify(template.fields ?? {}, null, 2)
 
@@ -148,6 +153,55 @@ async function duplicate(template: TaskTemplate) {
     edit(copy)
   } catch (error) {
     notifyApiError(error, 'sharedTemplates.duplicateFailed')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function exportTemplate(template: TaskTemplate) {
+  if (busy.value) return
+  busy.value = true
+  try {
+    const exported = await exportTaskTemplate(template.id)
+    const text = JSON.stringify(exported, null, 2)
+    if (navigator?.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      toast.success(t('sharedTemplates.exportCopied'))
+    } else {
+      importJsonText.value = text
+      showImportPanel.value = true
+      toast.info(t('sharedTemplates.exportFallback'))
+    }
+  } catch (error) {
+    notifyApiError(error, 'sharedTemplates.exportFailed')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function submitImportTemplate() {
+  if (busy.value) return
+  importError.value = ''
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(importJsonText.value)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error()
+    }
+  } catch {
+    importError.value = t('sharedTemplates.importInvalidJson')
+    return
+  }
+
+  busy.value = true
+  try {
+    const created = await importTaskTemplate(parsed as Record<string, unknown>)
+    templates.value.push(created)
+    importJsonText.value = ''
+    showImportPanel.value = false
+    toast.success(t('sharedTemplates.importSuccess'))
+  } catch (error) {
+    notifyApiError(error, 'sharedTemplates.importFailed')
   } finally {
     busy.value = false
   }
@@ -287,37 +341,82 @@ async function save() {
         <p v-if="validationError" class="text-sm text-[var(--sp-danger-text)]" role="alert">{{ validationError }}</p>
       </form>
     </div>
-    <p v-else-if="!templates.length" class="text-sm text-[var(--sp-text-muted)]">
-      {{ t('sharedTemplates.empty') }}
-    </p>
-    <ul v-else class="divide-y divide-[var(--sp-border-subtle)]">
-      <li
-        v-for="template in templates"
-        :key="template.id"
-        class="flex flex-wrap items-center justify-between gap-2 py-3 first:pt-0 last:pb-0"
+    <div v-else class="space-y-3">
+      <div class="flex items-center justify-end">
+        <button
+          type="button"
+          class="ui-btn-secondary !text-xs cursor-pointer"
+          :disabled="busy"
+          @click="showImportPanel = !showImportPanel; importError = ''"
+        >
+          {{ showImportPanel ? t('common.cancel') : t('sharedTemplates.importToggle') }}
+        </button>
+      </div>
+      <div
+        v-if="showImportPanel"
+        class="p-3 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface-muted)] space-y-2"
       >
-        <div class="min-w-0 flex-1">
-          <p class="break-all text-sm font-medium">{{ template.name }}</p>
-          <p v-if="template.description" class="break-all text-xs text-[var(--sp-text-muted)]">{{ template.description }}</p>
-        </div>
-        <div class="flex flex-wrap gap-2">
+        <textarea
+          v-model="importJsonText"
+          class="ui-input !h-auto py-2 font-mono text-xs w-full"
+          rows="5"
+          spellcheck="false"
+          :placeholder="t('sharedTemplates.importPlaceholder')"
+          :disabled="busy"
+        />
+        <p v-if="importError" class="text-xs text-[var(--sp-danger-text)]" role="alert">
+          {{ importError }}
+        </p>
+        <div class="flex justify-end">
           <button
             type="button"
-            class="ui-btn-secondary !text-xs"
-            :aria-label="t('sharedTemplates.editNamed', { name: template.name })"
-            :disabled="busy"
-            @click="edit(template)"
-          >{{ t('tasks.edit') }}</button>
-          <button
-            type="button"
-            class="ui-btn-secondary !text-xs"
-            :aria-label="t('sharedTemplates.duplicateNamed', { name: template.name })"
-            :disabled="busy"
-            @click="duplicate(template)"
-          >{{ t('sharedTemplates.duplicate') }}</button>
+            class="ui-btn-primary !text-xs cursor-pointer"
+            :disabled="busy || !importJsonText.trim()"
+            @click="submitImportTemplate"
+          >
+            {{ t('sharedTemplates.importSubmit') }}
+          </button>
         </div>
-      </li>
-    </ul>
+      </div>
+      <p v-if="!templates.length" class="text-sm text-[var(--sp-text-muted)]">
+        {{ t('sharedTemplates.empty') }}
+      </p>
+      <ul v-else class="divide-y divide-[var(--sp-border-subtle)]">
+        <li
+          v-for="template in templates"
+          :key="template.id"
+          class="flex flex-wrap items-center justify-between gap-2 py-3 first:pt-0 last:pb-0"
+        >
+          <div class="min-w-0 flex-1">
+            <p class="break-all text-sm font-medium">{{ template.name }}</p>
+            <p v-if="template.description" class="break-all text-xs text-[var(--sp-text-muted)]">{{ template.description }}</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button
+              type="button"
+              class="ui-btn-secondary !text-xs"
+              :aria-label="t('sharedTemplates.editNamed', { name: template.name })"
+              :disabled="busy"
+              @click="edit(template)"
+            >{{ t('tasks.edit') }}</button>
+            <button
+              type="button"
+              class="ui-btn-secondary !text-xs"
+              :aria-label="t('sharedTemplates.exportNamed', { name: template.name })"
+              :disabled="busy"
+              @click="exportTemplate(template)"
+            >{{ t('sharedTemplates.export') }}</button>
+            <button
+              type="button"
+              class="ui-btn-secondary !text-xs"
+              :aria-label="t('sharedTemplates.duplicateNamed', { name: template.name })"
+              :disabled="busy"
+              @click="duplicate(template)"
+            >{{ t('sharedTemplates.duplicate') }}</button>
+          </div>
+        </li>
+      </ul>
+    </div>
     <template v-if="selected" #footer>
       <button type="button" class="ui-btn-secondary" :disabled="busy" @click="back">
         {{ t('sharedTemplates.back') }}

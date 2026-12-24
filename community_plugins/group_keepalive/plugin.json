@@ -1,0 +1,51 @@
+{
+  "id": "group_keepalive",
+  "name": "群保号定时冒泡",
+  "version": "1.0.0",
+  "mode": "active",
+  "category": "message",
+  "description": "面向群保号场景的主动执行插件：从多行文案随机抽取一条（支持素材字典宏）发送到群组，支持最小冷却间隔防刷屏与 0-20 秒可选自动撤回。",
+  "author": "TG-SignPulse",
+  "homepage": "https://github.com/Silentely/TG-SignPulse",
+  "icon": "message-circle",
+  "tags": ["keepalive", "group", "message", "random", "auto-delete"],
+  "min_app_version": "1.9.0",
+  "context_version": 2,
+  "plugin_api": "2.0",
+  "permissions": ["message_write", "storage"],
+  "params_schema": [
+    {
+      "name": "messages_text",
+      "label": "候选发言文案（每行一条）",
+      "type": "string",
+      "default": "冒泡打卡\n日常活跃一下\n路过看看",
+      "required": true,
+      "placeholder": "每行一条候选文案，支持 {dict:名称} 素材字典宏",
+      "description": "多行文本，每次触发随机抽取其中非空的一行发送，支持素材字典宏与模板变量"
+    },
+    {
+      "name": "delete_after_seconds",
+      "label": "发送后自动撤回秒数",
+      "type": "int",
+      "default": 0,
+      "required": false,
+      "placeholder": "0 表示不撤回，最大 20 秒",
+      "description": "发言后等待指定秒数自动撤回（0–20，0 表示不撤回；上限 20 秒以避免触发 30 秒插件超时）"
+    },
+    {
+      "name": "min_interval_minutes",
+      "label": "最小发言冷却间隔（分钟）",
+      "type": "int",
+      "default": 60,
+      "required": false,
+      "placeholder": "默认 60 分钟",
+      "description": "通过持久化存储记录上次发言时间，冷却期内再次触发将直接跳过，防止高频刷屏"
+    }
+  ],
+  "description_en": "Active group keep-alive plugin: sends a random line from multiline messages (with material dictionary macro support), enforces a storage-backed cooldown interval, and optionally auto-deletes within 0-20 seconds.",
+  "features": [
+    "Random line selection from multiline messages with material dictionary macro rendering",
+    "Persistent cooldown guard via scoped storage to prevent group spam",
+    "Optional auto-delete capped at 20 seconds with graceful permission-error handling"
+  ]
+}

@@ -391,6 +391,67 @@ describe('useSettingsSave', () => {
     expect(ai.value.api_key_masked).toBe('cf-n****oken')
   })
 
+  it('saveAiConfig forwards native anthropic provider and allow_private_endpoints', async () => {
+    api.saveGlobalSettings.mockResolvedValue({})
+    api.saveAIConfig.mockResolvedValue({})
+    const { save, ai } = setup({
+      ai: {
+        provider: 'anthropic',
+        base_url: 'http://192.168.1.10:8080/v1',
+        model: 'claude-sonnet-4-20250514',
+        api_key: 'sk-ant-test-key',
+        allow_private_endpoints: true,
+        fallback_providers: [],
+      },
+      aiConfigLoaded: true,
+    })
+    await save.saveAiConfig()
+    expect(api.saveAIConfig).toHaveBeenCalledWith('tok', expect.objectContaining({
+      provider: 'anthropic',
+      base_url: 'http://192.168.1.10:8080/v1',
+      model: 'claude-sonnet-4-20250514',
+      api_key: 'sk-ant-test-key',
+      allow_private_endpoints: true,
+    }))
+    expect(ai.value.api_key).toBe('')
+  })
+
+  it('saveAiConfig preserves fallback provider protocol on round-trip', async () => {
+    api.saveGlobalSettings.mockResolvedValue({})
+    api.saveAIConfig.mockResolvedValue({})
+    const { save } = setup({
+      ai: {
+        provider: 'openai',
+        base_url: 'https://api.openai.com/v1',
+        model: 'gpt-5-nano',
+        api_key: '',
+        fallback_providers: [
+          {
+            id: 'fb-anth',
+            provider: 'anthropic',
+            base_url: 'https://api.anthropic.com/v1',
+            model: 'claude-sonnet-4-20250514',
+            api_key: '',
+            api_key_masked: 'sk-a****9999',
+          },
+        ],
+      },
+      aiConfigLoaded: true,
+    })
+    await save.saveAiConfig()
+    expect(api.saveAIConfig).toHaveBeenCalledWith('tok', expect.objectContaining({
+      fallback_providers: [
+        {
+          id: 'fb-anth',
+          provider: 'anthropic',
+          base_url: 'https://api.anthropic.com/v1',
+          model: 'claude-sonnet-4-20250514',
+          api_key: undefined,
+        },
+      ],
+    }))
+  })
+
   it('saveAiRuntime success submits runtime payload and marks runtime clean', async () => {
     api.saveGlobalSettings.mockResolvedValue({})
     const { save, markSectionClean } = setup()

@@ -29,6 +29,7 @@ _SECRET_SETTINGS = (
     "server_chan_send_key",
     "bark_url",
     "custom_url",
+    "apprise_urls",
 )
 _IMPORT_COUNTS = {
     "signs_imported": "sign tasks imported",
@@ -178,19 +179,20 @@ def read_redacted_ai_config() -> dict[str, Any]:
     fallbacks = []
     for entry in config.get("fallback_providers") or []:
         key = str(entry.get("api_key") or "").strip()
-        fallbacks.append(
-            {
-                "id": entry.get("id")
-                or fallback_provider_id(entry.get("base_url"), entry.get("model")),
-                "base_url": mask_url_account(entry.get("base_url")),
-                "model": entry.get("model"),
-                "api_key_masked": (
-                    key[:4] + "*" * max(len(key) - 8, 0) + key[-4:]
-                    if len(key) > 4
-                    else ("****" if key else None)
-                ),
-            }
-        )
+        fb_item: dict[str, Any] = {
+            "id": entry.get("id")
+            or fallback_provider_id(entry.get("base_url"), entry.get("model")),
+            "base_url": mask_url_account(entry.get("base_url")),
+            "model": entry.get("model"),
+            "api_key_masked": (
+                key[:4] + "*" * max(len(key) - 8, 0) + key[-4:]
+                if len(key) > 4
+                else ("****" if key else None)
+            ),
+        }
+        if entry.get("provider"):
+            fb_item["provider"] = str(entry.get("provider")).strip().lower()
+        fallbacks.append(fb_item)
 
     return {
         "has_config": True,
@@ -201,6 +203,7 @@ def read_redacted_ai_config() -> dict[str, Any]:
         "fallback_providers": fallbacks,
         "provider": config.get("provider") or "openai",
         "cloudflare_account_id_masked": masked_cf_id,
+        "allow_private_endpoints": bool(config.get("allow_private_endpoints", False)),
     }
 
 

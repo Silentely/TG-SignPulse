@@ -9,6 +9,10 @@ import time
 from typing import Any, Dict, Optional
 
 from backend.core.config import get_settings
+from backend.services.account_session_recovery import (
+    backup_and_reset_account_session,
+    is_session_invalid_error,
+)
 from backend.services.telegram.accounts import mark_account_connected
 from backend.services.telegram.sessions import (
     _cleanup_expired_login_sessions,
@@ -218,42 +222,84 @@ class TelegramPhoneLoginMixin:
                 raise
         # 4. 登录使用暂存 Session：验证成功后才原子替换正式文件，
         #    失败时保留账号原有 Session 不受影响。
-        staging_base = None
-        if session_mode == "file":
-            import uuid
+        #    若主动发码阶段遇到作废会话，最多自动备份重置 1 次后重试。
+        import uuid
 
-            staging_base = self.session_dir / (
-                f".login_{account_name}_{uuid.uuid4().hex[:12]}"
-            )
-            session_path = str(staging_base)
-        else:
-            session_path = str(self.session_dir / account_name)
+        def _build_login_client():
+            local_staging = None
+            if session_mode == "file":
+                local_staging = self.session_dir / (
+                    f".login_{account_name}_{uuid.uuid4().hex[:12]}"
+                )
+                local_session_path = str(local_staging)
+            else:
+                local_session_path = str(self.session_dir / account_name)
 
-        client_kwargs = {
-            "name": session_path,
-            "api_id": api_id_value,
-            "api_hash": api_hash_value,
-            "proxy": proxy_dict,
-            "in_memory": session_mode == "string",
-            # 手机号验证码登录不依赖 updates，关闭可减少 flood/timeout 噪音
-            "no_updates": True,
-        }
-        client = Client(**client_kwargs)
+            local_kwargs = {
+                "name": local_session_path,
+                "api_id": api_id_value,
+                "api_hash": api_hash_value,
+                "proxy": proxy_dict,
+                "in_memory": session_mode == "string",
+                # 手机号验证码登录不依赖 updates，关闭可减少 flood/timeout 噪音
+                "no_updates": True,
+            }
+            return Client(**local_kwargs), local_staging
+
+        client, staging_base = _build_login_client()
+        session_reset_notice: Optional[str] = None
+        auto_healed = False
 
         try:
-            async with global_semaphore:
-                await client.connect()
+            while True:
+                try:
+                    async with global_semaphore:
+                        await client.connect()
 
-                self._accounts_cache = None
+                        self._accounts_cache = None
 
-                if hasattr(client, "storage") and getattr(client.storage, "conn", None):
-                    try:
-                        client.storage.conn.execute("PRAGMA journal_mode=WAL")
-                        client.storage.conn.execute("PRAGMA busy_timeout=30000")
-                    except Exception:
-                        pass
+                        if hasattr(client, "storage") and getattr(
+                            client.storage, "conn", None
+                        ):
+                            try:
+                                client.storage.conn.execute("PRAGMA journal_mode=WAL")
+                                client.storage.conn.execute("PRAGMA busy_timeout=30000")
+                            except Exception:
+                                pass
 
-                sent_code = await client.send_code(phone_number)
+                        sent_code = await client.send_code(phone_number)
+                    break
+                except (PhoneNumberInvalid, FloodWait):
+                    raise
+                except Exception as exc:
+                    if not auto_healed and is_session_invalid_error(exc):
+                        auto_healed = True
+                        logger.warning(
+                            "手机号发码遇到作废会话，执行单次自动备份重置后重试 account=%s: %s",
+                            account_name,
+                            exc,
+                        )
+                        try:
+                            await client.disconnect()
+                        except Exception:
+                            pass
+                        if staging_base is not None:
+                            from backend.utils.tg_session import cleanup_staging_session
+
+                            cleanup_staging_session(staging_base)
+                        await backup_and_reset_account_session(
+                            self.session_dir,
+                            account_name,
+                            session_mode=session_mode,
+                            reason="LOGIN_SESSION_INVALID",
+                            trigger="login_phone_auto_heal",
+                        )
+                        session_reset_notice = (
+                            "检测到旧会话已失效，已自动备份并重置会话后重新发送验证码"
+                        )
+                        client, staging_base = _build_login_client()
+                        continue
+                    raise
 
             session_key = f"{account_name}_{phone_number}"
             _login_sessions[session_key] = {
@@ -279,11 +325,14 @@ class TelegramPhoneLoginMixin:
             # 保持连接，避免 session 变化导致验证码失效 (PhoneCodeExpired)
             # 断开连接会导致服务端重新分配 Session ID，从而使之前的 hash 失效
 
-            return {
+            response: Dict[str, Any] = {
                 "phone_code_hash": sent_code.phone_code_hash,
                 "phone_number": phone_number,
                 "account_name": account_name,
             }
+            if session_reset_notice:
+                response["session_reset_notice"] = session_reset_notice
+            return response
 
         except PhoneNumberInvalid:
             await _discard_login_client(

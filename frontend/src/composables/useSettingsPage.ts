@@ -67,6 +67,8 @@ export function useSettingsPage() {
     botThreadId: '',
     chatopsEnabled: false,
     chatopsAdminIds: '',
+    appriseUrls: '',
+    appriseUrlsClearRequested: false,
     timezone: 'Asia/Hong_Kong',
     execTimeout: '' as string | number,
     accountCooldown: '' as string | number,
@@ -154,12 +156,21 @@ export function useSettingsPage() {
   // 卸载标记：异步加载期间离开页面时停止后续副作用
   let disposed = false
   const botTokenSet = ref(false)
+  const appriseUrlsSet = ref(false)
   /** 全局代理是否已配置（服务端不回传代理明文） */
   const proxySet = ref(false)
   const afterBotTokenSaved = () => {
     if (settings.value.botToken) {
       botTokenSet.value = true
       settings.value.botToken = ''
+    }
+    if (settings.value.appriseUrlsClearRequested) {
+      appriseUrlsSet.value = false
+      settings.value.appriseUrlsClearRequested = false
+      settings.value.appriseUrls = ''
+    } else if ((settings.value.appriseUrls || '').trim()) {
+      appriseUrlsSet.value = true
+      settings.value.appriseUrls = ''
     }
   }
   /** 密钥字段显隐（默认隐藏） */
@@ -377,6 +388,7 @@ export function useSettingsPage() {
       ])
       const flags = applyGlobalSettingsToForm(settings.value, res)
       botTokenSet.value = flags.botTokenSet
+      appriseUrlsSet.value = flags.appriseUrlsSet
       webdavPasswordSet.value = flags.webdavPasswordSet
       proxySet.value = flags.proxySet
       // 同步面板展示时区：Settings 加载后，Dashboard/Logs 等页的时间格式跟随
@@ -393,7 +405,7 @@ export function useSettingsPage() {
       }
 
       if (aiRes && aiRes.has_config) {
-        aiConfig.value.provider = (aiRes.provider as 'openai' | 'cloudflare') || 'openai'
+        aiConfig.value.provider = aiRes.provider || 'openai'
         aiConfig.value.cloudflare_account_id = ''
         aiConfig.value.cloudflare_account_id_masked = aiRes.cloudflare_account_id_masked ?? null
         aiConfig.value.base_url = aiRes.base_url || ''
@@ -403,10 +415,12 @@ export function useSettingsPage() {
             : 'gpt-5-nano'
         )
         aiConfig.value.api_key_masked = aiRes.api_key_masked ?? null
+        aiConfig.value.allow_private_endpoints = !!aiRes.allow_private_endpoints
         aiKeyDecryptFailed.value = !!aiRes.api_key_decrypt_failed
         aiConfig.value.fallback_providers = (aiRes.fallback_providers || []).map(
           (p) => ({
             id: p.id,
+            provider: p.provider,
             base_url: p.base_url || '',
             model: p.model || '',
             api_key: '',
@@ -519,6 +533,7 @@ export function useSettingsPage() {
     remoteWebdavFiles,
     webdavPasswordSet,
     botTokenSet,
+    appriseUrlsSet,
     proxySet,
     remoteDownloadName,
     saveSettings,

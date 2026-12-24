@@ -13,7 +13,7 @@ import threading
 import uuid
 import weakref
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, MutableMapping, Optional
 
@@ -96,6 +96,7 @@ class TaskConfigScan:
     tasks: list[dict[str, Any]]
     epoch: int
     stamps: dict[Path, FileStamp | None]
+    failures: list[dict[str, str]] = field(default_factory=list)
 
     def matches_disk(self) -> bool:
         try:
@@ -159,6 +160,8 @@ class SignTaskService(SignTaskCrudMixin):
         self._draining = False
         self._tasks_cache = None  # 兼容旧引用：list 或 None
         self._task_config_epoch = 0
+        self._sync_failures: list[dict[str, str]] = []
+        self._scheduler_sync_failures: list[dict[str, str]] = []
         # 通配任务删除记录：已持久化至数据库 wildcard_tombstones 表 (WildcardTombstoneModel)，
         # 彻底替换原有的易失内存字典，确保服务重启后不复活。
         # _wildcard_removed_cache 作为进程内镜像：当数据库短暂不可用时，回退到该镜像而非
@@ -1295,11 +1298,47 @@ class SignTaskService(SignTaskCrudMixin):
             reverse=True,
         )[:limit]
 
+    def _describe_config_failure(self, task_dir: Path) -> str:
+        import json
+
+        config_file = task_dir / "config.json"
+        try:
+            raw = json.loads(config_file.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                return "config.json root must be a JSON object"
+        except Exception as exc:
+            return f"{type(exc).__name__}: {exc}"
+        return "invalid task configuration"
+
+    def get_sync_failures(self) -> list[dict[str, str]]:
+        """返回最近一次任务扫描与调度同步采集到的结构化损坏任务列表。"""
+        with self._cache_refresh_lock:
+            scan_failures = list(getattr(self, "_sync_failures", []) or [])
+            sched_failures = list(getattr(self, "_scheduler_sync_failures", []) or [])
+        merged: list[dict[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+        for item in (*scan_failures, *sched_failures):
+            key = (
+                str(item.get("account_name") or ""),
+                str(item.get("task_name") or ""),
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(dict(item))
+        return merged
+
+    def set_scheduler_sync_failures(self, failures: list[dict[str, str]]) -> None:
+        """更新调度器层单任务注册/触发器解析失败列表。"""
+        with self._cache_refresh_lock:
+            self._scheduler_sync_failures = [dict(item) for item in (failures or [])]
+
     def scan_task_configs(self) -> TaskConfigScan | None:
         """读取任务定义及源文件版本，交由调用方在使用前校验并发布。"""
         with self._cache_refresh_lock:
             epoch = self._task_config_epoch
         tasks = []
+        failures: list[dict[str, str]] = []
         stamps: dict[Path, FileStamp | None] = {}
 
         def remember(path: Path) -> bool:
@@ -1313,23 +1352,33 @@ class SignTaskService(SignTaskCrudMixin):
                 if not account_path.is_dir():
                     continue
                 if remember(account_path / "config.json"):
-                    task_dirs = (account_path,)
+                    task_dirs = ((account_path, ""),)
                 else:
                     remember(account_path)
-                    task_dirs = (
-                        task_dir
+                    task_dirs = tuple(
+                        (task_dir, account_path.name)
                         for task_dir in account_path.iterdir()
                         if task_dir.is_dir() and remember(task_dir / "config.json")
                     )
-                for task_dir in task_dirs:
+                for task_dir, inferred_account in task_dirs:
                     task_info = self._load_task_config(task_dir)
                     if task_info:
                         tasks.append(task_info)
+                    else:
+                        failures.append(
+                            {
+                                "task_name": task_dir.name,
+                                "account_name": inferred_account,
+                                "error": self._describe_config_failure(task_dir),
+                                "detected_at": utc_now_iso(),
+                            }
+                        )
         except OSError as exc:
             _service_logger.debug("扫描任务目录失败: %s", exc)
             return None
         tasks.sort(key=lambda item: (item["account_name"], item["name"]))
-        return TaskConfigScan(tasks, epoch, stamps)
+        failures.sort(key=lambda item: (item["account_name"], item["task_name"]))
+        return TaskConfigScan(tasks, epoch, stamps, failures)
 
     def accept_task_config_scan(self, scan: TaskConfigScan) -> bool:
         """校验发布时的代数及磁盘版本，防止老扫描回填缓存。"""
@@ -1340,6 +1389,7 @@ class SignTaskService(SignTaskCrudMixin):
                 self._invalidate_tasks_cache_locked()
                 return False
             self._tasks_cache = scan.tasks
+            self._sync_failures = list(scan.failures)
             self._tasks_list_ttl.set("all", scan.tasks)
             return True
 

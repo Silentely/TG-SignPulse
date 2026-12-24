@@ -375,4 +375,18 @@ describe('applyGlobalSettingsToForm', () => {
     expect(flags.botTokenSet).toBe(true)
     expect(flags.webdavPasswordSet).toBe(true)
   })
+
+  it('handles appriseUrls payload and appriseUrlsSet flag', () => {
+    const s = baseSettings()
+    const flags = applyGlobalSettingsToForm(s, { apprise_urls_set: true })
+    expect(flags.appriseUrlsSet).toBe(true)
+    expect(s.appriseUrls).toBe('')
+    expect(buildBotPayload(s)).not.toHaveProperty('apprise_urls')
+
+    s.appriseUrls = '  ntfy://ntfy.sh/topic  '
+    expect(buildBotPayload(s).apprise_urls).toBe('ntfy://ntfy.sh/topic')
+
+    s.appriseUrlsClearRequested = true
+    expect(buildBotPayload(s).apprise_urls).toBeNull()
+  })
 })

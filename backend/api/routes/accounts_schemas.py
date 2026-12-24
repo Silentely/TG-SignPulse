@@ -31,6 +31,16 @@ class LoginStartResponse(BaseModel):
     phone_number: str
     account_name: str
     message: str = "验证码已发送到您的手机"
+    session_reset_notice: Optional[str] = None
+
+
+class AccountSessionResetResponse(BaseModel):
+    """手动备份并重置账号会话响应"""
+
+    ok: bool = True
+    backed_up: bool = False
+    backup_dir: Optional[str] = None
+    message: str = ""
 
 
 class LoginVerifyRequest(AccountApiCredentialsFields):
@@ -354,6 +364,19 @@ class FolderItem(BaseModel):
     exclude_muted: Optional[bool] = None
     exclude_read: Optional[bool] = None
     exclude_archived: Optional[bool] = None
+
+    class Config:
+        extra = "ignore"
+
+
+class FolderChatItem(BaseModel):
+    """Telegram 文件夹内解析后的对话条目"""
+
+    id: int
+    title: str
+    username: Optional[str] = None
+    type: str = "unknown"
+    pinned: bool = False
 
     class Config:
         extra = "ignore"

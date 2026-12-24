@@ -65,6 +65,7 @@ const actionTypeOptions = computed(() => [
   { label: t('taskForm.aiCalc'), value: '_ai_calc', disabled: true },
   { label: t('taskForm.calcSend'), value: 'calc_send', indent: true },
   { label: t('taskForm.calcClick'), value: 'calc_click', indent: true },
+  { label: t('taskForm.poetryReply'), value: 'poetry_reply', indent: true },
   { label: t('taskForm.customPlugin'), value: 'custom_plugin', disabled: props.allowCustomPlugin === false },
 ])
 
@@ -78,6 +79,9 @@ function selectActionType(value: string | number) {
   }
   if (nextType === 'join_chat' || props.action.type === 'join_chat') {
     props.action.value = ''
+  }
+  if (props.action.type === 'poetry_reply' && nextType !== 'poetry_reply') {
+    delete props.action.replyMode
   }
   props.action.type = nextType
 }
@@ -148,7 +152,7 @@ const MACRO_PRESETS = [
 const insertMacro = (macro: string) => {
   if (['send_text', 'click_text_button', 'join_chat'].includes(props.action.type)) {
     props.action.value = (props.action.value || '') + macro
-  } else if (['vision_send', 'vision_click', 'calc_send', 'calc_click'].includes(props.action.type)) {
+  } else if (['vision_send', 'vision_click', 'calc_send', 'calc_click', 'poetry_reply'].includes(props.action.type)) {
     props.action.aiPrompt = (props.action.aiPrompt || '') + macro
   }
 }
@@ -295,21 +299,36 @@ const hasActiveAdvancedOptions = computed(() =>
 
         <!-- 7. AI 识图 / AI 计算 动作 -->
         <div
-          v-else-if="['vision_send', 'vision_click', 'calc_send', 'calc_click'].includes(action.type)"
+          v-else-if="['vision_send', 'vision_click', 'calc_send', 'calc_click', 'poetry_reply'].includes(action.type)"
           class="flex flex-col gap-1 w-full"
         >
-          <input
-            v-model="action.aiPrompt"
-            :aria-label="t('taskForm.inputAiPrompt')"
-            :placeholder="t('taskForm.aiPromptPlaceholder')"
-            class="ui-input !h-9 !text-xs !px-2 w-full"
-          />
+          <div class="flex flex-col sm:flex-row gap-1.5 w-full">
+            <CustomSelect
+              v-if="action.type === 'poetry_reply'"
+              :model-value="action.replyMode || 'auto'"
+              :aria-label="t('taskForm.poetryReplyMode')"
+              :options="[
+                { label: t('taskForm.poetryReplyModeAuto'), value: 'auto' },
+                { label: t('taskForm.poetryReplyModeText'), value: 'text' },
+                { label: t('taskForm.poetryReplyModeButton'), value: 'button' },
+              ]"
+              class="sm:w-36 shrink-0"
+              @update:model-value="(val) => { action.replyMode = String(val) as 'auto' | 'text' | 'button' }"
+            />
+            <input
+              v-model="action.aiPrompt"
+              :aria-label="t('taskForm.inputAiPrompt')"
+              :placeholder="t('taskForm.aiPromptPlaceholder')"
+              class="ui-input !h-9 !text-xs !px-2 w-full"
+            />
+          </div>
           <div class="text-[11px] text-[var(--sp-text-muted)] flex items-center gap-1 px-0.5">
             <span class="text-[var(--sp-info)] shrink-0">💡</span>
             <span v-if="action.type === 'vision_send'">{{ t('taskForm.visionSendHint') }}</span>
             <span v-else-if="action.type === 'vision_click'">{{ t('taskForm.visionClickHint') }}</span>
             <span v-else-if="action.type === 'calc_send'">{{ t('taskForm.calcSendHint') }}</span>
             <span v-else-if="action.type === 'calc_click'">{{ t('taskForm.calcClickHint') }}</span>
+            <span v-else-if="action.type === 'poetry_reply'">{{ t('taskForm.poetryReplyHint') }}</span>
           </div>
         </div>
 

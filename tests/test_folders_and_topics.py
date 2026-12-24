@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -403,3 +404,192 @@ def test_topics_route_user_chat_id_returns_empty_immediately(api_client, db):  #
         assert resp.status_code == 200
         assert resp.json() == []
         svc.list_forum_topics.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_list_folder_chats_resolves_uncached_peers_applies_exclude_peers_and_deduplicates(
+    tmp_path,
+):
+    """测试 list_folder_chats 合并 pinned/include、排除 exclude、去重、复用缓存并解析未缓存 peer。"""
+    service = DummyDiscoveryService()
+    service.verify_account_proxy = AsyncMock()
+
+    # 本地缓存仅包含 -100111，不包含 -100222 与 33333
+    cache_dir = tmp_path / "my_acc"
+    cache_dir.mkdir(parents=True)
+    (cache_dir / "chats_cache.json").write_text(
+        '[{"id": -100111, "title": "已缓存群组", "username": "cached_grp", "type": "supergroup"}]',
+        encoding="utf-8",
+    )
+
+    folder_filter = raw.types.DialogFilter(
+        id=7,
+        title="签到分组",
+        pinned_peers=[
+            raw.types.InputPeerChannel(channel_id=111, access_hash=0),
+            raw.types.InputPeerChannel(channel_id=222, access_hash=0),
+        ],
+        include_peers=[
+            # 重复的 -100111 应去重
+            raw.types.InputPeerChannel(channel_id=111, access_hash=0),
+            # 被排除的 44444 应过滤
+            raw.types.InputPeerUser(user_id=44444, access_hash=0),
+            # 无效/已注销的 55555 应过滤
+            raw.types.InputPeerUser(user_id=55555, access_hash=0),
+            # 未缓存的正常 Bot 33333 应被解析
+            raw.types.InputPeerUser(user_id=33333, access_hash=0),
+        ],
+        exclude_peers=[
+            raw.types.InputPeerUser(user_id=44444, access_hash=0),
+        ],
+    )
+    mock_client = MagicMock()
+    mock_client.is_connected = False
+    mock_client.connect = AsyncMock()
+    mock_client.disconnect = AsyncMock()
+    mock_client.invoke = AsyncMock(
+        return_value=raw.types.messages.DialogFilters(filters=[folder_filter])
+    )
+
+    async def _fake_get_chat(peer_id):
+        if peer_id == -1000000000222:
+            chat = MagicMock()
+            chat.id = -1000000000222
+            chat.title = "未缓存频道"
+            chat.username = "uncached_ch"
+            chat.type = "ChatType.CHANNEL"
+            chat.is_deleted = False
+            return chat
+        if peer_id == 33333:
+            chat = MagicMock()
+            chat.id = 33333
+            chat.title = None
+            chat.first_name = "Checkin"
+            chat.last_name = "Bot"
+            chat.username = "checkin_bot"
+            chat.type = "ChatType.BOT"
+            chat.is_deleted = False
+            return chat
+        if peer_id == 55555:
+            chat = MagicMock()
+            chat.id = 55555
+            chat.is_deleted = True
+            return chat
+        raise RuntimeError(f"peer {peer_id} not accessible")
+
+    mock_client.get_chat = AsyncMock(side_effect=_fake_get_chat)
+    service._build_account_client = MagicMock(return_value=(mock_client, None))
+
+    # 让缓存里的 -1000000000111 命中（pyrogram channel_id=111 -> -1000000000111）
+    (cache_dir / "chats_cache.json").write_text(
+        '[{"id": -1000000000111, "title": "已缓存群组", "username": "cached_grp", "type": "supergroup"}]',
+        encoding="utf-8",
+    )
+
+    class MockLockContext:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc_val, exc_tb):
+            pass
+
+    fake_settings = MagicMock()
+    fake_settings.resolve_workdir.return_value = tmp_path
+
+    with (
+        patch(
+            "backend.services.telegram.dialog_discovery.acquire_account_lock_with_timeout",
+            return_value=MockLockContext(),
+        ),
+        patch(
+            "backend.core.config.get_settings",
+            return_value=fake_settings,
+        ),
+    ):
+        chats = await service.list_folder_chats("my_acc", folder_id=7)
+
+    ids = [c["id"] for c in chats]
+    assert ids == [-1000000000111, -1000000000222, 33333]
+    assert chats[0]["title"] == "已缓存群组"
+    assert chats[0]["type"] == "supergroup"
+    assert chats[0]["pinned"] is True
+    assert chats[1]["title"] == "未缓存频道"
+    assert chats[1]["type"] == "channel"
+    assert chats[1]["pinned"] is True
+    assert chats[2]["title"] == "Checkin Bot"
+    assert chats[2]["username"] == "checkin_bot"
+    assert chats[2]["type"] == "bot"
+    assert chats[2]["pinned"] is False
+    # 已缓存的 -1000000000111 无需调用 get_chat
+    called_peer_ids = [call.args[0] for call in mock_client.get_chat.await_args_list]
+    assert -1000000000111 not in called_peer_ids
+    assert 44444 not in called_peer_ids
+
+
+@pytest.mark.asyncio
+async def test_folder_chat_lookup_budget_preserves_later_cached_results(tmp_path):
+    service = DummyDiscoveryService()
+    mock_client = MagicMock(is_connected=True)
+    mock_client.invoke = AsyncMock(return_value=[{"id": 7, "include_peers": [1, 2, 3]}])
+
+    async def slow_lookup(peer_id):
+        await asyncio.Event().wait()
+
+    mock_client.get_chat = AsyncMock(side_effect=slow_lookup)
+    service._build_account_client = MagicMock(return_value=(mock_client, None))
+    settings = MagicMock()
+    settings.resolve_workdir.return_value = tmp_path
+
+    with (
+        patch("backend.core.config.get_settings", return_value=settings),
+        patch(
+            "backend.services.sign_task_chats.load_chats_cache_file",
+            return_value=[{"id": 3, "title": "Cached"}],
+        ),
+    ):
+        chats = await service.list_folder_chats("my_acc", 7, timeout_seconds=1)
+
+    assert [chat["id"] for chat in chats] == [3]
+    mock_client.get_chat.assert_awaited_once_with(1)
+
+
+def test_list_folder_chats_returns_404_for_unknown_folder_id(api_client, db):  # noqa: F811
+    """测试 GET /api/accounts/{account_name}/folders/{folder_id}/chats 未知文件夹返回 404。"""
+    token = _login(api_client)
+
+    svc = MagicMock()
+    svc.account_exists.return_value = True
+    svc.list_folder_chats = AsyncMock(
+        return_value=[
+            {
+                "id": -100123,
+                "title": "未缓存群",
+                "username": "uncached_grp",
+                "type": "supergroup",
+                "pinned": False,
+            }
+        ]
+    )
+
+    with patch("backend.api.routes.accounts.get_telegram_service", return_value=svc):
+        ok_resp = api_client.get(
+            "/api/accounts/acc1/folders/7/chats",
+            headers=_auth(token),
+        )
+        assert ok_resp.status_code == 200
+        assert ok_resp.json()[0]["title"] == "未缓存群"
+
+        svc.list_folder_chats.side_effect = LookupError("FOLDER_NOT_FOUND")
+        not_found_resp = api_client.get(
+            "/api/accounts/acc1/folders/999/chats",
+            headers=_auth(token),
+        )
+        assert not_found_resp.status_code == 404
+
+        svc.list_folder_chats.side_effect = AccountLockTimeout("busy")
+        busy_resp = api_client.get(
+            "/api/accounts/acc1/folders/7/chats",
+            headers=_auth(token),
+        )
+        assert busy_resp.status_code == 409
+        assert busy_resp.json()["detail"] == "ACCOUNT_BUSY"

@@ -56,6 +56,7 @@ const {
   remoteWebdavFiles,
   webdavPasswordSet,
   botTokenSet,
+  appriseUrlsSet,
   proxySet,
   remoteDownloadName,
   saveSettings,
@@ -382,6 +383,7 @@ const dirtyChips = computed<Array<{ section: string; label: string }>>(() => {
             <BotNotifySettings
               v-model="settings"
               :bot-token-set="botTokenSet"
+              :apprise-urls-set="appriseUrlsSet"
               :reveal="{ botToken: revealSecrets.botToken }"
               :bot-loading="botLoading"
               :bot-test-loading="botTestLoading"

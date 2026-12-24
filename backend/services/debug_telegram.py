@@ -58,6 +58,7 @@ AI_METHODS = {
     SupportAction.REPLY_BY_CALCULATION_PROBLEM: "_reply_by_calculation_problem",
     SupportAction.REPLY_BY_IMAGE_RECOGNITION: "_reply_by_image_recognition",
     SupportAction.CLICK_BUTTON_BY_CALCULATION_PROBLEM: "_click_button_by_calculation_problem",
+    SupportAction.REPLY_BY_POETRY: "_reply_by_poetry",
 }
 INTERACTIVE_ACTIONS = {SupportAction.CLICK_KEYBOARD_BY_TEXT, *AI_METHODS}
 REPLY_BUTTON_ACTIONS = (

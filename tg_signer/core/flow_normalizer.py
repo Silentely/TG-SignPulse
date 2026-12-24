@@ -12,6 +12,7 @@ from tg_signer.config import (
     PluginAction,
     ReplyByCalculationProblemAction,
     ReplyByImageRecognitionAction,
+    ReplyByPoetryAction,
     SendDiceAction,
     SendTextAction,
     SignChatV3,
@@ -57,6 +58,7 @@ AI_ACTION_TYPES = {
     "CLICK_BUTTON_BY_CALCULATION_PROBLEM",
     "REPLY_BY_CALCULATION",
     "REPLY_BY_CALCULATION_PROBLEM",
+    "REPLY_BY_POETRY",
 }
 
 
@@ -841,6 +843,11 @@ class GraphNormalizer:
         elif isinstance(act, ReplyByImageRecognitionAction):
             action_type = "REPLY_BY_IMAGE_RECOGNITION"
             params["ai_prompt"] = act.ai_prompt
+        elif isinstance(act, ReplyByPoetryAction):
+            action_type = "REPLY_BY_POETRY"
+            params["ai_prompt"] = act.ai_prompt
+            if act.reply_mode != "auto":
+                params["reply_mode"] = act.reply_mode
         elif isinstance(act, JoinChatAction):
             action_type = "JOIN_CHAT"
             params["chat"] = act.chat

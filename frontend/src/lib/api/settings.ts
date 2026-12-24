@@ -78,18 +78,27 @@ export const changeUsername = (token: string, newUsername: string, password: str
 
 export interface AIFallbackProvider {
   id?: string;
+  provider?: AIProviderType;
   base_url?: string | null;
   model?: string | null;
   api_key_masked?: string | null;
 }
 
+export type AIProviderType =
+  | 'openai'
+  | 'openai_responses'
+  | 'anthropic'
+  | 'gemini'
+  | 'cloudflare';
+
 export interface AIConfig {
   has_config: boolean;
-  provider?: 'openai' | 'cloudflare';
+  provider?: AIProviderType;
   cloudflare_account_id_masked?: string | null;
   base_url?: string;
   model?: string;
   api_key_masked?: string;
+  allow_private_endpoints?: boolean;
   /** 磁盘有配置但 APP_SECRET_KEY 不匹配，需重填 Key */
   api_key_decrypt_failed?: boolean;
   /** 备用 AI 节点（仅含 URL/模型与掩码后的密钥） */
@@ -100,6 +109,8 @@ export interface AITestResult {
   success: boolean;
   message: string;
   model_used?: string;
+  latency_ms?: number | null;
+  error_summary?: string | null;
 }
 
 export const getAIConfig = (token: string) =>
@@ -108,13 +119,15 @@ export const getAIConfig = (token: string) =>
 export const saveAIConfig = (
   token: string,
   config: {
-    provider?: 'openai' | 'cloudflare';
+    provider?: AIProviderType;
     cloudflare_account_id?: string;
     api_key?: string;
     base_url?: string;
     model?: string;
+    allow_private_endpoints?: boolean;
     fallback_providers?: Array<{
       id?: string;
+      provider?: AIProviderType;
       base_url?: string | null;
       model?: string | null;
       api_key?: string;
@@ -164,6 +177,9 @@ export interface GlobalSettings {
   telegram_bot_chatops_enabled?: boolean;
   /** ChatOps 管理员 user_id 白名单（逗号分隔） */
   telegram_bot_admin_user_ids?: string | null;
+  /** Apprise 聚合推送多行 URL（GET 不回传明文；null 显式清除） */
+  apprise_urls?: string | null;
+  apprise_urls_set?: boolean;
   timezone?: string;
   execution_engine?: string;
   sign_task_execution_timeout?: number | null;

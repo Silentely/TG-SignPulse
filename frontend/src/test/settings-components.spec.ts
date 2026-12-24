@@ -121,6 +121,11 @@ describe('设置页拆分组件契约', () => {
     await wrapper.get('#bot-chatops-admin-ids').setValue('42,43')
     const updates = wrapper.emitted('update:modelValue')
     expect((updates?.at(-1)?.[0] as SettingsFormState).chatopsAdminIds).toBe('42,43')
+
+    expect(wrapper.find('#bot-apprise-urls').exists()).toBe(true)
+    await wrapper.get('#bot-apprise-urls').setValue('ntfy://ntfy.sh/demo')
+    const appriseUpdates = wrapper.emitted('update:modelValue')
+    expect((appriseUpdates?.at(-1)?.[0] as SettingsFormState).appriseUrls).toBe('ntfy://ntfy.sh/demo')
   })
 
   it('TaskRuntimeSettings 渲染执行策略字段并转发保存事件', async () => {

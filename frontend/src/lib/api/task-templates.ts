@@ -42,3 +42,24 @@ export function updateTaskTemplate(id: string, payload: TemplateUpdate) {
     body: JSON.stringify(payload),
   })
 }
+
+export interface TemplateSharePayload {
+  schema_version: number
+  kind: string
+  name: string
+  description: string
+  fields: Record<string, unknown>
+}
+
+export function exportTaskTemplate(id: string) {
+  return request<TemplateSharePayload>(`${templatesPath}/${encodeURIComponent(id)}/export`, {
+    cache: 'no-store',
+  })
+}
+
+export function importTaskTemplate(payload: Record<string, unknown>) {
+  return request<TaskTemplate>(`${templatesPath}/import`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}

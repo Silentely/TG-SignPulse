@@ -19,6 +19,7 @@ from backend.api.routes.accounts_schemas import (
     AccountInfo,
     AccountListResponse,
     AccountLogItem,
+    AccountSessionResetResponse,
     AccountStatusCheckRequest,
     AccountStatusCheckResponse,
     AccountStatusItem,
@@ -27,6 +28,7 @@ from backend.api.routes.accounts_schemas import (
     AccountUpdateResponse,
     ClearAccountLogsResponse,
     DeleteAccountResponse,
+    FolderChatItem,
     FolderItem,
     ImportSessionRequest,
     ImportSessionResponse,
@@ -762,6 +764,49 @@ async def delete_account(
         )
 
 
+@router.post(
+    "/{account_name}/session/reset", response_model=AccountSessionResetResponse
+)
+async def reset_account_session(
+    account_name: str, current_user: User = Depends(get_current_user)
+):
+    """安全备份并重置指定账号的会话，标记为需要重新登录。"""
+    try:
+        account_name = validate_storage_name(account_name, field_name="account_name")
+        result = await get_telegram_service().reset_account_session(
+            account_name, reason="manual"
+        )
+        return AccountSessionResetResponse(**result)
+    except HTTPException:
+        raise
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="ACCOUNT_NOT_FOUND",
+        )
+    except AccountLockTimeout:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="ACCOUNT_BUSY",
+        )
+    except ValueError as e:
+        if "ACCOUNT_BUSY" in str(e):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="ACCOUNT_BUSY",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )
+    except Exception as e:
+        logger.error("重置账号会话失败 account=%s: %s", account_name, e, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="ACCOUNT_SESSION_RESET_FAILED",
+        )
+
+
 @router.get("/{account_name}/exists")
 def check_account_exists(
     account_name: str, current_user: User = Depends(get_current_user)
@@ -1126,12 +1171,46 @@ def clear_account_logs(
         )
 
 
+def _iter_account_log_export_chunks(
+    account_name: str,
+    history,
+    *,
+    chunk_size_chars: int = 8192,
+):
+    """按固定缓冲块流式生成账号日志 UTF-8 字节流，避免大日志全量拼成单个内存字符串。"""
+    buffer: list[str] = [f"账号日志: {account_name}\n", "=" * 40 + "\n\n"]
+    buffered_len = sum(len(part) for part in buffer)
+
+    for item in history:
+        time_str = str(item.get("time") or "").replace("T", " ")[:19]
+        status_text = "成功" if item.get("success") else "失败"
+        entry_parts = [
+            f"[{time_str}] 任务: {item.get('task_name')} | 状态: {status_text}\n"
+        ]
+        msg = item.get("message")
+        if msg:
+            entry_parts.append(f"消息: {msg}\n")
+        entry_parts.append("-" * 20 + "\n")
+        entry_text = "".join(entry_parts)
+        buffer.append(entry_text)
+        buffered_len += len(entry_text)
+        if buffered_len >= chunk_size_chars:
+            yield "".join(buffer).encode("utf-8")
+            buffer.clear()
+            buffered_len = 0
+
+    if buffer:
+        yield "".join(buffer).encode("utf-8")
+
+
 @router.get("/{account_name}/logs/export")
 def export_account_logs(
     account_name: str, current_user: User = Depends(get_current_user)
 ):
     """导出账号日志为 txt 文件"""
-    from fastapi.responses import Response
+    from datetime import datetime, timezone
+
+    from fastapi.responses import StreamingResponse
 
     from backend.services.sign_tasks import get_sign_task_service
 
@@ -1142,26 +1221,13 @@ def export_account_logs(
 
     history = get_sign_task_service().get_account_history_logs(account_name, limit=None)
 
-    content = f"账号日志: {account_name}\n"
-    content += "=" * 40 + "\n\n"
-
-    for item in history:
-        time_str = item.get("time", "").replace("T", " ")[:19]
-        status_text = "成功" if item.get("success") else "失败"
-        content += f"[{time_str}] 任务: {item.get('task_name')} | 状态: {status_text}\n"
-        if item.get("message"):
-            content += f"消息: {item.get('message')}\n"
-        content += "-" * 20 + "\n"
-
-    from datetime import datetime, timezone
-
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     safe_acc = (
         "".join(c for c in account_name if c.isalnum() or c in ("-", "_")) or "account"
     )
     filename = f"{safe_acc}_logs_{stamp}.txt"
-    return Response(
-        content=content,
+    return StreamingResponse(
+        _iter_account_log_export_chunks(account_name, history),
         media_type="text/plain; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
@@ -1199,6 +1265,58 @@ async def list_account_folders(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
         logger.warning("获取文件夹列表失败 %s: %s", account_name, e)
+        return []
+
+
+@router.get(
+    "/{account_name}/folders/{folder_id}/chats",
+    response_model=list[FolderChatItem],
+)
+async def list_account_folder_chats(
+    account_name: str,
+    folder_id: str,
+    timeout_seconds: float = 12.0,
+    current_user: User = Depends(get_current_user),
+):
+    """解析指定文件夹内的对话列表（补全未缓存标题与类型）。"""
+    try:
+        account_name = validate_storage_name(account_name, field_name="account_name")
+        if not get_telegram_service().account_exists(account_name):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="账号不存在",
+            )
+        target_folder_id: int | str
+        try:
+            target_folder_id = int(folder_id)
+        except ValueError:
+            target_folder_id = folder_id
+
+        chats = await get_telegram_service().list_folder_chats(
+            account_name,
+            folder_id=target_folder_id,
+            timeout_seconds=timeout_seconds,
+        )
+        return [FolderChatItem(**item) for item in chats]
+    except HTTPException:
+        raise
+    except LookupError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="FOLDER_NOT_FOUND",
+        )
+    except AccountLockTimeout:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="ACCOUNT_BUSY",
+        )
+    except (asyncio.TimeoutError, TimeoutError) as e:
+        logger.warning("获取文件夹对话超时 %s/%s: %s", account_name, folder_id, e)
+        return []
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except Exception as e:
+        logger.warning("获取文件夹对话失败 %s/%s: %s", account_name, folder_id, e)
         return []
 
 

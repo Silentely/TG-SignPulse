@@ -27,6 +27,7 @@ GLOBAL_SETTINGS_SECRET_FIELDS: Tuple[str, ...] = (
     "server_chan_send_key",
     "bark_url",
     "custom_url",
+    "apprise_urls",
     "global_proxy",
 )
 

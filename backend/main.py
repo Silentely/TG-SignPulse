@@ -331,14 +331,23 @@ def ready_check(response: Response) -> dict:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         return {"status": "starting"}
 
+    sync_failures_count = 0
+    try:
+        from backend.services.sign_tasks import get_sign_task_service
+
+        sync_failures_count = len(get_sign_task_service().get_sync_failures())
+    except Exception as exc:
+        logging.getLogger("backend.readyz").debug("读取 sync_failures 失败: %s", exc)
+
     payload: dict = {}
     if not is_ready:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         payload["status"] = "not_ready"
-    elif automation_status == "degraded":
+    elif automation_status == "degraded" or sync_failures_count > 0:
         payload["status"] = "degraded"
     else:
         payload["status"] = "ready"
+    payload["sync_failures"] = sync_failures_count
 
     try:
         from backend.scheduler.instance_lock import has_scheduler_lock

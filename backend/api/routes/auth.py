@@ -25,7 +25,7 @@ from backend.core.rate_limit import (
     get_client_identifier,
     get_rate_limiter,
 )
-from backend.core.security import verify_password
+from backend.core.security import rehash_user_password_if_needed, verify_password
 from backend.core.totp import (
     TotpSecretError,
     consume_recovery_code,
@@ -276,6 +276,7 @@ def reset_totp(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="用户名或密码错误"
         )
+    rehash_user_password_if_needed(db, user, request.password)
 
     allow_reset = os.getenv("ALLOW_PASSWORD_ONLY_TOTP_RESET", "").lower() in (
         "1",

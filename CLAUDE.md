@@ -6,7 +6,7 @@
 
 | 日期 | 版本 / 范围 | 说明 |
 |------|------------|------|
-| 2026-12-18 | 未发布 | 两步验证密钥加密落盘并兼容旧明文自动迁移；新增 8 个一次性恢复码，支持登录时输入恢复码并按需重新生成。 |
+| 2026-12-18 | 未发布 | 两步验证密钥加密落盘并兼容旧明文自动迁移，新增 8 个一次性恢复码；面板密码升级为 Argon2id 并透明迁移旧 bcrypt；新增账号会话安全备份重置、文件夹未缓存对话解析、脱敏任务模板分享、一键体检与只读 AI 排障、流式日志导出；支持 Apprise 聚合通知与社区群保号插件；AI 设置支持 OpenAI Responses / Anthropic / Gemini 原生协议。 |
 | 2026-12-14 | v2.11.0 | 新增任务模板同步、签到日历、排程预览、任务级通知和运行诊断。持久队列、PulseFlow 检查点和统一 Telegram 网关接入默认执行流程，优化备份内存占用和全局交互，修复签到回复确认、重复调度与同名任务勾选问题。 |
 | 2026-11-25 | v2.10.0 | 支持账号级 Telegram API 凭据配置并加密存储；仪表盘核心卡片重构（近期执行统计、下一次计划执行与健康告警）；扩展插件页新增「允许加载社区插件」开关与精细化状态控制；任务素材字典支持内置预设回退与动作宏；完善 TOTP 分步登录链路；PulseFlow 节点记录执行耗时并输出状态日志；修复混合凭据漏洞、健康卡深链与会话判定等稳定性缺陷 |
 | 2026-11-12 | v2.9.0 | 素材数据字典支持使用统计、内置词条模板与双栏管理；系统设置新增任务执行策略卡片、「强制 Telegram 使用代理」开关与 ChatOps 管理员 user_id 白名单；AI 视觉接入 Cloudflare Workers AI 并增强选项双语识别；社区插件改为默认关闭并按需启用，新增小程序自动签到插件；任务执行前多级预热会话 peer 并合并会话缓存，扩充等待机器人回复默认规则；完善插件能力与错误分类及多项稳定性修复；文档同步对齐新功能 |
@@ -65,7 +65,7 @@ graph TD
 | 后端 API | FastAPI + SQLAlchemy + APScheduler + Pydantic v1（`<2` 钉死） |
 | Telegram 引擎 | Pyrogram / kurigram (`tg_signer` 子包) |
 | 数据库 | 默认 SQLite (WAL)；可选 `APP_DATABASE_URL` / `DATABASE_URL`（如 PostgreSQL） |
-| 认证 | JWT (HS256) + bcrypt + TOTP (pyotp) |
+| 认证 | JWT (HS256) + Argon2id（兼容 bcrypt 透明迁移）+ TOTP (pyotp) |
 | 部署 | Docker 多阶段构建 + GHCR + docker-compose |
 | 文档 | VitePress 1.6 |
 | 测试 | pytest + pytest-asyncio + pytest-cov；前端 vitest |

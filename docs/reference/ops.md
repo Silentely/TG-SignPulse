@@ -7,6 +7,8 @@
 | 端点 | 说明 |
 | --- | --- |
 | `GET /api/ops/scheduled-jobs` | 查看 APScheduler 下次执行时间 |
+| `GET /api/ops/health-audit` | 一键只读体检：任务配置完整性、账号会话、调度器、存储空间与 AI 配置，返回评分与建议 |
+| `POST /api/ops/ai-diagnose` | 强脱敏只读 AI 排障（支持 OpenAI 兼容 / Responses / Anthropic / Gemini / Cloudflare） |
 | `GET /api/ops/backup/status` | 数据目录备份状态与关键路径体积（含 `backup_target`、WebDAV 就绪状态） |
 | `POST /api/ops/backup/export` | 完整备份：根据设置的备份目标策略（`backup_target`：`auto` / `webdav`）上传 WebDAV；未配置或参数 target=download 时回退浏览器下载流 |
 | `POST /api/ops/backup/webdav/test` | 测试全局设置中的 WebDAV 连通性 |
@@ -134,7 +136,7 @@ APScheduler 触发
 | --- | --- |
 | `/health` | 基础存活检查 |
 | `/healthz` | 基础存活检查，Docker `HEALTHCHECK` 使用此端点 |
-| `/readyz` | 检查启动完成标志；就绪时附带调度锁状态与实例角色 |
+| `/readyz` | 检查启动完成标志；就绪时附带调度锁状态与实例角色。存在损坏任务配置（`sync_failures > 0`）或自动化降级时返回 HTTP 200 且 `status=degraded`，启动中/未就绪返回 503 |
 
 示例：
 

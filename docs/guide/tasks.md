@@ -349,7 +349,7 @@
 
 每个任务可通过 `notify_channel_ids` 独立选择外部推送渠道矩阵：
 
-- **支持渠道**：企业微信（`wecom`）、飞书（`feishu`）、钉钉（`dingtalk`）、Discord（`discord`）。
+- **支持渠道**：企业微信（`wecom`）、飞书（`feishu`）、钉钉（`dingtalk`）、Discord（`discord`）、Apprise（`apprise`）。
 - **凭据复用**：直接使用系统全局设置中已配置的 Webhook 地址，无需在单个任务中重复配置密钥。
 - **发送策略**：显式指定渠道时向所选渠道分发，未指定时自动回退为默认的 Telegram Bot 推送；单渠道发送失败不会阻断整体执行。
 

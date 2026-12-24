@@ -23,6 +23,7 @@ const ACTION_TYPE_MAP: Record<number, TaskActionType> = {
   7: 'calc_click',
   9: 'bot_cmd',
   10: 'join_chat',
+  11: 'poetry_reply',
   99: 'custom_plugin',
 }
 
@@ -177,6 +178,12 @@ export function parseSingleAction(raw: RawTaskAction): TaskActionItem[] {
     case 'calc_click':
       item.aiPrompt = raw.ai_prompt || ''
       break
+    case 'poetry_reply':
+      item.aiPrompt = raw.ai_prompt || ''
+      if (raw.reply_mode === 'auto' || raw.reply_mode === 'text' || raw.reply_mode === 'button') {
+        item.replyMode = raw.reply_mode
+      }
+      break
     case 'custom_plugin':
       item.value = raw.plugin_name || ''
       item.plugin_name = raw.plugin_name || ''
@@ -274,6 +281,11 @@ export function buildSingleAction(
     case 'calc_click':
       result.action = 7
       if (action.aiPrompt) result.ai_prompt = action.aiPrompt
+      break
+    case 'poetry_reply':
+      result.action = 11
+      if (action.aiPrompt) result.ai_prompt = action.aiPrompt
+      if (action.replyMode && action.replyMode !== 'auto') result.reply_mode = action.replyMode
       break
     case 'bot_cmd': {
       result.action = 9
@@ -469,6 +481,7 @@ export function actionsToFlowSteps(
         7: 'CLICK_BUTTON_BY_CALCULATION_PROBLEM',
         9: 'TRIGGER_BOT_COMMAND',
         10: 'JOIN_CHAT',
+        11: 'REPLY_BY_POETRY',
         99: 'CUSTOM_PLUGIN',
       }
       const actTypeName = actionTypeMap[act.action] || 'SEND_TEXT'
@@ -478,6 +491,7 @@ export function actionsToFlowSteps(
       if (act.text !== undefined) params.text = act.text
       if (act.dice !== undefined) params.dice = act.dice
       if (act.ai_prompt !== undefined) params.ai_prompt = act.ai_prompt
+      if (act.reply_mode !== undefined) params.reply_mode = act.reply_mode
       if (act.bot_username !== undefined) params.bot_username = act.bot_username
       if (act.command_prefix !== undefined) params.command_prefix = act.command_prefix
       if (act.chat !== undefined) params.chat = act.chat
@@ -581,6 +595,7 @@ export function parseStepsToActions(steps: FlowStep[]): TaskActionItem[] | null 
         else if (at === 'CLICK_BUTTON_BY_CALCULATION_PROBLEM' || at === '7') actionNum = 7
         else if (at === 'TRIGGER_BOT_COMMAND' || at === '9') actionNum = 9
         else if (at === 'JOIN_CHAT' || at === '10') actionNum = 10
+        else if (at === 'REPLY_BY_POETRY' || at === '11') actionNum = 11
         else if (at === 'CUSTOM_PLUGIN' || at === '99') actionNum = 99
       } else if (typeof actType === 'number') {
         actionNum = actType
@@ -591,6 +606,7 @@ export function parseStepsToActions(steps: FlowStep[]): TaskActionItem[] | null 
         text: params.text,
         dice: params.dice,
         ai_prompt: params.ai_prompt,
+        reply_mode: params.reply_mode,
         bot_username: params.bot_username,
         command_prefix: params.command_prefix,
         chat: params.chat,

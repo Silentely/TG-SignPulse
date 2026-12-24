@@ -222,17 +222,39 @@ def is_valid_session_string(session_string: str | None) -> bool:
 
 
 def clean_text_for_match(text: str) -> str:
-    """归一化匹配文本：NFKC + 小写 + 去标点/空白/控制字符，保留 Emoji/符号与文字数字。"""
+    """归一化匹配文本：NFKC + 小写 + 去标点/空白/控制字符，保留 Emoji/符号、文字数字及数字上下文中的负号与小数点。"""
     if not text:
         return ""
     text = unicodedata.normalize("NFKC", str(text))
-    # 过滤掉 P (标点), Z (空白/分隔符), C (控制字符)
-    # 保留 L (字母), M (结合符号), N (数字), S (包括 So 绝大部分 Emoji/图标，以及 Sm 数学符号)
-    cleaned = "".join(
-        ch
-        for ch in text.lower()
-        if not unicodedata.category(ch).startswith(("P", "Z", "C"))
-    )
+    lowered = text.lower()
+    chars: list[str] = []
+    n = len(lowered)
+    for idx, ch in enumerate(lowered):
+        if ch == "`":
+            continue
+        cat = unicodedata.category(ch)
+        if not cat.startswith(("P", "Z", "C")):
+            chars.append(ch)
+            continue
+        # 保留数字前的合法负号（如 "-3.5"、`-12`、"温度为-3.5度"、"选项-3.5"），避免负数与正数误匹配
+        if ch in ("-", "\u2212"):
+            next_ch = lowered[idx + 1] if idx + 1 < n else ""
+            prev_kept = chars[-1] if chars else ""
+            if (
+                next_ch.isdigit()
+                and prev_kept not in (".", "-")
+                and not prev_kept.isdigit()
+            ):
+                chars.append("-")
+            continue
+        # 保留数字之间的合法小数点（如 "3.5"、"-0.75"）
+        if ch == ".":
+            prev_ch = lowered[idx - 1] if idx > 0 else ""
+            next_ch = lowered[idx + 1] if idx + 1 < n else ""
+            if prev_ch.isdigit() and next_ch.isdigit():
+                chars.append(".")
+            continue
+    cleaned = "".join(chars)
     if cleaned:
         return cleaned
     # 保底：若原字符串全由标点等构成（如纯 "..." 或 "!?"），则去除空白并小写后作为兜底
