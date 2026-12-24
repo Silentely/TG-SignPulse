@@ -9,7 +9,9 @@ import asyncio
 import json
 import sqlite3
 import struct
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -57,6 +59,40 @@ def _no_env():
 # ---------------------------------------------------------------------------
 # 统一凭据解析
 # ---------------------------------------------------------------------------
+
+
+def test_concurrent_cache_fill_keeps_new_account_credentials(store, monkeypatch):
+    snapshot_ready = Event()
+    write_started = Event()
+    write_finished = Event()
+    read_store = tg_session._read_account_store_file
+
+    def delayed_first_read(path):
+        snapshot = read_store(path)
+        if not snapshot_ready.is_set():
+            snapshot_ready.set()
+            assert write_started.wait(5)
+            # Without serialization, the write finishes before the old snapshot
+            # is published. With it, the writer waits for the cache fill.
+            write_finished.wait(0.2)
+        return snapshot
+
+    def save_credentials():
+        write_started.set()
+        tg_session.set_account_credentials("acc", 111, "saved-hash")
+        write_finished.set()
+
+    monkeypatch.setattr(tg_session, "_read_account_store_file", delayed_first_read)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        reader = pool.submit(tg_session.list_account_names)
+        assert snapshot_ready.wait(5)
+        writer = pool.submit(save_credentials)
+        reader.result(timeout=5)
+        writer.result(timeout=5)
+
+    credentials = tg_session.get_account_credentials("acc")
+    assert credentials["api_id"] == 111
+    assert credentials["api_hash"] == "saved-hash"
 
 
 class TestCredentialResolution:

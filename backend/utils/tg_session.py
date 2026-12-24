@@ -6,7 +6,9 @@ import logging
 import os
 import time
 import uuid
+from functools import wraps
 from pathlib import Path
+from threading import RLock
 from typing import Any, Optional
 
 from backend.core.config import get_settings
@@ -85,6 +87,7 @@ def _account_store_path() -> Path:
 # 监听与状态检查等热路径，短窗口内复用避免每次请求全量读盘；
 # 写入路径 _save_account_store 显式失效，保证读写一致
 _ACCOUNT_STORE_CACHE_TTL = 2.0
+_account_store_lock = RLock()
 _account_store_cache: dict[str, tuple[float, dict]] = {}
 
 
@@ -92,21 +95,24 @@ def _cached_account_store() -> dict:
     """带 2s TTL 的账户存储读取；TTL 与全局设置缓存策略一致。"""
     path = _account_store_path()
     key = str(path)
-    now = time.monotonic()
-    hit = _account_store_cache.get(key)
-    if hit is not None and now - hit[0] < _ACCOUNT_STORE_CACHE_TTL:
-        return hit[1]
-    data = _read_account_store_file(path)
-    _account_store_cache[key] = (now, data)
-    return data
+    with _account_store_lock:
+        now = time.monotonic()
+        hit = _account_store_cache.get(key)
+        if hit is not None and now - hit[0] < _ACCOUNT_STORE_CACHE_TTL:
+            return hit[1]
+        data = _read_account_store_file(path)
+        _account_store_cache[key] = (now, data)
+        return data
 
 
-def _read_account_store_file(path: Path) -> dict:
-    if not path.exists():
-        return {"accounts": {}}
+def _read_account_store_file(path: Path, *, strict: bool = False) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"accounts": {}}
     except (OSError, json.JSONDecodeError) as exc:
+        if strict:
+            raise
         # 损坏的 accounts.json 若静默返回空表，后续 _save_account_store 会用空数据
         # 原子覆盖原文件，导致账号存储数据不可恢复地丢失。这里先把损坏文件改名
         # 备份保留，再告警，供人工恢复或排查。
@@ -124,15 +130,28 @@ def _read_account_store_file(path: Path) -> dict:
         )
         return {"accounts": {}}
     if not isinstance(data, dict):
+        if strict:
+            raise ValueError("Invalid account store")
         return {"accounts": {}}
     accounts = data.get("accounts")
     if not isinstance(accounts, dict):
+        if strict:
+            raise ValueError("Invalid accounts mapping")
         data["accounts"] = {}
     return data
 
 
 def _load_account_store() -> dict:
     return _cached_account_store()
+
+
+def _serialize_account_store_update(function):
+    @wraps(function)
+    def update(*args, **kwargs):
+        with _account_store_lock:
+            return function(*args, **kwargs)
+
+    return update
 
 
 def _save_account_store(data: dict) -> None:
@@ -151,8 +170,14 @@ def list_account_names() -> list[str]:
     return sorted(data["accounts"].keys(), key=natural_sort_key)
 
 
-def get_account_session_string(account_name: str) -> Optional[str]:
-    data = _load_account_store()
+def get_account_session_string(
+    account_name: str, *, strict: bool = False
+) -> Optional[str]:
+    data = (
+        _read_account_store_file(_account_store_path(), strict=True)
+        if strict
+        else _load_account_store()
+    )
     entry = data.get("accounts", {}).get(account_name)
     if not isinstance(entry, dict):
         return None
@@ -175,7 +200,7 @@ def get_account_session_string(account_name: str) -> Optional[str]:
                     f"Failed to decrypt session_string for account {account_name}"
                 ) from exc
         # 非法串（含历史错误导出）视为不存在，便于调用方回退到文件导出
-        if is_valid_session_string(cleaned):
+        if strict or is_valid_session_string(cleaned):
             return cleaned
     return None
 
@@ -195,6 +220,7 @@ def get_account_storage_id(account_name: str) -> str:
     return storage_id or str(account_name)
 
 
+@_serialize_account_store_update
 def set_account_session_string(account_name: str, session_string: str) -> None:
     data = _load_account_store()
     accounts = data["accounts"]
@@ -217,6 +243,7 @@ def set_account_session_string(account_name: str, session_string: str) -> None:
     _save_account_store(data)
 
 
+@_serialize_account_store_update
 def delete_account_session_string(account_name: str) -> None:
     data = _load_account_store()
     accounts = data["accounts"]
@@ -230,6 +257,7 @@ def delete_account_session_string(account_name: str) -> None:
         _save_account_store(data)
 
 
+@_serialize_account_store_update
 def rename_account_entry(old_account_name: str, new_account_name: str) -> None:
     if old_account_name == new_account_name:
         return
@@ -396,6 +424,7 @@ def account_has_session_artifact(account_name: str) -> bool:
     return False
 
 
+@_serialize_account_store_update
 def set_account_credentials(
     account_name: str,
     api_id: int,
@@ -418,6 +447,7 @@ def set_account_credentials(
     _save_account_store(data)
 
 
+@_serialize_account_store_update
 def clear_account_credentials(account_name: str) -> None:
     """清除账号级凭据，回到全局回退；同时清除凭据重登标记。"""
     data, entry = _account_entry_for_update(account_name)
@@ -438,6 +468,7 @@ def clear_account_credentials(account_name: str) -> None:
     _save_account_store(data)
 
 
+@_serialize_account_store_update
 def mark_account_credentials_relogin(account_name: str) -> None:
     data, entry = _account_entry_for_update(account_name)
     entry["api_credentials_needs_relogin"] = True
@@ -446,6 +477,7 @@ def mark_account_credentials_relogin(account_name: str) -> None:
     _save_account_store(data)
 
 
+@_serialize_account_store_update
 def clear_account_credentials_relogin(account_name: str) -> None:
     data, entry = _account_entry_for_update(account_name)
     if not entry.get("api_credentials_needs_relogin"):
@@ -609,6 +641,7 @@ def get_account_proxy(account_name: str) -> Optional[str]:
     return None
 
 
+@_serialize_account_store_update
 def set_account_profile(
     account_name: str,
     *,
@@ -658,6 +691,7 @@ def get_account_status(account_name: str) -> dict[str, Any]:
     }
 
 
+@_serialize_account_store_update
 def set_account_status(
     account_name: str,
     *,

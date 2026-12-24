@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.core.auth import get_current_user
@@ -206,3 +207,26 @@ def test_ai_diagnose_returns_400_when_ai_not_configured_and_never_mutates_config
         )
     finally:
         app.dependency_overrides.pop(get_current_user, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("allow_private", [False, True])
+async def test_ai_diagnose_uses_saved_private_endpoint_policy(allow_private):
+    from backend.services.ops_diagnostics import _invoke_ai_diagnose_llm
+
+    with patch(
+        "tg_signer.ai_failover.AIProviderManager.dispatch_request",
+        new=AsyncMock(return_value={"choices": [{"message": {"content": "ok"}}]}),
+    ) as dispatch:
+        result = await _invoke_ai_diagnose_llm(
+            {
+                "api_key": "test-key",
+                "base_url": "http://127.0.0.1:8080/v1",
+                "allow_private_endpoints": allow_private,
+            },
+            "system",
+            "question",
+        )
+
+    assert result == "ok"
+    assert dispatch.await_args.kwargs["providers"][0].allow_private is allow_private

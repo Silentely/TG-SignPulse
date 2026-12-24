@@ -118,9 +118,10 @@ async def backup_and_reset_account_session(
 
     # 1. 先关闭活跃客户端，避免 SQLite/WAL 句柄占用或半写状态
     try:
-        await close_client_by_name(account_name, workdir=session_dir)
+        await close_client_by_name(account_name, workdir=session_dir, strict=True)
     except Exception as exc:
-        logger.debug("关闭客户端失败 account=%s: %s", account_name, exc)
+        logger.warning("关闭客户端失败，取消 Session 重置 account=%s", account_name)
+        raise RuntimeError("SESSION_CLIENT_CLOSE_FAILED") from exc
 
     # 2. 盘点所有待备份的会话文件与账号存储中的 session_string
     source_files: list[Path] = []
@@ -129,13 +130,11 @@ async def backup_and_reset_account_session(
         if candidate.is_file():
             source_files.append(candidate)
 
-    stored_session_string: str | None = None
     try:
-        stored_session_string = get_account_session_string(account_name)
+        stored_session_string = get_account_session_string(account_name, strict=True)
     except Exception as exc:
-        logger.warning(
-            "读取账号存储 session_string 失败 account=%s: %s", account_name, exc
-        )
+        logger.warning("读取账号存储失败，取消 Session 重置 account=%s", account_name)
+        raise RuntimeError("SESSION_STORE_READ_FAILED") from exc
 
     backed_up = False
     final_dir: Path | None = None

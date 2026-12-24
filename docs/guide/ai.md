@@ -14,19 +14,20 @@ AI 主要负责解决机器人交互里“无法直接靠固定文本匹配”�
 
 在系统设置里配置 AI：
 
-- 选择 AI 提供商：**OpenAI 兼容端点** 或 **Cloudflare Workers AI**
+- 选择 AI 提供商：**OpenAI 兼容端点**、**OpenAI Responses**、**Anthropic Messages**、**Gemini Contents** 或 **Cloudflare Workers AI**
 - `API Key` / Cloudflare Workers AI `API Token`
-- `Base URL`（仅 OpenAI 兼容端点，可选）
+- `Base URL`（Cloudflare Workers AI 由账户 ID 自动生成，其余协议可填写自定义端点）
 - `Model`（可选；不填写时使用所选提供商的默认模型）
 
 这些设置会保存到数据目录下的 `.openai_config.json`。
 
 ### 服务商与协议支持
 
-系统支持两大类 AI 服务后端：
+在系统设置中，按服务端支持的接口选择协议。
 
 1. **OpenAI 兼容接口**：支持 OpenAI 官方及各类兼容网关（如 Azure OpenAI、DeepSeek、OneAPI 等）。
-2. **Cloudflare Workers AI**：原生适配 Cloudflare 视觉模型：
+2. **原生协议**：支持 OpenAI Responses、Anthropic Messages 和 Gemini Contents。请填写对应服务的密钥和模型名称。
+3. **Cloudflare Workers AI**：原生适配 Cloudflare 视觉模型：
    - **Cloudflare 账户 ID**：填写控制台中的 32 位十六进制 Account ID。
    - **Model**：默认使用 `@cf/meta/llama-3.2-11b-vision-instruct`，也可以手动填写其他 `@cf/` 模型名。
    - **API Token**：填写具备 Workers AI 权限的 Cloudflare API Token。请求会以 Bearer Token 方式发送。
@@ -34,7 +35,7 @@ AI 主要负责解决机器人交互里“无法直接靠固定文本匹配”�
    - **首次使用授权**：Cloudflare 部分模型（包括 Llama 3.2 Vision）首次调用前需要接受模型许可协议。保存配置后，点击「测试 AI 连接」，系统会自动提交一次 `agree` 完成授权，再重试连接请求。
    - 系统会自动调用 Cloudflare REST 接口，直接传递图像二进制数据并解析结构化答案。在面板「系统设置」中点击「测试 AI 连接」可直接检验连通性。
 
-OpenAI 兼容端点默认使用 `gpt-5-nano`。需要使用其他模型时，直接在 **Model** 字段填写模型名；需要使用兼容网关时，在 **Base URL** 填写该服务的公开 HTTPS 地址。
+OpenAI 兼容端点默认使用 `gpt-5-nano`。需要使用其他模型时，直接在 **Model** 字段填写模型名；需要使用兼容网关时，在 **Base URL** 填写该服务的公开 HTTPS 地址。默认拒绝本地及内网 AI 端点。自建内网网关需在 AI 设置启用「允许内网 AI 网关」。切换提供商或修改 Base URL 时需重新填写 API Key。
 
 ## 备用节点（故障转移）
 
@@ -43,6 +44,7 @@ OpenAI 兼容端点默认使用 `gpt-5-nano`。需要使用其他模型时，直
 中可添加多个节点，每个节点包含：
 
 - `Base URL`
+- `Provider`（默认使用 OpenAI 兼容协议）
 - `Model`
 - `API Key`（留空表示沿用已保存的密钥，不修改）
 
@@ -97,6 +99,7 @@ Cloudflare Workers AI 的 Llama 3.2 Vision 以英文为主：系统会把中文�
 | 动作 | 用途 |
 | --- | --- |
 | 根据图片选择选项 | 识别题面和候选选项，返回应该点击的按钮 |
+| 诗词填空 | 按设置回复答案文字或点击匹配的按钮 |
 | 回复计算题 | 读题后直接发送答案文本 |
 | AI 识图后回复文本 | OCR 或视觉识别后把结果发出去 |
 | AI 计算后点击按钮 | 先算出结果，再匹配同名按钮点击 |

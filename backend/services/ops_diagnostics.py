@@ -651,7 +651,7 @@ async def _invoke_ai_diagnose_llm(
     base_url = str(ai_config.get("base_url") or "").strip()
     api_key = str(ai_config.get("api_key") or "").strip()
     model = str(ai_config.get("model") or "gpt-4o-mini").strip()
-    allow_private = bool(ai_config.get("allow_private", False))
+    allow_private = bool(ai_config.get("allow_private_endpoints", False))
 
     if not base_url and provider_type in ("openai", "openai_compatible"):
         base_url = "https://api.openai.com/v1"
@@ -749,7 +749,7 @@ async def run_ai_diagnose(
     else:
         # 未提供日志片段时，附带只读体检摘要作为上下文
         try:
-            audit = run_health_audit()
+            audit = await asyncio.to_thread(run_health_audit)
             sections.append(
                 "Health Audit Summary:\n"
                 + json.dumps(audit, ensure_ascii=False, indent=2)

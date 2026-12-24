@@ -559,9 +559,11 @@ async def ai_diagnose(
     except (AIDiagnoseTimeoutError, asyncio.TimeoutError, TimeoutError) as exc:
         raise HTTPException(status_code=504, detail="AI_DIAGNOSE_TIMEOUT") from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=400, detail="AI_DIAGNOSE_INVALID_CONFIG"
+        ) from exc
     except Exception as exc:
-        logger.warning("AI 排障调用失败 (%s): %s", type(exc).__name__, exc)
+        logger.warning("AI 排障调用失败 (%s)", type(exc).__name__)
         raise HTTPException(
             status_code=502, detail="AI_DIAGNOSE_UPSTREAM_FAILED"
         ) from exc

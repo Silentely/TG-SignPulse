@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -523,6 +524,33 @@ async def test_list_folder_chats_resolves_uncached_peers_applies_exclude_peers_a
     called_peer_ids = [call.args[0] for call in mock_client.get_chat.await_args_list]
     assert -1000000000111 not in called_peer_ids
     assert 44444 not in called_peer_ids
+
+
+@pytest.mark.asyncio
+async def test_folder_chat_lookup_budget_preserves_later_cached_results(tmp_path):
+    service = DummyDiscoveryService()
+    mock_client = MagicMock(is_connected=True)
+    mock_client.invoke = AsyncMock(return_value=[{"id": 7, "include_peers": [1, 2, 3]}])
+
+    async def slow_lookup(peer_id):
+        await asyncio.Event().wait()
+
+    mock_client.get_chat = AsyncMock(side_effect=slow_lookup)
+    service._build_account_client = MagicMock(return_value=(mock_client, None))
+    settings = MagicMock()
+    settings.resolve_workdir.return_value = tmp_path
+
+    with (
+        patch("backend.core.config.get_settings", return_value=settings),
+        patch(
+            "backend.services.sign_task_chats.load_chats_cache_file",
+            return_value=[{"id": 3, "title": "Cached"}],
+        ),
+    ):
+        chats = await service.list_folder_chats("my_acc", 7, timeout_seconds=1)
+
+    assert [chat["id"] for chat in chats] == [3]
+    mock_client.get_chat.assert_awaited_once_with(1)
 
 
 def test_list_folder_chats_returns_404_for_unknown_folder_id(api_client, db):  # noqa: F811

@@ -359,7 +359,8 @@ class TelegramDialogDiscoveryMixin:
                         ordered_peers.append((peer_id, is_pinned))
 
                 resolved_chats: List[Dict[str, Any]] = []
-                per_peer_timeout = min(5.0, timeout_seconds)
+                loop = asyncio.get_running_loop()
+                deadline = loop.time() + timeout_seconds
                 for peer_id, is_pinned in ordered_peers:
                     cached = cached_by_id.get(peer_id)
                     if cached and (cached.get("title") or cached.get("username")):
@@ -378,9 +379,12 @@ class TelegramDialogDiscoveryMixin:
                         )
                         continue
 
+                    remaining = deadline - loop.time()
+                    if remaining <= 0:
+                        continue
                     try:
                         chat = await asyncio.wait_for(
-                            client.get_chat(peer_id), timeout=per_peer_timeout
+                            client.get_chat(peer_id), timeout=min(5.0, remaining)
                         )
                     except Exception as exc:
                         logger.debug(

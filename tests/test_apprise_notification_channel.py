@@ -9,10 +9,9 @@
 
 from __future__ import annotations
 
-import builtins
+import asyncio
 import json
-import sys
-import types
+import socket
 from datetime import timedelta
 from unittest.mock import AsyncMock
 
@@ -106,54 +105,30 @@ def test_apprise_global_settings_roundtrip_encrypts_urls_and_masks_response(
 async def test_apprise_blocks_file_and_private_urls_enforces_limit_and_isolates_failures(
     monkeypatch,
 ):
-    from tg_signer import utils as utils_mod
-
-    # 模拟公网 DNS 解析（仅允许 hooks.example.com / slow.example.com / fail.example.com）
-    real_validate = utils_mod.validate_public_http_url
-
-    def _fake_validate(url: str):
-        if any(
-            h in url
-            for h in ("hooks.example.com", "slow.example.com", "fail.example.com")
-        ):
-            return ("93.184.216.34", "hooks.example.com")
-        return real_validate(url)
-
-    monkeypatch.setattr(utils_mod, "validate_public_http_url", _fake_validate)
 
     active_count = 0
     max_observed = 0
     delivered_urls: list[str] = []
 
-    class _FakeApprise:
-        def __init__(self):
-            self._urls: list[str] = []
-
-        def add(self, url: str) -> bool:
-            self._urls.append(url)
+    async def deliver(url, title, body, timeout):
+        nonlocal active_count, max_observed
+        active_count += 1
+        max_observed = max(max_observed, active_count)
+        try:
+            await asyncio.sleep(0)
+            if "fail.example.com" in url:
+                raise RuntimeError(f"upstream failed for {url} with token=test-token")
+            if "slow.example.com" in url:
+                raise TimeoutError
+            if "127.0.0.1" in url or "169.254.169.254" in url or "10.0.0.5" in url:
+                return False
+            delivered_urls.append(url)
             return True
+        finally:
+            active_count -= 1
 
-        def notify(self, *, title: str, body: str) -> bool:
-            nonlocal active_count, max_observed
-            import time
-
-            active_count += 1
-            max_observed = max(max_observed, active_count)
-            try:
-                target = self._urls[0]
-                if "fail.example.com" in target:
-                    raise RuntimeError(
-                        f"upstream failed for {target} with token=topsecret999"
-                    )
-                if "slow.example.com" in target:
-                    time.sleep(0.25)
-                delivered_urls.append(target)
-                return True
-            finally:
-                active_count -= 1
-
-    fake_module = types.SimpleNamespace(Apprise=_FakeApprise)
-    monkeypatch.setitem(sys.modules, "apprise", fake_module)
+    monkeypatch.setattr(push_mod.importlib.util, "find_spec", lambda name: object())
+    monkeypatch.setattr(push_mod, "_deliver_apprise", deliver)
 
     urls_text = "\n".join(
         [
@@ -177,15 +152,16 @@ async def test_apprise_blocks_file_and_private_urls_enforces_limit_and_isolates_
         max_concurrency=2,
     )
 
-    # 4 条非法/内网 URL 被拒绝跳过；2 条成功；2 条失败（1 异常 + 1 超时）
-    assert result["skipped"] == 4
+    # 非法协议在启动前跳过，内网目标在实际连接时拒绝。
+    assert result["skipped"] == 1
     assert result["sent"] == 2
-    assert result["failed"] == 2
+    assert result["failed"] == 5
     assert len(delivered_urls) == 2
     assert max_observed <= 2
     # 报错信息严格脱敏，不得泄露 token/key/敏感路径
     joined_errors = "\n".join(result["errors"])
     assert "topsecret999" not in joined_errors
+    assert "test-token" not in joined_errors
     assert "secretpath" not in joined_errors
     assert "xyz" not in joined_errors
 
@@ -252,15 +228,7 @@ async def test_dispatch_matrix_notification_routes_to_apprise_channel(monkeypatc
 
 @pytest.mark.asyncio
 async def test_apprise_graceful_fallback_when_package_missing(monkeypatch, caplog):
-    monkeypatch.delitem(sys.modules, "apprise", raising=False)
-    real_import = builtins.__import__
-
-    def _blocking_import(name, globals=None, locals=None, fromlist=(), level=0):
-        if name == "apprise" or name.startswith("apprise."):
-            raise ModuleNotFoundError("No module named 'apprise'")
-        return real_import(name, globals, locals, fromlist, level)
-
-    monkeypatch.setattr(builtins, "__import__", _blocking_import)
+    monkeypatch.setattr(push_mod.importlib.util, "find_spec", lambda name: None)
 
     # 直接调用 send_apprise_notification 优雅返回 APPRISE_NOT_INSTALLED
     res = await push_mod.send_apprise_notification(
@@ -292,3 +260,51 @@ async def test_apprise_graceful_fallback_when_package_missing(monkeypatch, caplo
 
     mock_wecom.assert_awaited_once()
     assert any("APPRISE_NOT_INSTALLED" in rec.message for rec in caplog.records)
+
+
+def test_apprise_socket_connect_pins_resolved_address(monkeypatch):
+    from backend.services.apprise_worker import PublicSocket
+
+    connections = []
+    monkeypatch.setattr(
+        socket.socket, "connect", lambda self, address: connections.append(address)
+    )
+
+    def resolve(host, port, family, socktype, proto):
+        addresses = {
+            "public.example": ["93.184.216.34"],
+            "private.example": ["127.0.0.1"],
+            "mixed.example": ["93.184.216.34", "127.0.0.1"],
+        }
+        return [(family, socktype, proto, "", (ip, port)) for ip in addresses[host]]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    with PublicSocket() as connection:
+        connection.connect(("public.example", 443))
+        with pytest.raises(OSError, match="public IP"):
+            connection.connect(("private.example", 443))
+        with pytest.raises(OSError, match="public IP"):
+            connection.connect(("mixed.example", 443))
+    assert connections == [("93.184.216.34", 443)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["127.0.0.1", "localhost", "127.1"])
+async def test_apprise_worker_blocks_local_destination(monkeypatch, target):
+    pytest.importorskip("apprise")
+
+    async def unexpected_request(reader, writer):
+        connected.set()
+        writer.close()
+        await writer.wait_closed()
+
+    connected = asyncio.Event()
+    server = await asyncio.start_server(unexpected_request, "127.0.0.1", 0)
+    async with server:
+        port = server.sockets[0].getsockname()[1]
+        monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{port}")
+        result = await push_mod.send_apprise_notification(
+            f"json://{target}:{port}/notify", "title", "body"
+        )
+    assert result["failed"] == 1
+    assert not connected.is_set()

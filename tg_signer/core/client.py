@@ -738,8 +738,20 @@ def get_proxy(proxy: str = None):
     }
 
 
-async def _safe_close_client(client, timeout: float = 5.0) -> None:
+async def _safe_close_client(
+    client, timeout: float = 5.0, *, strict: bool = False
+) -> None:
     """安全停止/断开 Pyrogram client，避免未初始化的连接调用 stop() 报错且未释放 SQLite。"""
+    if strict:
+        if getattr(client, "is_initialized", False):
+            await asyncio.wait_for(client.stop(), timeout=timeout)
+        else:
+            await asyncio.wait_for(client.disconnect(), timeout=timeout)
+        from tg_signer.core.gateway.runtime import release_gateway_client
+
+        await release_gateway_client(client)
+        return
+
     try:
         if (
             getattr(client, "is_connected", False)
@@ -946,7 +958,9 @@ def get_client(
     return client
 
 
-async def close_client_by_name(name: str, workdir: Union[str, pathlib.Path] = "."):
+async def close_client_by_name(
+    name: str, workdir: Union[str, pathlib.Path] = ".", *, strict: bool = False
+):
     """
     Forcefully close a client instance by its name and release resources.
     """
@@ -968,26 +982,30 @@ async def close_client_by_name(name: str, workdir: Union[str, pathlib.Path] = ".
                 await asyncio.wait_for(lock.acquire(), timeout=5.0)
                 acquired = True
             except asyncio.TimeoutError:
+                if strict:
+                    raise
                 logger.warning(
                     "Timeout waiting for lock on client key %s, proceeding with forceful cleanup",
                     key,
                 )
         try:
-            _CLIENT_REFS[key] = 0
             client = _CLIENT_INSTANCES.get(key)
-            if client:
+            if client and getattr(client, "is_connected", False):
                 try:
-                    if getattr(client, "is_connected", False):
-                        await _safe_close_client(client, timeout=5.0)
+                    await _safe_close_client(client, timeout=5.0, strict=strict)
+                    if strict and getattr(client, "is_connected", False):
+                        raise RuntimeError("Client is still connected")
                 except Exception as e:
+                    if strict:
+                        raise
                     logger.warning("停止客户端 %s 失败: %s", name, e)
-                finally:
-                    _CLIENT_INSTANCES.pop(key, None)
+            _CLIENT_INSTANCES.pop(key, None)
             _CLIENT_REFS.pop(key, None)
         finally:
             if acquired and lock:
                 lock.release()
-            invalidate_cached_client(key)
+
+    invalidate_cached_client(base_key)
 
 
 def get_task_timezone():

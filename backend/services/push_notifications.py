@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
+import json
 import logging
 import re
+import sys
 from datetime import datetime
 from typing import Any, Dict, Iterable, Optional
 from urllib.parse import quote, urlparse
@@ -816,46 +819,34 @@ async def send_discord_message(webhook_url: str, title: str, text: str) -> None:
     )
 
 
-_APPRISE_BLOCKED_SCHEMES = frozenset(
+# Built-in HTTP notification plugins with no configurable outbound proxy.
+_APPRISE_HTTP_SCHEMES = frozenset(
     {
-        "file",
-        "dbus",
-        "glib",
-        "gio",
-        "kde",
-        "macosx",
-        "windows",
-        "gnome",
-        "syslog",
-        "rsyslog",
-        "local",
-        "ftp",
-        "sftp",
-        "ssh",
-        "exec",
-        "cmd",
-        "shell",
-    }
-)
-
-# 已知 SaaS 托管服务（Apprise 内部硬编码上游公网域名，URL authority 为凭据/ID 而非网络主机）
-_APPRISE_SAAS_TOKEN_SCHEMES = frozenset(
-    {
+        "json",
+        "jsons",
+        "form",
+        "forms",
+        "xml",
+        "xmls",
+        "ntfy",
+        "ntfys",
+        "gotify",
+        "gotifys",
+        "bark",
+        "barks",
         "tgram",
+        "telegram",
         "discord",
         "slack",
         "pover",
-        "pushover",
         "pbul",
-        "pushbullet",
         "schan",
-        "serverchan",
         "dingtalk",
         "feishu",
-        "wecom",
         "wxpusher",
     }
 )
+
 
 _RE_GENERIC_URL = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s\x27\x22]+")
 _RE_INLINE_SECRET_KV = re.compile(
@@ -877,49 +868,39 @@ def _sanitize_apprise_error(exc: Any, url: str) -> str:
     return text
 
 
-def _validate_apprise_url(url: str) -> None:
-    """逐条校验 Apprise 目标 URL，防止 file:// 本地读取与 SSRF 访问内网/元数据服务。"""
-    from tg_signer.utils import validate_public_http_url
-
+def _validate_apprise_url(url: str) -> str:
+    """Accept one built-in notification URL, without Apprise list or tag syntax."""
+    if any(char.isspace() or char in ",;|" for char in url):
+        raise ValueError("每行只能配置一个 Apprise URL")
     parsed = urlparse(url)
-    scheme = (parsed.scheme or "").strip().lower()
-    if not scheme:
-        raise ValueError("缺少 URL 协议头")
-    if scheme in _APPRISE_BLOCKED_SCHEMES:
-        raise ValueError(f"安全限制：禁止使用 {scheme}:// 协议")
-
+    scheme = parsed.scheme.lower()
     if scheme in ("http", "https"):
-        validate_public_http_url(url)
-        return
+        scheme = "jsons" if scheme == "https" else "json"
+    if scheme not in _APPRISE_HTTP_SCHEMES or not parsed.netloc:
+        raise ValueError("不支持的 Apprise 通知协议或缺少目标")
+    return parsed._replace(scheme=scheme).geturl()
 
+
+async def _deliver_apprise(url: str, title: str, body: str, timeout: float) -> bool:
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "backend.services.apprise_worker",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
     try:
-        hostname = parsed.hostname or ""
-    except ValueError:
-        # 例如 tgram://123456:ABC-DEF/chat_id 中的冒号会被 urlparse 误判为端口
-        hostname = ""
-
-    if scheme in _APPRISE_SAAS_TOKEN_SCHEMES:
-        # 即使属于已知 SaaS 协议，若 authority 显式写成回环/私有 IP 或 localhost 仍拒绝
-        if hostname:
-            lower_host = hostname.lower()
-            if lower_host == "localhost" or lower_host.endswith(".localhost"):
-                raise ValueError("安全限制：禁止请求本地主机")
+        payload = json.dumps((url, title, body)).encode("utf-8")
+        await asyncio.wait_for(process.communicate(payload), timeout)
+        return process.returncode == 0
+    finally:
+        if process.returncode is None:
             try:
-                import ipaddress
-
-                ip_obj = ipaddress.ip_address(hostname)
-                if not ip_obj.is_global:
-                    raise ValueError("安全限制：禁止请求私有或内网地址")
-            except ValueError as exc:
-                if "安全限制" in str(exc):
-                    raise
-        return
-
-    if not hostname:
-        raise ValueError("无效的 Apprise 目标主机名")
-
-    host_for_url = f"[{hostname}]" if ":" in hostname else hostname
-    validate_public_http_url(f"https://{host_for_url}")
+                process.kill()
+            except ProcessLookupError:
+                pass
+            await process.wait()
 
 
 async def send_apprise_notification(
@@ -934,7 +915,7 @@ async def send_apprise_notification(
     """通过 Apprise 向多条外部通知 URL 并发推送消息。
 
     - 未安装 ``apprise`` 时优雅降级返回 ``APPRISE_NOT_INSTALLED``，绝不抛 ImportError
-    - 逐条执行 SSRF 与协议校验（禁止 file:// 与内网/metadata 地址）
+    - 逐条检查协议，发送进程在每次建连时执行公网地址校验
     - 超过 ``max_urls`` 的多余 URL 自动跳过并记入 skipped
     - 使用有界并发信号量与单条超时隔离每条 URL 的成败，错误信息严格脱敏
     """
@@ -944,9 +925,7 @@ async def send_apprise_notification(
     if not raw_lines:
         return {"sent": 0, "failed": 0, "skipped": 0, "errors": []}
 
-    try:
-        import apprise  # type: ignore[import-not-found]
-    except ImportError:
+    if importlib.util.find_spec("apprise") is None:
         logger.warning(
             "未安装可选依赖 apprise（APPRISE_NOT_INSTALLED），跳过 Apprise 通知渠道"
         )
@@ -969,8 +948,7 @@ async def send_apprise_notification(
     valid_urls: list[str] = []
     for url in raw_lines:
         try:
-            _validate_apprise_url(url)
-            valid_urls.append(url)
+            valid_urls.append(_validate_apprise_url(url))
         except Exception as exc:
             skipped += 1
             errors.append(f"URL 被拒绝: {_sanitize_apprise_error(exc, url)}")
@@ -982,19 +960,10 @@ async def send_apprise_notification(
     sent = 0
     failed = 0
 
-    def _notify_one_sync(target_url: str) -> bool:
-        apobj = apprise.Apprise()
-        if not apobj.add(target_url):
-            raise ValueError("Apprise 无法解析目标 URL")
-        return bool(apobj.notify(title=title, body=body))
-
     async def _dispatch_one(target_url: str) -> tuple[bool, Optional[str]]:
         async with sem:
             try:
-                ok = await asyncio.wait_for(
-                    asyncio.to_thread(_notify_one_sync, target_url),
-                    timeout=timeout,
-                )
+                ok = await _deliver_apprise(target_url, title, body, timeout)
                 if ok:
                     return True, None
                 return False, "Apprise 发送返回失败"

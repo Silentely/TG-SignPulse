@@ -138,7 +138,7 @@ bash docker/smoke.sh tg-signpulse:local
 |------|------|
 | `:8080` | 容器默认监听端口 |
 | `GET /healthz` | 快速健康检查 |
-| `GET /readyz` | 服务就绪检查（启动完成后返回 200） |
+| `GET /readyz` | 服务就绪检查（就绪或可降级运行时返回 200，响应体区分 `ready` 与 `degraded`。启动中或未就绪时返回 503） |
 
 Docker 内置健康检查已配置，间隔 30s，超时 10s。
 

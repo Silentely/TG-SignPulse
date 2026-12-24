@@ -9,6 +9,7 @@ import logging
 import stat
 import struct
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -18,6 +19,7 @@ from backend.services.account_session_recovery import (
     is_session_invalid_error,
 )
 from backend.utils import tg_session
+from tg_signer.core import client as client_module
 
 
 def _make_valid_session_string(user_id: int = 123456) -> str:
@@ -88,7 +90,7 @@ async def test_backup_and_reset_file_mode_archives_all_session_suffixes_with_070
             trigger="background",
         )
 
-    mock_close.assert_awaited_once_with(account_name, workdir=session_dir)
+    mock_close.assert_awaited_once_with(account_name, workdir=session_dir, strict=True)
     assert result["backed_up"] is True
     assert result["partial_cleanup"] is False
     assert result["reason"] == "SESSION_REVOKED"
@@ -165,6 +167,57 @@ async def test_backup_failure_aborts_without_deleting_original_session(tmp_path:
     backup_root = session_dir / "session_backup"
     if backup_root.exists():
         assert list(backup_root.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_string_mode_store_read_failure_preserves_session_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    account_name = "acc_read_failure"
+    store_path = tmp_path / "accounts.json"
+    store_path.write_text("{", encoding="utf-8")
+    monkeypatch.setattr(tg_session, "_account_store_path", lambda: store_path)
+    session_file = tmp_path / f"{account_name}.session_string"
+    session_file.write_text("session-secret", encoding="utf-8")
+
+    with patch(
+        "backend.services.account_session_recovery.close_client_by_name",
+        new_callable=AsyncMock,
+    ):
+        with pytest.raises(RuntimeError, match="SESSION_STORE_READ_FAILED"):
+            await backup_and_reset_account_session(
+                tmp_path, account_name, session_mode="string"
+            )
+
+    assert store_path.read_text(encoding="utf-8") == "{"
+    assert session_file.read_text(encoding="utf-8") == "session-secret"
+
+
+@pytest.mark.asyncio
+async def test_client_close_failure_aborts_before_reading_or_deleting_session(
+    tmp_path: Path,
+):
+    session_dir = tmp_path / "sessions"
+    session_dir.mkdir()
+    account_name = "acc_close_failure"
+    session_file = session_dir / f"{account_name}.session"
+    session_file.write_bytes(b"session-data")
+
+    client = SimpleNamespace(
+        is_connected=True,
+        is_initialized=False,
+        disconnect=AsyncMock(side_effect=OSError("client is still active")),
+    )
+    key = str((session_dir / account_name).resolve())
+    with patch.dict(client_module._CLIENT_INSTANCES, {key: client}):
+        with pytest.raises(RuntimeError, match="SESSION_CLIENT_CLOSE_FAILED"):
+            await backup_and_reset_account_session(
+                session_dir, account_name, session_mode="file"
+            )
+        assert client_module._CLIENT_INSTANCES[key] is client
+
+    client.disconnect.assert_awaited_once()
+    assert session_file.read_bytes() == b"session-data"
 
 
 @pytest.mark.asyncio
