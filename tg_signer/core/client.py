@@ -5,6 +5,7 @@ import logging
 import os
 import pathlib
 import random
+import time
 import weakref
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -738,6 +739,262 @@ def get_proxy(proxy: str = None):
     }
 
 
+def _consume_task_exception(task: asyncio.Task) -> None:
+    """回收已结束 Task 的异常，避免出现 'Task exception was never retrieved' 告警。"""
+    if task.cancelled():
+        return
+    try:
+        task.exception()
+    except BaseException:
+        pass
+
+
+def _remaining_timeout(deadline: float, cap: Optional[float] = None) -> float:
+    """根据统一截止时间戳计算当前剩余超时预算（非负）。"""
+    remaining = max(0.0, deadline - time.monotonic())
+    if cap is not None:
+        return min(remaining, cap)
+    return remaining
+
+
+async def _await_coroutine_bounded(coro: Any, deadline: float) -> bool:
+    """在统一 deadline 内等待协程完成；即使协程吞掉 CancelledError 也不会无限阻塞。"""
+    remaining = _remaining_timeout(deadline)
+    if remaining <= 0:
+        if hasattr(coro, "close"):
+            try:
+                coro.close()
+            except Exception:
+                pass
+        return False
+    task = asyncio.create_task(coro)
+    task.add_done_callback(_consume_task_exception)
+    done, pending = await asyncio.wait({task}, timeout=remaining)
+    if task in done:
+        if task.cancelled():
+            return False
+        try:
+            return task.exception() is None
+        except BaseException:
+            return False
+    # 超时：发出取消信号并给予极短收尾窗口；若对方吞掉 CancelledError 则立即放弃等待
+    task.cancel()
+    if pending:
+        await asyncio.wait(pending, timeout=0.05)
+    return False
+
+
+async def _cancel_tasks_bounded(tasks: list[Any], deadline: float) -> None:
+    """取消并按统一 deadline 等待一组 asyncio.Task 结束（不会被吞取消的任务卡死）。"""
+    pending_tasks = [
+        task for task in tasks if isinstance(task, asyncio.Task) and not task.done()
+    ]
+    if not pending_tasks:
+        return
+    for task in pending_tasks:
+        task.add_done_callback(_consume_task_exception)
+        task.cancel()
+    # 即使总预算已耗尽，也保留极短收尾片让事件循环把 CancelledError 投递给各 Task
+    wait_timeout = max(_remaining_timeout(deadline), 0.05)
+    done, _ = await asyncio.wait(pending_tasks, timeout=wait_timeout)
+    for task in done:
+        _consume_task_exception(task)
+
+
+def _has_live_background_resources(client: Any) -> bool:
+    """检测客户端是否仍残留未停止的会话、监听看门狗或 dispatcher worker。"""
+    if getattr(client, "is_initialized", False):
+        return True
+    if getattr(client, "session", None) is not None:
+        return True
+    for attr_name in ("media_sessions", "sessions"):
+        mapping = getattr(client, attr_name, None)
+        if isinstance(mapping, dict) and mapping:
+            return True
+    watchdog = getattr(client, "updates_watchdog_task", None)
+    if isinstance(watchdog, asyncio.Task) and not watchdog.done():
+        return True
+    dispatcher = getattr(client, "dispatcher", None)
+    if dispatcher is not None:
+        worker_tasks = getattr(dispatcher, "handler_worker_tasks", None)
+        if isinstance(worker_tasks, list) and any(
+            isinstance(t, asyncio.Task) and not t.done() for t in worker_tasks
+        ):
+            return True
+    return False
+
+
+async def _force_stop_session(session: Any, deadline: float) -> None:
+    """尽力停止 Pyrogram Session；若 stop() 超时或失败则强制关闭连接并取消后台任务。"""
+    if session is None:
+        return
+    stopped_cleanly = False
+    if hasattr(session, "stop"):
+        # 为兜底关闭连接与取消后台任务预留预算，避免 session.stop() 耗尽整个 deadline
+        rem = _remaining_timeout(deadline)
+        stop_deadline = time.monotonic() + (rem * 0.6 if rem > 0.1 else rem)
+        try:
+            res = session.stop()
+            if asyncio.iscoroutine(res):
+                stopped_cleanly = await _await_coroutine_bounded(res, stop_deadline)
+            else:
+                stopped_cleanly = True
+        except Exception:
+            pass
+
+    if stopped_cleanly:
+        return
+
+    # stop() 超时或异常：主动置位 ping 事件、关闭底层连接并取消残留任务
+    ping_event = getattr(session, "ping_task_event", None)
+    if ping_event is not None and hasattr(ping_event, "set"):
+        try:
+            ping_event.set()
+        except Exception:
+            pass
+
+    connection = getattr(session, "connection", None)
+    if connection is not None and hasattr(connection, "close"):
+        try:
+            res = connection.close()
+            if asyncio.iscoroutine(res):
+                conn_budget = max(min(_remaining_timeout(deadline), 0.5), 0.05)
+                await _await_coroutine_bounded(res, time.monotonic() + conn_budget)
+        except Exception:
+            pass
+
+    session_tasks = [
+        getattr(session, task_attr, None)
+        for task_attr in ("ping_task", "recv_task", "network_task")
+    ]
+    await _cancel_tasks_bounded(session_tasks, deadline)
+
+
+async def _force_teardown_client(client: Any, timeout: float = 2.5) -> None:
+    """在 client.stop() 超时、失败或被取消后强制清理 Pyrogram 后台任务与会话连接。
+
+    Pyrogram 的 ``Dispatcher.stop()`` 会向 ``updates_queue`` 队尾投递哨兵并等待
+    所有积压更新消费完毕；当 ``_safe_close_client`` 中的 ``wait_for(client.stop())``
+    超时取消时，``client.is_initialized`` 仍为 ``True``，兜底调用
+    ``client.disconnect()`` 会因 ``Can't disconnect an initialized client`` 失败并被
+    吞掉，紧接着 ``finally`` 关闭 SQLite 存储，导致 ``NetworkTask`` / ``PingTask`` /
+    ``HandlerTasks`` 以僵尸状态常驻事件循环并持续泄漏内存。
+    """
+    deadline = time.monotonic() + max(0.1, min(timeout, 5.0))
+
+    # 1. 先停主 session，阻止 NetworkTask 继续接收更新并向队列投递新任务
+    session = getattr(client, "session", None)
+    if session is not None:
+        await _force_stop_session(session, deadline)
+        try:
+            client.session = None
+        except Exception:
+            pass
+
+    # 2. 先停止 updates_watchdog_task 与 dispatcher.handler_worker_tasks，
+    #    确保不会有仍在运行的 handler 在清理期间再创建新的 media_session
+    watchdog_event = getattr(client, "updates_watchdog_event", None)
+    if watchdog_event is not None and hasattr(watchdog_event, "set"):
+        try:
+            watchdog_event.set()
+        except Exception:
+            pass
+    watchdog_task = getattr(client, "updates_watchdog_task", None)
+    if isinstance(watchdog_task, asyncio.Task):
+        await _cancel_tasks_bounded([watchdog_task], deadline)
+        try:
+            client.updates_watchdog_task = None
+        except Exception:
+            pass
+
+    dispatcher = getattr(client, "dispatcher", None)
+    if dispatcher is not None:
+        worker_tasks = getattr(dispatcher, "handler_worker_tasks", None)
+        if isinstance(worker_tasks, list) and worker_tasks:
+            await _cancel_tasks_bounded(list(worker_tasks), deadline)
+            try:
+                worker_tasks.clear()
+            except Exception:
+                pass
+
+        for attr_name in ("groups", "locks_list"):
+            collection = getattr(dispatcher, attr_name, None)
+            if hasattr(collection, "clear"):
+                try:
+                    collection.clear()
+                except Exception:
+                    pass
+
+        updates_queue = getattr(dispatcher, "updates_queue", None)
+        if updates_queue is not None and hasattr(updates_queue, "get_nowait"):
+            while True:
+                try:
+                    updates_queue.get_nowait()
+                except Exception:
+                    break
+
+    # 3. 停止并清空所有子会话（兼容 media_sessions 与旧版 sessions 映射，按对象去重）
+    seen_session_ids: set[int] = set()
+    secondary_sessions: list[Any] = []
+    session_mappings: list[dict[Any, Any]] = []
+    for attr_name in ("media_sessions", "sessions"):
+        mapping = getattr(client, attr_name, None)
+        if isinstance(mapping, dict) and mapping:
+            session_mappings.append(mapping)
+            for sub_session in list(mapping.values()):
+                if sub_session is None or id(sub_session) in seen_session_ids:
+                    continue
+                seen_session_ids.add(id(sub_session))
+                secondary_sessions.append(sub_session)
+
+    total_secondary = len(secondary_sessions)
+    for idx, sub_session in enumerate(secondary_sessions):
+        left = total_secondary - idx
+        sub_budget = _remaining_timeout(deadline) / left
+        await _force_stop_session(sub_session, time.monotonic() + sub_budget)
+
+    for mapping in session_mappings:
+        try:
+            mapping.clear()
+        except Exception:
+            pass
+
+    # 4. 复位初始化状态；若无底层 session（如自定义/替身客户端）且仍连接，再调用 disconnect()
+    if getattr(client, "is_initialized", False):
+        try:
+            client.is_initialized = False
+        except Exception:
+            pass
+
+    if getattr(client, "is_connected", False):
+        if session is None and hasattr(client, "disconnect"):
+            try:
+                res = client.disconnect()
+                if asyncio.iscoroutine(res):
+                    await _await_coroutine_bounded(res, deadline)
+            except Exception:
+                pass
+        try:
+            client.is_connected = False
+        except Exception:
+            pass
+
+
+async def _run_shielded_teardown(client: Any, timeout: float) -> bool:
+    """在强制清理期间屏蔽外层取消，防止未停任务就关闭 storage；返回期间是否收到取消。"""
+    teardown_task = asyncio.create_task(_force_teardown_client(client, timeout=timeout))
+    teardown_task.add_done_callback(_consume_task_exception)
+    cancelled = False
+    while not teardown_task.done():
+        try:
+            await asyncio.shield(teardown_task)
+        except asyncio.CancelledError:
+            cancelled = True
+        except Exception:
+            break
+    return cancelled
+
+
 async def _safe_close_client(
     client, timeout: float = 5.0, *, strict: bool = False
 ) -> None:
@@ -752,6 +1009,7 @@ async def _safe_close_client(
         await release_gateway_client(client)
         return
 
+    fallback_timeout = max(0.5, min(timeout / 2, 2.5))
     try:
         if (
             getattr(client, "is_connected", False)
@@ -763,24 +1021,28 @@ async def _safe_close_client(
             await asyncio.wait_for(client.stop(), timeout=timeout)
         elif hasattr(client, "disconnect") and getattr(client, "is_connected", False):
             await asyncio.wait_for(client.disconnect(), timeout=timeout)
+    except asyncio.CancelledError:
+        # 外部取消不能绕过清理直接进 finally 关库，先完成有界强制清理再重新抛出
+        await _run_shielded_teardown(client, timeout=fallback_timeout)
+        raise
     except ConnectionError:
         # Pyrogram 在未初始化时调用 stop() 会抛出 ConnectionError("Client is already terminated")
+        disconnect_failed = False
         try:
             if hasattr(client, "disconnect") and getattr(client, "is_connected", False):
-                await asyncio.wait_for(
-                    client.disconnect(), timeout=max(1.0, timeout / 2)
-                )
+                await asyncio.wait_for(client.disconnect(), timeout=fallback_timeout)
+        except asyncio.CancelledError:
+            await _run_shielded_teardown(client, timeout=fallback_timeout)
+            raise
         except Exception:
-            pass
+            disconnect_failed = True
+        if disconnect_failed or _has_live_background_resources(client):
+            if await _run_shielded_teardown(client, timeout=fallback_timeout):
+                raise asyncio.CancelledError()
     except Exception as e:
-        logger.warning("安全关闭客户端失败: %s", e)
-        try:
-            if hasattr(client, "disconnect") and getattr(client, "is_connected", False):
-                await asyncio.wait_for(
-                    client.disconnect(), timeout=max(1.0, timeout / 2)
-                )
-        except Exception:
-            pass
+        logger.warning("安全关闭客户端失败 (%s): %s", type(e).__name__, e)
+        if await _run_shielded_teardown(client, timeout=fallback_timeout):
+            raise asyncio.CancelledError()
     finally:
         try:
             storage = getattr(client, "storage", None)

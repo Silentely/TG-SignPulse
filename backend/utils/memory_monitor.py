@@ -6,8 +6,10 @@
 
 from __future__ import annotations
 
+import ctypes
 import gc
 import logging
+import sys
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
@@ -15,6 +17,23 @@ from typing import Any, Callable, Dict, List, Optional
 import psutil
 
 logger = logging.getLogger("backend.memory_monitor")
+
+
+def _trim_process_memory() -> bool:
+    """在 Linux glibc 环境下尝试调用 malloc_trim(0) 将空闲堆页归还给操作系统。
+
+    非 Linux 或非 glibc 环境（如 musl / macOS / Windows）静默跳过并返回 False。
+    """
+    if sys.platform != "linux":
+        return False
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+        malloc_trim = libc.malloc_trim
+        malloc_trim.argtypes = [ctypes.c_size_t]
+        malloc_trim.restype = ctypes.c_int
+        return bool(malloc_trim(0))
+    except (OSError, AttributeError):
+        return False
 
 
 @dataclass
@@ -247,7 +266,8 @@ class MemoryMonitor:
         self._last_gc_at = time.monotonic()
         rss_before_mb = snap_before.rss_mb
         collected = gc.collect()
-        # GC 完成后重新采样
+        _trim_process_memory()
+        # GC 与堆修剪完成后重新采样
         rss_after_bytes = self._process.memory_info().rss
         rss_after_mb = rss_after_bytes / (1024 * 1024)
         freed_mb = rss_before_mb - rss_after_mb
