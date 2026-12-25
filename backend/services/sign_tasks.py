@@ -38,6 +38,9 @@ from backend.services.sign_task_failure import (
     FailureCategory,
     message_indicates_strong_failure,
 )
+from backend.services.sign_task_history_query_service import (
+    SignTaskHistoryQueryService,
+)
 from backend.services.sign_task_history_store import SignTaskHistoryStore
 from backend.services.sign_task_message import (
     format_target_message_summary,
@@ -198,7 +201,33 @@ class SignTaskService(SignTaskCrudMixin):
             max_flow_lines=self._history_max_flow_lines,
             max_line_chars=self._history_max_line_chars,
         )
+        self._history_query_service = self._build_history_query_service()
         self._cleanup_old_logs()
+
+    def _build_history_query_service(self) -> SignTaskHistoryQueryService:
+        return SignTaskHistoryQueryService(
+            get_history_store=lambda: self.history_store,
+            list_tasks=lambda *args, **kwargs: self.list_tasks(*args, **kwargs),
+            get_task=lambda *args, **kwargs: self.get_task(*args, **kwargs),
+            normalize_account_names=lambda account_names=None, account_name=None: (
+                getattr(
+                    self,
+                    "_normalize_account_names",
+                    SignTaskService._normalize_account_names,
+                )(account_names, account_name)
+            ),
+            repair_mojibake=lambda text: getattr(
+                self, "_repair_mojibake", SignTaskService._repair_mojibake
+            )(text),
+            get_max_flow_lines=lambda: getattr(self, "_history_max_flow_lines", 5000),
+            get_max_line_chars=lambda: getattr(self, "_history_max_line_chars", 2000),
+        )
+
+    def _history_query(self) -> SignTaskHistoryQueryService:
+        query_service = getattr(self, "_history_query_service", None)
+        if query_service is not None:
+            return query_service
+        return SignTaskService._build_history_query_service(self)
 
     @property
     def history_store(self) -> Optional[SignTaskHistoryStore]:
@@ -1019,7 +1048,7 @@ class SignTaskService(SignTaskCrudMixin):
         limit: int = 50,
         date_filter: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        return self.history_store.query_history(
+        return SignTaskService._history_query(self).get_history(
             account=account, task=task, limit=limit, date_filter=date_filter
         )
 
@@ -1030,7 +1059,7 @@ class SignTaskService(SignTaskCrudMixin):
         limit: int = 50,
         date_filter: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        return self.get_history(
+        return SignTaskService._history_query(self).get_history_page(
             account=account, task=task, limit=limit, date_filter=date_filter
         )
 
@@ -1040,12 +1069,12 @@ class SignTaskService(SignTaskCrudMixin):
         account_name: Optional[str] = None,
         limit: int = 50,
     ) -> List[Dict[str, Any]]:
-        return self.history_store.query_history(
-            account=account_name, task=task_name, limit=limit
+        return SignTaskService._history_query(self).get_task_history(
+            task_name=task_name, account_name=account_name, limit=limit
         )
 
     def get_recent_history_logs(self, limit: int = 50) -> List[Dict[str, Any]]:
-        return self.history_store.query_history(limit=limit)
+        return SignTaskService._history_query(self).get_recent_history_logs(limit=limit)
 
     def get_filtered_history_logs(
         self,
@@ -1053,32 +1082,36 @@ class SignTaskService(SignTaskCrudMixin):
         date: Optional[str] = None,
         limit: int = 200,
     ) -> List[Dict[str, Any]]:
-        return self.history_store.query_history(
-            account=account_name, limit=limit, date_filter=date
+        return SignTaskService._history_query(self).get_filtered_history_logs(
+            account_name=account_name, date=date, limit=limit
         )
 
     def get_account_history_logs(
         self, account_name: str, limit: Optional[int] = None
     ) -> List[Dict[str, Any]]:
-        return self.history_store.query_history(account=account_name, limit=limit)
+        return SignTaskService._history_query(self).get_account_history_logs(
+            account_name=account_name, limit=limit
+        )
 
     def get_history_entry(
         self, account: str, task: str, created_at: str
     ) -> Optional[Dict[str, Any]]:
-        return self.history_store.get_history_entry(
+        return SignTaskService._history_query(self).get_history_entry(
             account=account, task=task, created_at=created_at
         )
 
     def get_history_detail(
         self, account: str, task: str, created_at: str
     ) -> Optional[Dict[str, Any]]:
-        return self.get_history_entry(account=account, task=task, created_at=created_at)
+        return SignTaskService._history_query(self).get_history_detail(
+            account=account, task=task, created_at=created_at
+        )
 
     def get_history_log_detail(
         self, account_name: str, task_name: str, created_at: str
     ) -> Optional[Dict[str, Any]]:
-        return self.get_history_entry(
-            account=account_name, task=task_name, created_at=created_at
+        return SignTaskService._history_query(self).get_history_log_detail(
+            account_name=account_name, task_name=task_name, created_at=created_at
         )
 
     def delete_history_entry(self, account: str, task: str, created_at: str) -> bool:
@@ -1165,40 +1198,41 @@ class SignTaskService(SignTaskCrudMixin):
         return self.clear_history(account=account_name, task=task_name)
 
     def get_history_trends(self, days: int = 7) -> Dict[str, Any]:
-        return self.history_store.get_history_trends(days=days)
+        return SignTaskService._history_query(self).get_history_trends(days=days)
 
     def _normalize_flow_logs(
         self, flow_logs: Optional[List[str]]
     ) -> tuple[List[str], bool, int]:
-        return SignTaskHistoryStore.normalize_flow_logs(
-            flow_logs,
-            repair=self._repair_mojibake,
-            max_lines=self._history_max_flow_lines,
-            max_line_chars=self._history_max_line_chars,
-        )
+        return SignTaskService._history_query(self).normalize_flow_logs(flow_logs)
 
     def _load_history_entries(
         self, task_name: str, account_name: str = ""
     ) -> List[Dict[str, Any]]:
-        return self.history_store.load_entries(account_name, task_name)
+        return SignTaskService._history_query(self).load_history_entries(
+            task_name, account_name=account_name
+        )
 
     def _resolve_existing_history_file(
         self, task_name: str, account_name: str = ""
     ) -> Optional[Path]:
-        return self.history_store.resolve_history_file(account_name, task_name)
+        return SignTaskService._history_query(self).resolve_existing_history_file(
+            task_name, account_name=account_name
+        )
 
     def _legacy_history_candidates(
         self, task_name: str, account_name: str
     ) -> List[Path]:
-        return self.history_store.legacy_history_candidates(account_name, task_name)
+        return SignTaskService._history_query(self).legacy_history_candidates(
+            task_name, account_name
+        )
 
     @staticmethod
     def _load_history_payload_from_file(history_file: Path) -> List[Any]:
-        return SignTaskHistoryStore.load_payload_from_file(history_file)
+        return SignTaskHistoryQueryService.load_history_payload_from_file(history_file)
 
     @staticmethod
     def _count_history_entries(data: Any) -> int:
-        return SignTaskHistoryStore.count_history_entries(data)
+        return SignTaskHistoryQueryService.count_history_entries(data)
 
     def _append_scheduler_log(self, filename: str, message: str) -> None:
         try:
@@ -1228,87 +1262,16 @@ class SignTaskService(SignTaskCrudMixin):
     def get_task_calendar_entries(
         self, task_name: str, account_name: str
     ) -> list[dict[str, Any]]:
-        from backend.services.sign_task_history_io import (
-            filter_history_entries,
-            legacy_history_file_path,
-            load_history_payload_from_file,
+        return SignTaskService._history_query(self).get_task_calendar_entries(
+            task_name, account_name
         )
-
-        history_file = self.history_store.resolve_history_file(account_name, task_name)
-        if history_file is None:
-            return []
-
-        entries = filter_history_entries(
-            load_history_payload_from_file(history_file, strict=True),
-            account_name=account_name,
-        )
-        if history_file == legacy_history_file_path(
-            self.history_store.history_dir, task_name
-        ) and any(not entry.get("account_name") for entry in entries):
-            # Task-only history predates account-scoped filenames. Untagged
-            # rows can be attributed only when there is a single known owner.
-            owners = {
-                account
-                for task in self.list_tasks()
-                if task.get("name") == task_name
-                for account in self._normalize_account_names(
-                    task.get("account_names"), task.get("account_name")
-                )
-            }
-            if owners != {account_name}:
-                return [entry for entry in entries if entry.get("account_name")]
-        return entries
 
     def get_task_history_logs(
         self, task_name: str, account_name: Optional[str] = None, limit: int = 20
     ) -> List[Dict[str, Any]]:
-        limit = max(1, min(int(limit), 200))
-
-        if account_name:
-            result: List[Dict[str, Any]] = []
-            try:
-                from backend.services.keyword_monitor import get_keyword_monitor_service
-
-                monitor_entry = get_keyword_monitor_service().get_task_history_entry(
-                    task_name,
-                    account_name,
-                )
-                if monitor_entry:
-                    result.append(monitor_entry)
-            except Exception as exc:
-                _service_logger.debug(
-                    "获取监控历史条目失败 %s/%s: %s", account_name, task_name, exc
-                )
-
-            history_items = self.history_store.query_history(
-                account=account_name,
-                task=task_name,
-                limit=limit,
-            )
-            result.extend(history_items)
-            return result[:limit]
-
-        merged: List[Dict[str, Any]] = []
-        task = self.get_task(task_name, aggregate=True)
-        if not task:
-            return []
-
-        for current_account in self._normalize_account_names(
-            task.get("account_names"), task.get("account_name")
-        ):
-            merged.extend(
-                self.get_task_history_logs(
-                    task_name=task_name,
-                    account_name=current_account,
-                    limit=limit,
-                )
-            )
-
-        return sorted(
-            merged,
-            key=lambda x: str(x.get("time") or x.get("created_at") or ""),
-            reverse=True,
-        )[:limit]
+        return SignTaskService._history_query(self).get_task_history_logs(
+            task_name=task_name, account_name=account_name, limit=limit
+        )
 
     def _describe_config_failure(self, task_dir: Path) -> str:
         import json

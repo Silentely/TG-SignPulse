@@ -4,7 +4,7 @@ Clean sign-task routes with shared multi-account task support.
 
 from __future__ import annotations
 
-import asyncio
+import asyncio  # noqa: F401  # 保留模块级符号以兼容既有路由测试对 asyncio 的 patch
 import logging
 from datetime import date, datetime
 from typing import Any, Dict, List, Literal, Optional
@@ -1034,239 +1034,22 @@ async def sign_task_logs_ws(
     if not effective_account:
         effective_account = get_sign_task_service().find_active_log_account(task_name)
 
-    from backend.services.task_log_broadcaster import (
-        StreamKey,
-        get_task_log_broadcaster,
-    )
-
-    def _get_current_run_status() -> dict[str, Any]:
-        try:
-            if effective_account:
-                return get_sign_task_service().get_task_run_status(
-                    effective_account,
-                    task_name,
-                )
-        except Exception:
-            pass
-        return {}
-
-    def _build_status_payload(
-        run_status: dict[str, Any], is_running: bool
-    ) -> dict[str, Any]:
-        return {
-            "run_id": run_status.get("run_id") or "",
-            "phase": run_status.get("phase"),
-            "phase_detail": run_status.get("phase_detail") or "",
-            "failure_category": run_status.get("failure_category"),
-            "state": run_status.get("state"),
-            "wait_seconds": run_status.get("wait_seconds"),
-            "is_running": is_running,
-        }
-
-    initial_status = _get_current_run_status()
-    target_run_id = run_id or initial_status.get("run_id") or ""
-    stream_key = StreamKey(
-        account_name=effective_account or "",
-        task_name=task_name,
-        run_id=target_run_id,
-    )
-
-    broadcaster = get_task_log_broadcaster()
-    queue = broadcaster.subscribe(
-        stream_key,
-        after_seq=0 if after_seq is None else after_seq,
-    )
-    delivered_max_seq: int = 0 if after_seq is None else after_seq
-    delivered_event_ids: set[tuple[str, int]] = set()
-
-    def _is_duplicate_and_track(evt: dict[str, Any]) -> bool:
-        nonlocal delivered_max_seq
-        evt_seq = evt.get("seq")
-        if evt_seq is None:
-            return False
-        evt_run = str(evt.get("run_id") or stream_key.run_id or "")
-        dedup_key = (evt_run, int(evt_seq))
-        if dedup_key in delivered_event_ids:
-            return True
-        delivered_event_ids.add(dedup_key)
-        if len(delivered_event_ids) > 10000:
-            delivered_event_ids.clear()
-            delivered_event_ids.add(dedup_key)
-        if int(evt_seq) > delivered_max_seq:
-            delivered_max_seq = int(evt_seq)
-        return False
-
-    # 兜底：广播器历史为空（如被 max_streams 淘汰）时补发内存中的实时日志。
-    # 仅在已确定 run_id 时补发，避免把“上一次运行”的遗留 active_logs 当作
-    # 本次运行的日志推给订阅空 run_id 的新连接。
-    if after_seq is None and queue.empty() and target_run_id:
-        init_logs = get_sign_task_service().get_active_logs(
-            task_name,
-            account_name=effective_account,
-        )
-        if init_logs:
-            is_running = get_sign_task_service().is_task_running(
-                task_name,
-                account_name=effective_account,
-            )
-            status_payload = _build_status_payload(initial_status, is_running)
-            await websocket.send_json(
-                {
-                    "type": "logs",
-                    "data": init_logs,
-                    **status_payload,
-                }
-            )
-
-    connected_at = asyncio.get_running_loop().time()
-    seen_activity = bool(not queue.empty())
+    from backend.services.sign_task_log_stream import stream_sign_task_logs
 
     try:
-        while True:
-            # 动态适应在连接时 run_id 尚未确定的情况（任务稍后启动）
-            if not stream_key.run_id:
-                curr_status = _get_current_run_status()
-                new_run_id = curr_status.get("run_id")
-                if new_run_id:
-                    broadcaster.unsubscribe(stream_key, queue)
-                    stream_key = StreamKey(
-                        account_name=stream_key.account_name,
-                        task_name=task_name,
-                        run_id=new_run_id,
-                    )
-                    queue = broadcaster.subscribe(
-                        stream_key,
-                        after_seq=delivered_max_seq,
-                    )
-
-            is_running = get_sign_task_service().is_task_running(
-                task_name,
-                account_name=effective_account,
-            )
-            if queue.empty() and not is_running and seen_activity:
-                run_status = _get_current_run_status()
-                status_payload = _build_status_payload(run_status, False)
-                await websocket.send_json(
-                    {
-                        "type": "done",
-                        **status_payload,
-                    }
-                )
-                break
-
-            try:
-                # 15s 心跳等待事件
-                event = await asyncio.wait_for(queue.get(), timeout=15.0)
-            except asyncio.TimeoutError:
-                is_running = get_sign_task_service().is_task_running(
-                    task_name,
-                    account_name=effective_account,
-                )
-                run_status = _get_current_run_status()
-                status_payload = _build_status_payload(run_status, is_running)
-                if not is_running and (
-                    seen_activity
-                    or (asyncio.get_running_loop().time() - connected_at >= 15)
-                ):
-                    await websocket.send_json(
-                        {
-                            "type": "done",
-                            **status_payload,
-                        }
-                    )
-                    break
-                await websocket.send_json(
-                    {
-                        "type": "status",
-                        **status_payload,
-                    }
-                )
-                continue
-
-            seen_activity = True
-            if _is_duplicate_and_track(event):
-                continue
-            event_type = event.get("type", "logs")
-
-            if event_type == "done":
-                run_status = _get_current_run_status()
-                status_payload = _build_status_payload(run_status, False)
-                merged = {**status_payload, **event}
-                merged["type"] = "done"
-                merged["is_running"] = False
-                await websocket.send_json(merged)
-                break
-            elif event_type in ("logs", "log"):
-                lines = list(
-                    event.get("data")
-                    or ([event.get("text")] if event.get("text") is not None else [])
-                )
-                last_seq = event.get("seq")
-                while not queue.empty():
-                    # 不依赖 asyncio.Queue 私有属性：取出队首判定类型，
-                    # 日志事件消费合并，非日志事件原样放回交由主循环处理
-                    try:
-                        next_evt = queue.get_nowait()
-                    except asyncio.QueueEmpty:
-                        break
-                    if next_evt.get("type", "logs") not in ("logs", "log"):
-                        try:
-                            queue.put_nowait(next_evt)
-                        except asyncio.QueueFull:
-                            pass
-                        break
-                    if _is_duplicate_and_track(next_evt):
-                        continue
-                    nxt_lines = next_evt.get("data") or (
-                        [next_evt.get("text")]
-                        if next_evt.get("text") is not None
-                        else []
-                    )
-                    lines.extend(nxt_lines)
-                    last_seq = next_evt.get("seq")
-
-                if not lines:
-                    continue
-
-                is_running = get_sign_task_service().is_task_running(
-                    task_name,
-                    account_name=effective_account,
-                )
-                run_status = _get_current_run_status()
-                status_payload = _build_status_payload(run_status, is_running)
-                payload_to_send: dict[str, Any] = {
-                    "type": "logs",
-                    "data": lines,
-                    "run_id": event.get("run_id")
-                    or stream_key.run_id
-                    or run_status.get("run_id")
-                    or "",
-                    **status_payload,
-                }
-                if last_seq is not None:
-                    payload_to_send["seq"] = last_seq
-                await websocket.send_json(payload_to_send)
-            elif event_type == "status":
-                is_running = get_sign_task_service().is_task_running(
-                    task_name,
-                    account_name=effective_account,
-                )
-                run_status = _get_current_run_status()
-                status_payload = _build_status_payload(run_status, is_running)
-                await websocket.send_json(
-                    {
-                        "type": "status",
-                        **status_payload,
-                        **event,
-                    }
-                )
+        await stream_sign_task_logs(
+            task_name=task_name,
+            effective_account=effective_account,
+            send_json=websocket.send_json,
+            run_id=run_id,
+            after_seq=after_seq,
+        )
     except WebSocketDisconnect:
         pass
     except Exception:
         # 读取/发送循环异常不应静默断连，记录便于排障
         _sync_logger.debug("任务日志 WebSocket 流异常中断", exc_info=True)
     finally:
-        broadcaster.unsubscribe(stream_key, queue)
         try:
             await websocket.close()
         except Exception:
