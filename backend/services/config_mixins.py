@@ -642,6 +642,9 @@ class SignTaskConfigMixin:
                 )
                 config["account_name"] = account_name
 
+            # 脱敏占位不得作为真实凭据落盘：见到 ***MASKED*** 即丢弃该字段
+            config = _drop_masked_secret_fields(config)
+
             # 导入同样要过正则安全判据，避免把灾难性回溯正则从导出文件带回
             chats = config.get("chats")
             if isinstance(chats, list):
@@ -660,7 +663,7 @@ class SignTaskConfigMixin:
     SECRET_MASKS = frozenset({AI_KEY_MASK, "***", "MASKED", "REDACTED", "***MASKED***"})
 
 
-# 导出即整值脱敏的字段名（小写比较）：推送凭据、AI/WebDAV 密钥等
+# 导出即整值脱敏的字段名（小写比较）：推送凭据、AI/WebDAV 密钥、插件密钥等
 _SECRET_FIELD_NAMES = frozenset(
     {
         "api_key",
@@ -670,8 +673,17 @@ _SECRET_FIELD_NAMES = frozenset(
         "custom_api_hash",
         "webdav_password",
         "telegram_bot_token",
+        "bot_token",
         "server_chan_send_key",
         "apprise_urls",
+        "secret_token",
+        "access_token",
+        "auth_token",
+        "token",
+        "secret",
+        "password",
+        "passwd",
+        "session_string",
     }
 )
 
@@ -684,9 +696,18 @@ _SECRET_PATH_TOKEN_FIELDS = frozenset({"feishu_webhook_url", "discord_webhook_ur
 # Webhook 型字段：令牌位于 query 参数，导出时替换参数值。
 _URL_QUERY_SECRET_FIELDS = frozenset({"wecom_webhook_url", "dingtalk_webhook_url"})
 
-# URL 型字段：仅脱敏 userinfo 内嵌凭据（https://user:pass@host/...）
+# URL 型字段：脱敏 userinfo 内嵌凭据、query 凭据与常见 Webhook 路径令牌
 _URL_CREDENTIAL_FIELDS = frozenset(
-    {"custom_url", "url", "callback_url", "global_proxy"}
+    {
+        "custom_url",
+        "url",
+        "callback_url",
+        "global_proxy",
+        "webhook_url",
+        "proxy",
+        "proxy_url",
+        "apprise_url",
+    }
 )
 
 # 鉴权类响应头：整值脱敏，防止外部转发回调把令牌带出
@@ -720,6 +741,14 @@ _DISCORD_PATH_TOKEN_RE = re.compile(
     r"(https?://[^/]+/api/webhooks/\d+/)[^/?#\s]+",
     re.IGNORECASE,
 )
+_SLACK_PATH_TOKEN_RE = re.compile(
+    r"(https?://hooks\.slack\.com/services/[^/?#\s]+/[^/?#\s]+/)[^/?#\s]+",
+    re.IGNORECASE,
+)
+_TG_BOT_URL_TOKEN_RE = re.compile(
+    r"(https?://api\.telegram\.org/bot)\d+:[A-Za-z0-9_-]+",
+    re.IGNORECASE,
+)
 
 # Bark 设备密钥：scheme://host/<KEY>/... 的首段路径
 _BARK_PATH_KEY_RE = re.compile(r"^(https?://[^/]+/)([^/]+)(/.*)?$", re.IGNORECASE)
@@ -736,19 +765,22 @@ def _scrub_bark_url(value: Any) -> Any:
 
 
 def _scrub_url_credentials(value: Any) -> Any:
-    """脱敏 URL 中 userinfo 与常见 query 参数凭据。"""
+    """脱敏 URL 中 userinfo、query 凭据与常见 Webhook 路径令牌。"""
     if not isinstance(value, str) or not value.strip():
         return value
     scrubbed = _EMBEDDED_CRED_RE.sub("***:***@", value)
+    scrubbed = _scrub_path_token_url(scrubbed)
     return _URL_QUERY_SECRET_RE.sub(rf"\g<1>{_EXPORT_MASK}", scrubbed)
 
 
 def _scrub_path_token_url(value: Any) -> Any:
-    """替换 Feishu/Discord Webhook URL 中的路径令牌。"""
+    """替换 Feishu/Discord/Slack/Telegram Bot Webhook URL 中的路径令牌。"""
     if not isinstance(value, str) or not value.strip():
         return value
     scrubbed = _FEISHU_PATH_TOKEN_RE.sub(rf"\g<1>{_EXPORT_MASK}", value.strip())
-    return _DISCORD_PATH_TOKEN_RE.sub(rf"\g<1>{_EXPORT_MASK}", scrubbed)
+    scrubbed = _DISCORD_PATH_TOKEN_RE.sub(rf"\g<1>{_EXPORT_MASK}", scrubbed)
+    scrubbed = _SLACK_PATH_TOKEN_RE.sub(rf"\g<1>{_EXPORT_MASK}", scrubbed)
+    return _TG_BOT_URL_TOKEN_RE.sub(rf"\g<1>{_EXPORT_MASK}", scrubbed)
 
 
 def _is_masked_secret_value(value: Any) -> bool:
@@ -756,7 +788,7 @@ def _is_masked_secret_value(value: Any) -> bool:
     if not isinstance(value, str) or not value.strip():
         return False
     text = value.strip()
-    if text in _SECRET_MASKS:
+    if text in _SECRET_MASKS or _EXPORT_MASK in text:
         return True
     # 路径段脱敏：https://api.day.app/***MASKED***/title
     return any(

@@ -28,35 +28,11 @@ class AIDiagnoseTimeoutError(TimeoutError):
     """AI 排障上游请求超时时抛出。"""
 
 
-_URL_USERINFO_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@]+)@")
-_TG_BOT_URL_RE = re.compile(
-    r"(https?://api\.telegram\.org/bot)([^/\s?]+)", re.IGNORECASE
-)
-_TG_BOT_TOKEN_RE = re.compile(r"(?<!\d)\d{6,12}:[A-Za-z0-9_-]{25,}")
-_BARK_URL_RE = re.compile(r"(https?://api\.day\.app/)([^/\s?]+)", re.IGNORECASE)
-_DISCORD_WEBHOOK_RE = re.compile(
-    r"(https?://(?:discord(?:app)?\.com)/api/webhooks/)([^/\s?]+)/([^/\s?]+)",
-    re.IGNORECASE,
-)
-_SLACK_WEBHOOK_RE = re.compile(
-    r"(https?://hooks\.slack\.com/services/)([^\s?#]+)", re.IGNORECASE
-)
-_FEISHU_WEBHOOK_RE = re.compile(
-    r"(https?://open\.(?:feishu\.cn|larksuite\.com)/open-apis/bot/v2/hook/)([^/\s?#]+)",
-    re.IGNORECASE,
-)
-_QUERY_SECRET_RE = re.compile(
-    r"([?&](?:access_token|token|key|api_key|apikey|secret|password|passwd|auth)=)([^&\s#]+)",
-    re.IGNORECASE,
-)
 _INTL_PHONE_RE = re.compile(
     r"(?<!\d)\+\d{1,3}[\s-]?\d{2,4}[\s-]?\d{3,4}[\s-]?\d{3,4}(?!\d)"
 )
 _COMPACT_INTL_PHONE_RE = re.compile(r"(?<!\d)\+\d{7,15}(?!\d)")
 _CN_PHONE_RE = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
-_SESSION_STRING_RE = re.compile(
-    r"(?i)(session[_-]?string\s*[:=]\s*['\"]?)([A-Za-z0-9+/=_-]{24,})"
-)
 
 
 def sanitize_diagnostic_payload(
@@ -76,19 +52,7 @@ def sanitize_diagnostic_payload(
             if secret and len(secret.strip()) >= 4:
                 result = redact_sensitive_text(result, key=secret)
 
-    # 1. URL userinfo（如 socks5://user:pass@1.2.3.4:1080）
-    result = _URL_USERINFO_RE.sub(r"\1[REDACTED]@", result)
-    # 2. Webhook / Bot URL 路径与查询参数 token
-    result = _TG_BOT_URL_RE.sub(r"\1[REDACTED]", result)
-    result = _BARK_URL_RE.sub(r"\1[REDACTED]", result)
-    result = _DISCORD_WEBHOOK_RE.sub(r"\1[REDACTED]/[REDACTED]", result)
-    result = _SLACK_WEBHOOK_RE.sub(r"\1[REDACTED]", result)
-    result = _FEISHU_WEBHOOK_RE.sub(r"\1[REDACTED]", result)
-    result = _QUERY_SECRET_RE.sub(r"\1[REDACTED]", result)
-    # 3. 独立 Telegram Bot Token 与 Session 字符串
-    result = _TG_BOT_TOKEN_RE.sub("[REDACTED_BOT_TOKEN]", result)
-    result = _SESSION_STRING_RE.sub(r"\1[REDACTED]", result)
-    # 4. 手机号（国际格式与中国大陆 11 位）
+    # 诊断外发额外脱敏手机号（国际格式与中国大陆 11 位）
     result = _INTL_PHONE_RE.sub("[REDACTED_PHONE]", result)
     result = _COMPACT_INTL_PHONE_RE.sub("[REDACTED_PHONE]", result)
     result = _CN_PHONE_RE.sub("[REDACTED_PHONE]", result)

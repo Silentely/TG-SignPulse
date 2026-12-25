@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+umask 077
 
 PORT_VALUE="${PORT:-8080}"
 AUTO_FIX_PERMS="${APP_AUTO_FIX_DATA_PERMS:-1}"
@@ -61,8 +62,8 @@ if [ "${AUTO_FIX_PERMS}" != "0" ]; then
     exit 1
   fi
 
-  # Compose 中 root 没有 CAP_FOWNER。chown 后由数据属主补齐权限。
-  if ! gosu "${DEFAULT_UID}:${DEFAULT_GID}" chmod -R u+rwX /data; then
+  # Compose 中 root 没有 CAP_FOWNER。chown 后由数据属主补齐属主权限并收敛 group/other 位。
+  if ! gosu "${DEFAULT_UID}:${DEFAULT_GID}" chmod -R u+rwX,go-rwx /data; then
     echo "ERROR: 无法为 ${DEFAULT_UID}:${DEFAULT_GID} 补齐 /data 属主读写权限。" >&2
     exit 1
   fi

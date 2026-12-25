@@ -220,17 +220,43 @@ async def global_exception_handler(request: Request, exc: Exception):
         return await database_exception_handler(request, exc)
 
     # 记录请求上下文便于复现：方法/路径/客户端 IP/脱敏 query；
-    # token 等敏感查询参数（如 SSE 鉴权）一律打码，避免凭据入日志
+    # 异常文本与 traceback 均走中心脱敏，避免凭据/URL userinfo 入日志
+    import traceback as _traceback
+
+    from tg_signer.semantic.security import redact_sensitive_text
+
     context = _safe_request_context(request)
-    logging.getLogger("backend.exception").error(
-        "Unhandled exception on %s %s (client=%s): %s%s",
-        request.method,
-        request.url.path,
-        context["client"],
-        exc,
-        context["query"],
-        exc_info=True,
+    safe_exc = redact_sensitive_text(str(exc))
+    raw_tb = _traceback.format_exc()
+    safe_tb = (
+        redact_sensitive_text(raw_tb) if raw_tb and raw_tb != "NoneType: None\n" else ""
     )
+    try:
+        sanitized_exc_obj: BaseException = type(exc)(safe_exc)
+    except Exception:
+        sanitized_exc_obj = RuntimeError(safe_exc)
+    safe_exc_info = (type(sanitized_exc_obj), sanitized_exc_obj, None)
+    if safe_tb:
+        logging.getLogger("backend.exception").error(
+            "Unhandled exception on %s %s (client=%s): %s%s\n%s",
+            request.method,
+            request.url.path,
+            context["client"],
+            safe_exc,
+            context["query"],
+            safe_tb,
+            exc_info=safe_exc_info,
+        )
+    else:
+        logging.getLogger("backend.exception").error(
+            "Unhandled exception on %s %s (client=%s): %s%s",
+            request.method,
+            request.url.path,
+            context["client"],
+            safe_exc,
+            context["query"],
+            exc_info=safe_exc_info,
+        )
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={"detail": "Internal Server Error"},
@@ -489,6 +515,18 @@ async def on_startup() -> None:
     )
 
     ensure_data_dirs(settings)
+    try:
+        from backend.utils.paths import tighten_data_permissions
+
+        tightened = tighten_data_permissions(settings)
+        if tightened:
+            logging.getLogger("backend.startup").info(
+                "已收敛 %d 个数据目录/敏感文件权限为仅属主访问", tightened
+            )
+    except Exception as exc:
+        logging.getLogger("backend.startup").warning(
+            "收敛数据目录权限异常（可忽略）: %s", exc
+        )
     try:
         from backend.services.config import get_config_service
         from backend.services.config_mixins import apply_global_settings_to_env

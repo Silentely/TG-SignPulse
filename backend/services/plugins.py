@@ -519,19 +519,17 @@ def _enforce_plugin_security_check(
 
 
 def _sanitize_traceback(tb_str: str) -> str:
-    """脱敏 traceback 中的物理工作区路径与敏感凭据。"""
+    """脱敏 traceback 中的物理工作区路径与敏感凭据（接入中心脱敏规则）。"""
     if not tb_str:
         return ""
+    from tg_signer.semantic.security import redact_sensitive_text
+
     base_dir = str(Path.cwd())
     sanitized = tb_str.replace(base_dir, "<project>")
     sanitized = re.sub(
         r"\b\d{8,10}:[A-Za-z0-9_-]{30,40}\b", "<TOKEN_REDACTED>", sanitized
     )
-    sanitized = re.sub(
-        r"""(?i)(token|secret|password|api_key)=['"][^'"]+['"]""",
-        r"\1='<REDACTED>'",
-        sanitized,
-    )
+    sanitized = redact_sensitive_text(sanitized)
     if len(sanitized) > 4000:
         sanitized = sanitized[:4000] + "\n... [Traceback truncated]"
     return sanitized
@@ -1851,7 +1849,10 @@ class PluginService:
                 err_str = f"插件执行超时（沙箱限制 {timeout_display} 秒）"
                 captured_logs.append(f"[error] {err_str}")
             else:
-                err_str = f"插件执行异常: {plugin_res.error}"
+                from tg_signer.semantic.security import redact_sensitive_text
+
+                safe_plugin_error = redact_sensitive_text(str(plugin_res.error or ""))
+                err_str = f"插件执行异常: {safe_plugin_error}"
                 if not tb_str:
                     tb_str = _sanitize_traceback(plugin_res.error or "")
                 captured_logs.append(f"[error] {err_str}")
@@ -1865,6 +1866,10 @@ class PluginService:
                     except (ValueError, TypeError):
                         pass
 
+        from tg_signer.semantic.security import redact_sensitive_text
+
+        safe_logs = [redact_sensitive_text(str(line)) for line in captured_logs]
+        safe_err = redact_sensitive_text(err_str) if err_str else err_str
         duration_ms = round((time.perf_counter() - start_t) * 1000, 2)
         return PluginTestResponse(
             name=name,
@@ -1883,9 +1888,9 @@ class PluginService:
             ),
             sent_messages=sent_records,
             reacted_emojis=reacted_records,
-            logs=captured_logs,
+            logs=safe_logs,
             duration_ms=duration_ms,
-            error=err_str,
+            error=safe_err,
             traceback=tb_str,
             error_line=error_line,
             param_warnings=param_warnings,

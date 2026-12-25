@@ -181,7 +181,7 @@ class TestEntrypointPrivilegeDrop:
         assert result.returncode == 0, result.stderr
         calls = _logged(log)
         assert any(c.startswith("chown -R 10001:10001") for c in calls)
-        assert f"gosu 10001:10001 chmod -R u+rwX {data_dir}" in calls
+        assert f"gosu 10001:10001 chmod -R u+rwX,go-rwx {data_dir}" in calls
         assert f"gosu 10001:10001 chmod 0700 {data_dir / '.tg-signpulse-temp'}" in calls
         assert any(c.startswith("gosu 10001:10001 tini -- uvicorn ") for c in calls)
         assert any(c.startswith("uvicorn ") for c in calls)
@@ -270,3 +270,7 @@ class TestEntrypointPrivilegeDrop:
         bare_exec = re.findall(r"exec\s+(?:tini\s+--\s+)?uvicorn\b", joined)
         assert not bare_exec, f"root 分支存在未降权的裸 exec uvicorn: {bare_exec}"
         assert "gosu" in joined, "root 分支必须经 gosu 降权"
+
+    def test_entrypoint_sets_umask_077(self):
+        text = ENTRYPOINT.read_text(encoding="utf-8")
+        assert "umask 077" in text

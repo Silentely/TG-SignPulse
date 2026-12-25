@@ -7,7 +7,6 @@ source of truth for execution semantics.
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import time
@@ -245,37 +244,15 @@ class WaitCondition:
         )
 
 
-_SENSITIVE_KEY_TOKENS = (
-    "api_key",
-    "apikey",
-    "api_hash",
-    "session_string",
-    "bot_token",
-    "token",
-    "password",
-    "secret",
-    "authorization",
-    "cookie",
-    "credential",
-)
-
-
 def scrub_snapshot_secrets(value: Any) -> Any:
-    """Recursively strip or mask credential-like fields before snapshot/checkpoint storage."""
-    if isinstance(value, Mapping):
-        cleaned: Dict[str, Any] = {}
-        for k, v in value.items():
-            key_lower = str(k).strip().lower()
-            if any(tok in key_lower for tok in _SENSITIVE_KEY_TOKENS):
-                cleaned[str(k)] = "***REDACTED***" if v not in (None, "") else v
-            else:
-                cleaned[str(k)] = scrub_snapshot_secrets(v)
-        return cleaned
-    if isinstance(value, list):
-        return [scrub_snapshot_secrets(item) for item in value]
-    if isinstance(value, tuple):
-        return [scrub_snapshot_secrets(item) for item in value]
-    return copy.deepcopy(value)
+    """Recursively strip or mask credential-like fields and embedded secrets before snapshot/checkpoint storage."""
+    from tg_signer.semantic.security import redact_sensitive_mapping
+
+    return redact_sensitive_mapping(
+        value,
+        replacement="***REDACTED***",
+        preserve_empty=True,
+    )
 
 
 @dataclass(frozen=True)

@@ -996,29 +996,43 @@ async def _runner_handle_error(
     _run_id_tag = f" [run_id={state.get('run_id')}]" if state.get("run_id") else ""
 
     from backend.services.sign_task_notify import friendly_error_message
+    from tg_signer.semantic.security import redact_sensitive_text
 
     # 原始异常摘要用于失败分类（关键词匹配）与服务日志；
     # 面向面板历史的 error_msg 走友好映射，内部 run_id 不混入用户可见文案
-    raw_summary = safe_exception_summary(e, 300)
+    raw_summary = redact_sensitive_text(safe_exception_summary(e, 300))
     _set_ctx(state, "error_raw", raw_summary)
     error_msg = f"任务执行出错: {friendly_error_message(raw_summary)}"
     _set_ctx(state, "error_msg", error_msg)
     svc._append_active_log(state["task_key"], error_msg)
 
     _tb = traceback.format_exc()
-    _safe_tb = safe_traceback_preview(_tb, max_lines=6, max_line_chars=200)
+    _redacted_tb = (
+        redact_sensitive_text(_tb) if _tb and _tb != "NoneType: None\n" else ""
+    )
+    _safe_tb = safe_traceback_preview(_redacted_tb, max_lines=6, max_line_chars=200)
     if _safe_tb:
         for _line in _safe_tb.splitlines():
             svc._append_active_log(state["task_key"], f"  {_line}")
 
-    _service_logger.error(
-        "任务执行出错%s [%s/%s]: %s",
-        _run_id_tag,
-        state["account_name"],
-        state["task_name"],
-        e,
-        exc_info=True,
-    )
+    safe_exc_text = redact_sensitive_text(str(e))
+    if _redacted_tb:
+        _service_logger.error(
+            "任务执行出错%s [%s/%s]: %s\n%s",
+            _run_id_tag,
+            state["account_name"],
+            state["task_name"],
+            safe_exc_text,
+            _redacted_tb,
+        )
+    else:
+        _service_logger.error(
+            "任务执行出错%s [%s/%s]: %s",
+            _run_id_tag,
+            state["account_name"],
+            state["task_name"],
+            safe_exc_text,
+        )
 
 
 async def _runner_trigger_chained_task(

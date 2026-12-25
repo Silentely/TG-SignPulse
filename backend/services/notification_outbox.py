@@ -92,8 +92,10 @@ class NotificationOutbox:
             else get_settings().resolve_workdir() / "notification_outbox.db"
         )
         self.max_records = max(1, max_records)
+        from tg_signer.atomic_io import ensure_private_dir, ensure_sqlite_permissions
+
         self.retention_seconds = max(0, retention_seconds)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        ensure_private_dir(self.path.parent, 0o700)
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("""CREATE TABLE IF NOT EXISTS notification_outbox (
@@ -110,6 +112,7 @@ class NotificationOutbox:
             db.execute(
                 "CREATE INDEX IF NOT EXISTS ix_notification_retention ON notification_outbox(state, updated_at)"
             )
+        ensure_sqlite_permissions(self.path, 0o600)
 
     @contextmanager
     def _connect(self):

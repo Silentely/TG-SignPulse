@@ -43,8 +43,14 @@ class PluginStore:
                 self.db_path = Path.cwd() / "data" / "plugin_storage.db"
 
         try:
-            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            from tg_signer.atomic_io import (
+                ensure_private_dir,
+                ensure_sqlite_permissions,
+            )
+
+            ensure_private_dir(self.db_path.parent, 0o700)
             self._init_db()
+            ensure_sqlite_permissions(self.db_path, 0o600)
         except Exception as e:
             _logger.warning("初始化插件持久化存储失败 (%s): %s", self.db_path, e)
 

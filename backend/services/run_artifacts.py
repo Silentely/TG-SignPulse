@@ -8,11 +8,10 @@ from pathlib import Path
 from typing import Any
 
 from tg_signer.atomic_io import path_write_lock, read_json_safe, write_json_atomic
-from tg_signer.semantic.security import redact_sensitive_text
+from tg_signer.semantic.security import redact_sensitive_mapping
 
 MAX_ARTIFACTS = 1000
 MAX_ARTIFACT_BYTES = 524288
-_SECRET_KEY = re.compile(r"secret|token|password|session|api.?key|credential", re.I)
 
 
 def artifact_root() -> Path:
@@ -22,18 +21,13 @@ def artifact_root() -> Path:
 
 
 def redact_artifact(value: Any) -> Any:
-    if isinstance(value, dict):
-        return {
-            str(k): "[REDACTED]" if _SECRET_KEY.search(str(k)) else redact_artifact(v)
-            for k, v in value.items()
-        }
-    if isinstance(value, (list, tuple)):
-        return [redact_artifact(v) for v in value[:500]]
-    if isinstance(value, str):
-        return redact_sensitive_text(value[:2000])
-    if value is None or isinstance(value, (bool, int, float)):
-        return value
-    return "[UNSERIALIZABLE]"
+    return redact_sensitive_mapping(
+        value,
+        replacement="[REDACTED]",
+        max_list_items=500,
+        max_str_chars=2000,
+        unserializable_placeholder="[UNSERIALIZABLE]",
+    )
 
 
 def _artifact_path(run_id: str) -> Path:

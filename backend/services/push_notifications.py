@@ -882,6 +882,9 @@ def _validate_apprise_url(url: str) -> str:
 
 
 async def _deliver_apprise(url: str, title: str, body: str, timeout: float) -> bool:
+    from tg_signer.core.plugin_host import build_sanitized_worker_env
+
+    worker_env = build_sanitized_worker_env()
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
@@ -889,6 +892,7 @@ async def _deliver_apprise(url: str, title: str, body: str, timeout: float) -> b
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL,
+        env=worker_env,
     )
     try:
         payload = json.dumps((url, title, body)).encode("utf-8")

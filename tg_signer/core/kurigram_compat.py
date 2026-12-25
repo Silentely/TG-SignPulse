@@ -88,12 +88,18 @@ def register_flood_wait_observer(
 
 def connect_session_sqlite(*args: Any, **kwargs: Any) -> sqlite3.Connection:
     """Connect to a Pyrogram session SQLite file with >=30s timeout without patching global sqlite3."""
+    from tg_signer.atomic_io import ensure_sqlite_permissions
+
     if "timeout" in kwargs:
         if kwargs["timeout"] < 30:
             kwargs["timeout"] = 30
     else:
         kwargs["timeout"] = 30
-    return _ORIGINAL_SQLITE3_CONNECT(*args, **kwargs)
+    conn = _ORIGINAL_SQLITE3_CONNECT(*args, **kwargs)
+    db_target = args[0] if args else kwargs.get("database")
+    if db_target is not None:
+        ensure_sqlite_permissions(db_target, 0o600)
+    return conn
 
 
 def _patch_storage_open(storage_cls: Any) -> None:
@@ -104,6 +110,8 @@ def _patch_storage_open(storage_cls: Any) -> None:
     async def _patched_open(self: Any) -> Any:
         if getattr(self, "in_memory", False):
             return await original_open(self)
+
+        from tg_signer.atomic_io import ensure_sqlite_permissions
 
         path = self.database
         file_exists = hasattr(path, "is_file") and path.is_file()
@@ -121,6 +129,7 @@ def _patch_storage_open(storage_cls: Any) -> None:
         result = self.create() if not file_exists else self.update()
         if inspect.isawaitable(result):
             await result
+        ensure_sqlite_permissions(str(path), 0o600)
 
     _patched_open._tg_signpulse_wal_patched = True  # type: ignore[attr-defined]
     storage_cls.open = _patched_open

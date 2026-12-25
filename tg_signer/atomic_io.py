@@ -4,6 +4,7 @@ import contextlib
 import json
 import logging
 import os
+import stat
 import tempfile
 import threading
 import weakref
@@ -11,6 +12,52 @@ from pathlib import Path
 from typing import Any
 
 _logger = logging.getLogger("tg_signer.atomic_io")
+
+SQLITE_AUX_SUFFIXES = ("-wal", "-shm", "-journal")
+
+
+def ensure_private_dir(path: Any, mode: int = 0o700) -> Path:
+    """创建目录并将权限收敛为仅属主可访问（默认 0o700，POSIX 下跳过符号链接）。"""
+    target = Path(path)
+    target.mkdir(parents=True, exist_ok=True)
+    if os.name == "posix" and not target.is_symlink():
+        with contextlib.suppress(OSError):
+            if stat.S_IMODE(target.stat().st_mode) != mode:
+                os.chmod(target, mode)
+    return target
+
+
+def ensure_private_file(path: Any, mode: int = 0o600) -> bool:
+    """将既有普通文件权限收敛为仅属主可读写（默认 0o600）；发生变更返回 True。"""
+    target = Path(path)
+    if os.name != "posix" or not target.exists() or target.is_symlink():
+        return False
+    try:
+        st = target.stat()
+        if not stat.S_ISREG(st.st_mode):
+            return False
+        if stat.S_IMODE(st.st_mode) != mode:
+            os.chmod(target, mode)
+            return True
+    except OSError:
+        return False
+    return False
+
+
+def ensure_sqlite_permissions(db_path: Any, mode: int = 0o600) -> int:
+    """收敛 SQLite 主库及 -wal/-shm/-journal 辅助文件权限为 mode，返回变更数量。"""
+    raw = str(db_path)
+    if not raw or raw == ":memory:" or raw.startswith("file::memory:"):
+        return 0
+    base = Path(raw)
+    changed = 0
+    if ensure_private_file(base, mode):
+        changed += 1
+    for suffix in SQLITE_AUX_SUFFIXES:
+        if ensure_private_file(Path(raw + suffix), mode):
+            changed += 1
+    return changed
+
 
 # 按路径的写锁注册表：保护「读-改-写」序列的原子性。
 # 仅靠单次原子 rename 只能保证不写坏文件，但两个线程各自 read→mutate→write

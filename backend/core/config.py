@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import contextlib
 import os
-import secrets
 from functools import lru_cache
 from pathlib import Path
 from typing import Mapping, Optional
@@ -69,6 +67,8 @@ def _read_path_env(env: Mapping[str, str], *names: str) -> Optional[Path]:
 
 
 def get_default_secret_key(env: Optional[Mapping[str, str]] = None) -> str:
+    from tg_signer.security import resolve_secret_key
+
     env_map = env or os.environ
     env_secret = _read_env(env_map, "APP_SECRET_KEY")
     if env_secret:
@@ -78,24 +78,7 @@ def get_default_secret_key(env: Optional[Mapping[str, str]] = None) -> str:
     base_dir = data_dir or get_initial_data_dir()
     if str(base_dir) == "/data":
         base_dir = get_writable_base_dir()
-    base_dir.mkdir(parents=True, exist_ok=True)
-    secret_file = base_dir / ".app_secret_key"
-
-    try:
-        existing = secret_file.read_text(encoding="utf-8").strip()
-        if existing:
-            return existing
-    except OSError:
-        pass
-
-    generated = secrets.token_urlsafe(48)
-    try:
-        secret_file.write_text(generated, encoding="utf-8")
-        with contextlib.suppress(OSError):
-            os.chmod(secret_file, 0o600)
-    except OSError:
-        pass
-    return generated
+    return resolve_secret_key(env_map, data_dir=base_dir, create_if_missing=True)
 
 
 class Settings(BaseModel):

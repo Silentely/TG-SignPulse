@@ -118,19 +118,46 @@ def validate_ssrf_and_host(
     return True, ""
 
 
-def redact_sensitive_text(text: str, key: str | None = None) -> str:
-    """脱敏字符串中的密钥、Token 与认证凭据，绝不泄露 key。
+_URL_USERINFO_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@]+)@")
+_TG_BOT_URL_RE = re.compile(
+    r"(https?://api\.telegram\.org/bot)([^/\s?]+)", re.IGNORECASE
+)
+_TG_BOT_TOKEN_RE = re.compile(r"(?<!\d)\d{6,12}:[A-Za-z0-9_-]{25,}")
+_BARK_URL_RE = re.compile(r"(https?://api\.day\.app/)([^/\s?]+)", re.IGNORECASE)
+_DISCORD_WEBHOOK_RE = re.compile(
+    r"(https?://(?:discord(?:app)?\.com)/api/webhooks/)([^/\s?]+)/([^/\s?]+)",
+    re.IGNORECASE,
+)
+_SLACK_WEBHOOK_RE = re.compile(
+    r"(https?://hooks\.slack\.com/services/)([^\s?#]+)", re.IGNORECASE
+)
+_FEISHU_WEBHOOK_RE = re.compile(
+    r"(https?://open\.(?:feishu\.cn|larksuite\.com)/open-apis/bot/v2/hook/)([^/\s?#]+)",
+    re.IGNORECASE,
+)
+_QUERY_SECRET_RE = re.compile(
+    r"([?&](?:access_token|token|secret_token|sendkey|key|api_key|apikey|secret|password|passwd|auth)=)([^&\s#]+)",
+    re.IGNORECASE,
+)
+_SESSION_STRING_ASSIGN_RE = re.compile(
+    r"(?i)(\bsession[_-]?string\s*[:=]\s*['\"]?)([A-Za-z0-9+/=_-]{16,})"
+)
+_COOKIE_HEADER_RE = re.compile(r"(?i)(\b(?:set-cookie|cookie)\s*[:=]\s*)([^\r\n]+)")
+_AUTH_HEADER_RE = re.compile(
+    r"(?i)(\b(?:proxy-authorization|authorization)\s*[:=]\s*(?:(?:Bearer|Basic|Token|Digest)\s+)?)([^\s'\"\\,;{}]+)"
+)
 
-    覆盖场景：
-    - 精确传入的 key 及其 Base64 / URL-Safe Base64 变体
-    - Bearer tokens 与 sk-* 密钥
-    - {"password": "..."}、{\"password\": \"...\"} 等 JSON / Dict 格式（支持转义引号）
-    - apiKey: "..."、password: hunter2 等冒号/等号赋值格式（支持无引号）
-    - secret=opaque 等 query / assignment 格式
-    """
+SENSITIVE_KEY_PATTERN = re.compile(
+    r"secret|token|password|passwd|session|api[_-]?key|api[_-]?hash|credential|authorization|cookie|proxy|webhook|bark_url|apprise_url",
+    re.IGNORECASE,
+)
+
+
+def redact_sensitive_text(text: str, key: str | None = None) -> str:
+    """统一中心文本脱敏：覆盖密钥、Token、URL userinfo、Webhook、Bot Token、Session、Authorization/Cookie。"""
     if not text:
         return ""
-    result = text
+    result = str(text)
     # 精确匹配传入的 api_key 及其 Base64 / URL-Safe 变体
     if key and len(key.strip()) >= 4:
         clean_k = key.strip()
@@ -145,37 +172,122 @@ def redact_sensitive_text(text: str, key: str | None = None) -> str:
         except Exception:
             pass
 
-    # Bearer tokens 脱敏
+    # 1. URL userinfo 与 Webhook / Bot URL 路径及查询参数凭据
+    result = _URL_USERINFO_RE.sub(r"\1[REDACTED]@", result)
+    result = _TG_BOT_URL_RE.sub(r"\1[REDACTED]", result)
+    result = _BARK_URL_RE.sub(r"\1[REDACTED]", result)
+    result = _DISCORD_WEBHOOK_RE.sub(r"\1[REDACTED]/[REDACTED]", result)
+    result = _SLACK_WEBHOOK_RE.sub(r"\1[REDACTED]", result)
+    result = _FEISHU_WEBHOOK_RE.sub(r"\1[REDACTED]", result)
+    result = _QUERY_SECRET_RE.sub(r"\1[REDACTED]", result)
+
+    # 2. 独立 Telegram Bot Token 与 Session String 赋值
+    result = _TG_BOT_TOKEN_RE.sub("[REDACTED_BOT_TOKEN]", result)
+    result = _SESSION_STRING_ASSIGN_RE.sub(r"\1[REDACTED]", result)
+
+    # 3. Authorization / Cookie 头、Bearer tokens 与 sk-* 密钥
+    result = _AUTH_HEADER_RE.sub(r"\1[REDACTED]", result)
     result = re.sub(
         r"(Bearer\s+)[A-Za-z0-9_\-\.]{6,}",
         r"\1[REDACTED]",
         result,
         flags=re.IGNORECASE,
     )
-    # sk- 前缀密钥脱敏
+    result = _COOKIE_HEADER_RE.sub(
+        lambda m: f"{m.group(1)}[REDACTED]" if "=" in m.group(2) else m.group(0),
+        result,
+    )
     result = re.sub(r"sk-[A-Za-z0-9_\-]{8,}", "[REDACTED]", result)
 
-    # JSON/Dict 结构脱敏：支持普通引号与转义引号 ({\"password\": \"secret\"})
+    # 4. JSON/Dict 结构脱敏：支持普通引号与转义引号 ({\"password\": \"secret\"})
     def _redact_quoted(match: re.Match) -> str:
         prefix = match.group(1)
         val = match.group(2)
+        if "<TOKEN_REDACTED>" in val or "[REDACTED" in val:
+            return match.group(0)
         m_quote = re.match(r'^(?:\\*["\'])', val)
         quote = m_quote.group(0) if m_quote else '"'
         return f"{prefix}{quote}[REDACTED]{quote}"
 
     result = re.sub(
-        r'(?i)((?:\\*["\'])?(?:api[_-]?key|apiKey|password|passwd|token|secret|access[_-]?token|accessToken|client[_-]?secret|clientSecret)(?:\\*["\'])?\s*[:=]\s*)((?:\\*["\'])[^"\'\\]*(?:\\*["\']))',
+        r'(?i)((?:\\*["\'])?(?:api[_-]?key|apiKey|api[_-]?hash|password|passwd|secret[_-]?token|bot[_-]?token|auth[_-]?token|token|secret|access[_-]?token|accessToken|client[_-]?secret|clientSecret|session[_-]?string|cookie|authorization)(?:\\*["\'])?\s*[:=]\s*)((?:\\*["\'])[^"\'\\]*(?:\\*["\']))',
         _redact_quoted,
         result,
     )
 
-    # 赋值结构脱敏（支持 = 与 :，支持无引号值如 password: hunter2 或 secret=opaque）
+    # 5. 赋值结构脱敏（支持 = 与 :，支持无引号值如 password: hunter2 或 secret_token=opaque）
     result = re.sub(
-        r'(?i)(\b(?:api[_-]?key|apiKey|password|passwd|token|secret|access[_-]?token|accessToken|client[_-]?secret|clientSecret)\s*[:=]\s*)([^\s"\'\\,;{}]+)',
+        r'(?i)(\b(?:api[_-]?key|apiKey|api[_-]?hash|password|passwd|secret[_-]?token|bot[_-]?token|auth[_-]?token|token|secret|access[_-]?token|accessToken|client[_-]?secret|clientSecret|session[_-]?string)\s*[:=]\s*)([^\s"\'\\,;{}]+)',
         r"\1[REDACTED]",
         result,
     )
     return result
+
+
+def redact_sensitive_mapping(
+    value: Any,
+    *,
+    replacement: str = "[REDACTED]",
+    preserve_empty: bool = False,
+    max_list_items: int | None = None,
+    max_str_chars: int | None = None,
+    unserializable_placeholder: str | None = None,
+) -> Any:
+    """递归脱敏任意 dict/list/str 结构：按敏感 key 整值替换，其余字符串过中心文本脱敏。"""
+    import copy
+    from collections.abc import Mapping
+    from enum import Enum
+
+    if isinstance(value, Mapping):
+        cleaned: dict[str, Any] = {}
+        for k, v in value.items():
+            key_str = str(k)
+            if SENSITIVE_KEY_PATTERN.search(key_str):
+                if preserve_empty and v in (None, ""):
+                    cleaned[key_str] = v
+                else:
+                    cleaned[key_str] = replacement
+            else:
+                cleaned[key_str] = redact_sensitive_mapping(
+                    v,
+                    replacement=replacement,
+                    preserve_empty=preserve_empty,
+                    max_list_items=max_list_items,
+                    max_str_chars=max_str_chars,
+                    unserializable_placeholder=unserializable_placeholder,
+                )
+        return cleaned
+    if isinstance(value, (list, tuple)):
+        items = value[:max_list_items] if max_list_items is not None else value
+        return [
+            redact_sensitive_mapping(
+                item,
+                replacement=replacement,
+                preserve_empty=preserve_empty,
+                max_list_items=max_list_items,
+                max_str_chars=max_str_chars,
+                unserializable_placeholder=unserializable_placeholder,
+            )
+            for item in items
+        ]
+    if isinstance(value, Enum):
+        if unserializable_placeholder is not None:
+            return (
+                redact_sensitive_text(
+                    value.value[:max_str_chars] if max_str_chars else value.value
+                )
+                if isinstance(value.value, str)
+                else value.value
+            )
+        return value
+    if isinstance(value, str):
+        text = value[:max_str_chars] if max_str_chars is not None else value
+        return redact_sensitive_text(text)
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if unserializable_placeholder is not None:
+        return unserializable_placeholder
+    return copy.deepcopy(value)
 
 
 def truncate_state_if_needed(

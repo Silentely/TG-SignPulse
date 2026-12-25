@@ -77,9 +77,11 @@ def update_global_semaphore(new_limit: int) -> None:
 
 
 def _account_store_path() -> Path:
+    from tg_signer.atomic_io import ensure_private_dir
+
     settings = get_settings()
     session_dir = settings.resolve_session_dir()
-    session_dir.mkdir(parents=True, exist_ok=True)
+    ensure_private_dir(session_dir, 0o700)
     return session_dir / "accounts.json"
 
 
@@ -579,9 +581,11 @@ def replace_session_file(
         if staging_base.suffix != ".session"
         else staging_base
     )
+    from tg_signer.atomic_io import ensure_private_dir, ensure_sqlite_permissions
+
     if not staged.is_file():
         raise FileNotFoundError(f"staging session missing: {staged}")
-    target.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_dir(target.parent, 0o700)
 
     # 先把暂存库的 WAL 尽量合并回主库，避免替换后丢失最新写入
     try:
@@ -611,6 +615,7 @@ def replace_session_file(
             stale.unlink(missing_ok=True)
         except OSError:
             pass
+    ensure_sqlite_permissions(target, 0o600)
 
 
 def cleanup_staging_session(staging_base: Path) -> None:
