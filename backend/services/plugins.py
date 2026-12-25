@@ -19,9 +19,129 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Tuple, Union
 
-from fastapi import HTTPException, status
-from pydantic import BaseModel, Field
-
+from backend.schemas.plugins import (
+    AuditPluginRequest as AuditPluginRequest,
+)
+from backend.schemas.plugins import (
+    AuditPluginResponse as AuditPluginResponse,
+)
+from backend.schemas.plugins import (
+    AuditPluginWarning as AuditPluginWarning,
+)
+from backend.schemas.plugins import (
+    BatchTogglePluginsRequest as BatchTogglePluginsRequest,
+)
+from backend.schemas.plugins import (
+    CheckSyntaxRequest as CheckSyntaxRequest,
+)
+from backend.schemas.plugins import (
+    CheckSyntaxResponse as CheckSyntaxResponse,
+)
+from backend.schemas.plugins import (
+    ClearPluginStorageResponse as ClearPluginStorageResponse,
+)
+from backend.schemas.plugins import (
+    ClonePluginRequest as ClonePluginRequest,
+)
+from backend.schemas.plugins import (
+    CreatePluginRequest as CreatePluginRequest,
+)
+from backend.schemas.plugins import (
+    FormatPluginSourceRequest as FormatPluginSourceRequest,
+)
+from backend.schemas.plugins import (
+    FormatPluginSourceResponse as FormatPluginSourceResponse,
+)
+from backend.schemas.plugins import (
+    ImportBundleResponse as ImportBundleResponse,
+)
+from backend.schemas.plugins import (
+    InstallRemotePluginRequest as InstallRemotePluginRequest,
+)
+from backend.schemas.plugins import (
+    MarketCatalogResponse as MarketCatalogResponse,
+)
+from backend.schemas.plugins import (
+    MarketPluginItem as MarketPluginItem,
+)
+from backend.schemas.plugins import (
+    MarketSourceConfig as MarketSourceConfig,
+)
+from backend.schemas.plugins import (
+    PluginConfigResponse as PluginConfigResponse,
+)
+from backend.schemas.plugins import (
+    PluginDiagnosticsResponse as PluginDiagnosticsResponse,
+)
+from backend.schemas.plugins import (
+    PluginInfo as PluginInfo,
+)
+from backend.schemas.plugins import (
+    PluginLoadErrorItem as PluginLoadErrorItem,
+)
+from backend.schemas.plugins import (
+    PluginManifestItem as PluginManifestItem,
+)
+from backend.schemas.plugins import (
+    PluginMetricsModel as PluginMetricsModel,
+)
+from backend.schemas.plugins import (
+    PluginSourceResponse as PluginSourceResponse,
+)
+from backend.schemas.plugins import (
+    PluginStorageNamespaceData as PluginStorageNamespaceData,
+)
+from backend.schemas.plugins import (
+    PluginStorageRecord as PluginStorageRecord,
+)
+from backend.schemas.plugins import (
+    PluginStorageResponse as PluginStorageResponse,
+)
+from backend.schemas.plugins import (
+    PluginTestRequest as PluginTestRequest,
+)
+from backend.schemas.plugins import (
+    PluginTestResponse as PluginTestResponse,
+)
+from backend.schemas.plugins import (
+    ReloadPluginsResponse as ReloadPluginsResponse,
+)
+from backend.schemas.plugins import (
+    UpdateMarketSourceRequest as UpdateMarketSourceRequest,
+)
+from backend.schemas.plugins import (
+    UpdatePluginConfigRequest as UpdatePluginConfigRequest,
+)
+from backend.schemas.plugins import (
+    UpdatePluginSourceRequest as UpdatePluginSourceRequest,
+)
+from backend.services.plugin_errors import (
+    PluginConflictError as PluginConflictError,
+)
+from backend.services.plugin_errors import (
+    PluginError as PluginError,
+)
+from backend.services.plugin_errors import (
+    PluginForbiddenError as PluginForbiddenError,
+)
+from backend.services.plugin_errors import (
+    PluginInternalError as PluginInternalError,
+)
+from backend.services.plugin_errors import (
+    PluginNotFoundError as PluginNotFoundError,
+)
+from backend.services.plugin_errors import (
+    PluginPayloadTooLargeError as PluginPayloadTooLargeError,
+)
+from backend.services.plugin_errors import (
+    PluginSecurityBlockedError as PluginSecurityBlockedError,
+)
+from backend.services.plugin_errors import (
+    PluginValidationError as PluginValidationError,
+)
+from backend.services.plugin_errors import (
+    plugin_error_for_status,
+)
 from backend.utils.atomic_io import write_text_atomic
 from tg_signer.core.plugin_host import PluginProcessHost
 from tg_signer.core.plugins import (
@@ -163,71 +283,6 @@ def _plugin_test_namespace(chat_id: Union[int, str], plugin_name: str) -> str:
     return f"__test__:{chat_id}:{plugin_name}"
 
 
-class PluginMetricsModel(BaseModel):
-    run_count: int = 0
-    success_count: int = 0
-    failure_count: int = 0
-    last_run_at: Optional[str] = None
-    last_duration_ms: float = 0.0
-    avg_duration_ms: float = 0.0
-    success_rate: float = 0.0
-    last_error: Optional[str] = None
-
-
-class PluginInfo(BaseModel):
-    context_version: int = 1
-    plugin_api: Optional[str] = None
-    min_app_version: Optional[str] = None
-    name: str
-    mode: str
-    description: str = ""
-    version: str = "1.0.0"
-    updated_at: str = ""
-    author: str = ""
-    source_path: Optional[str] = None
-    params_schema: List[Dict[str, Any]] = Field(default_factory=list)
-    enabled: bool = True
-    builtin: bool = False
-    # 运行时从仓库社区目录加载（未复制到本地安装目录）
-    community: bool = False
-    permissions: List[str] = Field(default_factory=list)
-    doc: Optional[str] = None
-    category: Optional[str] = None
-    tags: List[str] = Field(default_factory=list)
-    icon: Optional[str] = None
-    homepage: Optional[str] = None
-    isolation_mode: str = "subprocess"
-    recent_results: List[bool] = Field(default_factory=list)
-    metrics: Optional[PluginMetricsModel] = None
-
-
-class PluginStorageRecord(BaseModel):
-    key: str
-    value: Any
-    expires_at: Optional[float] = None
-    ttl_remaining: Optional[float] = None
-
-
-class PluginStorageNamespaceData(BaseModel):
-    namespace: str
-    is_test: bool = False
-    chat_id: Optional[str] = None
-    records: List[PluginStorageRecord] = Field(default_factory=list)
-
-
-class PluginStorageResponse(BaseModel):
-    plugin_name: str
-    total_records: int
-    namespaces: List[PluginStorageNamespaceData] = Field(default_factory=list)
-
-
-class ClearPluginStorageResponse(BaseModel):
-    success: bool
-    plugin_name: str
-    deleted_count: int
-    message: str
-
-
 def _meta_to_info(p: PluginMeta) -> PluginInfo:
     metrics_data = PluginRegistry.get_metrics(p.name)
     metrics_model = (
@@ -262,232 +317,6 @@ def _meta_to_info(p: PluginMeta) -> PluginInfo:
     )
 
 
-class PluginSourceResponse(BaseModel):
-    name: str
-    version: str = "1.0.0"
-    updated_at: str = ""
-    author: str = ""
-    builtin: bool = False
-    source_path: Optional[str] = None
-    source: str
-
-
-class UpdatePluginSourceRequest(BaseModel):
-    source: str = Field(..., description="更新后的 Python 插件源码")
-    force: bool = Field(default=False, description="是否强制保存存在高危审计警告的源码")
-
-
-class CreatePluginRequest(BaseModel):
-    name: str = Field(
-        ...,
-        pattern=r"^[a-zA-Z0-9_]{3,32}$",
-        description="插件英文标识（3-32位字母数字下划线）",
-    )
-    mode: Literal["reactive", "active"] = "reactive"
-    template: Literal[
-        "basic_reactive",
-        "basic_active",
-        "storage_counter",
-        "regex_extractor",
-        "webhook_alert",
-        "http_api_fetcher",
-        "command_router",
-        "keyword_reply",
-    ] = "basic_reactive"
-    description: str = Field(default="", max_length=200)
-    author: str = Field(default="", max_length=50)
-    version: str = Field(default="1.0.0", pattern=r"^\d+\.\d+\.\d+$")
-
-
-class PluginConfigResponse(BaseModel):
-    name: str
-    params: Dict[str, Any] = Field(default_factory=dict)
-    is_customized: bool = False
-
-
-class UpdatePluginConfigRequest(BaseModel):
-    params: Dict[str, Any] = Field(default_factory=dict)
-
-
-class CheckSyntaxRequest(BaseModel):
-    source: str
-
-
-class CheckSyntaxResponse(BaseModel):
-    valid: bool
-    line: Optional[int] = None
-    column: Optional[int] = None
-    error: Optional[str] = None
-
-
-class AuditPluginRequest(BaseModel):
-    source: str
-
-
-class AuditPluginWarning(BaseModel):
-    line: int
-    column: int
-    severity: str
-    rule: str
-    message: str
-
-
-class AuditPluginResponse(BaseModel):
-    passed: bool
-    score: int = 100
-    risk_level: str = "safe"
-    warnings: List[AuditPluginWarning] = Field(default_factory=list)
-    detected_capabilities: List[str] = Field(default_factory=list)
-    declared_permissions: List[str] = Field(default_factory=list)
-    undeclared_capabilities: List[str] = Field(default_factory=list)
-    can_save_safely: bool = True
-
-
-class FormatPluginSourceRequest(BaseModel):
-    source: str
-
-
-class FormatPluginSourceResponse(BaseModel):
-    formatted: str
-    changed: bool
-    formatter: str = "black"
-    lossy: bool = False
-
-
-class ImportBundleResponse(BaseModel):
-    imported_count: int = 0
-    files: List[str] = Field(default_factory=list)
-    errors: List[str] = Field(default_factory=list)
-
-
-class ClonePluginRequest(BaseModel):
-    new_name: str = Field(
-        ..., pattern=r"^[a-zA-Z0-9_]{3,32}$", description="新插件标识"
-    )
-    description: Optional[str] = Field(default=None, max_length=200)
-
-
-class BatchTogglePluginsRequest(BaseModel):
-    enabled: bool = Field(..., description="是否批量启用自定义插件")
-
-
-class PluginLoadErrorItem(BaseModel):
-    file_path: str
-    plugin_name: str
-    error_type: str
-    error_message: str
-    missing_module: Optional[str] = None
-    suggested_command: Optional[str] = None
-    timestamp: str = ""
-
-
-class PluginDiagnosticsResponse(BaseModel):
-    total_loaded: int
-    total_errors: int
-    load_errors: List[PluginLoadErrorItem]
-
-
-class ReloadPluginsResponse(BaseModel):
-    count: int
-    plugins: List[PluginInfo]
-
-
-class PluginTestRequest(BaseModel):
-    text: str = Field(default="", description="模拟接收到的 Telegram 消息文本")
-    params: Dict[str, Any] = Field(default_factory=dict, description="插件自定义参数")
-    reset_storage: bool = Field(
-        default=False, description="测试前是否重置测试命名空间内的持久化存储"
-    )
-    chat_id: Optional[Union[int, str]] = Field(default=None, description="模拟会话 ID")
-    sender_name: Optional[str] = Field(default=None, description="模拟发送者名称")
-    timeout: Optional[float] = Field(
-        default=None,
-        gt=0,
-        le=300,
-        description="单次测试最大超时时间(秒)，范围 (0, 300]",
-    )
-
-
-PluginInfo.update_forward_refs()
-
-
-PluginTestRequest.update_forward_refs()
-
-
-class PluginTestResponse(BaseModel):
-    outcome: str = "unknown"
-    outputs: Dict[str, Any] = Field(default_factory=dict)
-    evidence: List[Dict[str, Any]] = Field(default_factory=list)
-    name: str
-    mode: str = "reactive"
-    success: bool
-    handled: bool
-    isolation: str = "in_process"
-    killed: bool = False
-    reply_text: Optional[str] = None
-    sent_messages: List[str] = Field(default_factory=list)
-    reacted_emojis: List[str] = Field(default_factory=list)
-    logs: List[str] = Field(default_factory=list)
-    duration_ms: float = 0.0
-    error: Optional[str] = None
-    traceback: Optional[str] = None
-    error_line: Optional[int] = None
-    param_warnings: List[str] = Field(default_factory=list)
-
-
-class MarketPluginItem(BaseModel):
-    plugin_api: Optional[str] = None
-    id: str
-    name: str
-    version: str
-    mode: str = "reactive"
-    category: str = "utility"
-    description: str = ""
-    author: str = ""
-    homepage: Optional[str] = None
-    icon: Optional[str] = "puzzle"
-    tags: List[str] = Field(default_factory=list)
-    min_app_version: Optional[str] = "1.8.0"
-    permissions: List[str] = Field(default_factory=list)
-    params_schema: List[Dict[str, Any]] = Field(default_factory=list)
-    download_url: str
-    sha256: Optional[str] = None
-    size: int = 0
-    readme: Optional[str] = None
-    updated_at: Optional[str] = None
-    installed: bool = False
-    installed_version: Optional[str] = None
-    installed_is_builtin: bool = False
-    # 插件当前是否已从仓库社区目录加载（未复制到本地安装目录）
-    loaded: bool = False
-    # 插件当前是否已在运行时注册表中（区分「已安装但未加载」与仓库目录加载）
-    runtime_loaded: bool = False
-    # 插件当前是否处于启用状态（社区开关关闭时会为 False）
-    runtime_enabled: bool = False
-    status: Literal["not_installed", "loaded", "installed", "upgradable"] = (
-        "not_installed"
-    )
-
-
-class MarketSourceConfig(BaseModel):
-    source_type: Literal["github", "jsdelivr", "ghproxy", "local", "custom"]
-    custom_url: Optional[str] = None
-    active_url: str
-
-
-class UpdateMarketSourceRequest(BaseModel):
-    source_type: Literal["github", "jsdelivr", "ghproxy", "local", "custom"]
-    custom_url: Optional[str] = None
-
-
-class MarketCatalogResponse(BaseModel):
-    total: int
-    source_type: str
-    source_url: str
-    plugins: List[MarketPluginItem]
-    cached: bool = False
-
-
 def _reload_plugins_preserving_state() -> None:
     """重新静态扫描解析插件目录元数据并完整保留持久化的启停状态（零执行）。"""
     # 重载只刷新注册表；仍存在的插件保留运行指标与调用历史
@@ -510,12 +339,19 @@ def reload_plugins_registry() -> None:
 
 
 def _enforce_plugin_security_check(
-    source_code: str, file_label: str = "插件"
+    source_code: str, file_label: str = "插件", *, force: bool = True
 ) -> Dict[str, Any]:
     """统一插件安全审查拦截门禁。"""
     from backend.services.plugin_security_gate import enforce_plugin_security
 
-    return enforce_plugin_security(source_code, force=True)
+    try:
+        return enforce_plugin_security(source_code, force=force)
+    except PluginError:
+        raise
+    except Exception as exc:
+        if hasattr(exc, "status_code") and hasattr(exc, "detail"):
+            raise plugin_error_for_status(int(exc.status_code), exc.detail) from exc
+        raise
 
 
 def _sanitize_traceback(tb_str: str) -> str:
@@ -756,13 +592,12 @@ async def _do_install_market_plugin(
     plugin_id: str, is_update: bool = False
 ) -> PluginInfo:
     if not PLUGIN_ID_REGEX.match(plugin_id):
-        raise HTTPException(status_code=400, detail="无效的插件标识符")
+        raise PluginValidationError("无效的插件标识符")
 
     # 市场插件属于社区代码，安装/更新与加载共用同一个显式信任开关
     if not PluginRegistry.allow_community_plugins():
-        raise HTTPException(
-            status_code=409,
-            detail="社区插件加载已关闭，请先在「扩展插件」页开启「允许加载社区插件」",
+        raise PluginConflictError(
+            "社区插件加载已关闭，请先在「扩展插件」页开启「允许加载社区插件」"
         )
 
     catalog_data, source_type, _, _ = await _fetch_market_catalog(refresh=False)
@@ -770,9 +605,7 @@ async def _do_install_market_plugin(
         (p for p in catalog_data.get("plugins", []) if p.get("id") == plugin_id), None
     )
     if not matched_item:
-        raise HTTPException(
-            status_code=404, detail=f"未在插件市场中找到标识为 '{plugin_id}' 的插件"
-        )
+        raise PluginNotFoundError(f"未在插件市场中找到标识为 '{plugin_id}' 的插件")
     from tg_signer.core.plugins import validate_plugin_compatibility
 
     try:
@@ -781,17 +614,13 @@ async def _do_install_market_plugin(
             plugin_api=matched_item.get("plugin_api"),
         )
     except ValueError as exc:
-        raise HTTPException(
-            status_code=409, detail={"code": str(exc), "plugin_id": plugin_id}
-        ) from exc
+        raise PluginConflictError({"code": str(exc), "plugin_id": plugin_id}) from exc
 
     installed_plugins = PluginRegistry.list_plugins()
     if plugin_id in installed_plugins:
         existing = installed_plugins[plugin_id]
         if is_builtin_plugin_path(existing.source_path):
-            raise HTTPException(
-                status_code=403, detail="该插件为系统内置插件，禁止覆盖或修改"
-            )
+            raise PluginForbiddenError("该插件为系统内置插件，禁止覆盖或修改")
 
     download_url = str(matched_item.get("download_url", ""))
     archive_bytes: Optional[bytes] = None
@@ -808,14 +637,12 @@ async def _do_install_market_plugin(
             plugin_id, str(matched_item.get("version") or "1.0.0")
         )
         if archive_bytes is None:
-            raise HTTPException(
-                status_code=404, detail="本地市场未找到该插件的安装归档包"
-            )
+            raise PluginNotFoundError("本地市场未找到该插件的安装归档包")
     else:
         try:
             pinned_ip, hostname = validate_public_http_url(download_url)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=f"下载地址不安全: {exc}")
+            raise PluginValidationError(f"下载地址不安全: {exc}")
 
         from urllib.parse import urlparse
 
@@ -851,52 +678,44 @@ async def _do_install_market_plugin(
                     request_kwargs["extensions"] = {"sni_hostname": hostname}
                 async with client.stream("GET", request_url, **request_kwargs) as resp:
                     if resp.status_code != 200:
-                        raise HTTPException(
-                            status_code=400,
-                            detail=f"下载插件包失败: HTTP {resp.status_code}",
+                        raise PluginValidationError(
+                            f"下载插件包失败: HTTP {resp.status_code}"
                         )
                     max_bytes = 10 * 1024 * 1024
                     content_length = resp.headers.get("content-length")
                     if content_length and int(content_length) > max_bytes:
-                        raise HTTPException(
-                            status_code=413,
-                            detail="插件安装包大小超过 10MB 限制",
-                        )
+                        raise PluginPayloadTooLargeError("插件安装包大小超过 10MB 限制")
                     chunks: list[bytes] = []
                     total_bytes = 0
                     async for chunk in resp.aiter_bytes():
                         total_bytes += len(chunk)
                         if total_bytes > max_bytes:
-                            raise HTTPException(
-                                status_code=413,
-                                detail="插件安装包大小超过 10MB 限制",
+                            raise PluginPayloadTooLargeError(
+                                "插件安装包大小超过 10MB 限制"
                             )
                         chunks.append(chunk)
                     archive_bytes = b"".join(chunks)
-        except HTTPException:
+        except PluginError:
             raise
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"拉取远程插件包异常: {exc}")
+            raise PluginValidationError(f"拉取远程插件包异常: {exc}")
 
     if not PLUGIN_ID_REGEX.match(plugin_id):
-        raise HTTPException(status_code=400, detail="无效的插件标识符")
+        raise PluginValidationError("无效的插件标识符")
 
     expected_sha = str(matched_item.get("sha256") or "").strip()
     # 失败关闭：目录项缺 sha256（或为空串）时直接拒绝，而不是跳过完整性校验。
     # 本地市场目录由 _get_local_marketplace_catalog 兜底 setdefault("sha256", "")，
     # 旧目录会因此全部为空串——那种情况下宁可拒绝安装，也不放行未校验的包。
     if not expected_sha:
-        raise HTTPException(
-            status_code=400,
-            detail="市场目录缺少 sha256 摘要，拒绝安装（完整性无法校验）",
+        raise PluginValidationError(
+            "市场目录缺少 sha256 摘要，拒绝安装（完整性无法校验）"
         )
     if not archive_bytes:
-        raise HTTPException(status_code=400, detail="插件安装包内容为空")
+        raise PluginValidationError("插件安装包内容为空")
     computed_sha = hashlib.sha256(archive_bytes).hexdigest()
     if computed_sha.lower() != expected_sha.lower():
-        raise HTTPException(
-            status_code=400, detail="插件安装包完整性校验失败 (SHA-256 不匹配)"
-        )
+        raise PluginValidationError("插件安装包完整性校验失败 (SHA-256 不匹配)")
 
     custom_dir = _get_custom_plugins_dir()
     custom_dir.mkdir(parents=True, exist_ok=True)
@@ -906,7 +725,7 @@ async def _do_install_market_plugin(
     try:
         target_plugin_dir.relative_to(custom_dir_resolved)
     except ValueError:
-        raise HTTPException(status_code=400, detail="非法的插件目录路径")
+        raise PluginValidationError("非法的插件目录路径")
 
     # 使用系统临时目录进行解压与 AST 审计，彻底避免在插件扫描目录下留下临时文件
     with tempfile.TemporaryDirectory(prefix=f"market_{plugin_id}_") as stage_tmp:
@@ -921,14 +740,10 @@ async def _do_install_market_plugin(
                 for member in zf.infolist():
                     member_count += 1
                     if member_count > 100:
-                        raise HTTPException(
-                            status_code=400, detail="压缩包内文件数量超过 100 个限制"
-                        )
+                        raise PluginValidationError("压缩包内文件数量超过 100 个限制")
                     total_uncompressed += member.file_size
                     if total_uncompressed > 20 * 1024 * 1024:
-                        raise HTTPException(
-                            status_code=400, detail="压缩包解压总大小超过 20MB 限制"
-                        )
+                        raise PluginValidationError("压缩包解压总大小超过 20MB 限制")
 
                     norm_name = os.path.normpath(member.filename)
                     if (
@@ -937,17 +752,15 @@ async def _do_install_market_plugin(
                         or "/../" in norm_name
                         or "\\..\\" in norm_name
                     ):
-                        raise HTTPException(
-                            status_code=400,
-                            detail="检测到不安全的压缩包文件路径 (Zip Slip)",
+                        raise PluginValidationError(
+                            "检测到不安全的压缩包文件路径 (Zip Slip)"
                         )
                     dest_file = (temp_dir / norm_name).resolve()
                     try:
                         dest_file.relative_to(temp_resolved)
                     except ValueError:
-                        raise HTTPException(
-                            status_code=400,
-                            detail="检测到不安全的压缩包文件路径 (Zip Slip)",
+                        raise PluginValidationError(
+                            "检测到不安全的压缩包文件路径 (Zip Slip)"
                         )
                     if member.is_dir():
                         dest_file.mkdir(parents=True, exist_ok=True)
@@ -957,32 +770,26 @@ async def _do_install_market_plugin(
                         shutil.copyfileobj(src, dst)
                     extracted_files.append(dest_file)
         except zipfile.BadZipFile:
-            raise HTTPException(status_code=400, detail="插件安装包不是有效的 ZIP 格式")
+            raise PluginValidationError("插件安装包不是有效的 ZIP 格式")
 
         for ef in extracted_files:
             if ef.suffix == ".py":
                 try:
                     code_text = ef.read_text(encoding="utf-8")
                 except UnicodeDecodeError:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"插件代码不是合法的 UTF-8 编码 ({ef.name})",
+                    raise PluginValidationError(
+                        f"插件代码不是合法的 UTF-8 编码 ({ef.name})"
                     )
                 _enforce_plugin_security_check(code_text, ef.name)
             elif ef.suffix.lower() not in _PLUGIN_ALLOWED_DATA_SUFFIXES:
                 # 与 /import-bundle 对齐：只放行白名单内的数据文件，
                 # 其余后缀（.pyc/.so/.dll/.sh/可执行体）一律拒绝
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"插件包含不允许的文件类型: {ef.name}",
-                )
+                raise PluginValidationError(f"插件包含不允许的文件类型: {ef.name}")
 
         if not (
             (temp_dir / "main.py").is_file() or (temp_dir / "__init__.py").is_file()
         ):
-            raise HTTPException(
-                status_code=400, detail="插件包缺少入口文件 (main.py 或 __init__.py)"
-            )
+            raise PluginValidationError("插件包缺少入口文件 (main.py 或 __init__.py)")
 
         backup_dir = None
         if target_plugin_dir.exists():
@@ -1007,7 +814,7 @@ async def _do_install_market_plugin(
         except Exception as exc:
             if backup_dir and backup_dir.exists():
                 backup_dir.rename(target_plugin_dir)
-            raise HTTPException(status_code=500, detail=f"写入插件目录失败: {exc}")
+            raise PluginInternalError(f"写入插件目录失败: {exc}")
 
     try:
         _reload_plugins_preserving_state()
@@ -1023,10 +830,8 @@ async def _do_install_market_plugin(
             backup_dir.rename(target_plugin_dir)
             _reload_plugins_preserving_state()
         if isinstance(exc, ValueError):
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        raise HTTPException(
-            status_code=500, detail=f"插件重载失败，已恢复旧版本: {exc}"
-        ) from exc
+            raise PluginValidationError(str(exc)) from exc
+        raise PluginInternalError(f"插件重载失败，已恢复旧版本: {exc}") from exc
 
     if backup_dir and backup_dir.exists():
         shutil.rmtree(backup_dir, ignore_errors=True)
@@ -1038,13 +843,6 @@ async def _do_install_market_plugin(
         new_meta.version,
     )
     return _meta_to_info(new_meta)
-
-
-class InstallRemotePluginRequest(BaseModel):
-    url: str = Field(description="远程插件文件 URL (.py 或 raw gist/github)")
-    filename: Optional[str] = Field(
-        default=None, description="指定保存的文件名，如 custom_sign.py"
-    )
 
 
 def _inspect_plugin_dependencies(
@@ -1180,20 +978,6 @@ def _get_default_params_from_schema(
         if isinstance(item, dict) and "name" in item and "default" in item:
             defaults[item["name"]] = item["default"]
     return defaults
-
-
-class PluginManifestItem(BaseModel):
-    name: str
-    mode: str
-    description: str
-    version: str = "1.0.0"
-    updated_at: str = ""
-    author: str = ""
-    enabled: bool = True
-    builtin: bool = False
-    permissions: List[str] = Field(default_factory=list)
-    params_schema: List[Dict[str, Any]] = Field(default_factory=list)
-    doc: Optional[str] = None
 
 
 class PluginService:
@@ -1406,15 +1190,11 @@ class PluginService:
         custom_url = (req.custom_url or "").strip()
         if source_type == "custom":
             if not custom_url:
-                raise HTTPException(
-                    status_code=400, detail="自定义源必须提供有效的 URL"
-                )
+                raise PluginValidationError("自定义源必须提供有效的 URL")
             try:
                 validate_public_http_url(custom_url)
             except ValueError as exc:
-                raise HTTPException(
-                    status_code=400, detail=f"自定义源地址不安全: {exc}"
-                )
+                raise PluginValidationError(f"自定义源地址不安全: {exc}")
 
         # 只写入市场源字段，避免把当前整体设置（含社区插件开关推导值）回写落盘
         config_service.save_global_settings(
@@ -1441,7 +1221,7 @@ class PluginService:
     async def get_market_readme(self, plugin_id: str) -> Dict[str, Any]:
         """获取指定市场插件的 Markdown 说明文档。"""
         if not PLUGIN_ID_REGEX.match(plugin_id):
-            raise HTTPException(status_code=400, detail="无效的插件标识符")
+            raise PluginValidationError("无效的插件标识符")
         catalog_data, _, _, _ = await _fetch_market_catalog(refresh=False)
         matched_item = next(
             (p for p in catalog_data.get("plugins", []) if p.get("id") == plugin_id),
@@ -1482,13 +1262,13 @@ class PluginService:
     async def uninstall_market_plugin(self, plugin_id: str) -> Dict[str, Any]:
         """卸载已安装的社区/市场插件。"""
         if not PLUGIN_ID_REGEX.match(plugin_id):
-            raise HTTPException(status_code=400, detail="无效的插件标识符")
+            raise PluginValidationError("无效的插件标识符")
 
         meta = PluginRegistry.get(plugin_id)
         if meta and (
             getattr(meta, "builtin", False) or is_builtin_plugin_path(meta.source_path)
         ):
-            raise HTTPException(status_code=403, detail="官方内置插件禁止卸载")
+            raise PluginForbiddenError("官方内置插件禁止卸载")
 
         custom_dir = _get_custom_plugins_dir()
         custom_dir_resolved = custom_dir.resolve()
@@ -1499,10 +1279,10 @@ class PluginService:
             target_dir.relative_to(custom_dir_resolved)
             target_file.relative_to(custom_dir_resolved)
         except ValueError:
-            raise HTTPException(status_code=400, detail="非法的插件路径")
+            raise PluginValidationError("非法的插件路径")
 
         if target_dir == custom_dir_resolved or target_file == custom_dir_resolved:
-            raise HTTPException(status_code=400, detail="禁止操作插件根目录")
+            raise PluginValidationError("禁止操作插件根目录")
 
         deleted = False
         if target_dir.is_dir():
@@ -1517,14 +1297,11 @@ class PluginService:
             and meta
             and _is_community_plugin_source(getattr(meta, "source_path", None))
         ):
-            raise HTTPException(
-                status_code=400,
-                detail="该插件来自仓库社区目录，未复制到本地，无需卸载",
+            raise PluginValidationError(
+                "该插件来自仓库社区目录，未复制到本地，无需卸载"
             )
         if not deleted and not meta:
-            raise HTTPException(
-                status_code=404, detail=f"未找到插件 '{plugin_id}'，无法卸载"
-            )
+            raise PluginNotFoundError(f"未找到插件 '{plugin_id}'，无法卸载")
 
         if deleted:
             try:
@@ -1566,10 +1343,7 @@ class PluginService:
         """切换插件的启用/停用软开关状态。"""
         meta = PluginRegistry.get(name)
         if not meta:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"插件 '{name}' 未找到或未加载",
-            )
+            raise PluginNotFoundError(f"插件 '{name}' 未找到或未加载")
 
         try:
             from backend.services.config import get_config_service
@@ -1617,10 +1391,7 @@ class PluginService:
         """在宿主进程内模拟执行指定插件，仅用于测试可信插件。"""
         meta = PluginRegistry.get(name)
         if not meta:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"插件 '{name}' 未找到或未加载",
-            )
+            raise PluginNotFoundError(f"插件 '{name}' 未找到或未加载")
 
         captured_logs: List[str] = []
         reply_record: List[str] = []
@@ -1911,7 +1682,7 @@ class PluginService:
         try:
             pinned_ip, hostname = validate_public_http_url(raw_url)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
+            raise PluginValidationError(str(exc))
 
         parsed_url = urlparse(raw_url)
 
@@ -1954,19 +1725,17 @@ class PluginService:
                 else:
                     resp = await client.get(request_url, headers=request_headers)
             if 300 <= resp.status_code < 400:
-                raise HTTPException(status_code=400, detail="远程插件 URL 不允许重定向")
+                raise PluginValidationError("远程插件 URL 不允许重定向")
             if resp.status_code != 200:
-                raise HTTPException(
-                    status_code=400, detail=f"下载失败: HTTP {resp.status_code}"
-                )
+                raise PluginValidationError(f"下载失败: HTTP {resp.status_code}")
             code_text = resp.text
-        except HTTPException:
+        except PluginError:
             raise
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"无法拉取远程插件: {exc}")
+            raise PluginValidationError(f"无法拉取远程插件: {exc}")
 
         if len(code_text.encode("utf-8")) > 1024 * 1024:
-            raise HTTPException(status_code=400, detail="插件文件大小超过 1MB 限制")
+            raise PluginValidationError("插件文件大小超过 1MB 限制")
 
         _enforce_plugin_security_check(code_text, "远端插件")
 
@@ -2010,7 +1779,7 @@ class PluginService:
         if not matched:
             # 加载失败时清理已写入的文件，避免残留无效插件
             dest_path.unlink(missing_ok=True)
-            raise HTTPException(status_code=500, detail="插件文件已写入但未能成功加载")
+            raise PluginInternalError("插件文件已写入但未能成功加载")
 
         return PluginInfo(
             name=matched.name,
@@ -2031,14 +1800,14 @@ class PluginService:
         """获取指定插件的只读源代码内容。"""
         meta = PluginRegistry.get(name)
         if not meta:
-            raise HTTPException(status_code=404, detail="插件未找到")
+            raise PluginNotFoundError("插件未找到")
 
         if not meta.source_path:
-            raise HTTPException(status_code=404, detail="插件无源码文件")
+            raise PluginNotFoundError("插件无源码文件")
 
         source_path = Path(meta.source_path).resolve()
         if not source_path.is_file():
-            raise HTTPException(status_code=404, detail="插件源码文件在磁盘上不存在")
+            raise PluginNotFoundError("插件源码文件在磁盘上不存在")
 
         # 路径防穿越安全校验：文件必须存在于合法搜索目录或内置插件目录中
         allowed_dirs = [d.resolve() for d in PluginRegistry.get_search_directories()]
@@ -2049,19 +1818,19 @@ class PluginService:
             d in source_path.parents or d == source_path.parent for d in allowed_dirs
         )
         if not is_allowed:
-            raise HTTPException(status_code=403, detail="非法插件源码路径访问")
+            raise PluginForbiddenError("非法插件源码路径访问")
 
         # 单文件读取上限 2MB
         try:
             file_size = source_path.stat().st_size
             if file_size > 2 * 1024 * 1024:
-                raise HTTPException(status_code=400, detail="插件源码文件超过 2MB 限制")
+                raise PluginValidationError("插件源码文件超过 2MB 限制")
             source_code = source_path.read_text(encoding="utf-8")
-        except HTTPException:
+        except PluginError:
             raise
         except Exception as exc:
             logger.error("读取插件源码失败 %s: %s", source_path, exc, exc_info=True)
-            raise HTTPException(status_code=500, detail=f"读取插件源码失败: {exc}")
+            raise PluginInternalError(f"读取插件源码失败: {exc}")
 
         return PluginSourceResponse(
             name=meta.name,
@@ -2089,22 +1858,20 @@ class PluginService:
         """在线更新自定义插件源码并热重载。"""
         meta = PluginRegistry.get(name)
         if not meta:
-            raise HTTPException(status_code=404, detail="插件未找到")
+            raise PluginNotFoundError("插件未找到")
 
         if not meta.source_path:
-            raise HTTPException(status_code=404, detail="插件无物理源码文件，无法编辑")
+            raise PluginNotFoundError("插件无物理源码文件，无法编辑")
 
         source_path = Path(meta.source_path).resolve()
         if not source_path.is_file():
-            raise HTTPException(status_code=404, detail="插件源码文件在磁盘上不存在")
+            raise PluginNotFoundError("插件源码文件在磁盘上不存在")
 
         is_builtin = getattr(meta, "builtin", False) or is_builtin_plugin_path(
             source_path
         )
         if is_builtin:
-            raise HTTPException(
-                status_code=403, detail="官方内置插件受保护，禁止修改源码"
-            )
+            raise PluginForbiddenError("官方内置插件受保护，禁止修改源码")
 
         custom_dirs = [
             d.resolve()
@@ -2116,16 +1883,12 @@ class PluginService:
             d in source_path.parents or d == source_path.parent for d in custom_dirs
         )
         if not is_in_custom_dir:
-            raise HTTPException(
-                status_code=403, detail="插件所在目录不是自定义插件目录，禁止修改"
-            )
+            raise PluginForbiddenError("插件所在目录不是自定义插件目录，禁止修改")
 
         if len(code.encode("utf-8")) > 1024 * 1024:
-            raise HTTPException(status_code=400, detail="插件源码大小超过 1MB 限制")
+            raise PluginValidationError("插件源码大小超过 1MB 限制")
 
-        from backend.services.plugin_security_gate import enforce_plugin_security
-
-        sec_report = enforce_plugin_security(code, force=force)
+        sec_report = _enforce_plugin_security_check(code, source_path.name, force=force)
         if force and sec_report.get("warnings"):
             logger.warning(
                 "管理员强制保存包含安全风险的插件源码 %s: %s",
@@ -2146,7 +1909,7 @@ class PluginService:
                 write_text_atomic(source_path, code)
             except Exception as exc:
                 logger.error("保存插件源码失败 %s: %s", source_path, exc, exc_info=True)
-                raise HTTPException(status_code=500, detail=f"保存插件源码失败: {exc}")
+                raise PluginInternalError(f"保存插件源码失败: {exc}")
 
             try:
                 _reload_plugins_preserving_state()
@@ -2169,9 +1932,8 @@ class PluginService:
                         logger.error(
                             "回滚插件源码失败 %s: %s", source_path, exc, exc_info=True
                         )
-                raise HTTPException(
-                    status_code=400,
-                    detail="插件代码已保存，但重载时未注册有效插件，已回滚至旧版本，请检查 @PluginRegistry.register 装饰器",
+                raise PluginValidationError(
+                    "插件代码已保存，但重载时未注册有效插件，已回滚至旧版本，请检查 @PluginRegistry.register 装饰器"
                 )
 
             return _meta_to_info(updated_meta)
@@ -2181,19 +1943,17 @@ class PluginService:
         """删除指定的自定义插件（官方内置插件禁止删除）。"""
         meta = PluginRegistry.get(name)
         if not meta:
-            raise HTTPException(status_code=404, detail="插件未找到")
+            raise PluginNotFoundError("插件未找到")
 
         if getattr(meta, "builtin", False) or is_builtin_plugin_path(meta.source_path):
-            raise HTTPException(status_code=403, detail="官方内置插件禁止删除")
+            raise PluginForbiddenError("官方内置插件禁止删除")
 
         if not meta.source_path:
-            raise HTTPException(
-                status_code=400, detail="插件无物理源文件路径，无法物理删除"
-            )
+            raise PluginValidationError("插件无物理源文件路径，无法物理删除")
 
         source_path = Path(meta.source_path).resolve()
         if not source_path.exists():
-            raise HTTPException(status_code=404, detail="插件文件在磁盘上不存在")
+            raise PluginNotFoundError("插件文件在磁盘上不存在")
 
         # 安全检查：源文件必须位于自定义插件目录中
         custom_dirs = [
@@ -2205,9 +1965,7 @@ class PluginService:
             d in source_path.parents or d == source_path.parent for d in custom_dirs
         )
         if not is_in_custom_dir:
-            raise HTTPException(
-                status_code=403, detail="插件所在目录不是自定义插件目录，禁止删除"
-            )
+            raise PluginForbiddenError("插件所在目录不是自定义插件目录，禁止删除")
 
         try:
             # 如果是目录型插件（例如 /path/to/custom_plugins/my_plug/main.py），且父目录在 custom_dir 内部
@@ -2220,7 +1978,7 @@ class PluginService:
                 source_path.unlink()
         except Exception as exc:
             logger.error("删除插件文件失败 %s: %s", source_path, exc, exc_info=True)
-            raise HTTPException(status_code=500, detail=f"删除插件文件失败: {exc}")
+            raise PluginInternalError(f"删除插件文件失败: {exc}")
 
         # 同步清理全局配置：disabled_plugins 开关与 plugin_configs 中的孤儿参数，
         # 避免重装同名插件时静默继承旧配置
@@ -2265,20 +2023,14 @@ class PluginService:
         # 1. 检查名称是否重复
         existing = PluginRegistry.get(req.name)
         if existing:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"插件名称 '{req.name}' 已存在",
-            )
+            raise PluginConflictError(f"插件名称 '{req.name}' 已存在")
 
         # 2. 确定自定义插件保存目录
         target_dir = _get_custom_plugins_dir()
 
         plugin_dir = target_dir / req.name
         if plugin_dir.exists():
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"目录 '{req.name}' 已存在于插件目录中",
-            )
+            raise PluginConflictError(f"目录 '{req.name}' 已存在于插件目录中")
 
         today = datetime.now().strftime("%Y-%m-%d")
         version = req.version or "1.0.0"
@@ -2715,16 +2467,14 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
             )
         except Exception as exc:
             shutil.rmtree(plugin_dir, ignore_errors=True)
-            raise HTTPException(status_code=500, detail=f"写入插件文件失败: {exc}")
+            raise PluginInternalError(f"写入插件文件失败: {exc}")
 
         # 重新加载插件
         _reload_plugins_preserving_state()
         matched = PluginRegistry.get(req.name)
         if not matched:
             shutil.rmtree(plugin_dir, ignore_errors=True)
-            raise HTTPException(
-                status_code=500, detail="插件模板文件已写入但未能成功加载"
-            )
+            raise PluginInternalError("插件模板文件已写入但未能成功加载")
 
         return PluginInfo(
             name=matched.name,
@@ -2745,18 +2495,16 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
         """导出并下载指定插件的 .py 源码文件。"""
         meta = PluginRegistry.get(name)
         if not meta or not meta.source_path:
-            raise HTTPException(
-                status_code=404, detail=f"插件 '{name}' 不存在或无源码文件"
-            )
+            raise PluginNotFoundError(f"插件 '{name}' 不存在或无源码文件")
 
         path = Path(meta.source_path).resolve()
         if not path.is_file():
-            raise HTTPException(status_code=404, detail=f"插件 '{name}' 源码文件丢失")
+            raise PluginNotFoundError(f"插件 '{name}' 源码文件丢失")
 
         try:
             content = path.read_text(encoding="utf-8")
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"读取插件源码失败: {exc}")
+            raise PluginInternalError(f"读取插件源码失败: {exc}")
 
         filename = f"{name}.py"
         return (
@@ -2768,47 +2516,39 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
     async def upload_plugin(self, file_content: bytes, filename: str) -> PluginInfo:
         """上传本地 .py 插件文件至自定义插件目录并热重载。"""
         if not filename or not filename.endswith(".py"):
-            raise HTTPException(
-                status_code=400, detail="仅支持上传 .py 格式的 Python 插件文件"
-            )
+            raise PluginValidationError("仅支持上传 .py 格式的 Python 插件文件")
         raw_filename = Path(filename).name
         plugin_stem = raw_filename[:-3]
         if not re.match(r"^[a-zA-Z0-9_]{3,32}$", plugin_stem):
-            raise HTTPException(
-                status_code=400,
-                detail="插件文件名必须由 3-32 位字母、数字或下划线组成（如 custom_plugin.py）",
+            raise PluginValidationError(
+                "插件文件名必须由 3-32 位字母、数字或下划线组成（如 custom_plugin.py）"
             )
         max_upload_size = 2 * 1024 * 1024
         content_bytes = file_content
 
         if len(content_bytes) > max_upload_size:
-            raise HTTPException(status_code=413, detail="插件文件大小超过 2MB 限制")
+            raise PluginPayloadTooLargeError("插件文件大小超过 2MB 限制")
 
         try:
             content = content_bytes.decode("utf-8")
         except Exception as exc:
-            raise HTTPException(
-                status_code=400, detail=f"上传文件不是有效的 UTF-8 文本: {exc}"
-            )
+            raise PluginValidationError(f"上传文件不是有效的 UTF-8 文本: {exc}")
 
         try:
             ast.parse(content, filename=raw_filename)
         except SyntaxError as exc:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Python 语法错误 [第 {exc.lineno} 行]: {exc.msg}",
+            raise PluginValidationError(
+                f"Python 语法错误 [第 {exc.lineno} 行]: {exc.msg}"
             )
 
-        from backend.services.plugin_security_gate import enforce_plugin_security
-
-        enforce_plugin_security(content, force=True)
+        _enforce_plugin_security_check(content, raw_filename, force=True)
 
         target_dir = _get_custom_plugins_dir()
         dest_path = target_dir / raw_filename
         try:
             dest_path.write_text(content, encoding="utf-8")
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"写入插件文件失败: {exc}")
+            raise PluginInternalError(f"写入插件文件失败: {exc}")
 
         _reload_plugins_preserving_state()
         matched = PluginRegistry.get(plugin_stem)
@@ -2820,9 +2560,8 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
 
         if not matched:
             dest_path.unlink(missing_ok=True)
-            raise HTTPException(
-                status_code=400,
-                detail="未在上传的文件中检测到有效插件注册（请检查 @PluginRegistry.register 装饰器）",
+            raise PluginValidationError(
+                "未在上传的文件中检测到有效插件注册（请检查 @PluginRegistry.register 装饰器）"
             )
 
         return _meta_to_info(matched)
@@ -2832,7 +2571,7 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
         """重置指定插件的运行统计指标。"""
         meta = PluginRegistry.get(name)
         if not meta:
-            raise HTTPException(status_code=404, detail="插件未找到")
+            raise PluginNotFoundError("插件未找到")
         PluginRegistry.reset_metrics(name)
         return {"success": True, "name": name, "message": "指标已重置"}
 
@@ -2906,10 +2645,7 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
         """获取指定插件最近的执行调用历史记录。"""
         meta = PluginRegistry.get(name)
         if not meta:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"插件 '{name}' 未找到或未加载",
-            )
+            raise PluginNotFoundError(f"插件 '{name}' 未找到或未加载")
         records = PluginRegistry.get_execution_history(name, limit=limit)
         return {
             "name": name,
@@ -2921,10 +2657,7 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
         """清空指定插件的调用历史记录。"""
         meta = PluginRegistry.get(name)
         if not meta:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"插件 '{name}' 未找到或未加载",
-            )
+            raise PluginNotFoundError(f"插件 '{name}' 未找到或未加载")
         cleared = PluginRegistry.clear_execution_history(name)
         return {
             "status": "ok",
@@ -2942,16 +2675,12 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
         """基于现有插件克隆生成一个新的自定义插件。"""
         meta = PluginRegistry.get(source_name)
         if not meta:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"源插件 '{source_name}' 不存在",
-            )
+            raise PluginNotFoundError(f"源插件 '{source_name}' 不存在")
 
         all_plugins = PluginRegistry.list_plugins()
         if target_name in all_plugins:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"插件标识 '{target_name}' 已存在，请使用其他名称",
+            raise PluginConflictError(
+                f"插件标识 '{target_name}' 已存在，请使用其他名称"
             )
 
         # 读取源插件代码
@@ -2971,9 +2700,8 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
                 pass
 
         if not source_code:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"无法获取源插件 '{source_name}' 的源代码进行克隆",
+            raise PluginValidationError(
+                f"无法获取源插件 '{source_name}' 的源代码进行克隆"
             )
 
         # 替换插件名称与函数名称；使用 lambda 字面替换避免 re.sub 对替换串做
@@ -3012,28 +2740,19 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
         target_dir = _get_custom_plugins_dir()
         target_file = target_dir / f"{target_name}.py"
         if target_file.exists():
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"文件 '{target_file.name}' 已存在",
-            )
+            raise PluginConflictError(f"文件 '{target_file.name}' 已存在")
 
         try:
             target_file.write_text(new_code, encoding="utf-8")
         except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"保存克隆插件文件失败: {exc}",
-            )
+            raise PluginInternalError(f"保存克隆插件文件失败: {exc}")
 
         _reload_plugins_preserving_state()
         new_meta = PluginRegistry.get(target_name)
         if not new_meta:
             # 加载失败时清理已写入的孤儿文件，避免后续同名克隆永久 409
             target_file.unlink(missing_ok=True)
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="克隆插件创建成功，但加载失败，已清理残留文件",
-            )
+            raise PluginInternalError("克隆插件创建成功，但加载失败，已清理残留文件")
 
         return _meta_to_info(new_meta)
 
@@ -3083,10 +2802,7 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
                 pass
 
         if not source_code:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"未能定位插件 '{name}' 的源代码",
-            )
+            raise PluginNotFoundError(f"未能定位插件 '{name}' 的源代码")
 
         deps = _inspect_plugin_dependencies(source_code, plugin_dir=plugin_dir)
         return {
@@ -3139,17 +2855,13 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
         from tg_signer.core.plugin_storage import PluginStore
 
         if key and not namespace:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="删除指定键名时必须同时提供 namespace 参数",
-            )
+            raise PluginValidationError("删除指定键名时必须同时提供 namespace 参数")
 
         if namespace:
             valid_suffix = f":{name}"
             if not (namespace == name or namespace.endswith(valid_suffix)):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"命名空间 '{namespace}' 不属于插件 '{name}'",
+                raise PluginValidationError(
+                    f"命名空间 '{namespace}' 不属于插件 '{name}'"
                 )
 
         storage = PluginStore()
@@ -3178,10 +2890,7 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
         """获取插件全局配置参数。若尚未自定义保存，则返回 params_schema 中声明的默认值。"""
         meta = PluginRegistry.get(name)
         if not meta:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"插件 '{name}' 不存在",
-            )
+            raise PluginNotFoundError(f"插件 '{name}' 不存在")
 
         all_configs = _get_all_plugin_configs()
         defaults = _get_default_params_from_schema(meta.params_schema)
@@ -3197,10 +2906,7 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
         """保存插件全局参数配置。"""
         meta = PluginRegistry.get(name)
         if not meta:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"插件 '{name}' 不存在",
-            )
+            raise PluginNotFoundError(f"插件 '{name}' 不存在")
 
         all_configs = _get_all_plugin_configs()
         all_configs[name] = config
@@ -3241,10 +2947,7 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
 
         target_dir = _get_custom_plugins_dir()
         if not target_dir.exists():
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="自定义插件目录不存在",
-            )
+            raise PluginNotFoundError("自定义插件目录不存在")
 
         py_files = [
             f
@@ -3252,10 +2955,7 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
             if not f.name.startswith(".") and not f.name.startswith("__pycache__")
         ]
         if not py_files:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="当前没有可导出的自定义插件",
-            )
+            raise PluginNotFoundError("当前没有可导出的自定义插件")
 
         zip_buffer = io.BytesIO()
         written_count = 0
@@ -3273,16 +2973,12 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
 
         if failed_files:
             logger.error("插件导出不完整，部分文件读取失败: %s", failed_files)
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"部分插件文件读取失败，导出已取消: {', '.join(failed_files)}",
+            raise PluginInternalError(
+                f"部分插件文件读取失败，导出已取消: {', '.join(failed_files)}"
             )
 
         if written_count == 0:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="当前没有可导出的自定义插件",
-            )
+            raise PluginNotFoundError("当前没有可导出的自定义插件")
 
         zip_bytes = zip_buffer.getvalue()
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -3342,15 +3038,11 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
         try:
             tree = ast.parse(code, filename="<plugin_formatter>")
         except SyntaxError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"代码存在语法错误，无法格式化: {exc.msg} (第 {exc.lineno} 行)",
+            raise PluginValidationError(
+                f"代码存在语法错误，无法格式化: {exc.msg} (第 {exc.lineno} 行)"
             )
         except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"代码解析异常: {exc}",
-            )
+            raise PluginValidationError(f"代码解析异常: {exc}")
 
         formatted_code = ""
         formatter_name = "black"
@@ -3366,10 +3058,7 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
                 formatter_name = "ast"
                 lossy = True
             except Exception as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail=f"格式化处理失败: {exc}",
-                )
+                raise PluginInternalError(f"格式化处理失败: {exc}")
 
         res_str = formatted_code.strip() + "\n"
         return FormatPluginSourceResponse(
@@ -3388,27 +3077,18 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
         import zipfile
 
         if filename and not filename.lower().endswith(".zip"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="请上传 .zip 格式的插件压缩包",
-            )
+            raise PluginValidationError("请上传 .zip 格式的插件压缩包")
         max_archive_size = 10 * 1024 * 1024
         max_member_size = 2 * 1024 * 1024
         max_total_size = 10 * 1024 * 1024
         max_members = 100
         content = zip_bytes
         if len(content) > max_archive_size:
-            raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail="插件压缩包超过 10MB 限制",
-            )
+            raise PluginPayloadTooLargeError("插件压缩包超过 10MB 限制")
         try:
             zf = zipfile.ZipFile(io.BytesIO(content))
         except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"解压 ZIP 失败: {exc}",
-            )
+            raise PluginValidationError(f"解压 ZIP 失败: {exc}")
 
         target_dir = _get_custom_plugins_dir()
         imported_files: List[str] = []
@@ -3419,10 +3099,7 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
         with zf:
             members = zf.infolist()
             if len(members) > max_members:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="插件压缩包文件数量超过 100 个限制",
-                )
+                raise PluginValidationError("插件压缩包文件数量超过 100 个限制")
             for member in members:
                 if member.is_dir():
                     continue
@@ -3463,7 +3140,7 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
 
                     try:
                         _enforce_plugin_security_check(code_text, member.filename)
-                    except HTTPException as gate_err:
+                    except PluginError as gate_err:
                         errors.append(
                             f"跳过未通过安全审查的文件 {member.filename}: {gate_err.detail}"
                         )
@@ -3517,10 +3194,7 @@ async def {req.name}_handler(ctx: PluginContext) -> bool:
         """清空插件自定义配置，恢复为 params_schema 中的默认值。"""
         meta = PluginRegistry.get(name)
         if not meta:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"插件 '{name}' 不存在",
-            )
+            raise PluginNotFoundError(f"插件 '{name}' 不存在")
 
         all_configs = _get_all_plugin_configs()
         if name in all_configs:

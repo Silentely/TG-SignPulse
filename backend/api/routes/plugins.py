@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Literal, Optional
+from functools import wraps
+from typing import Any, Callable, Dict, List, Literal, Optional, TypeVar
 
 from fastapi import (
     APIRouter,
@@ -10,13 +11,15 @@ from fastapi import (
     File,
     HTTPException,
     Query,
+    Request,
     Response,
     UploadFile,
 )
+from fastapi.routing import APIRoute
 
 from backend.core.auth import get_current_user
 from backend.models.user import User
-from backend.services.plugins import (
+from backend.schemas.plugins import (
     AuditPluginRequest,
     AuditPluginResponse,
     BatchTogglePluginsRequest,
@@ -35,7 +38,6 @@ from backend.services.plugins import (
     PluginDiagnosticsResponse,
     PluginInfo,
     PluginManifestItem,
-    PluginService,
     PluginSourceResponse,
     PluginStorageResponse,
     PluginTestRequest,
@@ -44,10 +46,46 @@ from backend.services.plugins import (
     UpdateMarketSourceRequest,
     UpdatePluginConfigRequest,
     UpdatePluginSourceRequest,
-    get_plugin_service,
 )
+from backend.services.plugin_errors import PluginError
+from backend.services.plugins import PluginService, get_plugin_service
 
-router = APIRouter()
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def _to_http_exception(exc: PluginError) -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+def _map_plugin_errors(func: _F) -> _F:
+    """将插件领域异常统一映射为 HTTPException（同时兼容路由调用与直接函数调用）。"""
+
+    @wraps(func)
+    async def wrapper(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return await func(*args, **kwargs)
+        except PluginError as exc:
+            raise _to_http_exception(exc) from exc
+
+    return wrapper  # type: ignore[return-value]
+
+
+class _PluginRoute(APIRoute):
+    """路由器级兜底映射：确保所有挂在 plugins router 下的端点都将 PluginError 转为 HTTPException。"""
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def handle(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except PluginError as exc:
+                raise _to_http_exception(exc) from exc
+
+        return handle
+
+
+router = APIRouter(route_class=_PluginRoute)
 
 
 def _resolve_service(service: Any) -> PluginService:
@@ -57,6 +95,7 @@ def _resolve_service(service: Any) -> PluginService:
 
 
 @router.get("/diagnostics", response_model=PluginDiagnosticsResponse)
+@_map_plugin_errors
 async def get_plugin_diagnostics(
     _user: User = Depends(get_current_user),
     service: PluginService = Depends(get_plugin_service),
@@ -66,6 +105,7 @@ async def get_plugin_diagnostics(
 
 
 @router.get("", response_model=List[PluginInfo])
+@_map_plugin_errors
 async def list_plugins(
     mode: Optional[Literal["reactive", "active"]] = Query(
         default=None, description="按模式过滤 (reactive/active)"
@@ -83,6 +123,7 @@ async def list_plugins(
 
 
 @router.post("/reload", response_model=ReloadPluginsResponse)
+@_map_plugin_errors
 async def reload_plugins(
     _user: User = Depends(get_current_user),
     service: PluginService = Depends(get_plugin_service),
@@ -92,6 +133,7 @@ async def reload_plugins(
 
 
 @router.get("/market", response_model=MarketCatalogResponse)
+@_map_plugin_errors
 async def list_market_plugins(
     refresh: bool = Query(default=False, description="是否强制刷新市场目录缓存"),
     _user: User = Depends(get_current_user),
@@ -102,6 +144,7 @@ async def list_market_plugins(
 
 
 @router.get("/market/source", response_model=MarketSourceConfig)
+@_map_plugin_errors
 async def get_market_source(
     _user: User = Depends(get_current_user),
     service: PluginService = Depends(get_plugin_service),
@@ -111,6 +154,7 @@ async def get_market_source(
 
 
 @router.put("/market/source", response_model=MarketSourceConfig)
+@_map_plugin_errors
 async def update_market_source(
     req: UpdateMarketSourceRequest,
     _user: User = Depends(get_current_user),
@@ -121,6 +165,7 @@ async def update_market_source(
 
 
 @router.get("/market/{plugin_id}/readme")
+@_map_plugin_errors
 async def get_market_plugin_readme(
     plugin_id: str,
     _user: User = Depends(get_current_user),
@@ -131,6 +176,7 @@ async def get_market_plugin_readme(
 
 
 @router.post("/market/{plugin_id}/install", response_model=PluginInfo)
+@_map_plugin_errors
 async def install_market_plugin(
     plugin_id: str,
     _user: User = Depends(get_current_user),
@@ -141,6 +187,7 @@ async def install_market_plugin(
 
 
 @router.post("/market/{plugin_id}/update", response_model=PluginInfo)
+@_map_plugin_errors
 async def update_market_plugin(
     plugin_id: str,
     _user: User = Depends(get_current_user),
@@ -151,6 +198,7 @@ async def update_market_plugin(
 
 
 @router.delete("/market/{plugin_id}/uninstall")
+@_map_plugin_errors
 async def uninstall_market_plugin(
     plugin_id: str,
     _user: User = Depends(get_current_user),
@@ -161,6 +209,7 @@ async def uninstall_market_plugin(
 
 
 @router.post("/{name}/toggle", response_model=PluginInfo)
+@_map_plugin_errors
 async def toggle_plugin(
     name: str,
     _user: User = Depends(get_current_user),
@@ -171,6 +220,7 @@ async def toggle_plugin(
 
 
 @router.post("/{name}/test", response_model=PluginTestResponse)
+@_map_plugin_errors
 async def test_plugin(
     name: str,
     req: PluginTestRequest,
@@ -182,6 +232,7 @@ async def test_plugin(
 
 
 @router.post("/install-remote", response_model=PluginInfo)
+@_map_plugin_errors
 async def install_remote_plugin(
     req: InstallRemotePluginRequest,
     _user: User = Depends(get_current_user),
@@ -192,6 +243,7 @@ async def install_remote_plugin(
 
 
 @router.get("/{name}/source", response_model=PluginSourceResponse)
+@_map_plugin_errors
 async def get_plugin_source(
     name: str,
     _user: User = Depends(get_current_user),
@@ -202,6 +254,7 @@ async def get_plugin_source(
 
 
 @router.put("/{name}/source", response_model=PluginInfo)
+@_map_plugin_errors
 async def update_plugin_source(
     name: str,
     payload: UpdatePluginSourceRequest,
@@ -215,6 +268,7 @@ async def update_plugin_source(
 
 
 @router.delete("/{name}")
+@_map_plugin_errors
 async def delete_plugin(
     name: str,
     _user: User = Depends(get_current_user),
@@ -225,6 +279,7 @@ async def delete_plugin(
 
 
 @router.post("/create", response_model=PluginInfo)
+@_map_plugin_errors
 async def create_plugin_from_template(
     req: CreatePluginRequest,
     _user: User = Depends(get_current_user),
@@ -235,6 +290,7 @@ async def create_plugin_from_template(
 
 
 @router.get("/{name}/export")
+@_map_plugin_errors
 async def export_plugin(
     name: str,
     _user: User = Depends(get_current_user),
@@ -250,6 +306,7 @@ async def export_plugin(
 
 
 @router.post("/upload", response_model=PluginInfo)
+@_map_plugin_errors
 async def upload_plugin(
     file: UploadFile = File(...),
     _user: User = Depends(get_current_user),
@@ -267,6 +324,7 @@ async def upload_plugin(
 
 
 @router.post("/{name}/reset-metrics")
+@_map_plugin_errors
 async def reset_plugin_metrics(
     name: str,
     _user: User = Depends(get_current_user),
@@ -277,6 +335,7 @@ async def reset_plugin_metrics(
 
 
 @router.post("/batch-toggle")
+@_map_plugin_errors
 async def batch_toggle_plugins(
     payload: BatchTogglePluginsRequest,
     _user: User = Depends(get_current_user),
@@ -289,6 +348,7 @@ async def batch_toggle_plugins(
 
 
 @router.post("/reset-all-metrics")
+@_map_plugin_errors
 async def reset_all_plugin_metrics(
     _user: User = Depends(get_current_user),
     service: PluginService = Depends(get_plugin_service),
@@ -298,6 +358,7 @@ async def reset_all_plugin_metrics(
 
 
 @router.get("/{name}/history")
+@_map_plugin_errors
 async def get_plugin_history(
     name: str,
     limit: int = Query(
@@ -311,6 +372,7 @@ async def get_plugin_history(
 
 
 @router.post("/{name}/clear-history")
+@_map_plugin_errors
 async def clear_plugin_history(
     name: str,
     _user: User = Depends(get_current_user),
@@ -321,6 +383,7 @@ async def clear_plugin_history(
 
 
 @router.post("/{name}/clone", response_model=PluginInfo)
+@_map_plugin_errors
 async def clone_plugin(
     name: str,
     req: ClonePluginRequest,
@@ -334,6 +397,7 @@ async def clone_plugin(
 
 
 @router.get("/{name}/dependencies")
+@_map_plugin_errors
 async def get_plugin_dependencies(
     name: str,
     _user: User = Depends(get_current_user),
@@ -344,6 +408,7 @@ async def get_plugin_dependencies(
 
 
 @router.get("/{name}/storage", response_model=PluginStorageResponse)
+@_map_plugin_errors
 async def get_plugin_storage(
     name: str,
     _user: User = Depends(get_current_user),
@@ -354,6 +419,7 @@ async def get_plugin_storage(
 
 
 @router.delete("/{name}/storage", response_model=ClearPluginStorageResponse)
+@_map_plugin_errors
 async def clear_plugin_storage(
     name: str,
     namespace: Optional[str] = Query(
@@ -372,6 +438,7 @@ async def clear_plugin_storage(
 
 
 @router.get("/{name}/config", response_model=PluginConfigResponse)
+@_map_plugin_errors
 async def get_plugin_config(
     name: str,
     _user: User = Depends(get_current_user),
@@ -382,6 +449,7 @@ async def get_plugin_config(
 
 
 @router.put("/{name}/config", response_model=PluginConfigResponse)
+@_map_plugin_errors
 async def update_plugin_config(
     name: str,
     req: UpdatePluginConfigRequest,
@@ -393,6 +461,7 @@ async def update_plugin_config(
 
 
 @router.get("/manifest", response_model=List[PluginManifestItem])
+@_map_plugin_errors
 async def get_plugins_manifest(
     _user: User = Depends(get_current_user),
     service: PluginService = Depends(get_plugin_service),
@@ -402,6 +471,7 @@ async def get_plugins_manifest(
 
 
 @router.get("/export-all")
+@_map_plugin_errors
 async def export_all_plugins(
     _user: User = Depends(get_current_user),
     service: PluginService = Depends(get_plugin_service),
@@ -419,6 +489,7 @@ async def export_all_plugins(
 
 
 @router.post("/check-syntax", response_model=CheckSyntaxResponse)
+@_map_plugin_errors
 async def check_plugin_syntax(
     req: CheckSyntaxRequest,
     _user: User = Depends(get_current_user),
@@ -429,6 +500,7 @@ async def check_plugin_syntax(
 
 
 @router.post("/audit-source", response_model=AuditPluginResponse)
+@_map_plugin_errors
 async def audit_plugin_source_route(
     req: AuditPluginRequest,
     _user: User = Depends(get_current_user),
@@ -439,6 +511,7 @@ async def audit_plugin_source_route(
 
 
 @router.post("/format-source", response_model=FormatPluginSourceResponse)
+@_map_plugin_errors
 async def format_plugin_source_route(
     req: FormatPluginSourceRequest,
     _user: User = Depends(get_current_user),
@@ -449,6 +522,7 @@ async def format_plugin_source_route(
 
 
 @router.post("/import-bundle", response_model=ImportBundleResponse)
+@_map_plugin_errors
 async def import_plugins_bundle(
     file: UploadFile = File(...),
     _user: User = Depends(get_current_user),
@@ -461,6 +535,7 @@ async def import_plugins_bundle(
 
 
 @router.post("/{name}/reset-config", response_model=PluginConfigResponse)
+@_map_plugin_errors
 async def reset_plugin_config(
     name: str,
     _user: User = Depends(get_current_user),
