@@ -4,10 +4,27 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
+from tg_signer.context_vars import (
+    task_retry_count_var,
+)
+from tg_signer.context_vars import (
+    task_retry_count_var as _task_retry_count_var,  # noqa: F401
+)
 from tg_signer.core.timeout_defaults import DEFAULT_TASK_EXECUTION_TIMEOUT_SECONDS
 
 if TYPE_CHECKING:
     from backend.services.sign_tasks import SignTaskService
+
+# 运行中实时日志延迟清理间隔（秒）：执行结束后 60 秒无新日志即回收
+ACTIVE_LOG_CLEANUP_DELAY_SECONDS = 60
+
+__all__ = [
+    "ACTIVE_LOG_CLEANUP_DELAY_SECONDS",
+    "TaskExecutionContext",
+    "TaskPhase",
+    "task_retry_count_var",
+    "_task_retry_count_var",
+]
 
 
 class TaskPhase(str, Enum):

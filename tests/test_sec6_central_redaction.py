@@ -135,7 +135,7 @@ async def test_sign_task_runner_service_log_redacts_exception(
 
     logs: list[str] = []
     svc = SimpleNamespace(
-        _append_active_log=lambda key, msg: logs.append(msg),
+        append_active_log=lambda key, msg: logs.append(msg),
         _is_invalid_session_error=lambda exc: False,
     )
     state = {

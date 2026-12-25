@@ -10,6 +10,7 @@ import contextlib
 import logging
 import os
 import threading
+import time
 import uuid
 import weakref
 from contextlib import contextmanager
@@ -27,6 +28,10 @@ from backend.services.sign_task_config_build import normalize_stored_task_fields
 from backend.services.sign_task_config_inspect import (
     task_has_keyword_monitor,
     task_requires_updates,
+)
+from backend.services.sign_task_context import (
+    ACTIVE_LOG_CLEANUP_DELAY_SECONDS,
+    _task_retry_count_var,  # noqa: F401
 )
 from backend.services.sign_task_crud import SignTaskCrudMixin
 from backend.services.sign_task_failure import (
@@ -70,9 +75,6 @@ from backend.utils.tg_session import (
 )
 from backend.utils.time import utc_now_iso
 from tg_signer.async_utils import create_logged_task, schedule_deferred_cleanup
-from tg_signer.context_vars import (
-    task_retry_count_var as _task_retry_count_var,  # noqa: F401
-)
 from tg_signer.utils import read_positive_int_env
 
 settings = get_settings()
@@ -109,8 +111,6 @@ class TaskConfigScan:
 
 
 # 延迟清理间隔（秒）：任务结束一段时间后回收内存中的运行痕迹
-# 运行中实时日志：执行结束后 60 秒无新日志即回收
-ACTIVE_LOG_CLEANUP_DELAY_SECONDS = 60
 # 运行状态：执行结束后 600 秒（10 分钟）无新状态即回收
 RUN_STATUS_CLEANUP_DELAY_SECONDS = 600
 # 活跃运行列表返回上限：超出截断并告警，防止异常堆积撑大响应
@@ -232,6 +232,18 @@ class SignTaskService(SignTaskCrudMixin):
         """Discard the deleted account's cooldown and run lock."""
         self._account_last_run_end.pop(account_name, None)
         self._account_locks.pop(account_name, None)
+
+    def get_account_last_run_end(self, account_name: str) -> Optional[float]:
+        """获取账号最近一次任务结束时间戳（用于账号冷却计算）。"""
+        return self._account_last_run_end.get(account_name)
+
+    def set_account_last_run_end(
+        self, account_name: str, timestamp: Optional[float] = None
+    ) -> float:
+        """记录账号最近一次任务结束时间戳并返回记录值。"""
+        ts = time.time() if timestamp is None else float(timestamp)
+        self._account_last_run_end[account_name] = ts
+        return ts
 
     @property
     def _account_cooldown_seconds(self) -> int:
@@ -1652,7 +1664,56 @@ class SignTaskService(SignTaskCrudMixin):
     # 把 _active_logs 撑到无界（内存与 get_active_logs 全量拷贝都受控）
     MAX_ACTIVE_LOG_LINES = 2000
 
-    def _append_active_log(
+    def init_active_logs(self, task_key: tuple[str, str]) -> List[str]:
+        """初始化指定任务的运行期实时日志缓冲区并返回该列表引用。"""
+        buf: List[str] = []
+        self._active_logs[task_key] = buf
+        return buf
+
+    def get_active_log_buffer(self, task_key: tuple[str, str]) -> List[str]:
+        """返回指定任务的实时日志缓冲列表引用（供 TaskLogHandler 绑定）。"""
+        return self._active_logs.setdefault(task_key, [])
+
+    def get_active_log_lines(self, task_key: tuple[str, str]) -> List[str]:
+        """返回指定任务当前实时日志行的浅拷贝快照。"""
+        return list(self._active_logs.get(task_key, []))
+
+    def clear_active_logs(self, task_key: Optional[tuple[str, str]] = None) -> None:
+        """清理运行期实时日志（指定 task_key 或全部）。"""
+        if task_key is None:
+            self._active_logs.clear()
+            if hasattr(self, "_active_logs_by_run"):
+                self._active_logs_by_run.clear()
+            return
+        self._active_logs.pop(task_key, None)
+        if hasattr(self, "_active_logs_by_run"):
+            for run_key in [
+                rk
+                for rk in list(self._active_logs_by_run.keys())
+                if (rk[0], rk[1]) == task_key
+            ]:
+                self._active_logs_by_run.pop(run_key, None)
+
+    def schedule_active_log_cleanup(
+        self,
+        task_key: tuple[str, str],
+        *,
+        delay_seconds: float = ACTIVE_LOG_CLEANUP_DELAY_SECONDS,
+        description: Optional[str] = None,
+    ) -> None:
+        """调度运行期实时日志的延迟清理（无新日志后自动回收）。"""
+        desc = description or f"active log cleanup {task_key[0]}/{task_key[1]}"
+        schedule_deferred_cleanup(
+            task_key=task_key,
+            delay_seconds=delay_seconds,
+            registry=self._cleanup_tasks,
+            active=self._active_tasks,
+            target=self._active_logs,
+            logger=_service_logger,
+            description=desc,
+        )
+
+    def append_active_log(
         self,
         task_key: tuple[str, str],
         line: str,
@@ -1724,6 +1785,15 @@ class SignTaskService(SignTaskCrudMixin):
             )
         except Exception as exc:
             _service_logger.debug("广播实时日志失败: %s", exc)
+
+    def _append_active_log(
+        self,
+        task_key: tuple[str, str],
+        line: str,
+        run_id: Optional[str] = None,
+    ) -> None:
+        """兼容旧内部调用：委托至公开 append_active_log。"""
+        self.append_active_log(task_key, line, run_id=run_id)
 
     def get_active_logs(
         self, task_name: str, account_name: Optional[str] = None
@@ -2011,6 +2081,11 @@ class SignTaskService(SignTaskCrudMixin):
             task,
         )
 
+    @property
+    def is_draining(self) -> bool:
+        """当前服务是否处于停机排空阶段（拒绝接纳新任务）。"""
+        return bool(getattr(self, "_draining", False))
+
     def begin_shutdown(self) -> None:
         """阻止新的签到任务进入，供应用停机阶段先静默任务生产者。"""
         self._draining = True
@@ -2067,7 +2142,7 @@ class SignTaskService(SignTaskCrudMixin):
         task_name: str,
         visited_chain: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
-        if getattr(self, "_draining", False):
+        if self.is_draining:
             raise RuntimeError("签到任务服务正在停机，暂不接受新任务")
         account_name = validate_storage_name(account_name, field_name="account_name")
         task_name = validate_storage_name(task_name, field_name="task_name")
@@ -2267,7 +2342,7 @@ class SignTaskService(SignTaskCrudMixin):
         # 登记当前协程为可取消句柄：调度器/ChatOps 直接调用本方法（不经 start_task_run），
         # 不登记则 cancel_task_run 找不到句柄。HTTP 路径下 current_task 即 start_task_run
         # 创建的 runner() 任务，重复登记同一对象无副作用。
-        if getattr(self, "_draining", False):
+        if self.is_draining:
             raise RuntimeError("签到任务服务正在停机，暂不接受新任务")
         account_name = validate_storage_name(account_name, field_name="account_name")
         task_name = validate_storage_name(task_name, field_name="task_name")

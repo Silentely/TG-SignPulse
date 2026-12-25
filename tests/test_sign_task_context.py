@@ -175,6 +175,9 @@ async def test_runner_phases_lifecycle_transitions():
     svc._active_tasks = {}
     svc._account_last_run_end = {}
     svc._account_cooldown_seconds = 0.0
+    svc.is_draining = False
+    svc.get_account_last_run_end.return_value = None
+    svc.get_active_log_lines.return_value = []
 
     account_lock = asyncio.Lock()
 
@@ -243,6 +246,9 @@ async def test_runner_phases_lifecycle_transitions_failed():
     svc._active_tasks = {}
     svc._account_last_run_end = {}
     svc._account_cooldown_seconds = 0.0
+    svc.is_draining = False
+    svc.get_account_last_run_end.return_value = None
+    svc.get_active_log_lines.return_value = []
 
     account_lock = asyncio.Lock()
 
@@ -308,6 +314,9 @@ async def test_runner_phases_lifecycle_transitions_cancelled():
     svc._active_tasks = {}
     svc._account_last_run_end = {}
     svc._account_cooldown_seconds = 0.0
+    svc.is_draining = False
+    svc.get_account_last_run_end.return_value = None
+    svc.get_active_log_lines.return_value = []
 
     account_lock = asyncio.Lock()
 

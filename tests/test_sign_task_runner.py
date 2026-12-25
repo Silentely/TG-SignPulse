@@ -46,6 +46,7 @@ class FakeSvc:
         self._cleanup_tasks: Dict[str, Any] = {}
         self._account_last_run_end: Dict[str, float] = {}
         self._account_cooldown_seconds = 0.0
+        self._draining = False
         self.workdir = "/tmp/workdir"
         self.task_cfg = task_cfg
         self.requires_updates = False
@@ -66,10 +67,69 @@ class FakeSvc:
 
     MAX_ACTIVE_LOG_LINES = 2000
 
-    def _append_active_log(
+    @property
+    def is_draining(self) -> bool:
+        return bool(self._draining)
+
+    def get_account_last_run_end(self, account_name: str) -> Optional[float]:
+        return self._account_last_run_end.get(account_name)
+
+    def set_account_last_run_end(
+        self, account_name: str, timestamp: Optional[float] = None
+    ) -> float:
+        import time as _time
+
+        ts = _time.time() if timestamp is None else float(timestamp)
+        self._account_last_run_end[account_name] = ts
+        return ts
+
+    def init_active_logs(self, task_key) -> List[str]:
+        buf: List[str] = []
+        self._active_logs[task_key] = buf
+        return buf
+
+    def get_active_log_buffer(self, task_key) -> List[str]:
+        return self._active_logs.setdefault(task_key, [])
+
+    def get_active_log_lines(self, task_key) -> List[str]:
+        return list(self._active_logs.get(task_key, []))
+
+    def clear_active_logs(self, task_key=None) -> None:
+        if task_key is None:
+            self._active_logs.clear()
+        else:
+            self._active_logs.pop(task_key, None)
+
+    def schedule_active_log_cleanup(
+        self,
+        task_key,
+        *,
+        delay_seconds: float = 60,
+        description: Optional[str] = None,
+    ) -> None:
+        import logging
+
+        from tg_signer.async_utils import schedule_deferred_cleanup
+
+        schedule_deferred_cleanup(
+            task_key=task_key,
+            delay_seconds=delay_seconds,
+            registry=self._cleanup_tasks,
+            active=self._active_tasks,
+            target=self._active_logs,
+            logger=logging.getLogger("backend.sign_tasks"),
+            description=description or f"active log cleanup {task_key}",
+        )
+
+    def append_active_log(
         self, task_key, line: str, run_id: Optional[str] = None
     ) -> None:
         self._active_logs.setdefault(task_key, []).append(line)
+
+    def _append_active_log(
+        self, task_key, line: str, run_id: Optional[str] = None
+    ) -> None:
+        self.append_active_log(task_key, line, run_id=run_id)
 
     def _update_run_phase(self, account_name: str, task_name: str, **kw: Any) -> None:
         self.phases.append(kw.get("phase"))
@@ -263,7 +323,9 @@ def runner_env(monkeypatch, tmp_path):
     monkeypatch.setattr(
         "backend.services.runtime_settings.get_flow_retry_attempts", lambda: 3
     )
-    monkeypatch.setattr("backend.services.sign_tasks.settings", _FakeSettings(tmp_path))
+    monkeypatch.setattr(
+        "backend.services.sign_task_runner.settings", _FakeSettings(tmp_path)
+    )
 
     async def fake_verify_proxy(self, acc, p):
         return None
@@ -1261,3 +1323,117 @@ class TestSkipSucceededToday:
 
         assert result["skipped"] is False
         assert len(FakeSigner.instances) == 1
+
+
+class TestSignTaskServicePublicApiAndDecoupling:
+    """B-1 回归测试：公开活跃日志/冷却/draining API 与共享上下文符号解耦。"""
+
+    def test_shared_symbols_reexported_from_sign_task_context(self):
+        from backend.services import sign_task_context, sign_task_runner, sign_tasks
+
+        assert (
+            sign_tasks.ACTIVE_LOG_CLEANUP_DELAY_SECONDS
+            == sign_task_context.ACTIVE_LOG_CLEANUP_DELAY_SECONDS
+        )
+        assert (
+            sign_task_runner.ACTIVE_LOG_CLEANUP_DELAY_SECONDS
+            == sign_task_context.ACTIVE_LOG_CLEANUP_DELAY_SECONDS
+        )
+        assert (
+            sign_tasks._task_retry_count_var is sign_task_context._task_retry_count_var
+        )
+        assert (
+            sign_task_runner._task_retry_count_var
+            is sign_task_context._task_retry_count_var
+        )
+
+    def test_active_logs_public_api_read_write_clear(self):
+        from backend.services.sign_tasks import SignTaskService
+
+        svc = SignTaskService()
+        task_key = svc._task_key("acc_pub", "task_pub")
+        try:
+            buf = svc.init_active_logs(task_key)
+            assert buf == []
+            assert svc.get_active_log_buffer(task_key) is buf
+
+            svc.append_active_log(task_key, "line-1", run_id="r1")
+            svc.append_active_log(task_key, "line-2", run_id="r1")
+
+            snapshot = svc.get_active_log_lines(task_key)
+            assert snapshot == ["line-1", "line-2"]
+            # 返回的是快照拷贝，外部修改不影响内部缓冲
+            snapshot.append("mutated")
+            assert svc.get_active_log_lines(task_key) == ["line-1", "line-2"]
+
+            svc.clear_active_logs(task_key)
+            assert svc.get_active_log_lines(task_key) == []
+        finally:
+            svc.clear_active_logs(task_key)
+
+    @pytest.mark.asyncio
+    async def test_draining_rejects_new_runs_and_skips_chain(self, monkeypatch):
+        from backend.services.sign_task_runner import _runner_trigger_chained_task
+        from backend.services.sign_tasks import SignTaskService
+
+        svc = SignTaskService()
+        assert svc.is_draining is False
+        svc.begin_shutdown()
+        assert svc.is_draining is True
+        try:
+            with pytest.raises(RuntimeError, match="正在停机"):
+                await svc.start_task_run("acc_drain", "task_drain")
+
+            with pytest.raises(RuntimeError, match="正在停机"):
+                await svc.run_task_with_logs("acc_drain", "task_drain")
+
+            # 链式触发在 draining 期间应跳过，不 spawn 新任务
+            spawned = []
+
+            class _FakeSupervisor:
+                is_closing = False
+
+                def spawn(self, coro, **kwargs):
+                    spawned.append(kwargs)
+                    coro.close()
+                    return None
+
+            class _FakeRuntimeCtx:
+                supervisor = _FakeSupervisor()
+
+            monkeypatch.setattr(
+                "tg_signer.runtime.get_runtime_context", lambda: _FakeRuntimeCtx()
+            )
+            monkeypatch.setattr(
+                svc, "get_task", lambda name, account_name=None: {"enabled": True}
+            )
+            await _runner_trigger_chained_task(
+                {
+                    "svc": svc,
+                    "account_name": "acc_drain",
+                    "task_name": "task_a",
+                    "success": True,
+                    "raw_task_cfg": {"next_task_on_success": "task_b"},
+                    "visited_chain": [],
+                }
+            )
+            assert spawned == []
+        finally:
+            svc.resume_admission()
+            assert svc.is_draining is False
+
+    @pytest.mark.asyncio
+    async def test_account_last_run_end_public_accessor_enforces_cooldown(
+        self, runner_env
+    ):
+        import time as _time
+
+        svc = FakeSvc(task_cfg={"name": "t"})
+        svc._account_cooldown_seconds = 10.0
+        recorded = svc.set_account_last_run_end("acc", _time.time())
+        assert svc.get_account_last_run_end("acc") == recorded
+
+        result = await execute_sign_task(svc, "acc", "t")
+        assert result["success"] is True
+        assert PHASE_COOLDOWN in svc.phases
+        assert svc.get_account_last_run_end("acc") >= recorded

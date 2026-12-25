@@ -15,6 +15,8 @@ def base_state():
     svc._cleanup_tasks = {}
     svc._active_tasks = {}
     svc._account_last_run_end = {}
+    svc.is_draining = False
+    svc.get_active_log_lines = MagicMock(return_value=[])
     svc.get_task_run_status = MagicMock(return_value={})
     svc._update_run_status_memory = MagicMock()
     svc._clean_task_status_memory = MagicMock()
@@ -39,6 +41,8 @@ async def test_runner_finalize_records_structured_errors():
     svc._cleanup_tasks = {}
     svc._active_tasks = {}
     svc._account_last_run_end = {}
+    svc.is_draining = False
+    svc.get_active_log_lines = MagicMock(return_value=[])
     svc.get_task_run_status = MagicMock(return_value={})
     svc._update_run_status_memory = MagicMock()
     svc._clean_task_status_memory = MagicMock()

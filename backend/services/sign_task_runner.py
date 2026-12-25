@@ -17,7 +17,13 @@ from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
-from backend.services.sign_task_context import TaskExecutionContext, TaskPhase
+from backend.core.config import get_settings
+from backend.services.sign_task_context import (
+    ACTIVE_LOG_CLEANUP_DELAY_SECONDS,
+    TaskExecutionContext,
+    TaskPhase,
+    _task_retry_count_var,
+)
 from backend.services.sign_task_daily import task_succeeded_today
 from backend.services.sign_task_failure import FailureCategory, classify_failure
 from backend.services.sign_task_run_status import (
@@ -67,10 +73,12 @@ SQLITE_LOCK_MAX_RETRIES = 5
 SQLITE_LOCK_BACKOFF_BASE_SECONDS = 3
 SQLITE_LOCK_BACKOFF_STEP_SECONDS = 3
 
+# 仅在类型检查期引用 SignTaskService，避免 sign_tasks -> sign_task_runner 顶层循环导入
 if TYPE_CHECKING:
     from backend.services.sign_tasks import SignTaskService
 
 
+settings = get_settings()
 _service_logger = logging.getLogger("backend.sign_tasks")
 logger = _service_logger
 
@@ -111,7 +119,7 @@ async def _runner_skip_succeeded_today(
         f"账号 {account_name} 今日已成功执行任务 {task_name}，"
         "跳过本次非手动触发（当日已成功）"
     )
-    svc._append_active_log(task_key, message)
+    svc.append_active_log(task_key, message)
     _service_logger.info(message)
 
 
@@ -168,7 +176,7 @@ async def _runner_check_account(state: TaskExecutionContext | Dict[str, Any]) ->
             state["account_name"], state["task_name"]
         )
         _set_ctx(state, "task_key", task_key)
-        svc._append_active_log(task_key, error_msg)
+        svc.append_active_log(task_key, error_msg)
         return
 
     invalid_reason = await check_account_before_task(
@@ -187,7 +195,7 @@ async def _runner_check_account(state: TaskExecutionContext | Dict[str, Any]) ->
             state["account_name"], state["task_name"]
         )
         _set_ctx(state, "task_key", task_key)
-        svc._append_active_log(task_key, error_msg)
+        svc.append_active_log(task_key, error_msg)
 
 
 async def _runner_refresh_keyword_monitor(
@@ -203,7 +211,7 @@ async def _runner_refresh_keyword_monitor(
     try:
         await get_keyword_monitor_service().restart_from_tasks()
     except Exception as exc:
-        svc._append_active_log(task_key, f"关键词后台监听刷新失败: {exc}")
+        svc.append_active_log(task_key, f"关键词后台监听刷新失败: {exc}")
 
 
 async def _runner_acquire_lock(state: TaskExecutionContext | Dict[str, Any]) -> None:
@@ -235,7 +243,7 @@ async def _runner_acquire_lock(state: TaskExecutionContext | Dict[str, Any]) -> 
 
     async with account_lock:
         _set_ctx(state, "lock_acquired", True)
-        last_end = svc._account_last_run_end.get(state["account_name"])
+        last_end = svc.get_account_last_run_end(state["account_name"])
         if last_end:
             gap = time.time() - last_end
             wait_seconds = svc._account_cooldown_seconds - gap
@@ -254,7 +262,7 @@ async def _runner_acquire_lock(state: TaskExecutionContext | Dict[str, Any]) -> 
                     phase_detail=f"等待账号冷却 {wait_i} 秒",
                     wait_seconds=float(wait_i),
                 )
-                svc._append_active_log(state["task_key"], f"等待账号冷却 {wait_i} 秒")
+                svc.append_active_log(state["task_key"], f"等待账号冷却 {wait_i} 秒")
                 await asyncio.sleep(wait_seconds)
 
         await _runner_run_task(state)
@@ -280,9 +288,9 @@ async def _runner_setup_logging(state: TaskExecutionContext | Dict[str, Any]) ->
     run_key = (state["account_name"], state["task_name"], run_id)
     tg_logger = logging.getLogger("tg-signer")
     log_handler = state["TaskLogHandler"](
-        svc._active_logs[task_key],
+        svc.get_active_log_buffer(task_key),
         max_lines=svc.MAX_ACTIVE_LOG_LINES,
-        sink=lambda line: svc._append_active_log(task_key, line, run_id),
+        sink=lambda line: svc.append_active_log(task_key, line, run_id),
         target_run_key=run_key,
     )
     log_handler.setLevel(logging.INFO)
@@ -297,7 +305,7 @@ async def _runner_setup_logging(state: TaskExecutionContext | Dict[str, Any]) ->
         state["account_name"],
         state["task_name"],
     )
-    svc._append_active_log(
+    svc.append_active_log(
         task_key,
         f"开始执行任务: {state['task_name']} (账号: {state['account_name']})",
     )
@@ -417,7 +425,6 @@ async def _runner_prepare_execution(
         get_execution_timeout,
         get_flow_retry_attempts,
     )
-    from backend.services.sign_tasks import _task_retry_count_var
 
     svc: SignTaskService = state["svc"]
     raw_task_cfg = state.get("raw_task_cfg") or {}
@@ -470,7 +477,7 @@ async def _runner_prepare_execution(
                 )
     if has_keyword_retries and reply_budget + 5.0 > task_timeout:
         task_timeout = reply_budget + 5.0
-        svc._append_active_log(
+        svc.append_active_log(
             state.get("task_key", f"{state['account_name']}:{state['task_name']}"),
             f"关键词重试执行预算：总任务超时调整为 {task_timeout:.0f} 秒（包含每次回复等待、重试间隔及重发）",
         )
@@ -531,7 +538,7 @@ async def _runner_execute_with_retry(
                         delay = SQLITE_LOCK_BACKOFF_BASE_SECONDS + (
                             attempt * SQLITE_LOCK_BACKOFF_STEP_SECONDS
                         )
-                        svc._append_active_log(
+                        svc.append_active_log(
                             task_key,
                             f"Session 被锁定，{delay} 秒后重试... ({attempt + 1}/{max_retries})",
                         )
@@ -569,7 +576,7 @@ async def _runner_execute_with_retry(
                     in {"unknown", "failed", "partial", "needs_review"}
                 ),
             )
-    svc._append_active_log(task_key, "任务执行完成")
+    svc.append_active_log(task_key, "任务执行完成")
     # 增加缓冲时间，防止同账号连续执行任务时 Session 文件锁尚未完全释放
     await asyncio.sleep(POST_RUN_LOCK_BUFFER_SECONDS)
 
@@ -577,7 +584,7 @@ async def _runner_execute_with_retry(
 async def _runner_parse_reply(state: TaskExecutionContext | Dict[str, Any]) -> None:
     """Phase 9: 从日志流解析最近回复，检测强失败翻转。"""
     svc: SignTaskService = state["svc"]
-    final_logs = list(svc._active_logs.get(state["task_key"], []))
+    final_logs = svc.get_active_log_lines(state["task_key"])
     _set_ctx(state, "final_logs", final_logs)
     _set_ctx(state, "output_str", "\n".join(final_logs))
 
@@ -662,7 +669,7 @@ async def _runner_parse_reply(state: TaskExecutionContext | Dict[str, Any]) -> N
             error_msg = f"机器人回复疑似失败: {last_reply}"
             _set_ctx(state, "error_msg", error_msg)
             final_logs.append(error_msg)
-            svc._append_active_log(state["task_key"], error_msg)
+            svc.append_active_log(state["task_key"], error_msg)
             _set_ctx(state, "output_str", "\n".join(final_logs))
 
     _set_ctx(state, "last_reply", last_reply)
@@ -712,8 +719,8 @@ async def _runner_fetch_target_message(
                     )
             except asyncio.TimeoutError:
                 timeout_log = f"补抓任务对象最后消息超时 ({last_target_fetch_timeout:.1f}s)，已跳过"
-                svc._append_active_log(task_key, timeout_log)
-                final_logs = list(svc._active_logs.get(task_key, []))
+                svc.append_active_log(task_key, timeout_log)
+                final_logs = svc.get_active_log_lines(task_key)
                 _set_ctx(state, "final_logs", final_logs)
                 _set_ctx(state, "output_str", "\n".join(final_logs))
                 last_target_message = ""
@@ -738,7 +745,7 @@ async def _runner_fetch_target_message(
         last_message_line = f"任务对象最后一条消息: {last_target_message}"
         final_logs = list(state.get("final_logs") or [])
         final_logs.append(last_message_line)
-        svc._append_active_log(task_key, last_message_line)
+        svc.append_active_log(task_key, last_message_line)
         _set_ctx(state, "final_logs", final_logs)
         _set_ctx(state, "output_str", "\n".join(final_logs))
 
@@ -797,7 +804,7 @@ async def _runner_adaptive_reschedule(
     final_logs = list(state.get("final_logs") or [])
     final_logs.append(reschedule_log)
     _set_ctx(state, "final_logs", final_logs)
-    svc._append_active_log(task_key, reschedule_log)
+    svc.append_active_log(task_key, reschedule_log)
     _set_ctx(state, "output_str", "\n".join(final_logs))
     _service_logger.info(
         "Adaptive reschedule [%s/%s]: cd=%s next_run=%s (success=%s)",
@@ -929,16 +936,9 @@ async def _runner_schedule_cleanup(
     """Phase 13: 延迟清理 active_logs（60 秒无新日志时回收）。"""
     svc: SignTaskService = state["svc"]
     task_key = state["task_key"]
-    from backend.services.sign_tasks import ACTIVE_LOG_CLEANUP_DELAY_SECONDS
-    from tg_signer.async_utils import schedule_deferred_cleanup
-
-    schedule_deferred_cleanup(
-        task_key=task_key,
+    svc.schedule_active_log_cleanup(
+        task_key,
         delay_seconds=ACTIVE_LOG_CLEANUP_DELAY_SECONDS,
-        registry=svc._cleanup_tasks,
-        active=svc._active_tasks,
-        target=svc._active_logs,
-        logger=logging.getLogger("backend.sign_tasks"),
         description=f"active log cleanup {state['account_name']}/{state['task_name']}",
     )
 
@@ -1004,7 +1004,7 @@ async def _runner_handle_error(
     _set_ctx(state, "error_raw", raw_summary)
     error_msg = f"任务执行出错: {friendly_error_message(raw_summary)}"
     _set_ctx(state, "error_msg", error_msg)
-    svc._append_active_log(state["task_key"], error_msg)
+    svc.append_active_log(state["task_key"], error_msg)
 
     _tb = traceback.format_exc()
     _redacted_tb = (
@@ -1013,7 +1013,7 @@ async def _runner_handle_error(
     _safe_tb = safe_traceback_preview(_redacted_tb, max_lines=6, max_line_chars=200)
     if _safe_tb:
         for _line in _safe_tb.splitlines():
-            svc._append_active_log(state["task_key"], f"  {_line}")
+            svc.append_active_log(state["task_key"], f"  {_line}")
 
     safe_exc_text = redact_sensitive_text(str(e))
     if _redacted_tb:
@@ -1141,7 +1141,7 @@ async def _runner_trigger_chained_task(
     from tg_signer.runtime import get_runtime_context
 
     supervisor = get_runtime_context().supervisor
-    if supervisor.is_closing or getattr(svc, "_draining", False) is True:
+    if supervisor.is_closing or svc.is_draining is True:
         _service_logger.info(
             "Task chain skipped during shutdown: '%s' -> '%s' (account=%s)",
             current_task,
@@ -1219,7 +1219,7 @@ async def _runner_finalize(state: TaskExecutionContext | Dict[str, Any]) -> None
 
     # 跳过的执行没有真正操作 Telegram，不应触发账号冷却
     if not state.get("skipped_today"):
-        svc._account_last_run_end[account_name] = time.time()
+        svc.set_account_last_run_end(account_name)
     if state.get("lock_acquired"):
         svc._update_run_phase(
             account_name,
@@ -1244,7 +1244,7 @@ async def _runner_finalize(state: TaskExecutionContext | Dict[str, Any]) -> None
         except Exception:
             pass
 
-    final_logs = list(svc._active_logs.get(task_key, []))
+    final_logs = svc.get_active_log_lines(task_key)
     _set_ctx(state, "final_logs", final_logs)
     _set_ctx(state, "output_str", "\n".join(final_logs))
 
@@ -1454,7 +1454,6 @@ async def execute_sign_task(
     等非手动路径，会跳过当天已成功执行过的账号。
     """
     from backend.services.sign_task_backend import BackendUserSigner, TaskLogHandler
-    from backend.services.sign_tasks import settings
     from backend.utils.account_locks import get_account_lock
     from backend.utils.names import validate_storage_name
 
@@ -1511,9 +1510,9 @@ async def execute_sign_task(
 
     run_token = current_run_context.set(run_key)
     svc._active_tasks[task_key] = True
-    svc._active_logs[task_key] = []
+    svc.init_active_logs(task_key)
     if run_id:
-        svc._append_active_log(task_key, f"[run_id={run_id}]")
+        svc.append_active_log(task_key, f"[run_id={run_id}]")
 
     ctx = TaskExecutionContext(
         svc=svc,
@@ -1549,12 +1548,12 @@ async def execute_sign_task(
 
         if not ctx.account_invalid_detected and not ctx.skipped_today:
             # 记录监听状态
-            svc._append_active_log(
+            svc.append_active_log(
                 task_key,
                 f"消息更新监听: {'开启' if ctx.requires_updates else '关闭'}",
             )
             if ctx.has_keyword_monitor:
-                svc._append_active_log(
+                svc.append_active_log(
                     task_key,
                     "关键词监听说明: 该动作由后台常驻监听服务执行；"
                     "本次手动运行只会刷新并展示后台监听状态，不代表监听只运行一次。",
