@@ -88,7 +88,10 @@ def factory(tmp_path):
     engine.dispose()
 
 
-def _job(run_id, *, force=False, account="acc1", task="daily"):
+def _job(run_id, *, force=False, account="acc1", task="daily", payload=None):
+    merged_payload = {"force": force}
+    if payload:
+        merged_payload.update(payload)
     return ClaimedJob(
         job_id="job_x",
         run_id=run_id,
@@ -98,7 +101,7 @@ def _job(run_id, *, force=False, account="acc1", task="daily"):
         fencing_token=1,
         attempt=1,
         max_attempts=3,
-        payload={"force": force},
+        payload=merged_payload,
     )
 
 
@@ -956,12 +959,13 @@ async def test_signer_durable_hook_blocks_on_uncertain_receipt(factory):
 
 @pytest.mark.asyncio
 async def test_signer_durable_hook_terminal_checkpoint_is_success(factory):
-    """终态检查点（已完成全部节点）直接成功，不重放任何节点。"""
-    from tg_signer.core.flow_durable import DurableCheckpoint
+    """终态检查点（已完成全部节点）在身份一致时直接成功，不重放任何节点。"""
+    from tg_signer.core.flow_durable import DurableCheckpoint, graph_hash
     from tg_signer.core.signer_runner import SignerRunnerMixin
 
     binding = _binding(factory, "run_hook_done")
     scope = binding.scope_run_id(9, None)
+    graph = _three_node_graph()
     binding.checkpoint_sink.save(
         DurableCheckpoint(
             run_id=scope,
@@ -969,6 +973,7 @@ async def test_signer_durable_hook_terminal_checkpoint_is_success(factory):
             current_node_id="n3",
             next_node_id=TERMINAL_COMPLETE_ID,
             completed_node_ids=["n1", "n2", "n3"],
+            graph_hash=graph_hash(graph),
             recoverable=True,
             business_status="confirmed",
             last_output="done",
@@ -981,9 +986,7 @@ async def test_signer_durable_hook_terminal_checkpoint_is_success(factory):
         executed.append(node.id)
         return StepOutcome(node_id=node.id, status=NodeStatus.SUCCESS)
 
-    res = await _call_hook(
-        signer, binding, _three_node_graph(), _FakeChat(9), executor, factory
-    )
+    res = await _call_hook(signer, binding, graph, _FakeChat(9), executor, factory)
     assert res["status"] == "success"
     # 业务状态沿用检查点中已确认的等待节点结果，而不是一律 not_evaluated。
     assert res["business_status"] == "confirmed"
@@ -1105,12 +1108,13 @@ async def test_retry_failed_node_blocks_when_side_effect_attempted(factory):
 
 @pytest.mark.asyncio
 async def test_signer_durable_hook_retries_failed_node(factory):
-    """signer 持久钩子遇到无副作用失败检查点时会定点重试失败节点。"""
-    from tg_signer.core.flow_durable import DurableCheckpoint
+    """signer 持久钩子遇到无副作用失败检查点且身份一致时会定点重试失败节点。"""
+    from tg_signer.core.flow_durable import DurableCheckpoint, graph_hash
     from tg_signer.core.signer_runner import SignerRunnerMixin
 
     binding = _binding(factory, "run_hook_retry")
     scope = binding.scope_run_id(11, None)
+    graph = _three_node_graph()
     binding.checkpoint_sink.save(
         DurableCheckpoint(
             run_id=scope,
@@ -1122,6 +1126,7 @@ async def test_signer_durable_hook_retries_failed_node(factory):
                 "n1": {"status": "success"},
                 "n2": {"status": "failed", "error": "button not found"},
             },
+            graph_hash=graph_hash(graph),
             recoverable=True,
         )
     )
@@ -1132,9 +1137,7 @@ async def test_signer_durable_hook_retries_failed_node(factory):
         executed.append(node.id)
         return StepOutcome(node_id=node.id, status=NodeStatus.SUCCESS)
 
-    res = await _call_hook(
-        signer, binding, _three_node_graph(), _FakeChat(11), executor, factory
-    )
+    res = await _call_hook(signer, binding, graph, _FakeChat(11), executor, factory)
     assert res["status"] == "success"
     assert executed == ["n2", "n3"]
 
@@ -1258,3 +1261,330 @@ async def test_parallel_child_intents_share_top_checkpoint_without_id_collision(
     assert checkpoint.step_index == 1
     assert checkpoint.completed_node_ids == ["parent"]
     assert ctrl.conclude({"success": True}) == BusinessResult.CONFIRMED
+
+
+# ---------- PERS-1 / Q-1: 检查点流程修订与图哈希校验 ----------
+
+
+def test_enqueue_and_controller_propagate_real_config_revision_without_fake_v0(factory):
+    """入队与控制器打通真实 config_revision；缺失或历史 v0 归一化为空串。"""
+    with (
+        patch.object(
+            execution_queue_runtime, "get_session_local", return_value=factory
+        ),
+        patch.object(execution_queue_runtime, "_queue", None),
+    ):
+        admitted = execution_queue_runtime.enqueue_task_run(
+            account_name="acc1",
+            task_name="daily",
+            trigger_source=TriggerSource.SCHEDULED,
+            idempotency_key="rev-prop-1",
+            config_revision="sha256_real_rev_1",
+        )
+        admitted_empty = execution_queue_runtime.enqueue_task_run(
+            account_name="acc2",
+            task_name="daily_empty",
+            trigger_source=TriggerSource.SCHEDULED,
+            idempotency_key="rev-prop-2",
+            config_revision="",
+        )
+
+        queue = execution_queue_runtime.get_execution_queue()
+        claimed_jobs = [
+            queue.claim_next(worker_id="w1"),
+            queue.claim_next(worker_id="w1"),
+        ]
+        claimed_by_task = {j.task_name: j for j in claimed_jobs if j is not None}
+        claimed = claimed_by_task["daily"]
+        assert claimed.payload.get("config_revision") == "sha256_real_rev_1"
+        assert "config_revision" not in claimed_by_task["daily_empty"].payload
+        ctrl = DurableExecutionController(claimed, session_factory=factory)
+        assert ctrl.prepare() == "run"
+        assert ctrl.binding() is not None
+        assert ctrl.binding().config_revision == "sha256_real_rev_1"
+
+        with UnitOfWork(factory) as uow:
+            row_real = uow.executions.get_by_run_id(admitted.run_id)
+            row_empty = uow.executions.get_by_run_id(admitted_empty.run_id)
+            assert (
+                row_real is not None and row_real.config_revision == "sha256_real_rev_1"
+            )
+            assert row_empty is not None and row_empty.config_revision == ""
+
+    # 历史库残留的 'v0' 也不得冒充真实 SHA
+    legacy_run = "run_legacy_v0"
+    with UnitOfWork(factory, immediate_write=True) as uow:
+        uow.executions.create_run(
+            build_execution_snapshot(
+                run_id=legacy_run,
+                account_name="acc1",
+                task_name="daily",
+                config_revision="v0",
+                graph_definition={"entry": "sign_task"},
+            ),
+            initial_status=ExecutionStatus.QUEUED,
+        )
+        uow.commit()
+    ctrl_legacy = DurableExecutionController(
+        _job(legacy_run, payload={"config_revision": "v0"}),
+        session_factory=factory,
+    )
+    assert ctrl_legacy.prepare() == "run"
+    assert ctrl_legacy.binding() is not None
+    assert ctrl_legacy.binding().config_revision == ""
+
+
+@pytest.mark.asyncio
+async def test_fault_injection_config_change_after_checkpoint_blocks_resume_and_marks_uncertain(
+    factory,
+):
+    """故障注入：写检查点后崩溃 -> 修改配置增删动作 -> 重领拒绝位置恢复并落 UNCERTAIN/NEEDS_REVIEW。"""
+    from tg_signer.core.flow_checkpoint_adapter import CheckpointRevisionMismatchError
+    from tg_signer.core.flow_durable import graph_hash
+    from tg_signer.core.signer_runner import SignerRunnerMixin
+
+    run_id = "run_fi_rev_mismatch"
+    job = _job(run_id, payload={"config_revision": "rev_v1"})
+    graph_v1 = ExecutionGraph(
+        entry_node_id="step_0",
+        nodes={
+            "step_0": ActionNode(
+                id="step_0", params={"text": "/sign"}, next_node_id="step_1"
+            ),
+            "step_1": ActionNode(
+                id="step_1",
+                params={"text": "/claim"},
+                next_node_id=TERMINAL_COMPLETE_ID,
+            ),
+        },
+    )
+    # 崩溃后配置新增一个动作，导致位置节点含义变化
+    graph_v2 = ExecutionGraph(
+        entry_node_id="step_0",
+        nodes={
+            "step_0": ActionNode(
+                id="step_0", params={"text": "/prep"}, next_node_id="step_1"
+            ),
+            "step_1": ActionNode(
+                id="step_1", params={"text": "/sign"}, next_node_id="step_2"
+            ),
+            "step_2": ActionNode(
+                id="step_2",
+                params={"text": "/claim"},
+                next_node_id=TERMINAL_COMPLETE_ID,
+            ),
+        },
+    )
+    chat = _FakeChat(501)
+    signer = SignerRunnerMixin.__new__(SignerRunnerMixin)
+
+    # 第一次执行：step_0 落检查点后崩溃
+    ctrl1 = DurableExecutionController(job, session_factory=factory)
+    assert ctrl1.prepare() == "run"
+    binding1 = ctrl1.binding()
+    assert binding1 is not None
+    executed_v1: list[str] = []
+
+    async def exec_v1(node, ctx):
+        executed_v1.append(node.id)
+        return StepOutcome(node_id=node.id, status=NodeStatus.SUCCESS)
+
+    async def crash_after_step0(node, _outcome, _ctx):
+        if node.id == "step_0":
+            raise asyncio.CancelledError("simulated crash after step_0")
+
+    original = run_pulseflow_with_checkpoints
+
+    async def run_with_crash(*args, **kwargs):
+        kwargs["on_step_finish"] = crash_after_step0
+        return await original(*args, **kwargs)
+
+    ctx1 = ScopedFlowContext()
+    ctx1.system["config_revision"] = "rev_v1"
+    with patch(
+        "tg_signer.core.flow_checkpoint_adapter.run_pulseflow_with_checkpoints",
+        side_effect=run_with_crash,
+    ):
+        with pytest.raises(asyncio.CancelledError):
+            await signer._run_durable_pulseflow(
+                binding1, PulseFlowEngine(), chat, graph_v1, ctx1, exec_v1, None
+            )
+    assert executed_v1 == ["step_0"]
+    scope = binding1.scope_run_id(501, None)
+    saved_cp = binding1.checkpoint_sink.load_latest(scope)
+    assert saved_cp is not None
+    assert saved_cp.config_revision == "rev_v1"
+    assert saved_cp.graph_hash == graph_hash(graph_v1)
+
+    # 第二次重领（模拟队列 Worker 重领同一 job，但磁盘配置已改为 rev_v2 / graph_v2）
+    executed_v2: list[str] = []
+
+    async def exec_v2(node, ctx):
+        executed_v2.append(node.id)
+        return StepOutcome(node_id=node.id, status=NodeStatus.SUCCESS)
+
+    async def fake_run_task_with_logs(*args, **kwargs):
+        from tg_signer.core.flow_durable_binding import get_durable_binding
+
+        active_binding = get_durable_binding()
+        assert active_binding is not None
+        ctx2 = ScopedFlowContext()
+        ctx2.system["config_revision"] = "rev_v2"
+        # 模拟 execute_sign_task 内部抛异常后上抛或返回失败字典两种场景：先验证直接抛异常路径
+        await signer._run_durable_pulseflow(
+            active_binding, PulseFlowEngine(), chat, graph_v2, ctx2, exec_v2, None
+        )
+        return {"success": True}
+
+    svc = _fake_service(result={"success": True})
+    svc.run_task_with_logs = AsyncMock(side_effect=fake_run_task_with_logs)
+
+    with (
+        patch.object(
+            execution_queue_runtime, "get_session_local", return_value=factory
+        ),
+        patch.object(
+            execution_queue_runtime, "get_durable_execution_enabled", return_value=True
+        ),
+        patch("backend.services.sign_tasks.get_sign_task_service", return_value=svc),
+    ):
+        biz = await execution_queue_runtime.handle_claimed_job(job)
+
+    assert biz == BusinessResult.NEEDS_REVIEW
+    assert executed_v2 == []  # 绝不执行任何节点
+    with UnitOfWork(factory) as uow:
+        row = uow.executions.get_by_run_id(run_id)
+        assert row is not None
+        assert row.execution_status == ExecutionStatus.UNCERTAIN.value
+        assert row.business_status == BusinessResult.NEEDS_REVIEW.value
+        assert row.failure_code == CheckpointRevisionMismatchError.failure_code
+        assert "does not match" in (row.error_message or "")
+
+    # 后续再次重领同一 job：run 已是 UNCERTAIN 终态，直接返回 NEEDS_REVIEW，不重跑
+    ctrl_after = DurableExecutionController(job, session_factory=factory)
+    assert ctrl_after.prepare() == "terminal"
+    assert ctrl_after.is_uncertain() is True
+
+
+@pytest.mark.asyncio
+async def test_fault_injection_revision_mismatch_via_conclude_dict_path(factory):
+    """当 execute_sign_task 捕获异常返回 success=False 时，conclude 仍按 binding 标记 UNCERTAIN。"""
+    from tg_signer.core.flow_checkpoint_adapter import CheckpointRevisionMismatchError
+    from tg_signer.core.flow_durable import DurableCheckpoint, graph_hash
+    from tg_signer.core.signer_runner import SignerRunnerMixin
+
+    run_id = "run_fi_conclude_dict"
+    job = _job(run_id, payload={"config_revision": "rev_old"})
+    graph_old = _three_node_graph()
+    graph_new = ExecutionGraph(
+        entry_node_id="n1",
+        nodes={
+            "n1": ActionNode(
+                id="n1", params={"text": "edited"}, next_node_id=TERMINAL_COMPLETE_ID
+            ),
+        },
+    )
+    chat = _FakeChat(601)
+    signer = SignerRunnerMixin.__new__(SignerRunnerMixin)
+
+    ctrl = DurableExecutionController(job, session_factory=factory)
+    assert ctrl.prepare() == "run"
+    binding = ctrl.binding()
+    assert binding is not None
+    scope = binding.scope_run_id(601, None)
+    binding.checkpoint_sink.save(
+        DurableCheckpoint(
+            run_id=scope,
+            step_index=1,
+            current_node_id="n1",
+            next_node_id="n2",
+            completed_node_ids=["n1"],
+            config_revision="rev_old",
+            graph_hash=graph_hash(graph_old),
+            recoverable=True,
+        )
+    )
+
+    executed: list[str] = []
+
+    async def exec_never(node, ctx):
+        executed.append(node.id)
+        return StepOutcome(node_id=node.id, status=NodeStatus.SUCCESS)
+
+    ctx = ScopedFlowContext()
+    ctx.system["config_revision"] = "rev_new"
+    with pytest.raises(CheckpointRevisionMismatchError):
+        await signer._run_durable_pulseflow(
+            binding, PulseFlowEngine(), chat, graph_new, ctx, exec_never, None
+        )
+    assert executed == []
+    # 模拟 execute_sign_task 吞掉异常并返回 {"success": False} 后交由 controller.conclude 收尾
+    biz = ctrl.conclude({"success": False, "error": "caught"})
+    assert biz == BusinessResult.NEEDS_REVIEW
+    with UnitOfWork(factory) as uow:
+        row = uow.executions.get_by_run_id(run_id)
+        assert row is not None
+        assert row.execution_status == ExecutionStatus.UNCERTAIN.value
+        assert row.business_status == BusinessResult.NEEDS_REVIEW.value
+        assert row.failure_code == "checkpoint_revision_mismatch"
+
+
+@pytest.mark.asyncio
+async def test_signer_durable_hook_rejects_terminal_mismatch_and_legacy_identity(
+    factory,
+):
+    """终态检查点修订不一致不得报 success；旧无身份检查点走生产钩子被安全拒绝。"""
+    from tg_signer.core.flow_checkpoint_adapter import CheckpointRevisionMismatchError
+    from tg_signer.core.flow_durable import DurableCheckpoint, graph_hash
+    from tg_signer.core.signer_runner import SignerRunnerMixin
+
+    signer = SignerRunnerMixin.__new__(SignerRunnerMixin)
+    graph = _three_node_graph()
+    executed: list[str] = []
+
+    async def exec_never(node, ctx):
+        executed.append(node.id)
+        return StepOutcome(node_id=node.id, status=NodeStatus.SUCCESS)
+
+    # 1) 终态检查点 revision 不一致 -> 拒绝，不得报 success
+    binding1 = _binding(factory, "run_term_mismatch")
+    scope1 = binding1.scope_run_id(21, None)
+    binding1.checkpoint_sink.save(
+        DurableCheckpoint(
+            run_id=scope1,
+            step_index=3,
+            current_node_id="n3",
+            next_node_id=TERMINAL_COMPLETE_ID,
+            completed_node_ids=["n1", "n2", "n3"],
+            config_revision="rev_1",
+            graph_hash=graph_hash(graph),
+            recoverable=True,
+            business_status="confirmed",
+        )
+    )
+    ctx1 = ScopedFlowContext()
+    ctx1.system["config_revision"] = "rev_2"
+    with pytest.raises(CheckpointRevisionMismatchError):
+        await signer._run_durable_pulseflow(
+            binding1, PulseFlowEngine(), _FakeChat(21), graph, ctx1, exec_never, None
+        )
+    assert executed == []
+    assert binding1.revision_mismatch_reason != ""
+
+    # 2) 旧无身份检查点（config_revision='', graph_hash=''）走生产钩子 -> 拒绝
+    binding2 = _binding(factory, "run_legacy_hook")
+    scope2 = binding2.scope_run_id(22, None)
+    binding2.checkpoint_sink.save(
+        DurableCheckpoint(
+            run_id=scope2,
+            step_index=1,
+            current_node_id="n1",
+            next_node_id="n2",
+            completed_node_ids=["n1"],
+            recoverable=True,
+        )
+    )
+    with pytest.raises(CheckpointRevisionMismatchError):
+        await _call_hook(signer, binding2, graph, _FakeChat(22), exec_never, factory)
+    assert executed == []
+    assert binding2.revision_mismatch_reason != ""

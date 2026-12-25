@@ -33,11 +33,14 @@ class DurableRunBinding:
     checkpoint_sink: CheckpointSink
     intent_sink: OperationIntentSink
     workflow_version: str = "pulseflow-v4"
+    config_revision: str = ""
     uncertain_policy: UncertainSideEffectPolicy = (
         UncertainSideEffectPolicy.TERMINATE_UNCERTAIN
     )
     # 执行中发现的“已确认外部操作但节点未提交”等不确定情形，供 worker 落库。
     uncertain_operation_ids: List[str] = field(default_factory=list)
+    # 恢复前发现检查点与当前配置修订/流程图不一致时的原因，供 worker 落 UNCERTAIN。
+    revision_mismatch_reason: str = ""
 
     def scope_run_id(self, chat_id: object, thread_id: Optional[object]) -> str:
         """为单个聊天/话题派生稳定的检查点作用域键。
@@ -60,6 +63,10 @@ class DurableRunBinding:
         for op_id in operation_ids or []:
             if op_id and op_id not in self.uncertain_operation_ids:
                 self.uncertain_operation_ids.append(op_id)
+
+    def note_revision_mismatch(self, reason: str) -> None:
+        if reason and not self.revision_mismatch_reason:
+            self.revision_mismatch_reason = reason
 
 
 _durable_binding_var: ContextVar[Optional[DurableRunBinding]] = ContextVar(

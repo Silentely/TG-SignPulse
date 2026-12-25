@@ -230,3 +230,126 @@ def test_node_recoverability_and_checkpoint_roundtrip():
     assert restored.completed_node_ids == ["act1"]
     assert restored.wait_condition is not None
     assert restored.wait_condition.min_message_id == 45
+
+
+def test_checkpoint_identity_roundtrip_and_legacy_json_compat():
+    cp = DurableCheckpoint(
+        run_id="run_id_v2",
+        step_index=1,
+        current_node_id="step_0",
+        next_node_id="step_1",
+        config_revision="abc123revision",
+        graph_hash="deadbeef" * 8,
+    )
+    serialized = cp.to_dict()
+    assert serialized["config_revision"] == "abc123revision"
+    assert serialized["graph_hash"] == "deadbeef" * 8
+
+    restored = DurableCheckpoint.from_dict(serialized)
+    assert restored.config_revision == "abc123revision"
+    assert restored.graph_hash == "deadbeef" * 8
+
+    legacy_payload = dict(serialized)
+    legacy_payload.pop("config_revision")
+    legacy_payload.pop("graph_hash")
+    legacy_restored = DurableCheckpoint.from_dict(legacy_payload)
+    assert legacy_restored.config_revision == ""
+    assert legacy_restored.graph_hash == ""
+
+
+def test_graph_hash_deterministic_and_sensitive_to_flow_changes():
+    import copy
+
+    from tg_signer.core.flow_durable import graph_hash
+    from tg_signer.core.flow_models import ExecutionGraph
+
+    g1 = ExecutionGraph(
+        entry_node_id="step_0",
+        nodes={
+            "step_0": ActionNode(
+                id="step_0",
+                action_type="SEND_TEXT",
+                params={"text": "/sign"},
+                next_node_id="step_1",
+            ),
+            "step_1": ActionNode(
+                id="step_1",
+                action_type="SEND_TEXT",
+                params={"text": "/claim"},
+                next_node_id=TERMINAL_COMPLETE_ID,
+            ),
+        },
+    )
+    h1 = graph_hash(g1)
+    assert len(h1) == 64
+    assert graph_hash(copy.deepcopy(g1)) == h1
+
+    # 恢复态字段变化不得影响图哈希
+    resumed = copy.deepcopy(g1)
+    resumed.resume_from_node_id = "step_1"
+    assert graph_hash(resumed) == h1
+
+    # 嵌套子流程 / 并行分支的 resume_from_node_id 也不得影响图哈希
+    nested = ExecutionGraph(
+        entry_node_id="p1",
+        nodes={
+            "p1": ParallelNode(
+                id="p1",
+                branches=[copy.deepcopy(g1)],
+                next_node_id=TERMINAL_COMPLETE_ID,
+            )
+        },
+    )
+    nested_resumed = copy.deepcopy(nested)
+    nested_resumed.nodes["p1"].branches[0].resume_from_node_id = "step_1"
+    assert graph_hash(nested) == graph_hash(nested_resumed)
+
+    # 修改动作参数 -> 哈希变化
+    modified = copy.deepcopy(g1)
+    modified.nodes["step_1"].params["text"] = "/claim_v2"
+    assert graph_hash(modified) != h1
+
+    # 新增动作 -> 哈希变化
+    added = copy.deepcopy(g1)
+    added.nodes["step_1"].next_node_id = "step_2"
+    added.nodes["step_2"] = ActionNode(
+        id="step_2",
+        action_type="SEND_TEXT",
+        params={"text": "/bonus"},
+        next_node_id=TERMINAL_COMPLETE_ID,
+    )
+    assert graph_hash(added) != h1
+
+    # 删除动作 -> 哈希变化
+    deleted = ExecutionGraph(
+        entry_node_id="step_0",
+        nodes={
+            "step_0": ActionNode(
+                id="step_0",
+                action_type="SEND_TEXT",
+                params={"text": "/sign"},
+                next_node_id=TERMINAL_COMPLETE_ID,
+            ),
+        },
+    )
+    assert graph_hash(deleted) != h1
+
+    # 重排动作顺序 -> 哈希变化
+    reordered = ExecutionGraph(
+        entry_node_id="step_0",
+        nodes={
+            "step_0": ActionNode(
+                id="step_0",
+                action_type="SEND_TEXT",
+                params={"text": "/claim"},
+                next_node_id="step_1",
+            ),
+            "step_1": ActionNode(
+                id="step_1",
+                action_type="SEND_TEXT",
+                params={"text": "/sign"},
+                next_node_id=TERMINAL_COMPLETE_ID,
+            ),
+        },
+    )
+    assert graph_hash(reordered) != h1

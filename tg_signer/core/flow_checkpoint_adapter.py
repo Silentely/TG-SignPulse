@@ -17,6 +17,9 @@ from tg_signer.core.flow_durable import (
     DurableCheckpoint,
     classify_node_recoverability,
 )
+from tg_signer.core.flow_durable import (
+    graph_hash as _compute_graph_hash,
+)
 from tg_signer.core.flow_engine import PulseFlowEngine
 from tg_signer.core.flow_event_bus import TelegramEventBus
 from tg_signer.core.flow_models import (
@@ -40,12 +43,75 @@ from tg_signer.core.flow_side_effects import (
 )
 from tg_signer.core.operation_receipts import OperationAttemptState
 
+graph_hash = _compute_graph_hash
+
 
 class NonRecoverableCheckpointError(RuntimeError):
     """Raised when attempting to resume a checkpoint marked non-recoverable."""
 
     non_retryable = True
     failure_code = "checkpoint_non_recoverable"
+
+
+class CheckpointRevisionMismatchError(NonRecoverableCheckpointError):
+    """Raised when a durable checkpoint does not match the current config revision or graph hash."""
+
+    non_retryable = True
+    failure_code = "checkpoint_revision_mismatch"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        checkpoint_config_revision: str = "",
+        expected_config_revision: str = "",
+        checkpoint_graph_hash: str = "",
+        expected_graph_hash: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.checkpoint_config_revision = checkpoint_config_revision
+        self.expected_config_revision = expected_config_revision
+        self.checkpoint_graph_hash = checkpoint_graph_hash
+        self.expected_graph_hash = expected_graph_hash
+
+
+def _short_digest(value: str) -> str:
+    return value[:12] if value else "<empty>"
+
+
+def verify_checkpoint_identity(
+    checkpoint: DurableCheckpoint,
+    *,
+    expected_config_revision: Optional[str] = None,
+    expected_graph_hash: Optional[str] = None,
+) -> None:
+    """校验检查点记录的流程身份（config_revision / graph_hash）是否与当前执行图一致。
+
+    * ``expected_*`` 为 ``None`` 时跳过对应维度校验（兼容低层组件调用方）。
+    * ``expected_*`` 非 ``None`` 时要求与检查点值严格一致；旧检查点缺字段（""）
+      而 expected 非空视为不一致，安全拒绝按旧位置恢复。
+    """
+    rev_mismatch = (
+        expected_config_revision is not None
+        and checkpoint.config_revision != expected_config_revision
+    )
+    hash_mismatch = (
+        expected_graph_hash is not None and checkpoint.graph_hash != expected_graph_hash
+    )
+    if rev_mismatch or hash_mismatch:
+        exp_rev = expected_config_revision or ""
+        exp_hash = expected_graph_hash or ""
+        raise CheckpointRevisionMismatchError(
+            f"Durable checkpoint for run '{checkpoint.run_id}' does not match current "
+            f"flow identity (checkpoint rev={_short_digest(checkpoint.config_revision)} "
+            f"graph={_short_digest(checkpoint.graph_hash)}, "
+            f"expected rev={_short_digest(exp_rev)} "
+            f"graph={_short_digest(exp_hash)})",
+            checkpoint_config_revision=checkpoint.config_revision,
+            expected_config_revision=exp_rev,
+            checkpoint_graph_hash=checkpoint.graph_hash,
+            expected_graph_hash=exp_hash,
+        )
 
 
 def graph_has_nested_execution(graph: ExecutionGraph) -> bool:
@@ -165,6 +231,8 @@ async def run_pulseflow_with_checkpoints(
     run_id: str,
     sink: CheckpointSink,
     workflow_version: str = "pulseflow-v4",
+    config_revision: str = "",
+    graph_hash: str = "",
     event_bus: Optional[TelegramEventBus] = None,
     on_step_start: Optional[Callable[[BaseFlowNode, ScopedFlowContext], Any]] = None,
     on_step_finish: Optional[
@@ -178,6 +246,7 @@ async def run_pulseflow_with_checkpoints(
     uncertain_policy: UncertainSideEffectPolicy = UncertainSideEffectPolicy.TERMINATE_UNCERTAIN,
 ) -> Dict[str, Any]:
     """Run existing PulseFlowEngine while persisting a DurableCheckpoint per step."""
+    effective_graph_hash = graph_hash or _compute_graph_hash(graph)
     completed_ids: List[str] = list(initial_completed or [])
     node_results: Dict[str, Any] = dict(initial_node_results or {})
     step_counter = int(initial_step_index)
@@ -289,6 +358,8 @@ async def run_pulseflow_with_checkpoints(
             business_status=business_status,
             operation_receipts=receipts,
             workflow_version=workflow_version,
+            config_revision=config_revision,
+            graph_hash=effective_graph_hash,
             recoverable=rec.recoverable,
             non_recoverable_reason="" if rec.recoverable else rec.reason,
         )
@@ -365,6 +436,8 @@ def assess_run_start_safety(
     intent_sink: Optional[OperationIntentSink],
     checkpoint_sink: CheckpointSink,
     policy: UncertainSideEffectPolicy = UncertainSideEffectPolicy.TERMINATE_UNCERTAIN,
+    expected_config_revision: Optional[str] = None,
+    expected_graph_hash: Optional[str] = None,
 ) -> Optional[DurableCheckpoint]:
     """执行/恢复前的安全检查，返回可恢复的最新检查点（无则 ``None``）。
 
@@ -391,6 +464,12 @@ def assess_run_start_safety(
         raise UncertainSideEffectError(
             f"Run '{run_id}' has a checkpoint with an unknown external operation result",
             policy=policy,
+        )
+    if latest is not None:
+        verify_checkpoint_identity(
+            latest,
+            expected_config_revision=expected_config_revision,
+            expected_graph_hash=expected_graph_hash,
         )
     if intent_sink is not None and (latest is None or latest.next_node_id):
         receipts = [
@@ -444,6 +523,8 @@ async def resume_pulseflow_from_checkpoint(
     event_bus: Optional[TelegramEventBus] = None,
     intent_sink: Optional[OperationIntentSink] = None,
     uncertain_policy: UncertainSideEffectPolicy = UncertainSideEffectPolicy.TERMINATE_UNCERTAIN,
+    expected_config_revision: Optional[str] = None,
+    expected_graph_hash: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Safely resume an interrupted PulseFlow run from its latest durable checkpoint."""
     latest = assess_run_start_safety(
@@ -451,6 +532,8 @@ async def resume_pulseflow_from_checkpoint(
         intent_sink=intent_sink,
         checkpoint_sink=sink,
         policy=uncertain_policy,
+        expected_config_revision=expected_config_revision,
+        expected_graph_hash=expected_graph_hash,
     )
     if latest is None:
         raise NonRecoverableCheckpointError(f"No checkpoint found for run '{run_id}'")
@@ -483,6 +566,8 @@ async def resume_pulseflow_from_checkpoint(
         run_id=run_id,
         sink=sink,
         workflow_version=latest.workflow_version,
+        config_revision=latest.config_revision,
+        graph_hash=latest.graph_hash,
         event_bus=event_bus,
         initial_completed=latest.completed_node_ids,
         initial_step_index=latest.step_index,
@@ -504,6 +589,8 @@ async def retry_pulseflow_from_failed_node(
     event_bus: Optional[TelegramEventBus] = None,
     intent_sink: Optional[OperationIntentSink] = None,
     uncertain_policy: UncertainSideEffectPolicy = UncertainSideEffectPolicy.TERMINATE_UNCERTAIN,
+    expected_config_revision: Optional[str] = None,
+    expected_graph_hash: Optional[str] = None,
 ) -> Dict[str, Any]:
     """流级重试：从失败检查点定点重跑失败节点，不重放已完成节点。
 
@@ -517,6 +604,8 @@ async def retry_pulseflow_from_failed_node(
         intent_sink=intent_sink,
         checkpoint_sink=sink,
         policy=uncertain_policy,
+        expected_config_revision=expected_config_revision,
+        expected_graph_hash=expected_graph_hash,
     )
     if latest is None:
         raise NonRecoverableCheckpointError(f"No checkpoint found for run '{run_id}'")
@@ -537,6 +626,8 @@ async def retry_pulseflow_from_failed_node(
             event_bus=event_bus,
             intent_sink=intent_sink,
             uncertain_policy=uncertain_policy,
+            expected_config_revision=expected_config_revision,
+            expected_graph_hash=expected_graph_hash,
         )
 
     last_result = latest.node_results.get(latest.current_node_id) or {}
@@ -602,6 +693,8 @@ async def retry_pulseflow_from_failed_node(
         run_id=run_id,
         sink=sink,
         workflow_version=latest.workflow_version,
+        config_revision=latest.config_revision,
+        graph_hash=latest.graph_hash,
         event_bus=event_bus,
         initial_completed=previous_completed,
         # 复用失败节点的步号：重试结果覆盖旧失败检查点，避免留下陈旧记录。

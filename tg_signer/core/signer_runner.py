@@ -1555,8 +1555,10 @@ class SignerRunnerMixin:
     ):
         """在持久检查点适配器上执行 PulseFlow（崩溃安全恢复，不重复外部副作用）。"""
         from tg_signer.core.flow_checkpoint_adapter import (
+            CheckpointRevisionMismatchError,
             NonRecoverableCheckpointError,
             assess_run_start_safety,
+            graph_hash,
             resume_pulseflow_from_checkpoint,
             retry_pulseflow_from_failed_node,
             run_pulseflow_with_checkpoints,
@@ -1568,12 +1570,22 @@ class SignerRunnerMixin:
         from tg_signer.core.flow_side_effects import UncertainSideEffectError
 
         scope_run_id = binding.scope_run_id(chat.chat_id, chat.message_thread_id)
+        raw_ctx_rev = str(
+            (getattr(ctx, "system", None) or {}).get("config_revision") or ""
+        ).strip()
+        raw_binding_rev = str(getattr(binding, "config_revision", "") or "").strip()
+        expected_config_revision = raw_ctx_rev or raw_binding_rev
+        if expected_config_revision == "v0":
+            expected_config_revision = ""
+        expected_graph_hash = graph_hash(graph)
         try:
             latest = assess_run_start_safety(
                 scope_run_id,
                 intent_sink=binding.intent_sink,
                 checkpoint_sink=binding.checkpoint_sink,
                 policy=binding.uncertain_policy,
+                expected_config_revision=expected_config_revision,
+                expected_graph_hash=expected_graph_hash,
             )
             if latest is not None:
                 if not latest.recoverable:
@@ -1622,6 +1634,8 @@ class SignerRunnerMixin:
                         event_bus=bus,
                         intent_sink=binding.intent_sink,
                         uncertain_policy=binding.uncertain_policy,
+                        expected_config_revision=expected_config_revision,
+                        expected_graph_hash=expected_graph_hash,
                     )
                 return await resume_pulseflow_from_checkpoint(
                     engine,
@@ -1633,6 +1647,8 @@ class SignerRunnerMixin:
                     event_bus=bus,
                     intent_sink=binding.intent_sink,
                     uncertain_policy=binding.uncertain_policy,
+                    expected_config_revision=expected_config_revision,
+                    expected_graph_hash=expected_graph_hash,
                 )
             return await run_pulseflow_with_checkpoints(
                 engine,
@@ -1642,10 +1658,16 @@ class SignerRunnerMixin:
                 run_id=scope_run_id,
                 sink=binding.checkpoint_sink,
                 workflow_version=binding.workflow_version,
+                config_revision=expected_config_revision,
+                graph_hash=expected_graph_hash,
                 event_bus=bus,
                 intent_sink=binding.intent_sink,
                 uncertain_policy=binding.uncertain_policy,
             )
+        except CheckpointRevisionMismatchError as exc:
+            if hasattr(binding, "note_revision_mismatch"):
+                binding.note_revision_mismatch(str(exc))
+            raise
         except UncertainSideEffectError as exc:
             binding.note_uncertain(exc.operation_ids)
             raise

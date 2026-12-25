@@ -185,6 +185,185 @@ async def test_resume_blocks_non_recoverable_uncertain_checkpoint():
 
 
 @pytest.mark.asyncio
+async def test_resume_and_retry_verify_checkpoint_identity_and_preserve_low_level_default():
+    from tg_signer.core.flow_checkpoint_adapter import (
+        CheckpointRevisionMismatchError,
+        retry_pulseflow_from_failed_node,
+    )
+    from tg_signer.core.flow_durable import graph_hash
+
+    graph_v1 = ExecutionGraph(
+        entry_node_id="step_0",
+        nodes={
+            "step_0": ActionNode(
+                id="step_0", params={"text": "a"}, next_node_id="step_1"
+            ),
+            "step_1": ActionNode(
+                id="step_1", params={"text": "b"}, next_node_id=TERMINAL_COMPLETE_ID
+            ),
+        },
+    )
+    graph_v2 = ExecutionGraph(
+        entry_node_id="step_0",
+        nodes={
+            "step_0": ActionNode(
+                id="step_0", params={"text": "a"}, next_node_id="step_1"
+            ),
+            "step_1": ActionNode(
+                id="step_1",
+                params={"text": "changed"},
+                next_node_id=TERMINAL_COMPLETE_ID,
+            ),
+        },
+    )
+    h1 = graph_hash(graph_v1)
+    h2 = graph_hash(graph_v2)
+    assert h1 != h2
+
+    # 1) 低层 expected_*=None 对无身份旧检查点保持原行为
+    legacy_sink = InMemoryCheckpointSink()
+    legacy_sink.save(
+        DurableCheckpoint(
+            run_id="run_legacy",
+            step_index=1,
+            current_node_id="step_0",
+            next_node_id="step_1",
+            completed_node_ids=["step_0"],
+            recoverable=True,
+        )
+    )
+    executed: list[str] = []
+
+    async def ok_exec(node, _ctx):
+        executed.append(node.id)
+        return StepOutcome(node_id=node.id, status=NodeStatus.SUCCESS)
+
+    res = await resume_pulseflow_from_checkpoint(
+        PulseFlowEngine(),
+        graph_v1,
+        ScopedFlowContext(),
+        ok_exec,
+        run_id="run_legacy",
+        sink=legacy_sink,
+    )
+    assert res["status"] == "success"
+    assert executed == ["step_1"]
+
+    # 2) 提供 expected_graph_hash 时，无身份旧检查点必须被拒绝且不执行任何节点
+    legacy_sink2 = InMemoryCheckpointSink()
+    legacy_sink2.save(
+        DurableCheckpoint(
+            run_id="run_legacy_strict",
+            step_index=1,
+            current_node_id="step_0",
+            next_node_id="step_1",
+            completed_node_ids=["step_0"],
+            recoverable=True,
+        )
+    )
+    executed.clear()
+    with pytest.raises(CheckpointRevisionMismatchError) as exc_info:
+        await resume_pulseflow_from_checkpoint(
+            PulseFlowEngine(),
+            graph_v1,
+            ScopedFlowContext(),
+            ok_exec,
+            run_id="run_legacy_strict",
+            sink=legacy_sink2,
+            expected_config_revision="rev1",
+            expected_graph_hash=h1,
+        )
+    assert executed == []
+    assert exc_info.value.non_retryable is True
+    assert exc_info.value.failure_code == "checkpoint_revision_mismatch"
+    assert "<empty>" in str(exc_info.value)
+
+    # 3) 图哈希或修订不一致时拒绝恢复与失败节点重试；一致时沿用原身份
+    sink = InMemoryCheckpointSink()
+    sink.save(
+        DurableCheckpoint(
+            run_id="run_id_check",
+            step_index=1,
+            current_node_id="step_0",
+            next_node_id="step_1",
+            completed_node_ids=["step_0"],
+            config_revision="rev1",
+            graph_hash=h1,
+            recoverable=True,
+        )
+    )
+    with pytest.raises(CheckpointRevisionMismatchError):
+        await resume_pulseflow_from_checkpoint(
+            PulseFlowEngine(),
+            graph_v2,
+            ScopedFlowContext(),
+            ok_exec,
+            run_id="run_id_check",
+            sink=sink,
+            expected_config_revision="rev1",
+            expected_graph_hash=h2,
+        )
+    with pytest.raises(CheckpointRevisionMismatchError):
+        await resume_pulseflow_from_checkpoint(
+            PulseFlowEngine(),
+            graph_v1,
+            ScopedFlowContext(),
+            ok_exec,
+            run_id="run_id_check",
+            sink=sink,
+            expected_config_revision="rev2",
+            expected_graph_hash=h1,
+        )
+    assert executed == []
+
+    # 一致时恢复成功，且新检查点沿用 latest 身份
+    res_ok = await resume_pulseflow_from_checkpoint(
+        PulseFlowEngine(),
+        graph_v1,
+        ScopedFlowContext(),
+        ok_exec,
+        run_id="run_id_check",
+        sink=sink,
+        expected_config_revision="rev1",
+        expected_graph_hash=h1,
+    )
+    assert res_ok["status"] == "success"
+    assert executed == ["step_1"]
+    final_cp = sink.load_latest("run_id_check")
+    assert final_cp is not None
+    assert final_cp.config_revision == "rev1"
+    assert final_cp.graph_hash == h1
+
+    # 失败节点重试分支同样受 expected 校验保护
+    fail_sink = InMemoryCheckpointSink()
+    fail_sink.save(
+        DurableCheckpoint(
+            run_id="run_fail_check",
+            step_index=1,
+            current_node_id="step_0",
+            next_node_id=TERMINAL_FAIL_ID,
+            completed_node_ids=[],
+            config_revision="rev1",
+            graph_hash=h1,
+            recoverable=True,
+        )
+    )
+    executed.clear()
+    with pytest.raises(CheckpointRevisionMismatchError):
+        await retry_pulseflow_from_failed_node(
+            PulseFlowEngine(),
+            graph_v2,
+            ScopedFlowContext(),
+            ok_exec,
+            run_id="run_fail_check",
+            sink=fail_sink,
+            expected_config_revision="rev2",
+            expected_graph_hash=h2,
+        )
+    assert executed == []
+
+
+@pytest.mark.asyncio
 async def test_checkpoint_adapter_captures_receipts_and_forwards_hook():
     from tg_signer.core.operation_receipts import (
         OperationAttemptState,

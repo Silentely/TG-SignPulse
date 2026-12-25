@@ -25,10 +25,14 @@ from backend.infrastructure.persistence import (
     UnitOfWork,
 )
 from backend.infrastructure.queue import ClaimedJob
-from tg_signer.core.flow_checkpoint_adapter import assess_run_start_safety
+from tg_signer.core.flow_checkpoint_adapter import (
+    CheckpointRevisionMismatchError,
+    assess_run_start_safety,
+)
 from tg_signer.core.flow_durable import (
     TERMINAL_EXECUTION_STATUSES,
     BusinessResult,
+    ExecutionSnapshot,
     ExecutionStatus,
     build_execution_snapshot,
 )
@@ -39,6 +43,14 @@ from tg_signer.core.flow_side_effects import (
 )
 
 logger = logging.getLogger("backend.services.durable_execution")
+
+
+def _normalize_config_revision(raw: Any) -> str:
+    """归一化配置修订：缺失或历史占位符 'v0' 视为未知空串，不冒充真实 SHA。"""
+    value = str(raw or "").strip()
+    if not value or value == "v0":
+        return ""
+    return value
 
 
 class DurableUnavailable(RuntimeError):
@@ -83,7 +95,7 @@ class DurableExecutionController:
             run_id=self.run_id,
             account_name=self.account_name,
             task_name=self.task_name,
-            config_revision=str(payload.get("config_revision") or "v0"),
+            config_revision=_normalize_config_revision(payload.get("config_revision")),
             graph_definition=graph_definition,
             policy={
                 "force": bool(payload.get("force", False)),
@@ -91,6 +103,25 @@ class DurableExecutionController:
                 "durable_execution": True,
             },
         )
+
+    def _resolve_run_config_revision(self, row: Any) -> str:
+        if row is not None:
+            rev = _normalize_config_revision(getattr(row, "config_revision", ""))
+            if rev:
+                return rev
+            raw_snapshot = getattr(row, "snapshot_json", None)
+            if raw_snapshot:
+                try:
+                    snap = ExecutionSnapshot.from_json(raw_snapshot)
+                    rev = _normalize_config_revision(snap.config_revision)
+                    if rev:
+                        return rev
+                except Exception:  # noqa: BLE001
+                    logger.debug(
+                        "解析 run snapshot config_revision 失败", exc_info=True
+                    )
+        payload = self.job.payload or {}
+        return _normalize_config_revision(payload.get("config_revision"))
 
     def _ensure_run_row(self) -> None:
         """作业的 run_id 通常由入队事务创建；缺失（旧库/手工入队）时补建。"""
@@ -210,6 +241,7 @@ class DurableExecutionController:
             checkpoint_sink=self._checkpoint_sink(),
             intent_sink=self._intent_sink(),
             workflow_version="pulseflow-v4",
+            config_revision=self._resolve_run_config_revision(row),
             uncertain_policy=self._policy,
         )
         # 复活为可执行态（RUNNING）。崩溃后重领作业时行状态可能仍是 RUNNING。
@@ -253,16 +285,27 @@ class DurableExecutionController:
         return bool(self._binding is not None and self._binding.uncertain_operation_ids)
 
     def _mark_uncertain(
-        self, *, reason: str, operation_ids: Optional[List[str]] = None
+        self,
+        *,
+        reason: str,
+        operation_ids: Optional[List[str]] = None,
+        failure_code: str = "uncertain_side_effect",
     ) -> bool:
         ops = ", ".join(operation_ids or [])
 
         return self._transition(
             ExecutionStatus.UNCERTAIN,
             business_status=BusinessResult.NEEDS_REVIEW,
-            failure_code="uncertain_side_effect",
+            failure_code=failure_code,
             error_message=f"{reason} [operations: {ops}]" if ops else reason,
         )
+
+    def _revision_mismatch_reason(self, exc: Optional[BaseException] = None) -> str:
+        if isinstance(exc, CheckpointRevisionMismatchError):
+            return str(exc) or "durable checkpoint revision or graph hash mismatch"
+        if self._binding is not None and self._binding.revision_mismatch_reason:
+            return self._binding.revision_mismatch_reason
+        return ""
 
     # ---------- binding 注入 ----------
 
@@ -273,9 +316,18 @@ class DurableExecutionController:
         """以持久化为权威：重扫全部作用域是否有不确定回执/不可恢复检查点。"""
         if self._uncertain:
             return True
-        if self._binding is not None and self._binding.uncertain_operation_ids:
+        if self._binding is not None and (
+            self._binding.uncertain_operation_ids
+            or self._binding.revision_mismatch_reason
+        ):
             return True
         try:
+            row = self._get_run_row()
+            if (
+                row is not None
+                and ExecutionStatus(row.execution_status) == ExecutionStatus.UNCERTAIN
+            ):
+                return True
             intents = self._intent_sink()
             checkpoints = self._checkpoint_sink()
             for scope_id in self._scope_run_ids():
@@ -296,6 +348,15 @@ class DurableExecutionController:
 
     def conclude(self, result: Dict[str, Any]) -> BusinessResult:
         """运行结束后在 DB 中落终态，并返回业务结果给 Worker。"""
+        mismatch_reason = self._revision_mismatch_reason()
+        if mismatch_reason:
+            self._uncertain = True
+            self._uncertain_reason = mismatch_reason
+            self._mark_uncertain(
+                reason=mismatch_reason,
+                failure_code=CheckpointRevisionMismatchError.failure_code,
+            )
+            return BusinessResult.NEEDS_REVIEW
         # 以持久回执为准：只要存在不确定回执，必须标记 UNCERTAIN，禁止重发。
         if self.is_uncertain():
             self._mark_uncertain(reason=self._uncertain_reason or self._binding_info())
@@ -364,7 +425,16 @@ class DurableExecutionController:
         self._binding = None
 
     def conclude_on_exception(self, exc: BaseException) -> Optional[BusinessResult]:
-        """执行抛异常后的收尾：不确定性时落 UNCERTAIN，其它交给 Worker 重试。"""
+        """执行抛异常后的收尾：修订不一致或不确定性时落 UNCERTAIN，其它交给 Worker 重试。"""
+        mismatch_reason = self._revision_mismatch_reason(exc)
+        if mismatch_reason:
+            self._uncertain = True
+            self._uncertain_reason = mismatch_reason
+            self._mark_uncertain(
+                reason=mismatch_reason,
+                failure_code=CheckpointRevisionMismatchError.failure_code,
+            )
+            return BusinessResult.NEEDS_REVIEW
         if self.is_uncertain():
             self._mark_uncertain(reason=self._uncertain_reason or self._binding_info())
             return BusinessResult.NEEDS_REVIEW

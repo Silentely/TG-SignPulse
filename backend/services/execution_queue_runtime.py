@@ -324,13 +324,16 @@ def enqueue_task_run(
     create_snapshot: bool = True,
 ) -> AdmittedJob:
     """准入一次运行：写入持久队列（同一幂等键只保留一个活动作业）。"""
+    normalized_revision = str(config_revision or "").strip()
+    if normalized_revision == "v0":
+        normalized_revision = ""
     snapshot = None
     if create_snapshot:
         snapshot = build_execution_snapshot(
             run_id=run_id or f"run_{uuid.uuid4().hex[:16]}",
             account_name=account_name,
             task_name=task_name,
-            config_revision=config_revision or "v0",
+            config_revision=normalized_revision,
             graph_definition=graph_definition
             or {"entry": "sign_task", "task_name": task_name},
             policy={
@@ -342,6 +345,8 @@ def enqueue_task_run(
     body: Dict[str, Any] = {"force": force}
     if payload:
         body.update(payload)
+    if normalized_revision:
+        body["config_revision"] = normalized_revision
     return get_execution_queue().admit(
         TriggerRequest(
             account_name=account_name,

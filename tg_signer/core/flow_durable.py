@@ -19,6 +19,7 @@ from tg_signer.core.flow_models import (
     BaseFlowNode,
     ConditionNode,
     DelayNode,
+    ExecutionGraph,
     ExtractorNode,
     ParallelNode,
     SubflowNode,
@@ -397,6 +398,85 @@ def classify_node_recoverability(
     )
 
 
+_GRAPH_RUNTIME_STATE_FIELDS: FrozenSet[str] = frozenset(
+    {
+        "resume_from_node_id",
+        "initial_completed",
+        "initial_step_index",
+        "initial_node_results",
+        "initial_previous_node_id",
+    }
+)
+
+
+def _model_to_dict(model: Any) -> Dict[str, Any]:
+    if hasattr(model, "model_dump"):
+        return model.model_dump()
+    if hasattr(model, "dict"):
+        return model.dict()
+    return dict(model)
+
+
+def _canonicalize_graph_value(value: Any) -> Any:
+    """将 ExecutionGraph / 节点及其嵌套字段规范化为确定性可序列化结构。
+
+    忽略恢复态/执行态字段，排除易变对象 repr，确保相同流程图始终得到相同摘要。
+    """
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, ExecutionGraph):
+        raw = _model_to_dict(value)
+        return {
+            str(k): _canonicalize_graph_value(v)
+            for k, v in sorted(raw.items(), key=lambda item: str(item[0]))
+            if str(k) not in _GRAPH_RUNTIME_STATE_FIELDS
+        }
+    if hasattr(value, "model_dump") or hasattr(value, "dict"):
+        raw = _model_to_dict(value)
+        return _canonicalize_graph_value(raw)
+    if isinstance(value, Mapping):
+        return {
+            str(k): _canonicalize_graph_value(v)
+            for k, v in sorted(value.items(), key=lambda item: str(item[0]))
+            if str(k) not in _GRAPH_RUNTIME_STATE_FIELDS
+        }
+    if isinstance(value, (list, tuple)):
+        return [_canonicalize_graph_value(item) for item in value]
+    if isinstance(value, (set, frozenset)):
+        normalized_items = [_canonicalize_graph_value(item) for item in value]
+        return sorted(
+            normalized_items,
+            key=lambda item: json.dumps(
+                item, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            ),
+        )
+    if callable(value):
+        module = getattr(value, "__module__", "") or ""
+        qualname = getattr(value, "__qualname__", None) or getattr(
+            value, "__name__", type(value).__qualname__
+        )
+        return f"<callable:{module}.{qualname}>"
+    return f"<object:{type(value).__module__}.{type(value).__qualname__}>"
+
+
+def graph_hash(graph: ExecutionGraph) -> str:
+    """计算编译后 ExecutionGraph 的确定性 SHA-256 摘要。
+
+    忽略 resume_from_node_id 等执行/恢复态字段；节点增删改、边变化或动作重排
+    均会产生不同的哈希值。
+    """
+    canonical = _canonicalize_graph_value(graph)
+    payload = json.dumps(
+        canonical,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 @dataclass
 class DurableCheckpoint:
     """Minimal durable recovery state persisted after node transitions."""
@@ -421,6 +501,8 @@ class DurableCheckpoint:
     wait_condition: Optional[WaitCondition] = None
     operation_receipts: List[Dict[str, Any]] = field(default_factory=list)
     workflow_version: str = "pulseflow-v4"
+    config_revision: str = ""
+    graph_hash: str = ""
     recoverable: bool = True
     non_recoverable_reason: str = ""
     created_at: float = field(default_factory=time.time)
@@ -447,6 +529,8 @@ class DurableCheckpoint:
             ),
             "operation_receipts": scrub_snapshot_secrets(self.operation_receipts),
             "workflow_version": self.workflow_version,
+            "config_revision": self.config_revision,
+            "graph_hash": self.graph_hash,
             "recoverable": self.recoverable,
             "non_recoverable_reason": self.non_recoverable_reason,
             "created_at": self.created_at,
@@ -480,6 +564,8 @@ class DurableCheckpoint:
             ),
             operation_receipts=list(data.get("operation_receipts") or []),
             workflow_version=str(data.get("workflow_version") or "pulseflow-v4"),
+            config_revision=str(data.get("config_revision") or ""),
+            graph_hash=str(data.get("graph_hash") or ""),
             recoverable=bool(data.get("recoverable", True)),
             non_recoverable_reason=str(data.get("non_recoverable_reason") or ""),
             created_at=float(data.get("created_at") or time.time()),
