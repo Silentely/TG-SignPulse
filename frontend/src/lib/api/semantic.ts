@@ -1,4 +1,4 @@
-import { getAuthToken, request } from './core'
+import { request } from './core'
 import type { SemanticSuggestionPatch } from '../types'
 import type { SignTask } from './sign-tasks'
 
@@ -99,16 +99,16 @@ export interface SemanticTestResult {
   error_message: string
 }
 
-export const getSemanticConfig = (token: string = getAuthToken()) =>
+export const getSemanticConfig = (token?: string) =>
   request<SemanticConfig>('/semantic/config', {}, token)
 
-export const updateSemanticConfig = (patch: Partial<SemanticConfig> & { api_key?: string; clear_api_key?: boolean }, token: string = getAuthToken()) =>
+export const updateSemanticConfig = (patch: Partial<SemanticConfig> & { api_key?: string; clear_api_key?: boolean }, token?: string) =>
   request<SemanticConfig>('/semantic/config', {
     method: 'PATCH',
     body: JSON.stringify(patch),
   }, token)
 
-export const testSemanticConnection = (body?: { api_key?: string; base_url?: string; model?: string; timeout_seconds?: number }, token: string = getAuthToken()) =>
+export const testSemanticConnection = (body?: { api_key?: string; base_url?: string; model?: string; timeout_seconds?: number }, token?: string) =>
   request<SemanticTestResult>('/semantic/test', {
     method: 'POST',
     body: JSON.stringify(body || {}),
@@ -116,7 +116,7 @@ export const testSemanticConnection = (body?: { api_key?: string; base_url?: str
 
 export const listSemanticObservations = (
   params: { account_name?: string; task_name?: string; limit?: number; offset?: number },
-  token: string = getAuthToken(),
+  token?: string,
   signal?: AbortSignal,
 ) => {
   const query = new URLSearchParams()
@@ -130,14 +130,14 @@ export const listSemanticObservations = (
 export const labelSemanticObservation = (
   id: string,
   body: { account_name: string; task_name: string; label: string; reviewer_intent?: string },
-  token: string = getAuthToken(),
+  token?: string,
 ) =>
   request<{ id: string; label: string }>(`/semantic/observations/${encodeURIComponent(id)}/label`, {
     method: 'PUT',
     body: JSON.stringify(body),
   }, token)
 
-export const listRuleSuggestions = (params: { account_name?: string; task_name?: string; status?: string }, token: string = getAuthToken()) => {
+export const listRuleSuggestions = (params: { account_name?: string; task_name?: string; status?: string }, token?: string) => {
   const query = new URLSearchParams()
   if (params.account_name) query.set('account_name', params.account_name)
   if (params.task_name) query.set('task_name', params.task_name)
@@ -145,13 +145,13 @@ export const listRuleSuggestions = (params: { account_name?: string; task_name?:
   return request<RuleSuggestion[]>(`/semantic/suggestions?${query.toString()}`, {}, token)
 }
 
-export const applyRuleSuggestion = (id: string, body?: { account_name?: string; task_name?: string }, token: string = getAuthToken()) =>
+export const applyRuleSuggestion = (id: string, body?: { account_name?: string; task_name?: string }, token?: string) =>
   request<{ status: string; suggestion_id: string; task: Partial<SignTask> | Record<string, unknown> }>(`/semantic/suggestions/${encodeURIComponent(id)}/apply`, {
     method: 'POST',
     body: JSON.stringify(body || {}),
   }, token)
 
-export const dismissRuleSuggestion = (id: string, body?: { account_name?: string; task_name?: string }, token: string = getAuthToken()) =>
+export const dismissRuleSuggestion = (id: string, body?: { account_name?: string; task_name?: string }, token?: string) =>
   request<{ status: string; id: string }>(`/semantic/suggestions/${encodeURIComponent(id)}/dismiss`, {
     method: 'POST',
     body: JSON.stringify(body || {}),

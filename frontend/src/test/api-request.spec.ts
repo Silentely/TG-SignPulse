@@ -276,7 +276,7 @@ describe('api.request - 401 处理', () => {
 
     const api = await importApi()
     await Promise.all([
-      expect(api.downloadWebdavBackup('valid-token', 'remote.tar.gz')).resolves.toEqual({
+      expect(api.downloadWebdavBackup('remote.tar.gz', 'valid-token')).resolves.toEqual({
         filename: 'remote.tar.gz',
       }),
       vi.advanceTimersByTimeAsync(31_000),

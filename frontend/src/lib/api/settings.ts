@@ -3,72 +3,56 @@
  * Telegram API 配置、设备保活。
  */
 import { MEDIUM_TIMEOUT_MS, request, requestBlob } from "./core";
+import type { ApiSchema } from "./openapi-types";
 
 // ─── 用户设置 ───
 
-export const changePassword = (token: string, oldPassword: string, newPassword: string) =>
+export const changePassword = (oldPassword: string, newPassword: string, token?: string) =>
   request<{ success: boolean; message: string }>("/user/password", {
     method: "PUT",
     body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
   }, token);
 
-export interface TOTPStatus {
-  enabled: boolean;
-  secret?: string;
-  recovery_codes_remaining: number;
-}
+export type TOTPStatus = ApiSchema<'TOTPStatusResponse'>;
 
-export interface EnableTOTPResult {
-  success: boolean;
-  message: string;
-  recovery_codes: string[];
-}
+export type EnableTOTPResult = ApiSchema<'EnableTOTPResponse'>;
 
-export interface RegenerateRecoveryCodesResult {
-  success: boolean;
-  message: string;
-  recovery_codes: string[];
-  recovery_codes_remaining: number;
-}
+export type RegenerateRecoveryCodesResult = ApiSchema<'RegenerateRecoveryCodesResponse'>;
 
-export const getTOTPStatus = (token: string) =>
+export const getTOTPStatus = (token?: string) =>
   request<TOTPStatus>("/user/totp/status", {}, token);
 
-export const setupTOTP = (token: string) =>
+export const setupTOTP = (token?: string) =>
   request<{ enabled: boolean; secret: string; recovery_codes_remaining?: number }>("/user/totp/setup", {
     method: "POST",
   }, token);
 
-export const fetchTOTPQRCode = async (token: string) => {
+export const fetchTOTPQRCode = async (token?: string) => {
   const blob = await requestBlob("/user/totp/qrcode", {}, token);
   return window.URL.createObjectURL(blob);
 };
 
-export const enableTOTP = (token: string, totpCode: string) =>
+export const enableTOTP = (totpCode: string, token?: string) =>
   request<EnableTOTPResult>("/user/totp/enable", {
     method: "POST",
     body: JSON.stringify({ totp_code: totpCode }),
   }, token);
 
-export const disableTOTP = (token: string, totpCode: string) =>
+export const disableTOTP = (totpCode: string, token?: string) =>
   request<{ success: boolean; message: string }>("/user/totp/disable", {
     method: "POST",
     body: JSON.stringify({ totp_code: totpCode }),
   }, token);
 
-export const regenerateRecoveryCodes = (token: string, password: string) =>
+export const regenerateRecoveryCodes = (password: string, token?: string) =>
   request<RegenerateRecoveryCodesResult>("/user/totp/recovery-codes/regenerate", {
     method: "POST",
     body: JSON.stringify({ password }),
   }, token);
 
-export interface ChangeUsernameResponse {
-  success: boolean;
-  message: string;
-  access_token?: string;
-}
+export type ChangeUsernameResponse = ApiSchema<'ChangeUsernameResponse'>;
 
-export const changeUsername = (token: string, newUsername: string, password: string) =>
+export const changeUsername = (newUsername: string, password: string, token?: string) =>
   request<ChangeUsernameResponse>("/user/username", {
     method: "PUT",
     body: JSON.stringify({ new_username: newUsername, password: password }),
@@ -105,15 +89,9 @@ export interface AIConfig {
   fallback_providers?: AIFallbackProvider[];
 }
 
-export interface AITestResult {
-  success: boolean;
-  message: string;
-  model_used?: string;
-  latency_ms?: number | null;
-  error_summary?: string | null;
-}
+export type AITestResult = ApiSchema<'AITestResponse'>;
 
-export const getAIConfig = (token: string) =>
+export const getAIConfig = (token?: string) =>
   request<AIConfig>("/config/ai", {}, token);
 
 export const saveAIConfig = (
@@ -139,13 +117,14 @@ export const saveAIConfig = (
     body: JSON.stringify(config),
   }, token);
 
-export const testAIConnection = (token: string) =>
+export const testAIConnection = (token?: string) =>
   request<AITestResult>("/config/ai/test", {
     method: "POST",
   }, token);
 
 // ─── 全局设置 ───
 
+/** 保留手写：前后端 GET/POST 复用同一可选结构，且表单需显式传 null 表示清除代理/推送等敏感项 */
 export interface GlobalSettings {
   allow_community_plugins?: boolean;
   /** 开关取值来源：file=设置文件，env=环境变量，default=默认关闭 */
@@ -203,7 +182,7 @@ export interface GlobalSettings {
   webdav_allow_private?: boolean;
 }
 
-export const getGlobalSettings = (token: string) =>
+export const getGlobalSettings = (token?: string) =>
   request<GlobalSettings>("/config/settings", {}, token);
 
 export const saveGlobalSettings = (token: string, settings: GlobalSettings) =>
@@ -218,6 +197,7 @@ export const testBotNotification = (token: string, message?: string) =>
     body: JSON.stringify({ message: message || undefined }),
   }, token);
 
+/** 保留手写：后端 DeviceKeepaliveResponse.results 在 OpenAPI 中为裸 dict[] */
 export interface DeviceKeepaliveRunResult {
   success: boolean;
   enabled: boolean;
@@ -229,7 +209,7 @@ export interface DeviceKeepaliveRunResult {
   results: Array<{ account_name: string; status: string; message?: string }>;
 }
 
-export const runDeviceKeepalive = (token: string) =>
+export const runDeviceKeepalive = (token?: string) =>
   request<DeviceKeepaliveRunResult>(
     "/config/settings/device-keepalive/run",
     { method: "POST" },
@@ -240,17 +220,9 @@ export const runDeviceKeepalive = (token: string) =>
 
 // ─── Telegram API 配置 ───
 
-export interface TelegramConfig {
-  api_id: string;
-  /** 服务端始终返回脱敏 Hash，绝不回传明文 */
-  api_hash: string;
-  has_api_hash: boolean;
-  is_custom: boolean;
-  default_api_id: string;
-  default_api_hash: string;
-}
+export type TelegramConfig = ApiSchema<'TelegramConfigResponse'>;
 
-export const getTelegramConfig = (token: string) =>
+export const getTelegramConfig = (token?: string) =>
   request<TelegramConfig>("/config/telegram", {}, token);
 
 export const saveTelegramConfig = (
@@ -262,7 +234,7 @@ export const saveTelegramConfig = (
     body: JSON.stringify(config),
   }, token);
 
-export const resetTelegramConfig = (token: string) =>
+export const resetTelegramConfig = (token?: string) =>
   request<{ success: boolean; message: string }>("/config/telegram", {
     method: "DELETE",
   }, token);

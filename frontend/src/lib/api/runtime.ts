@@ -43,7 +43,7 @@ export interface RuntimeDiagnostics {
 export const RUNTIME_PAGE_SIZE = 20
 export const CHECKPOINT_PAGE_SIZE = 50
 
-export const getRuntimeDiagnostics = (token: string, signal?: AbortSignal) =>
+export const getRuntimeDiagnostics = (signal?: AbortSignal, token?: string) =>
   request<RuntimeDiagnostics>('/ops/runtime-diagnostics', { signal }, token)
 
 function pageQuery(offset: number, status?: string) {
@@ -52,21 +52,21 @@ function pageQuery(offset: number, status?: string) {
   return qs
 }
 
-export const listRuntimeQueue = (token: string, offset: number, status?: QueueJobStatus | '', signal?: AbortSignal) =>
+export const listRuntimeQueue = (offset: number, status?: QueueJobStatus | '', signal?: AbortSignal, token?: string) =>
   request<RuntimeQueue>(`/runtime/queue?${pageQuery(offset, status)}`, { signal }, token)
 
-export const listRuntimeRuns = (token: string, offset: number, status?: ExecutionStatus | '', signal?: AbortSignal) =>
+export const listRuntimeRuns = (offset: number, status?: ExecutionStatus | '', signal?: AbortSignal, token?: string) =>
   request<RuntimeRuns>(`/runtime/runs?${pageQuery(offset, status)}`, { signal }, token)
 
 export const getRuntimeRun = (
-  token: string, runId: string, offset: number, operationOffset: number, signal?: AbortSignal,
+  runId: string, offset: number, operationOffset: number, signal?: AbortSignal, token?: string,
 ) => request<ApiJsonResponse<'/api/runtime/runs/{run_id}', 'get'>>(
   `/runtime/runs/${encodeURIComponent(runId)}?limit=${CHECKPOINT_PAGE_SIZE}&offset=${offset}&operation_offset=${operationOffset}`,
   { signal }, token,
 )
 
-export const listRuntimeAccounts = (token: string, signal?: AbortSignal) =>
+export const listRuntimeAccounts = (signal?: AbortSignal, token?: string) =>
   request<RuntimeAccounts>('/runtime/accounts', { signal }, token)
 
-export const getRuntimeStorage = (token: string, signal?: AbortSignal) =>
+export const getRuntimeStorage = (signal?: AbortSignal, token?: string) =>
   request<RuntimeStorage>('/runtime/storage', { signal }, token)

@@ -140,6 +140,26 @@ jobs:
       - name: Install frontend deps
         run: pnpm install --frozen-lockfile --filter "./frontend..."
 
+      - name: Set up Python for OpenAPI freshness check
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: uv.lock
+
+      - name: Install backend deps for OpenAPI freshness check
+        run: |
+          python -m pip install --upgrade pip uv
+          uv export --locked --format requirements-txt --no-hashes --no-emit-project \
+            -o /tmp/requirements-openapi.txt
+          python -m pip install -r /tmp/requirements-openapi.txt
+          python -m pip install --no-deps -e .
+          rm -f /tmp/requirements-openapi.txt
+
+      - name: Verify OpenAPI generated types freshness
+        working-directory: frontend
+        run: pnpm run api:types:check
+
       - name: Lint
         working-directory: frontend
         run: pnpm run lint

@@ -11,8 +11,8 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { Cpu, Eye, EyeOff, ChevronDown, ChevronUp } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
 import { useToast } from '../../composables/useToast'
-import { getAuthToken } from '../../lib/api/core'
 import { getErrorMessage } from '../../lib/types'
+import { useAuthStore } from '../../stores/auth'
 import {
   getSemanticConfig,
   updateSemanticConfig,
@@ -27,6 +27,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const toast = useToast()
+const authStore = useAuthStore()
 
 const loading = ref(false)
 const saving = ref(false)
@@ -102,14 +103,13 @@ const setMode = (mode: 'official' | 'custom') => {
 }
 
 const loadConfig = async () => {
-  const token = getAuthToken()
-  if (!token) {
+  if (!authStore.token) {
     baselineSnap.value = currentSnap.value
     return
   }
   loading.value = true
   try {
-    const data: SemanticConfig = await getSemanticConfig(token)
+    const data: SemanticConfig = await getSemanticConfig()
     form.value.enabled = Boolean(data.enabled)
     form.value.mode = data.mode || (data.base_url && data.base_url !== 'https://api.typesafe.ai/v1' ? 'custom' : 'official')
     form.value.base_url = data.base_url || 'https://api.typesafe.ai/v1'
@@ -127,8 +127,7 @@ const loadConfig = async () => {
 }
 
 const handleSave = async (showSuccessToast = true): Promise<boolean> => {
-  const token = getAuthToken()
-  if (!token) return false
+  if (!authStore.token) return false
   saving.value = true
   try {
     const isOfficial = form.value.mode === 'official'
@@ -142,7 +141,7 @@ const handleSave = async (showSuccessToast = true): Promise<boolean> => {
     if (form.value.api_key.trim()) {
       patch.api_key = form.value.api_key.trim()
     }
-    const updated = await updateSemanticConfig(patch, token)
+    const updated = await updateSemanticConfig(patch)
     form.value.has_api_key = updated.has_api_key
     form.value.api_key_masked = updated.api_key_masked
     form.value.api_key = ''
@@ -160,8 +159,7 @@ const handleSave = async (showSuccessToast = true): Promise<boolean> => {
 }
 
 const handleTest = async () => {
-  const token = getAuthToken()
-  if (!token) return
+  if (!authStore.token) return
 
   testing.value = true
 
@@ -170,7 +168,7 @@ const handleTest = async () => {
     const saved = await handleSave(false)
     if (!saved) return
 
-    const res = await testSemanticConnection({}, token)
+    const res = await testSemanticConnection({})
     if (res.success && res.status === 'ok') {
       const seconds = (res.elapsed_ms / 1000).toFixed(1)
       toast.success(`${t('settings.jevConnected')} · ${seconds}s`)

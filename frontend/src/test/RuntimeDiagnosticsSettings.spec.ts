@@ -72,7 +72,7 @@ describe('RuntimeDiagnosticsSettings', () => {
     await view.get('#runtime-view').setValue('runs')
     await view.get('#runtime-run-status').setValue('UNCERTAIN')
     await flushPromises()
-    expect(mocks.listRuntimeRuns.mock.lastCall?.slice(0, 3)).toEqual(['test-session', 0, 'UNCERTAIN'])
+    expect(mocks.listRuntimeRuns.mock.lastCall?.slice(0, 2)).toEqual([0, 'UNCERTAIN'])
     await view.get('[data-testid="runtime-run"]').trigger('click')
     await flushPromises()
     expect(view.text()).toContain('runtime.uncertainHelp')

@@ -38,7 +38,7 @@ const loadAudit = async () => {
   if (!auth.token) return
   auditLoading.value = true
   try {
-    auditResult.value = await getHealthAudit(auth.token)
+    auditResult.value = await getHealthAudit()
   } catch (e) {
     notifyApiError(e, 'logs.opsAuditFailed')
   } finally {
@@ -51,7 +51,7 @@ const handleAiDiagnose = async () => {
   aiLoading.value = true
   aiResult.value = null
   try {
-    aiResult.value = await runAiDiagnose(auth.token, {
+    aiResult.value = await runAiDiagnose({
       account_name: props.initialAccount || undefined,
       task_name: props.initialTask || undefined,
       log_excerpt: aiExcerpt.value.trim() || undefined,

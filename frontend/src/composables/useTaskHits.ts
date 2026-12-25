@@ -8,7 +8,6 @@ import {
   exportKeywordHitsBlob,
   clearKeywordHits,
 } from '../lib/api'
-import { getAuthToken } from '../lib/api/core'
 import { downloadBlob } from '../lib/download'
 import { useLatestResponseGuard } from '../lib/latest-response'
 import type { KeywordHitRecord, KeywordHitGroup } from '../lib/api'
@@ -66,12 +65,11 @@ export function useTaskHits(options: {
     } else if (!silent) {
       hitsLoading.value = true
     }
-    const token = getAuthToken()
     const accountName = options.accountName.value
     const seq = hitSeqGuard.next()
     try {
       if (hitsView.value === 'groups') {
-        const res = await listKeywordHitGroups(token, {
+        const res = await listKeywordHitGroups({
           account_name: accountName,
           task_name: options.taskName.value,
           group_by: hitGroupBy.value,
@@ -83,7 +81,7 @@ export function useTaskHits(options: {
         hitRecords.value = []
       } else {
         const offset = append ? hitRecords.value.length : 0
-        const res = await listKeywordHits(token, {
+        const res = await listKeywordHits({
           account_name: accountName,
           task_name: options.taskName.value,
           limit: HITS_PAGE_SIZE,
@@ -151,9 +149,8 @@ export function useTaskHits(options: {
   const exportHits = async () => {
     if (!options.taskName.value || hitsExporting.value) return
     hitsExporting.value = true
-    const token = getAuthToken()
     try {
-      const blob = await exportKeywordHitsBlob(token, {
+      const blob = await exportKeywordHitsBlob({
         account_name: options.accountName.value,
         task_name: options.taskName.value,
         limit: 2000,
@@ -178,9 +175,8 @@ export function useTaskHits(options: {
     if (!ok) return
     if (hitsClearing.value) return
     hitsClearing.value = true
-    const token = getAuthToken()
     try {
-      const res = await clearKeywordHits(token, {
+      const res = await clearKeywordHits({
         account_name: options.accountName.value,
         task_name: options.taskName.value,
       })

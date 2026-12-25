@@ -36,13 +36,13 @@ export interface KeywordHitGroup {
 }
 
 export const listKeywordHits = (
-  token: string,
   params?: {
     account_name?: string;
     task_name?: string;
     limit?: number;
     offset?: number;
   },
+  token?: string,
 ) => {
   const q = new URLSearchParams();
   if (params?.account_name) q.set("account_name", params.account_name);
@@ -58,13 +58,13 @@ export const listKeywordHits = (
 };
 
 export const listKeywordHitGroups = (
-  token: string,
   params?: {
     account_name?: string;
     task_name?: string;
     group_by?: "task" | "account" | "chat";
     limit_per_group?: number;
   },
+  token?: string,
 ) => {
   const q = new URLSearchParams();
   if (params?.account_name) q.set("account_name", params.account_name);
@@ -82,8 +82,8 @@ export const listKeywordHitGroups = (
 };
 
 export const clearKeywordHits = (
-  token: string,
   params?: { account_name?: string; task_name?: string },
+  token?: string,
 ) => {
   const q = new URLSearchParams();
   if (params?.account_name) q.set("account_name", params.account_name);
@@ -101,8 +101,8 @@ export const clearKeywordHits = (
  * 直接拉取二进制内容，不依赖前端拼装 URL。
  */
 export const exportKeywordHitsBlob = (
-  token: string,
   params?: { account_name?: string; task_name?: string; limit?: number },
+  token?: string,
 ) => {
   const q = new URLSearchParams();
   if (params?.account_name) q.set("account_name", params.account_name);

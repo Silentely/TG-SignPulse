@@ -81,7 +81,6 @@ describe('useTaskHits', () => {
     expect(hits.hitTotal.value).toBe(2)
     expect(hits.canLoadMoreHits.value).toBe(false)
     expect(api.listKeywordHits).toHaveBeenCalledWith(
-      'tok',
       expect.objectContaining({ task_name: 'listen-task', account_name: 'acc1', limit: 50, offset: 0 }),
     )
   })
@@ -188,7 +187,6 @@ describe('useTaskHits', () => {
     const hits = setup()
     await hits.exportHits()
     expect(api.exportKeywordHitsBlob).toHaveBeenCalledWith(
-      'tok',
       expect.objectContaining({ task_name: 'listen-task', account_name: 'acc1', limit: 2000 }),
     )
     expect(downloadBlob).toHaveBeenCalled()

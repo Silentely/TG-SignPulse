@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 /**
  * 从后端 FastAPI app.openapi() 离线导出 OpenAPI Schema 并生成 TypeScript 契约类型。
- * 用法：cd frontend && pnpm run api:types
+ * 用法：
+ *   cd frontend && pnpm run api:types          # 重新生成 openapi.generated.d.ts
+ *   cd frontend && pnpm run api:types:check    # 校验 openapi.generated.d.ts 是否与后端最新契约一致
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,6 +15,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const frontendDir = resolve(__dirname, '..')
 const repoRoot = resolve(frontendDir, '..')
 const outputPath = resolve(frontendDir, 'src/lib/api/openapi.generated.d.ts')
+const checkMode = process.argv.includes('--check')
 
 const venvCandidates =
   process.platform === 'win32'
@@ -54,8 +57,22 @@ try {
     },
   )
 
-  writeFileSync(outputPath, header + generated, 'utf8')
-  console.log(`Generated OpenAPI types -> ${outputPath}`)
+  const expected = header + generated
+  if (checkMode) {
+    const current = existsSync(outputPath) ? readFileSync(outputPath, 'utf8') : ''
+    if (current !== expected) {
+      console.error(
+        'OpenAPI generated types are out of date: frontend/src/lib/api/openapi.generated.d.ts\n' +
+          'Run `cd frontend && pnpm run api:types` and commit the updated file.',
+      )
+      process.exitCode = 1
+    } else {
+      console.log(`OpenAPI types are up to date -> ${outputPath}`)
+    }
+  } else {
+    writeFileSync(outputPath, expected, 'utf8')
+    console.log(`Generated OpenAPI types -> ${outputPath}`)
+  }
 } finally {
   rmSync(tempDir, { recursive: true, force: true })
 }

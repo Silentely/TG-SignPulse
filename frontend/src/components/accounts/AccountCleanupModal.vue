@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import Modal from '../Modal.vue'
 import { useI18n } from '../../composables/useI18n'
-import { getAuthToken } from '../../lib/api/core'
+import { useAuthStore } from '../../stores/auth'
 import { sessionGet, sessionRemove, sessionSet } from '../../lib/safe-storage'
 import { getLocalizedErrorMessage, type ApiError } from '../../lib/types'
 import {
@@ -18,6 +18,7 @@ import {
 const props = defineProps<{ isOpen: boolean; accountNames: string[] }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 const { t, te } = useI18n()
+const authStore = useAuthStore()
 const phase = ref<'accounts' | 'targets' | 'confirm' | 'results'>('accounts')
 const selectedAccounts = ref<string[]>([])
 const groups = ref<{ accountName: string; targets: AccountCleanupTarget[]; error: string }[]>([])
@@ -51,8 +52,7 @@ function resultMessage(result: AccountCleanupResult): string {
 }
 
 async function loadTargets() {
-  const token = getAuthToken()
-  if (!token || busy.value || !selectedAccounts.value.length) return
+  if (!authStore.token || busy.value || !selectedAccounts.value.length) return
   busy.value = true
   groups.value = []
   selectedKeys.value = []
@@ -62,7 +62,7 @@ async function loadTargets() {
   try {
     for (const accountName of selectedAccounts.value) {
       try {
-        const response = await listAccountCleanupTargets(token, accountName)
+        const response = await listAccountCleanupTargets(accountName)
         groups.value.push({ accountName, targets: response.targets, error: '' })
       } catch (error) {
         groups.value.push({
@@ -77,13 +77,12 @@ async function loadTargets() {
 }
 
 async function queryReceipt() {
-  const token = getAuthToken()
-  if (!token || !requestId.value) return
+  if (!authStore.token || !requestId.value) return
   busy.value = true
   queryingReceipt.value = true
   recoveryConfirmed.value = false
   try {
-    receipt.value = await getAccountCleanupReceipt(token, requestId.value)
+    receipt.value = await getAccountCleanupReceipt(requestId.value)
     uncertain.value = false
   } catch {
     uncertain.value = true
@@ -108,8 +107,7 @@ function createCleanupRequestId(): string {
 }
 
 async function execute() {
-  const token = getAuthToken()
-  if (!token || busy.value || !confirmed.value || !selection.value.length || selection.value.length > maxBatchItems || requestId.value) return
+  if (!authStore.token || busy.value || !confirmed.value || !selection.value.length || selection.value.length > maxBatchItems || requestId.value) return
   const items: AccountCleanupItem[] = selection.value.map(({ accountName, target }) => ({
     account_name: accountName, target_id: target.id, operation: target.operation,
   }))
@@ -118,7 +116,7 @@ async function execute() {
   phase.value = 'results'
   busy.value = true
   try {
-    receipt.value = await executeAccountCleanup(token, requestId.value, items)
+    receipt.value = await executeAccountCleanup(requestId.value, items)
   } catch (error) {
     const status = (error as Partial<ApiError> | null)?.status
     if (status === 400 || status === 422) {

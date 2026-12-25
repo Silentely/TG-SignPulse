@@ -25,20 +25,9 @@ export interface LoginStartRequest extends AccountApiCredentialsInput {
   proxy?: string;
 }
 
-export interface LoginStartResponse {
-  phone_code_hash: string;
-  phone_number: string;
-  account_name: string;
-  message: string;
-  session_reset_notice?: string | null;
-}
+export type LoginStartResponse = ApiSchema<'LoginStartResponse'>;
 
-export interface AccountSessionResetResponse {
-  ok: boolean;
-  backed_up: boolean;
-  backup_dir?: string | null;
-  message: string;
-}
+export type AccountSessionResetResponse = ApiSchema<'AccountSessionResetResponse'>;
 
 export interface LoginVerifyRequest extends AccountApiCredentialsInput {
   account_name: string;
@@ -49,26 +38,16 @@ export interface LoginVerifyRequest extends AccountApiCredentialsInput {
   proxy?: string;
 }
 
-export interface LoginVerifyResponse {
-  success: boolean;
-  user_id?: number;
-  first_name?: string;
-  username?: string;
-  message: string;
-}
+export type LoginVerifyResponse = ApiSchema<'LoginVerifyResponse'>;
 
 export interface QrLoginStartRequest extends AccountApiCredentialsInput {
   account_name: string;
   proxy?: string;
 }
 
-export interface QrLoginStartResponse {
-  login_id: string;
-  qr_uri: string;
-  qr_image?: string | null;
-  expires_at: string;
-}
+export type QrLoginStartResponse = ApiSchema<'QrLoginStartResponse'>;
 
+/** 保留手写：QrLoginStatusResponse.account 引用收紧后的 AccountInfo（含结构化 DeviceProfile） */
 export interface QrLoginStatusResponse {
   status: string;
   expires_at?: string;
@@ -79,16 +58,11 @@ export interface QrLoginStatusResponse {
   username?: string;
 }
 
-export interface QrLoginCancelResponse {
-  success: boolean;
-  message: string;
-}
+export type QrLoginCancelResponse = ApiSchema<'QrLoginCancelResponse'>;
 
-export interface QrLoginPasswordRequest {
-  login_id: string;
-  password: string;
-}
+export type QrLoginPasswordRequest = ApiSchema<'QrLoginPasswordRequest'>;
 
+/** 保留手写：QrLoginPasswordResponse.account 引用收紧后的 AccountInfo（含结构化 DeviceProfile） */
 export interface QrLoginPasswordResponse {
   success: boolean;
   message: string;
@@ -98,6 +72,7 @@ export interface QrLoginPasswordResponse {
   username?: string;
 }
 
+/** 保留手写：后端 AccountInfo.device_profile 在 OpenAPI 中为裸 dict，前端需要结构化字段 */
 export interface DeviceProfile {
   device_model?: string;
   system_version?: string;
@@ -106,6 +81,7 @@ export interface DeviceProfile {
   system_lang_code?: string;
 }
 
+/** 保留手写：基于后端 AccountInfo 放宽可选字段与 nullability 并接入结构化 DeviceProfile */
 export interface AccountInfo {
   name: string;
   session_file: string;
@@ -132,49 +108,15 @@ export interface AccountInfo {
   device_profile?: DeviceProfile | null;
 }
 
-export interface AccountStatusCheckRequest {
-  account_names?: string[];
-  timeout_seconds?: number;
-}
+export type AccountStatusCheckRequest = Partial<ApiSchema<'AccountStatusCheckRequest'>>;
 
-export interface AccountStatusItem {
-  account_name: string;
-  ok: boolean;
-  status: "connected" | "invalid" | "error" | "not_found" | string;
-  message?: string;
-  code?: string;
-  checked_at?: string;
-  needs_relogin?: boolean;
-  user_id?: number;
-}
+export type AccountStatusItem = ApiSchema<'AccountStatusItem'>;
 
-export interface AccountStatusCheckResponse {
-  results: AccountStatusItem[];
-}
+export type AccountStatusCheckResponse = ApiSchema<'AccountStatusCheckResponse'>;
 
-export interface AccountDeviceInfo {
-  hash: string;
-  current: boolean;
-  official_app: boolean;
-  password_pending: boolean;
-  device_model: string;
-  platform: string;
-  system_version: string;
-  app_name: string;
-  app_version: string;
-  date_created?: string | null;
-  date_active?: string | null;
-  ip: string;
-  country: string;
-  region: string;
-}
+export type AccountDeviceInfo = ApiSchema<'AccountDeviceItem'>;
 
-export interface OfficialMessageInfo {
-  id?: number | null;
-  date?: string | null;
-  text: string;
-  outgoing: boolean;
-}
+export type OfficialMessageInfo = ApiSchema<'OfficialMessageItem'>;
 
 export const startAccountLogin = (token: string, data: LoginStartRequest) =>
   request<LoginStartResponse>("/accounts/login/start", {
@@ -188,7 +130,7 @@ export const verifyAccountLogin = (token: string, data: LoginVerifyRequest) =>
     body: JSON.stringify(data),
   }, token);
 
-export const listAccounts = (token: string) =>
+export const listAccounts = (token?: string) =>
   request<{ accounts: AccountInfo[]; total: number }>("/accounts", {}, token);
 
 export const checkAccountsStatus = (token: string, data: AccountStatusCheckRequest) =>
@@ -259,7 +201,7 @@ export const resetAccountSession = (token: string, accountName: string) =>
     token,
   );
 
-export const listAccountDevices = (token: string, accountName: string) =>
+export const listAccountDevices = (accountName: string, token?: string) =>
   request<{ devices: AccountDeviceInfo[]; total: number }>(
     `/accounts/${encodeURIComponent(accountName)}/devices`,
     {},
@@ -267,12 +209,12 @@ export const listAccountDevices = (token: string, accountName: string) =>
     MEDIUM_TIMEOUT_MS,
   );
 
-export const terminateAccountDevice = (token: string, accountName: string, authHash: string) =>
+export const terminateAccountDevice = (accountName: string, authHash: string, token?: string) =>
   request<{ success: boolean; message: string }>(`/accounts/${encodeURIComponent(accountName)}/devices/${encodeURIComponent(authHash)}`, {
     method: "DELETE",
   }, token);
 
-export const resetOtherDevices = (token: string, accountName: string) =>
+export const resetOtherDevices = (accountName: string, token?: string) =>
   request<{ success: boolean; message: string }>(
     `/accounts/${encodeURIComponent(accountName)}/devices/reset-others`,
     {
@@ -283,23 +225,14 @@ export const resetOtherDevices = (token: string, accountName: string) =>
   );
 
 
-export interface StandaloneSessionExportRequest {
-  device_model?: string;
-  timeout_seconds?: number;
-}
+export type StandaloneSessionExportRequest = Partial<ApiSchema<'StandaloneSessionExportRequest'>>;
 
-export interface StandaloneSessionExportResponse {
-  success: boolean;
-  session_string?: string | null;
-  dc_id?: number | null;
-  user_id?: number | null;
-  message: string;
-}
+export type StandaloneSessionExportResponse = ApiSchema<'StandaloneSessionExportResponse'>;
 
 export const exportStandaloneSession = (
-  token: string,
   accountName: string,
   data?: StandaloneSessionExportRequest,
+  token?: string,
 ) =>
   request<StandaloneSessionExportResponse>(
     `/accounts/${encodeURIComponent(accountName)}/session-exports`,
@@ -336,22 +269,22 @@ export const updateAccount = (
     body: JSON.stringify(data),
   }, token);
 
-export const startQrLogin = (token: string, data: QrLoginStartRequest) =>
+export const startQrLogin = (data: QrLoginStartRequest, token?: string) =>
   request<QrLoginStartResponse>("/accounts/qr/start", {
     method: "POST",
     body: JSON.stringify(data),
   }, token);
 
-export const getQrLoginStatus = (token: string, loginId: string) =>
+export const getQrLoginStatus = (loginId: string, token?: string) =>
   request<QrLoginStatusResponse>(`/accounts/qr/status?login_id=${encodeURIComponent(loginId)}`, {}, token);
 
-export const cancelQrLogin = (token: string, loginId: string) =>
+export const cancelQrLogin = (loginId: string, token?: string) =>
   request<QrLoginCancelResponse>("/accounts/qr/cancel", {
     method: "POST",
     body: JSON.stringify({ login_id: loginId }),
   }, token);
 
-export const submitQrPassword = (token: string, data: QrLoginPasswordRequest) =>
+export const submitQrPassword = (data: QrLoginPasswordRequest, token?: string) =>
   request<QrLoginPasswordResponse>("/accounts/qr/password", {
     method: "POST",
     body: JSON.stringify(data),
@@ -422,14 +355,7 @@ export interface ImportSessionRequest extends AccountApiCredentialsInput {
   tdata_password?: string;
 }
 
-export interface ImportSessionResponse {
-  success: boolean;
-  account_name: string;
-  user_id?: number | null;
-  first_name?: string | null;
-  username?: string | null;
-  message: string;
-}
+export type ImportSessionResponse = ApiSchema<'ImportSessionResponse'>;
 
 export const importAccountSession = (token: string, data: ImportSessionRequest) =>
   request<ImportSessionResponse>("/accounts/import-session", {
@@ -486,13 +412,7 @@ export interface FolderItem {
   exclude_archived?: boolean;
 }
 
-export interface FolderChatItem {
-  id: number;
-  title: string;
-  username?: string | null;
-  type: string;
-  pinned?: boolean;
-}
+export type FolderChatItem = ApiSchema<'FolderChatItem'>;
 
 export interface TopicItem {
   id: number;
@@ -577,18 +497,18 @@ export type AccountCleanupItem = ApiSchema<'CleanupItem'>;
 export type AccountCleanupResult = ApiSchema<'CleanupResult'>;
 export type AccountCleanupReceipt = ApiSchema<'CleanupReceiptResponse'>;
 
-export const listAccountCleanupTargets = (token: string, accountName: string) =>
+export const listAccountCleanupTargets = (accountName: string, token?: string) =>
   request<ApiSchema<'CleanupTargetsResponse'>>(
     `/accounts/${encodeURIComponent(accountName)}/cleanup/targets`, {}, token, MEDIUM_TIMEOUT_MS,
   );
 
-export const executeAccountCleanup = (token: string, requestId: string, items: AccountCleanupItem[]) =>
+export const executeAccountCleanup = (requestId: string, items: AccountCleanupItem[], token?: string) =>
   request<AccountCleanupReceipt>('/accounts/cleanup/execute', {
     method: 'POST',
     body: JSON.stringify({ request_id: requestId, confirmed: true, items }),
   }, token, LONG_TIMEOUT_MS);
 
-export const getAccountCleanupReceipt = (token: string, requestId: string) =>
+export const getAccountCleanupReceipt = (requestId: string, token?: string) =>
   request<AccountCleanupReceipt>(
     `/accounts/cleanup/receipts/${encodeURIComponent(requestId)}`, {}, token, MEDIUM_TIMEOUT_MS,
   );

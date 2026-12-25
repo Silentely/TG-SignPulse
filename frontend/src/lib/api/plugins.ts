@@ -2,7 +2,9 @@
  * 插件管理 API：获取已加载插件列表、测试运行、重新加载、源码只读查看、模板创建与安全删除。
  */
 import { LONG_TIMEOUT_MS, request, requestBlob, requestFormData } from './core'
+import type { ApiSchema } from './openapi-types'
 
+/** 保留手写：后端 PluginInfo.params_schema 在 OpenAPI 中为裸 dict[]，前端需要结构化表单定义 */
 export interface PluginParamSchema {
   name: string
   label?: string
@@ -14,17 +16,12 @@ export interface PluginParamSchema {
   required?: boolean
 }
 
-export interface PluginMetrics {
-  run_count: number
-  success_count: number
-  failure_count: number
-  last_run_at: string | null
-  last_duration_ms: number
-  avg_duration_ms: number
-  success_rate: number
-  last_error: string | null
+export type PluginMetrics = Omit<ApiSchema<'PluginMetricsModel'>, 'last_run_at' | 'last_error'> & {
+  last_run_at?: string | null
+  last_error?: string | null
 }
 
+/** 保留手写：细化 mode 字面量联合与结构化 params_schema */
 export interface PluginInfo {
   context_version?: number
   plugin_api?: string | null
@@ -51,42 +48,37 @@ export interface PluginInfo {
   metrics?: PluginMetrics | null
 }
 
-export interface PluginStorageRecord {
-  key: string
-  value: unknown
+export type PluginStorageRecord = Omit<
+  ApiSchema<'PluginStorageRecord'>,
+  'expires_at' | 'ttl_remaining'
+> & {
   expires_at?: number | null
   ttl_remaining?: number | null
 }
 
-export interface PluginStorageNamespaceData {
-  namespace: string
-  is_test: boolean
+export type PluginStorageNamespaceData = Omit<
+  ApiSchema<'PluginStorageNamespaceData'>,
+  'chat_id' | 'records'
+> & {
   chat_id?: string | null
   records: PluginStorageRecord[]
 }
 
-export interface PluginStorageResponse {
-  plugin_name: string
-  total_records: number
+export type PluginStorageResponse = Omit<ApiSchema<'PluginStorageResponse'>, 'namespaces'> & {
   namespaces: PluginStorageNamespaceData[]
 }
 
-export interface ClearPluginStorageResponse {
-  success: boolean
-  plugin_name: string
-  deleted_count: number
-  message: string
-}
+export type ClearPluginStorageResponse = ApiSchema<'ClearPluginStorageResponse'>
 
-export interface PluginSourceResponse {
-  name: string
-  version?: string
-  updated_at?: string
-  author?: string
-  builtin?: boolean
-  source_path?: string | null
-  source: string
-}
+export type PluginSourceResponse = Pick<ApiSchema<'PluginSourceResponse'>, 'name' | 'source'> &
+  Partial<
+    Pick<
+      ApiSchema<'PluginSourceResponse'>,
+      'version' | 'updated_at' | 'author' | 'builtin'
+    >
+  > & {
+    source_path?: string | null
+  }
 
 export interface PluginDependency {
   module: string
@@ -114,46 +106,24 @@ export interface PluginManifestItem {
   doc?: string | null
 }
 
-export interface AuditPluginWarning {
-  line: number
-  column: number
-  severity: string
-  rule: string
-  message: string
-}
+export type AuditPluginWarning = ApiSchema<'AuditPluginWarning'>
 
-export interface AuditPluginResponse {
-  passed: boolean
-  score?: number
-  risk_level?: string
+export type AuditPluginResponse = Omit<ApiSchema<'AuditPluginResponse'>, 'warnings'> & {
   warnings: AuditPluginWarning[]
-  detected_capabilities?: string[]
-  declared_permissions?: string[]
-  undeclared_capabilities?: string[]
-  can_save_safely?: boolean
 }
 
-export interface FormatPluginSourceResponse {
-  formatted: string
-  changed: boolean
-  /** 实际使用的格式化器：black（无损）或 ast（有损，丢失注释） */
-  formatter: string
-  /** 降级为 ast.unparse 时为 true，格式化结果会丢失全部注释 */
-  lossy: boolean
-}
+export type FormatPluginSourceResponse = ApiSchema<'FormatPluginSourceResponse'>
 
-export interface CheckSyntaxResponse {
-  valid: boolean
+export type CheckSyntaxResponse = Omit<
+  ApiSchema<'CheckSyntaxResponse'>,
+  'line' | 'column' | 'error'
+> & {
   line?: number | null
   column?: number | null
   error?: string | null
 }
 
-export interface ImportBundleResponse {
-  imported_count: number
-  files: string[]
-  errors: string[]
-}
+export type ImportBundleResponse = ApiSchema<'ImportBundleResponse'>
 
 export interface MarketPluginItem {
   plugin_api?: string | null
@@ -186,10 +156,8 @@ export interface MarketPluginItem {
   status: "not_installed" | "loaded" | "installed" | "upgradable"
 }
 
-export interface MarketSourceConfig {
-  source_type: "github" | "jsdelivr" | "ghproxy" | "local" | "custom"
+export type MarketSourceConfig = Omit<ApiSchema<'MarketSourceConfig'>, 'custom_url'> & {
   custom_url?: string | null
-  active_url: string
 }
 
 export interface MarketCatalogResponse {
@@ -214,10 +182,7 @@ export interface PluginHistoryResponse {
   history: PluginExecutionRecord[]
 }
 
-export interface ClonePluginRequest {
-  new_name: string
-  description?: string
-}
+export type ClonePluginRequest = ApiSchema<'ClonePluginRequest'>
 
 export interface CreatePluginRequest {
   name: string
@@ -228,19 +193,16 @@ export interface CreatePluginRequest {
   version?: string
 }
 
-export interface PluginLoadErrorItem {
-  file_path: string
-  plugin_name: string
-  error_type: "missing_dependency" | "syntax_error" | "load_error" | string
-  error_message: string
+export type PluginLoadErrorItem = Omit<
+  ApiSchema<'PluginLoadErrorItem'>,
+  'missing_module' | 'suggested_command' | 'timestamp'
+> & {
   missing_module?: string | null
   suggested_command?: string | null
   timestamp?: string
 }
 
-export interface PluginDiagnosticsResponse {
-  total_loaded: number
-  total_errors: number
+export type PluginDiagnosticsResponse = Omit<ApiSchema<'PluginDiagnosticsResponse'>, 'load_errors'> & {
   load_errors: PluginLoadErrorItem[]
 }
 
@@ -286,7 +248,7 @@ export interface PluginFilterParams {
   search?: string
 }
 
-export async function getPlugins(token: string, filters?: PluginFilterParams): Promise<PluginInfo[]> {
+export async function getPlugins(token?: string, filters?: PluginFilterParams): Promise<PluginInfo[]> {
   const query = new URLSearchParams()
   if (filters?.mode) query.set('mode', filters.mode)
   if (filters?.category) query.set('category', filters.category)
@@ -297,7 +259,7 @@ export async function getPlugins(token: string, filters?: PluginFilterParams): P
 }
 
 export async function reloadPlugins(
-  token: string,
+  token?: string,
 ): Promise<ReloadPluginsResponse> {
   return request<ReloadPluginsResponse>('/plugins/reload', {
     method: 'POST',
@@ -306,7 +268,7 @@ export async function reloadPlugins(
 
 export async function togglePlugin(
   name: string,
-  token: string,
+  token?: string,
 ): Promise<PluginInfo> {
   return request<PluginInfo>(`/plugins/${encodeURIComponent(name)}/toggle`, {
     method: 'POST',
@@ -316,7 +278,7 @@ export async function togglePlugin(
 export async function testPlugin(
   name: string,
   payload: PluginTestRequest,
-  token: string,
+  token?: string,
 ): Promise<PluginTestResponse> {
   return request<PluginTestResponse>(`/plugins/${encodeURIComponent(name)}/test`, {
     method: 'POST',
@@ -326,14 +288,14 @@ export async function testPlugin(
 
 export async function getPluginSource(
   name: string,
-  token: string,
+  token?: string,
 ): Promise<PluginSourceResponse> {
   return request<PluginSourceResponse>(`/plugins/${encodeURIComponent(name)}/source`, {}, token)
 }
 
 export async function deletePlugin(
   name: string,
-  token: string,
+  token?: string,
 ): Promise<{ success: boolean; name: string; message: string }> {
   return request<{ success: boolean; name: string; message: string }>(`/plugins/${encodeURIComponent(name)}`, {
     method: 'DELETE',
@@ -342,7 +304,7 @@ export async function deletePlugin(
 
 export async function createPlugin(
   payload: CreatePluginRequest,
-  token: string,
+  token?: string,
 ): Promise<PluginInfo> {
   return request<PluginInfo>('/plugins/create', {
     method: 'POST',
@@ -350,15 +312,15 @@ export async function createPlugin(
   }, token)
 }
 
-export async function getPluginDiagnostics(token: string): Promise<PluginDiagnosticsResponse> {
+export async function getPluginDiagnostics(token?: string): Promise<PluginDiagnosticsResponse> {
   return request<PluginDiagnosticsResponse>('/plugins/diagnostics', {}, token)
 }
 
-export async function exportPlugin(name: string, token: string): Promise<Blob> {
+export async function exportPlugin(name: string, token?: string): Promise<Blob> {
   return requestBlob(`/plugins/${encodeURIComponent(name)}/export`, {}, token)
 }
 
-export async function uploadPlugin(file: File, token: string): Promise<PluginInfo> {
+export async function uploadPlugin(file: File, token?: string): Promise<PluginInfo> {
   const formData = new FormData()
   formData.append('file', file)
   return requestFormData<PluginInfo>('/plugins/upload', formData, token)
@@ -367,7 +329,7 @@ export async function uploadPlugin(file: File, token: string): Promise<PluginInf
 export async function updatePluginSource(
   name: string,
   source: string,
-  token: string,
+  token?: string,
   force = false,
 ): Promise<PluginInfo> {
   return request<PluginInfo>(`/plugins/${encodeURIComponent(name)}/source`, {
@@ -378,7 +340,7 @@ export async function updatePluginSource(
 
 export async function resetPluginMetrics(
   name: string,
-  token: string,
+  token?: string,
 ): Promise<{ success: boolean; name: string; message: string }> {
   return request<{ success: boolean; name: string; message: string }>(`/plugins/${encodeURIComponent(name)}/reset-metrics`, {
     method: 'POST',
@@ -387,7 +349,7 @@ export async function resetPluginMetrics(
 
 export async function batchTogglePlugins(
   enabled: boolean,
-  token: string,
+  token?: string,
 ): Promise<{ success: boolean; count: number; enabled: boolean }> {
   return request<{ success: boolean; count: number; enabled: boolean }>('/plugins/batch-toggle', {
     method: 'POST',
@@ -396,7 +358,7 @@ export async function batchTogglePlugins(
 }
 
 export async function resetAllPluginMetrics(
-  token: string,
+  token?: string,
 ): Promise<{ success: boolean; message: string }> {
   return request<{ success: boolean; message: string }>('/plugins/reset-all-metrics', {
     method: 'POST',
@@ -405,7 +367,7 @@ export async function resetAllPluginMetrics(
 
 export async function getPluginHistory(
   name: string,
-  token: string,
+  token?: string,
   limit = 20,
 ): Promise<PluginHistoryResponse> {
   return request<PluginHistoryResponse>(`/plugins/${encodeURIComponent(name)}/history?limit=${limit}`, {}, token)
@@ -414,7 +376,7 @@ export async function getPluginHistory(
 export async function clonePlugin(
   name: string,
   data: ClonePluginRequest,
-  token: string,
+  token?: string,
 ): Promise<PluginInfo> {
   return request<PluginInfo>(`/plugins/${encodeURIComponent(name)}/clone`, {
     method: 'POST',
@@ -423,18 +385,18 @@ export async function clonePlugin(
 }
 export async function getPluginDependencies(
   name: string,
-  token: string,
+  token?: string,
 ): Promise<PluginDependenciesResponse> {
   return request<PluginDependenciesResponse>(`/plugins/${encodeURIComponent(name)}/dependencies`, {}, token)
 }
 
-export async function exportAllPlugins(token: string): Promise<Blob> {
+export async function exportAllPlugins(token?: string): Promise<Blob> {
   return requestBlob('/plugins/export-all', {}, token, LONG_TIMEOUT_MS)
 }
 
 export async function importPluginsBundle(
   file: File,
-  token: string,
+  token?: string,
 ): Promise<ImportBundleResponse> {
   const formData = new FormData()
   formData.append('file', file)
@@ -443,7 +405,7 @@ export async function importPluginsBundle(
 
 export async function checkPluginSyntax(
   source: string,
-  token: string,
+  token?: string,
 ): Promise<CheckSyntaxResponse> {
   return request<CheckSyntaxResponse>(
     '/plugins/check-syntax',
@@ -457,7 +419,7 @@ export async function checkPluginSyntax(
 
 export async function clearPluginHistory(
   name: string,
-  token: string,
+  token?: string,
 ): Promise<{ status: string; name: string; cleared_count: number }> {
   return request<{ status: string; name: string; cleared_count: number }>(
     `/plugins/${encodeURIComponent(name)}/clear-history`,
@@ -470,7 +432,7 @@ export async function clearPluginHistory(
 
 export async function auditPluginSource(
   source: string,
-  token: string,
+  token?: string,
 ): Promise<AuditPluginResponse> {
   return request<AuditPluginResponse>(
     '/plugins/audit-source',
@@ -482,13 +444,13 @@ export async function auditPluginSource(
   )
 }
 
-export async function getPluginsManifest(token: string): Promise<PluginManifestItem[]> {
+export async function getPluginsManifest(token?: string): Promise<PluginManifestItem[]> {
   return request<PluginManifestItem[]>('/plugins/manifest', {}, token)
 }
 
 export async function formatPluginSource(
   source: string,
-  token: string,
+  token?: string,
 ): Promise<FormatPluginSourceResponse> {
   return request<FormatPluginSourceResponse>(
     '/plugins/format-source',
@@ -502,20 +464,20 @@ export async function formatPluginSource(
 
 
 export async function getMarketCatalog(
-  token: string,
+  token?: string,
   refresh = false,
 ): Promise<MarketCatalogResponse> {
   return request<MarketCatalogResponse>(`/plugins/market?refresh=${refresh}`, {}, token)
 }
 
-export async function getMarketSource(token: string): Promise<MarketSourceConfig> {
+export async function getMarketSource(token?: string): Promise<MarketSourceConfig> {
   return request<MarketSourceConfig>('/plugins/market/source', {}, token)
 }
 
 export async function updateMarketSource(
   source_type: "github" | "jsdelivr" | "ghproxy" | "local" | "custom",
   custom_url: string | undefined,
-  token: string,
+  token?: string,
 ): Promise<MarketSourceConfig> {
   return request<MarketSourceConfig>('/plugins/market/source', {
     method: 'PUT',
@@ -525,14 +487,14 @@ export async function updateMarketSource(
 
 export async function getMarketPluginReadme(
   pluginId: string,
-  token: string,
+  token?: string,
 ): Promise<{ id: string; readme: string }> {
   return request<{ id: string; readme: string }>(`/plugins/market/${encodeURIComponent(pluginId)}/readme`, {}, token)
 }
 
 export async function installMarketPlugin(
   pluginId: string,
-  token: string,
+  token?: string,
 ): Promise<PluginInfo> {
   return request<PluginInfo>(`/plugins/market/${encodeURIComponent(pluginId)}/install`, {
     method: 'POST',
@@ -541,7 +503,7 @@ export async function installMarketPlugin(
 
 export async function updateMarketPlugin(
   pluginId: string,
-  token: string,
+  token?: string,
 ): Promise<PluginInfo> {
   return request<PluginInfo>(`/plugins/market/${encodeURIComponent(pluginId)}/update`, {
     method: 'POST',
@@ -550,7 +512,7 @@ export async function updateMarketPlugin(
 
 export async function uninstallMarketPlugin(
   pluginId: string,
-  token: string,
+  token?: string,
 ): Promise<{ success: boolean; message: string }> {
   return request<{ success: boolean; message: string }>(`/plugins/market/${encodeURIComponent(pluginId)}/uninstall`, {
     method: 'DELETE',
@@ -559,7 +521,7 @@ export async function uninstallMarketPlugin(
 
 export async function getPluginStorage(
   name: string,
-  token: string,
+  token?: string,
 ): Promise<PluginStorageResponse> {
   return request<PluginStorageResponse>(
     `/plugins/${encodeURIComponent(name)}/storage`,
@@ -570,7 +532,7 @@ export async function getPluginStorage(
 
 export async function clearPluginStorage(
   name: string,
-  token: string,
+  token?: string,
   options?: { namespace?: string; key?: string },
 ): Promise<ClearPluginStorageResponse> {
   const params = new URLSearchParams()

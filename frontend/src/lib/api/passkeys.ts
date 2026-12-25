@@ -27,28 +27,28 @@ const AUTH_PASSKEY = '/auth/passkey'
 export const getPasskeyStatus = () =>
   request<ApiSchema<'PasskeyStatusResponse'>>(`${AUTH_PASSKEY}/status`)
 
-export const registerPasskeyOptions = (payload: PasskeyStepUp, token: string) =>
+export const registerPasskeyOptions = (payload: PasskeyStepUp, token?: string) =>
   request<PasskeyOptions<CreationOptionsJSON>>(`${USER_PASSKEYS}/options`, {
     method: 'POST',
     body: JSON.stringify(payload),
   }, token)
 
-export const registerPasskey = (payload: PasskeyResponse<RegistrationCredentialJSON> & { name?: string }, token: string) =>
+export const registerPasskey = (payload: PasskeyResponse<RegistrationCredentialJSON> & { name?: string }, token?: string) =>
   request<PasskeyOut>(USER_PASSKEYS, {
     method: 'POST',
     body: JSON.stringify(payload),
   }, token)
 
-export const listPasskeys = (token: string) =>
+export const listPasskeys = (token?: string) =>
   request<PasskeyOut[]>(USER_PASSKEYS, {}, token)
 
-export const renamePasskey = (id: number, name: string, token: string) =>
+export const renamePasskey = (id: number, name: string, token?: string) =>
   request<PasskeyOut>(`${USER_PASSKEYS}/${id}`, {
     method: 'PATCH',
     body: JSON.stringify({ name }),
   }, token)
 
-export const revokePasskey = async (id: number, payload: PasskeyStepUp, token: string): Promise<void> => {
+export const revokePasskey = async (id: number, payload: PasskeyStepUp, token?: string): Promise<void> => {
   await request<void>(`${USER_PASSKEYS}/${id}`, {
     method: 'DELETE',
     body: JSON.stringify(payload),

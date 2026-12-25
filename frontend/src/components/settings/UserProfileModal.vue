@@ -6,7 +6,6 @@ import Modal from '../Modal.vue'
 import ProfilePasskeys from './ProfilePasskeys.vue'
 import { changePassword, changeUsername, getTOTPStatus, setupTOTP, fetchTOTPQRCode, enableTOTP, disableTOTP, regenerateRecoveryCodes } from '../../lib/api'
 import { peekPasskeyEnabled, refreshPasskeyStatus } from '../../lib/passkey-status'
-import { getAuthToken } from '../../lib/api/core'
 import { copyToClipboard } from '../../lib/clipboard'
 import { downloadBlob } from '../../lib/download'
 import { useI18n } from '../../composables/useI18n'
@@ -64,14 +63,13 @@ const checkPasskeyStatus = async () => {
 }
 
 const handleUsernameChange = async () => {
-  const token = getAuthToken()
-  if (!token) return
+  if (!authStore.token) return
 
   loading.value = true
   error.value = ''
   successMessage.value = ''
   try {
-    const res = await changeUsername(token, usernameForm.value.new_username, usernameForm.value.password)
+    const res = await changeUsername(usernameForm.value.new_username, usernameForm.value.password)
     successMessage.value = t('profile.usernameChanged')
     toast.success(t('profile.usernameChanged'))
     usernameForm.value.new_username = ''
@@ -88,14 +86,13 @@ const handleUsernameChange = async () => {
 }
 
 const handlePasswordChange = async () => {
-  const token = getAuthToken()
-  if (!token) return
+  if (!authStore.token) return
 
   loading.value = true
   error.value = ''
   successMessage.value = ''
   try {
-    await changePassword(token, form.value.old_password, form.value.new_password)
+    await changePassword(form.value.old_password, form.value.new_password)
     successMessage.value = t('profile.passwordChanged')
     toast.success(t('profile.passwordChanged'))
     form.value.old_password = ''
@@ -147,15 +144,15 @@ const totpGuard = useLatestResponseGuard()
 const totpStatusGuard = useLatestResponseGuard()
 const recoveryGuard = useLatestResponseGuard()
 
-const refreshTOTPStatus = async (token = getAuthToken()) => {
+const refreshTOTPStatus = async () => {
   const seq = totpStatusGuard.next()
   totpStatus.value = 'loading'
-  if (!token) {
+  if (!authStore.token) {
     totpStatus.value = 'failed'
     return
   }
   try {
-    const res = await getTOTPStatus(token)
+    const res = await getTOTPStatus()
     if (!totpStatusGuard.isCurrent(seq)) return
     if (!res.enabled && totpEnabled.value) {
       resetRecoveryState()
@@ -177,15 +174,14 @@ const checkTOTP = async () => {
   revokeQrUrl()
   totpSecret.value = ''
   qrLoadFailed.value = false
-  const token = getAuthToken()
-  const res = await refreshTOTPStatus(token)
+  const res = await refreshTOTPStatus()
   if (!totpGuard.isCurrent(seq) || !res || res.enabled) return
   try {
     // Must call setup first to generate a pending secret, then fetch QR
-    const setupRes = await setupTOTP(token)
+    const setupRes = await setupTOTP()
     if (!totpGuard.isCurrent(seq) || totpEnabled.value) return
     totpSecret.value = setupRes.secret || ''
-    const url = await fetchTOTPQRCode(token)
+    const url = await fetchTOTPQRCode()
     if (!totpGuard.isCurrent(seq) || totpEnabled.value) {
       // 过期响应的 blob URL 立即回收，防泄漏
       try {
@@ -230,14 +226,13 @@ watch(activeTab, (tab) => {
 
 const handleEnableTOTP = async () => {
   if (!totpCode.value || loading.value || totpStatus.value !== 'ready') return
-  const token = getAuthToken()
-  if (!token) return
+  if (!authStore.token) return
 
   const seq = recoveryGuard.next()
   loading.value = true
   error.value = ''
   try {
-    const res = await enableTOTP(token, totpCode.value)
+    const res = await enableTOTP(totpCode.value)
     if (!recoveryGuard.isCurrent(seq)) return
     totpEnabled.value = true
     recoveryCodes.value = Array.isArray(res.recovery_codes) ? res.recovery_codes : []
@@ -257,13 +252,12 @@ const handleEnableTOTP = async () => {
 
 const handleDisableTOTP = async () => {
   if (!totpCode.value || loading.value || totpStatus.value !== 'ready') return
-  const token = getAuthToken()
-  if (!token) return
+  if (!authStore.token) return
 
   loading.value = true
   error.value = ''
   try {
-    await disableTOTP(token, totpCode.value)
+    await disableTOTP(totpCode.value)
     totpEnabled.value = false
     successMessage.value = t('profile.totpDisableSuccess')
     toast.success(t('profile.totpDisableSuccess'))
@@ -307,14 +301,13 @@ const dismissRecoveryCodes = () => {
 
 const handleRegenerateRecoveryCodes = async () => {
   if (!regeneratePassword.value || loading.value) return
-  const token = getAuthToken()
-  if (!token) return
+  if (!authStore.token) return
 
   const seq = recoveryGuard.next()
   loading.value = true
   error.value = ''
   try {
-    const res = await regenerateRecoveryCodes(token, regeneratePassword.value)
+    const res = await regenerateRecoveryCodes(regeneratePassword.value)
     if (!recoveryGuard.isCurrent(seq)) return
     recoveryCodes.value = Array.isArray(res.recovery_codes) ? res.recovery_codes : []
     recoveryRemaining.value = res.recovery_codes_remaining ?? recoveryCodes.value.length

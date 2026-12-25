@@ -7,8 +7,8 @@ import {
   submitQrPassword,
   cancelQrLogin,
 } from '../../lib/api'
-import { getAuthToken } from '../../lib/api/core'
 import { useI18n } from '../../composables/useI18n'
+import { useAuthStore } from '../../stores/auth'
 import { startChainPoll, type ChainPollHandle } from '../../lib/chain-poll'
 import { getLocalizedErrorMessage } from '../../lib/types'
 import { devLog } from '../../lib/devLog'
@@ -31,6 +31,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const authStore = useAuthStore()
 
 const qrImage = ref('')
 const loginId = ref('')
@@ -60,11 +61,10 @@ const cancelPendingLogin = () => {
   pollHandle = null
   emit('update:activeSession', false)
   if (loginId.value) {
-    const token = getAuthToken()
     const pendingLoginId = loginId.value
     loginId.value = ''
-    if (token) {
-      void cancelQrLogin(token, pendingLoginId).catch((e: unknown) => {
+    if (authStore.token) {
+      void cancelQrLogin(pendingLoginId).catch((e: unknown) => {
         devLog.warn('cancelQrLogin failed:', getLocalizedErrorMessage(e, t))
       })
     }
@@ -81,7 +81,7 @@ const reset = () => {
 
 const pollStatus = async (token: string, lid: string) => {
   try {
-    const res = await getQrLoginStatus(token, lid)
+    const res = await getQrLoginStatus(lid)
     if (unmounted || lid !== loginId.value) return
     if (res.status === 'success') {
       pollHandle?.stop()
@@ -126,7 +126,7 @@ const handleQrPasswordSubmit = async (token: string, lid: string) => {
   emit('update:loading', true)
   emit('update:error', '')
   try {
-    const res = await submitQrPassword(token, {
+    const res = await submitQrPassword({
       login_id: lid,
       password: props.password,
     })
@@ -152,7 +152,7 @@ const handleGetQr = async () => {
     return
   }
   if (!props.ensureApiCredentialsValid()) return
-  const token = getAuthToken()
+  const token = authStore.token
   if (!token) return
 
   const seq = ++qrRequestSeq
@@ -160,14 +160,14 @@ const handleGetQr = async () => {
   emit('update:error', '')
   needs2FA.value = false
   try {
-    const res = await startQrLogin(token, {
+    const res = await startQrLogin({
       account_name: props.accountName,
       proxy: props.proxy || undefined,
       ...props.getApiCredentialPayload(),
     })
     if (unmounted || seq !== qrRequestSeq) {
       if (res.login_id) {
-        void cancelQrLogin(token, res.login_id).catch((e: unknown) => {
+        void cancelQrLogin(res.login_id).catch((e: unknown) => {
           devLog.warn('cancelQrLogin failed:', getLocalizedErrorMessage(e, t))
         })
       }

@@ -1,14 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { Ref } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
 import i18n, { loadLocaleMessages, type SupportedLocale } from '../i18n'
 import AccountCleanupModal from '../components/accounts/AccountCleanupModal.vue'
 import { executeAccountCleanup, getAccountCleanupReceipt, listAccountCleanupTargets } from '../lib/api/accounts'
+import { useAuthStore } from '../stores/auth'
 
 vi.mock('../lib/api/accounts', () => ({
   listAccountCleanupTargets: vi.fn(), executeAccountCleanup: vi.fn(), getAccountCleanupReceipt: vi.fn(),
 }))
-vi.mock('../lib/api/core', () => ({ getAuthToken: () => 'token' }))
 
 const cleanupText = (key: string) => i18n.global.t(`accounts.cleanup.${key}`)
 const button = (wrapper: ReturnType<typeof createWrapper>, key: string) => wrapper.findAll('button').find(item => item.text() === cleanupText(key))!
@@ -22,8 +23,10 @@ const createWrapper = (isOpen = true) => mount(AccountCleanupModal, {
 })
 
 beforeEach(() => {
+  setActivePinia(createPinia())
+  useAuthStore().setToken('token')
   sessionStorage.clear()
-  vi.mocked(listAccountCleanupTargets).mockImplementation(async (_token, name) => ({ targets: [{
+  vi.mocked(listAccountCleanupTargets).mockImplementation(async (name) => ({ targets: [{
     id: name === 'alpha' ? -100123 : 456,
     title: name === 'alpha' ? '私有测试群' : 'Example Bot',
     type: name === 'alpha' ? 'supergroup' : 'bot',
@@ -43,7 +46,7 @@ async function selectTargets(wrapper: ReturnType<typeof createWrapper>) {
 describe('account cleanup confirmation and receipts', () => {
   it('stores only the UUID before posting and restores the original receipt on opening after reload', async () => {
     let savedAtPost: string | null = null
-    vi.mocked(executeAccountCleanup).mockImplementation(async (_token, requestId) => {
+    vi.mocked(executeAccountCleanup).mockImplementation(async (requestId) => {
       savedAtPost = sessionStorage.getItem(recoveryKey)
       return { request_id: requestId, results: [] }
     })
@@ -52,7 +55,7 @@ describe('account cleanup confirmation and receipts', () => {
     await wrapper.get('input[data-testid="cleanup-confirm"]').setValue(true)
     await button(wrapper, 'execute').trigger('click')
     await flushPromises()
-    const requestId = vi.mocked(executeAccountCleanup).mock.calls[0]![1]
+    const requestId = vi.mocked(executeAccountCleanup).mock.calls[0]![0]
     expect(savedAtPost).toBe(requestId)
     expect(sessionStorage.length).toBe(1)
     wrapper.unmount()
@@ -64,7 +67,7 @@ describe('account cleanup confirmation and receipts', () => {
     expect(getAccountCleanupReceipt).not.toHaveBeenCalled()
     await restored.setProps({ isOpen: true })
     await flushPromises()
-    expect(getAccountCleanupReceipt).toHaveBeenCalledWith('token', requestId)
+    expect(getAccountCleanupReceipt).toHaveBeenCalledWith(requestId)
     expect(executeAccountCleanup).toHaveBeenCalledTimes(1)
     expect(restored.text()).toContain(cleanupText('resultMessages.leave_chat'))
     await button(restored, 'newSelection').trigger('click')
@@ -78,7 +81,7 @@ describe('account cleanup confirmation and receipts', () => {
     vi.mocked(getAccountCleanupReceipt).mockRejectedValue(Object.assign(new Error('Receipt not found'), { status: 404 }))
     const restored = createWrapper()
     await flushPromises()
-    expect(getAccountCleanupReceipt).toHaveBeenCalledWith('token', requestId)
+    expect(getAccountCleanupReceipt).toHaveBeenCalledWith(requestId)
     expect(restored.text()).toContain(requestId)
     expect(restored.text()).toContain(cleanupText('uncertain'))
     expect(restored.text()).toContain(cleanupText('clearRecoveryDescription'))
@@ -102,7 +105,7 @@ describe('account cleanup confirmation and receipts', () => {
       await button(wrapper, 'execute').trigger('click')
       await flushPromises()
       expect(getRandomValues).toHaveBeenCalledTimes(1)
-      expect(executeAccountCleanup).toHaveBeenCalledWith('token', 'ffffffff-ffff-4fff-bfff-ffffffffffff', expect.any(Array))
+      expect(executeAccountCleanup).toHaveBeenCalledWith('ffffffff-ffff-4fff-bfff-ffffffffffff', expect.any(Array))
     } finally {
       wrapper.unmount()
       vi.unstubAllGlobals()
@@ -151,8 +154,8 @@ describe('account cleanup confirmation and receipts', () => {
     await wrapper.get('input[data-testid="cleanup-confirm"]').setValue(true)
     await button(wrapper, 'execute').trigger('click')
     await flushPromises()
-    const requestId = vi.mocked(executeAccountCleanup).mock.calls[0]![1]
-    expect(getAccountCleanupReceipt).toHaveBeenCalledWith('token', requestId)
+    const requestId = vi.mocked(executeAccountCleanup).mock.calls[0]![0]
+    expect(getAccountCleanupReceipt).toHaveBeenCalledWith(requestId)
     expect(wrapper.text()).toContain(cleanupText('uncertain'))
     expect(executeAccountCleanup).toHaveBeenCalledTimes(1)
     wrapper.unmount()
@@ -179,7 +182,7 @@ describe('account cleanup confirmation and receipts', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('已退出')
     expect(wrapper.text()).toContain('没有权限')
-    expect(executeAccountCleanup).toHaveBeenCalledWith('token', expect.any(String), [
+    expect(executeAccountCleanup).toHaveBeenCalledWith(expect.any(String), [
       { account_name: 'alpha', target_id: -100123, operation: 'leave_chat' },
       { account_name: 'beta', target_id: 456, operation: 'block_user' },
     ])
@@ -232,8 +235,8 @@ describe('account cleanup confirmation and receipts', () => {
     await wrapper.get('input[data-testid="cleanup-confirm"]').setValue(true)
     await button(wrapper, 'execute').trigger('click')
     await flushPromises()
-    const requestId = vi.mocked(executeAccountCleanup).mock.calls[0]![1]
-    expect(getAccountCleanupReceipt).toHaveBeenCalledWith('token', requestId)
+    const requestId = vi.mocked(executeAccountCleanup).mock.calls[0]![0]
+    expect(getAccountCleanupReceipt).toHaveBeenCalledWith(requestId)
     expect(wrapper.text()).toContain(cleanupText('uncertain'))
     expect(wrapper.text()).toContain(requestId)
     await button(wrapper, 'queryReceipt').trigger('click')

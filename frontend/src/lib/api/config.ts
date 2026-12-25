@@ -4,7 +4,7 @@
 import { LONG_TIMEOUT_MS, request, requestText } from "./core";
 import type { SignTask } from "./sign-tasks";
 
-export const exportAllConfigs = (token: string) =>
+export const exportAllConfigs = (token?: string) =>
   requestText("/config/export/all", {}, token, LONG_TIMEOUT_MS);
 
 export type ImportAllConfigsResult = {

@@ -745,6 +745,26 @@ export interface paths {
         patch: operations["update_account_api_accounts__account_name__patch"];
         trace?: never;
     };
+    "/api/accounts/{account_name}/session/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Account Session
+         * @description 安全备份并重置指定账号的会话，标记为需要重新登录。
+         */
+        post: operations["reset_account_session_api_accounts__account_name__session_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/accounts/{account_name}/exists": {
         parameters: {
             query?: never;
@@ -977,6 +997,26 @@ export interface paths {
          * @description 获取指定账号的 Telegram 对话文件夹（Dialog Filters）列表。
          */
         get: operations["list_account_folders_api_accounts__account_name__folders_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/accounts/{account_name}/folders/{folder_id}/chats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Account Folder Chats
+         * @description 解析指定文件夹内的对话列表（补全未缓存标题与类型）。
+         */
+        get: operations["list_account_folder_chats_api_accounts__account_name__folders__folder_id__chats_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1465,6 +1505,46 @@ export interface paths {
         put?: never;
         /** Create Template */
         post: operations["create_template_api_task_templates_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/task-templates/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Template
+         * @description 严格校验并导入分享的任务模板 JSON（未知字段、敏感字段、ReDoS 或超限返回 422）。
+         */
+        post: operations["import_template_api_task_templates_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/task-templates/{template_id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Template
+         * @description 按递归白名单脱敏导出任务模板 JSON。
+         */
+        get: operations["export_template_api_task_templates__template_id__export_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2297,6 +2377,46 @@ export interface paths {
         get: operations["get_trends_api_ops_trends_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/health-audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Health Audit
+         * @description 全局只读一键体检。
+         */
+        get: operations["health_audit_api_ops_health_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/ai-diagnose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ai Diagnose
+         * @description 强脱敏只读 AI 排障：未配 AI 返回 400，上游超时返回 504，绝不改写任何配置。
+         */
+        post: operations["ai_diagnose_api_ops_ai_diagnose_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3474,6 +3594,8 @@ export interface components {
             provider?: string;
             /** Cloudflare Account Id */
             cloudflare_account_id?: string;
+            /** Allow Private Endpoints */
+            allow_private_endpoints?: boolean;
         };
         /** AIConfigResponse */
         AIConfigResponse: {
@@ -3499,6 +3621,11 @@ export interface components {
             provider: string;
             /** Cloudflare Account Id Masked */
             cloudflare_account_id_masked?: string;
+            /**
+             * Allow Private Endpoints
+             * @default false
+             */
+            allow_private_endpoints: boolean;
         };
         /** AIConfigSaveResponse */
         AIConfigSaveResponse: {
@@ -3506,6 +3633,28 @@ export interface components {
             success: boolean;
             /** Message */
             message: string;
+        };
+        /** AIDiagnoseRequest */
+        AIDiagnoseRequest: {
+            /** Account Name */
+            account_name?: string;
+            /** Task Name */
+            task_name?: string;
+            /** Log Excerpt */
+            log_excerpt?: string;
+            /** Question */
+            question?: string;
+        };
+        /** AIDiagnoseResponse */
+        AIDiagnoseResponse: {
+            /** Root Cause */
+            root_cause: string;
+            /** Confidence */
+            confidence: string;
+            /** Suggestions */
+            suggestions?: string[];
+            /** Sanitized Context Bytes */
+            sanitized_context_bytes: number;
         };
         /** AITestResponse */
         AITestResponse: {
@@ -3515,6 +3664,10 @@ export interface components {
             message: string;
             /** Model Used */
             model_used?: string;
+            /** Latency Ms */
+            latency_ms?: number;
+            /** Error Summary */
+            error_summary?: string;
         };
         /** AccountChangePlan */
         AccountChangePlan: {
@@ -3739,6 +3892,29 @@ export interface components {
             created_at: string;
             /** Failure Category */
             failure_category?: string;
+        };
+        /**
+         * AccountSessionResetResponse
+         * @description 手动备份并重置账号会话响应
+         */
+        AccountSessionResetResponse: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /**
+             * Backed Up
+             * @default false
+             */
+            backed_up: boolean;
+            /** Backup Dir */
+            backup_dir?: string;
+            /**
+             * Message
+             * @default
+             */
+            message: string;
         };
         /**
          * AccountStatusCheckRequest
@@ -4691,6 +4867,28 @@ export interface components {
             message: string;
         };
         /**
+         * FolderChatItem
+         * @description Telegram 文件夹内解析后的对话条目
+         */
+        FolderChatItem: {
+            /** Id */
+            id: number;
+            /** Title */
+            title: string;
+            /** Username */
+            username?: string;
+            /**
+             * Type
+             * @default unknown
+             */
+            type: string;
+            /**
+             * Pinned
+             * @default false
+             */
+            pinned: boolean;
+        };
+        /**
          * FolderItem
          * @description Telegram 对话文件夹（Dialog Filter）
          */
@@ -4857,6 +5055,8 @@ export interface components {
             bark_url?: string;
             /** Custom Url */
             custom_url?: string;
+            /** Apprise Urls */
+            apprise_urls?: string;
             /**
              * Execution Engine
              * @enum {string}
@@ -5087,6 +5287,13 @@ export interface components {
              * @default false
              */
             custom_url_set: boolean;
+            /** Apprise Urls */
+            apprise_urls?: string;
+            /**
+             * Apprise Urls Set
+             * @default false
+             */
+            apprise_urls_set: boolean;
             /**
              * Execution Engine
              * @default v4
@@ -5097,6 +5304,34 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HealthAuditCheckOut */
+        HealthAuditCheckOut: {
+            /** Id */
+            id: string;
+            /** Category */
+            category: string;
+            /**
+             * Status
+             * @description ok / warn / error
+             */
+            status: string;
+            /** Title */
+            title: string;
+            /** Detail */
+            detail: string;
+            /**
+             * Action Hint
+             * @default
+             */
+            action_hint: string;
+        };
+        /** HealthAuditResponse */
+        HealthAuditResponse: {
+            /** Score */
+            score: number;
+            /** Checks */
+            checks: components["schemas"]["HealthAuditCheckOut"][];
         };
         /** ImportAllRequest */
         ImportAllRequest: {
@@ -5293,6 +5528,8 @@ export interface components {
              * @default 验证码已发送到您的手机
              */
             message: string;
+            /** Session Reset Notice */
+            session_reset_notice?: string;
         };
         /**
          * LoginVerifyRequest
@@ -7337,6 +7574,22 @@ export interface components {
              */
             fields?: Record<string, never>;
         };
+        /** TemplateExportOut */
+        TemplateExportOut: {
+            /** Schema Version */
+            schema_version: number;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Fields */
+            fields?: Record<string, never>;
+        };
         /** TemplateOut */
         TemplateOut: {
             /** Id */
@@ -8943,6 +9196,37 @@ export interface operations {
             };
         };
     };
+    reset_account_session_api_accounts__account_name__session_reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSessionResetResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     check_account_exists_api_accounts__account_name__exists_get: {
         parameters: {
             query?: never;
@@ -9302,6 +9586,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FolderItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_account_folder_chats_api_accounts__account_name__folders__folder_id__chats_get: {
+        parameters: {
+            query?: {
+                timeout_seconds?: number;
+            };
+            header?: never;
+            path: {
+                account_name: string;
+                folder_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderChatItem"][];
                 };
             };
             /** @description Validation Error */
@@ -10342,6 +10660,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TemplateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_template_api_task_templates_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_template_api_task_templates__template_id__export_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateExportOut"];
                 };
             };
             /** @description Validation Error */
@@ -11748,6 +12130,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TrendsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    health_audit_api_ops_health_audit_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthAuditResponse"];
+                };
+            };
+        };
+    };
+    ai_diagnose_api_ops_ai_diagnose_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AIDiagnoseRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIDiagnoseResponse"];
                 };
             };
             /** @description Validation Error */

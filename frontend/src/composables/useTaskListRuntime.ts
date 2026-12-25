@@ -147,11 +147,14 @@ export function useTaskListRuntime(options: {
       if (!listenTasks.length) return
       const seq = hitCountsGuard.next()
       try {
-        const res = await listKeywordHitGroups(token, {
-          account_name: options.accountFilter.value || undefined,
-          group_by: 'task',
-          limit_per_group: 1,
-        })
+        const res = await listKeywordHitGroups(
+          {
+            account_name: options.accountFilter.value || undefined,
+            group_by: 'task',
+            limit_per_group: 1,
+          },
+          token,
+        )
         if (disposed || !hitCountsGuard.isCurrent(seq)) return
         const countByTask = new Map<string, number>()
         for (const g of res.groups || []) {

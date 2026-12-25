@@ -221,7 +221,7 @@ describe('profile passkeys', () => {
   it('lists the name, dates and backup status when the tab is opened', async () => {
     vi.mocked(api.listPasskeys).mockResolvedValueOnce([passkey])
     const { wrapper } = await openPasskeys()
-    expect(api.listPasskeys).toHaveBeenCalledWith(sessionToken)
+    expect(api.listPasskeys).toHaveBeenCalledWith()
     const list = wrapper.get(select.list)
     expect(list.text()).toContain(passkey.name)
     expect(list.get('time').attributes('datetime')).toBe('2026-12-18T12:00:00Z')
@@ -251,7 +251,7 @@ describe('profile passkeys', () => {
     await flushPromises()
 
     expect(api.registerPasskeyOptions).toHaveBeenCalledWith(
-      { password: currentPassword, totp_code: recoveryCode }, sessionToken,
+      { password: currentPassword, totp_code: recoveryCode },
     )
     expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
       publicKey: expect.objectContaining({ challenge: new Uint8Array([1]).buffer }),
@@ -265,7 +265,7 @@ describe('profile passkeys', () => {
         rawId: 'Aw',
         response: { clientDataJSON: 'BA', attestationObject: 'BQ', transports: ['internal'] },
       },
-    }, sessionToken)
+    })
     expect(api.listPasskeys).toHaveBeenCalledTimes(2)
     expect(wrapper.get(select.list).text()).toContain(passkey.name)
     expect(wrapper.find(select.password).exists()).toBe(false)
@@ -281,7 +281,7 @@ describe('profile passkeys', () => {
     await wrapper.get(select.form).trigger('submit')
     await flushPromises()
 
-    expect(api.registerPasskeyOptions).toHaveBeenCalledWith({ password: currentPassword }, sessionToken)
+    expect(api.registerPasskeyOptions).toHaveBeenCalledWith({ password: currentPassword })
     expect(api.getTOTPStatus).toHaveBeenCalledTimes(1)
     expect(vi.mocked(api.registerPasskey).mock.calls[0]?.[0]).not.toHaveProperty('name')
   })
@@ -302,7 +302,7 @@ describe('profile passkeys', () => {
     await wrapper.get(select.form).trigger('submit')
     await flushPromises()
 
-    expect(api.registerPasskeyOptions).toHaveBeenNthCalledWith(1, { password: currentPassword }, sessionToken)
+    expect(api.registerPasskeyOptions).toHaveBeenNthCalledWith(1, { password: currentPassword })
     expect(status).toHaveBeenCalledTimes(2)
     expect(wrapper.get('[role="status"]').text()).toBe(i18n.global.t('common.loading'))
     expect(wrapper.get(select.submit).attributes('disabled')).toBeDefined()
@@ -322,9 +322,9 @@ describe('profile passkeys', () => {
     await wrapper.get(select.form).trigger('submit')
     await flushPromises()
     expect(api.registerPasskeyOptions).toHaveBeenNthCalledWith(2,
-      { password: currentPassword, totp_code: recoveryCode }, sessionToken,
+      { password: currentPassword, totp_code: recoveryCode },
     )
-    expect(api.registerPasskey).toHaveBeenCalledWith(expect.objectContaining({ name: passkey.name }), sessionToken)
+    expect(api.registerPasskey).toHaveBeenCalledWith(expect.objectContaining({ name: passkey.name }))
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
@@ -343,7 +343,7 @@ describe('profile passkeys', () => {
     await wrapper.get(select.form).trigger('submit')
     await flushPromises()
 
-    expect(api.revokePasskey).toHaveBeenNthCalledWith(1, passkey.id, { password: currentPassword }, sessionToken)
+    expect(api.revokePasskey).toHaveBeenNthCalledWith(1, passkey.id, { password: currentPassword })
     const statusError = wrapper.get('[role="alert"]')
     expect(statusError.text()).toContain('无法获取两步验证状态')
     expect(wrapper.get(select.submit).attributes('disabled')).toBeDefined()
@@ -352,7 +352,7 @@ describe('profile passkeys', () => {
     await statusError.get('button').trigger('click')
     await flushPromises()
     expect(status).toHaveBeenCalledTimes(3)
-    expect(status).toHaveBeenLastCalledWith(sessionToken)
+    expect(status).toHaveBeenLastCalledWith()
     expect(api.setupTOTP).not.toHaveBeenCalled()
     expect(api.fetchTOTPQRCode).not.toHaveBeenCalled()
     expect(wrapper.get('[role="alert"]').text()).toBe(i18n.global.t('profile.passkeys.totpStatusChanged'))
@@ -363,7 +363,7 @@ describe('profile passkeys', () => {
     await wrapper.get(select.form).trigger('submit')
     await flushPromises()
     expect(api.revokePasskey).toHaveBeenNthCalledWith(2, passkey.id,
-      { password: currentPassword, totp_code: '123456' }, sessionToken,
+      { password: currentPassword, totp_code: '123456' },
     )
     expect(auth.token).toBeNull()
     expect(mocks.push).toHaveBeenCalledWith('/login')
@@ -414,7 +414,7 @@ describe('profile passkeys', () => {
     await wrapper.get(select.form).trigger('submit')
     await flushPromises()
 
-    expect(api.renamePasskey).toHaveBeenCalledWith(passkey.id, renamed.name, sessionToken)
+    expect(api.renamePasskey).toHaveBeenCalledWith(passkey.id, renamed.name)
     expect(api.listPasskeys).toHaveBeenCalledTimes(2)
     expect(wrapper.get(select.list).text()).toContain(renamed.name)
   })
@@ -440,7 +440,7 @@ describe('profile passkeys', () => {
     await flushPromises()
 
     expect(api.revokePasskey).toHaveBeenLastCalledWith(
-      passkey.id, { password: currentPassword, totp_code: recoveryCode }, sessionToken,
+      passkey.id, { password: currentPassword, totp_code: recoveryCode },
     )
     expect(auth.token).toBeNull()
     expect(mocks.success).toHaveBeenCalledWith('通行密钥已撤销，请重新登录。')

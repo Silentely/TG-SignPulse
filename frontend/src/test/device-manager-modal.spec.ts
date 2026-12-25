@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import DeviceManagerModal from '../components/accounts/DeviceManagerModal.vue'
 import * as api from '../lib/api'
-import * as coreApi from '../lib/api/core'
+import { useAuthStore } from '../stores/auth'
 import type { AccountDeviceInfo } from '../lib/api'
 
 const mockConfirm = vi.fn()
@@ -21,9 +22,10 @@ vi.mock('../composables/useConfirm', () => ({
 
 describe('DeviceManagerModal', () => {
   beforeEach(() => {
+    setActivePinia(createPinia())
+    useAuthStore().setToken('mock-token')
     document.body.innerHTML = ''
     vi.clearAllMocks()
-    vi.spyOn(coreApi, 'getAuthToken').mockReturnValue('mock-token')
     vi.spyOn(api, 'listAccountDevices').mockResolvedValue({
       devices: [
         {
@@ -89,7 +91,7 @@ describe('DeviceManagerModal', () => {
 
     await flushPromises()
 
-    expect(api.listAccountDevices).toHaveBeenCalledWith('mock-token', 'test-account')
+    expect(api.listAccountDevices).toHaveBeenCalledWith('test-account')
     expect(api.listAccountOfficialMessages).toHaveBeenCalledWith('mock-token', 'test-account', 10)
     expect(document.body.textContent).toContain('MacBook Pro')
     expect(document.body.textContent).toContain('Pixel 8')
@@ -128,7 +130,7 @@ describe('DeviceManagerModal', () => {
 
     await flushPromises()
 
-    expect(api.resetOtherDevices).toHaveBeenCalledWith('mock-token', 'test-account')
+    expect(api.resetOtherDevices).toHaveBeenCalledWith('test-account')
     // Should re-fetch both devices and official messages
     expect(api.listAccountDevices).toHaveBeenCalledTimes(2)
     expect(api.listAccountOfficialMessages).toHaveBeenCalledTimes(2)

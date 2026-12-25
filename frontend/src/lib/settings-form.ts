@@ -333,6 +333,99 @@ export function isAnySectionDirty(
   )
 }
 
+export const SETTINGS_SECTION_META: ReadonlyArray<{
+  key: SettingsSection
+  sectionId: string
+  labelKey: string
+}> = [
+  { key: 'general', sectionId: 'general', labelKey: 'settings.general' },
+  { key: 'tg', sectionId: 'tg', labelKey: 'settings.tgApi' },
+  // advanced 段仅含备份/WebDAV（数据管理）
+  { key: 'advanced', sectionId: 'data', labelKey: 'settings.dataManagement' },
+  { key: 'ai', sectionId: 'ai', labelKey: 'settings.aiConfig' },
+  { key: 'bot', sectionId: 'notify', labelKey: 'settings.botNotify' },
+  { key: 'runtime', sectionId: 'runtime', labelKey: 'settings.taskRuntime' },
+]
+
+export const TIMEZONE_OPTIONS = [
+  { label: 'Asia/Shanghai (UTC+8)', value: 'Asia/Shanghai' },
+  { label: 'Asia/Hong_Kong (UTC+8)', value: 'Asia/Hong_Kong' },
+  { label: 'Asia/Tokyo (UTC+9)', value: 'Asia/Tokyo' },
+  { label: 'Asia/Seoul (UTC+9)', value: 'Asia/Seoul' },
+  { label: 'Asia/Singapore (UTC+8)', value: 'Asia/Singapore' },
+  { label: 'Asia/Taipei (UTC+8)', value: 'Asia/Taipei' },
+  { label: 'Asia/Bangkok (UTC+7)', value: 'Asia/Bangkok' },
+  { label: 'Asia/Dubai (UTC+4)', value: 'Asia/Dubai' },
+  { label: 'Asia/Kolkata (UTC+5:30)', value: 'Asia/Kolkata' },
+  { label: 'Australia/Sydney (UTC+10/+11)', value: 'Australia/Sydney' },
+  { label: 'America/New_York (UTC-5/-4)', value: 'America/New_York' },
+  { label: 'America/Chicago (UTC-6/-5)', value: 'America/Chicago' },
+  { label: 'America/Denver (UTC-7/-6)', value: 'America/Denver' },
+  { label: 'America/Los_Angeles (UTC-8/-7)', value: 'America/Los_Angeles' },
+  { label: 'America/Sao_Paulo (UTC-3)', value: 'America/Sao_Paulo' },
+  { label: 'Europe/London (UTC+0/+1)', value: 'Europe/London' },
+  { label: 'Europe/Berlin (UTC+1/+2)', value: 'Europe/Berlin' },
+  { label: 'Europe/Paris (UTC+1/+2)', value: 'Europe/Paris' },
+  { label: 'Europe/Moscow (UTC+3)', value: 'Europe/Moscow' },
+  { label: 'Africa/Cairo (UTC+2)', value: 'Africa/Cairo' },
+  { label: 'Pacific/Auckland (UTC+12/+13)', value: 'Pacific/Auckland' },
+  { label: 'UTC', value: 'UTC' },
+]
+
+export function createDefaultSettingsFormState(): SettingsFormState {
+  return {
+    checkInterval: '',
+    logDays: 7,
+    dataDir: '',
+    proxy: '',
+    proxyClearRequested: false,
+    requireProxyForTelegram: false,
+    concurrency: 1,
+    deviceKeepaliveEnabled: true,
+    deviceKeepaliveIntervalDays: 30,
+    botEnabled: false,
+    botLoginNotify: false,
+    botTaskFailure: false,
+    botTaskSuccess: false,
+    quietEnabled: false,
+    quietStart: '23:00',
+    quietEnd: '07:00',
+    botToken: '',
+    botChatId: '',
+    botThreadId: '',
+    chatopsEnabled: false,
+    chatopsAdminIds: '',
+    appriseUrls: '',
+    appriseUrlsClearRequested: false,
+    timezone: 'Asia/Hong_Kong',
+    execTimeout: '' as string | number,
+    accountCooldown: '' as string | number,
+    flowRetry: '' as string | number,
+    historyMaxAge: '' as string | number,
+    aiVisionTimeout: '' as string | number,
+    aiVisionRetry: '' as string | number,
+    aiVisionReasoningEffort: '',
+    autoBackupEnabled: false,
+    autoBackupInterval: 24,
+    autoBackupKeep: 3,
+    webdavUrl: '',
+    webdavUsername: '',
+    webdavPassword: '',
+    webdavRemoteDir: 'tg-signpulse-backups',
+    webdavSkipSslVerify: false,
+    webdavAllowPrivate: false,
+    backupTarget: 'auto',
+    executionEngine: 'v4',
+  }
+}
+
+export function maskSecret(raw: string): string {
+  const trimmed = raw.trim()
+  return trimmed.length > 8
+    ? trimmed.slice(0, 4) + '*'.repeat(Math.max(trimmed.length - 8, 0)) + trimmed.slice(-4)
+    : '****'
+}
+
 export function dirtySectionLabels(
   baseline: SectionSnapshots | null | undefined,
   current: SectionSnapshots | null | undefined,
@@ -342,6 +435,20 @@ export function dirtySectionLabels(
   return (['general', 'tg', 'ai', 'runtime', 'bot', 'advanced'] as SettingsSection[])
     .filter((k) => isSectionDirty(k, baseline, current))
     .map((k) => labels[k])
+}
+
+export function dirtySectionEntries(
+  baseline: SectionSnapshots | null | undefined,
+  current: SectionSnapshots | null | undefined,
+  labels: Record<SettingsSection, string>,
+): Array<{ section: string; label: string }> {
+  if (!baseline || !current) return []
+  return SETTINGS_SECTION_META.filter((meta) => isSectionDirty(meta.key, baseline, current)).map(
+    (meta) => ({
+      section: meta.sectionId,
+      label: labels[meta.key],
+    }),
+  )
 }
 
 export function applyGlobalSettingsToForm(

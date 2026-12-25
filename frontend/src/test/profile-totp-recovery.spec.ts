@@ -133,7 +133,7 @@ describe('UserProfileModal TOTP recovery codes', () => {
     await confirm.trigger('click')
     await settle()
 
-    expect(api.regenerateRecoveryCodes).toHaveBeenCalledWith('test-token', 'current-password')
+    expect(api.regenerateRecoveryCodes).toHaveBeenCalledWith('current-password')
     expect(wrapper.find('[data-testid="recovery-codes-panel"]').exists()).toBe(true)
     const codeNodes = wrapper.findAll('[data-testid="recovery-codes-panel"] code')
     expect(codeNodes.map((node) => node.text())).toEqual(RECOVERY_CODES)
@@ -197,7 +197,7 @@ describe('UserProfileModal TOTP recovery codes', () => {
     await wrapper.get('[data-testid="enable-totp-button"]').trigger('click')
     await settle()
 
-    expect(api.enableTOTP).toHaveBeenCalledWith('test-token', '123456')
+    expect(api.enableTOTP).toHaveBeenCalledWith('123456')
     expect(wrapper.find('[data-testid="recovery-codes-panel"]').exists()).toBe(true)
     expect(wrapper.findAll('[data-testid="recovery-codes-panel"] code')).toHaveLength(8)
 

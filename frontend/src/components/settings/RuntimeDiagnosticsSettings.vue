@@ -6,7 +6,6 @@ import RuntimeRunDetail from './RuntimeRunDetail.vue'
 import { useI18n } from '../../composables/useI18n'
 import { listSemanticObservations, type SemanticObservation } from '../../lib/api/semantic'
 import type { RuntimeStatus } from '../../lib/api/ops'
-import { getAuthToken } from '../../lib/api/core'
 import { formatDateTime } from '../../lib/datetime'
 import {
   getRuntimeDiagnostics, getRuntimeStorage, listRuntimeAccounts, listRuntimeQueue,
@@ -90,31 +89,30 @@ async function load() {
   loading.value = true
   failed.value = false
   snapshot.value = undefined
-  const token = getAuthToken()
   const { signal } = request
   const start = offset.value
   let result: Snapshot
   try {
     switch (view.value) {
       case 'summary':
-        result = { view: 'summary', data: await getRuntimeDiagnostics(token, signal) }
+        result = { view: 'summary', data: await getRuntimeDiagnostics(signal) }
         break
       case 'queue':
-        result = { view: 'queue', data: await listRuntimeQueue(token, start, queueStatus.value, signal) }
+        result = { view: 'queue', data: await listRuntimeQueue(start, queueStatus.value, signal) }
         break
       case 'runs':
-        result = { view: 'runs', data: await listRuntimeRuns(token, start, runStatus.value, signal) }
+        result = { view: 'runs', data: await listRuntimeRuns(start, runStatus.value, signal) }
         break
       case 'accounts':
-        result = { view: 'accounts', data: await listRuntimeAccounts(token, signal) }
+        result = { view: 'accounts', data: await listRuntimeAccounts(signal) }
         break
       case 'decisions': {
-        const { total, items } = await listSemanticObservations({ offset: start, limit: RUNTIME_PAGE_SIZE }, token, signal)
+        const { total, items } = await listSemanticObservations({ offset: start, limit: RUNTIME_PAGE_SIZE }, undefined, signal)
         result = { view: 'decisions', data: { items, has_more: start + items.length < total } }
         break
       }
       case 'storage':
-        result = { view: 'storage', data: await getRuntimeStorage(token, signal) }
+        result = { view: 'storage', data: await getRuntimeStorage(signal) }
     }
     if (signal.aborted) return
     snapshot.value = result

@@ -1,11 +1,14 @@
 """Guard the public schemas that predate the additive runtime read API."""
 
 import ast
+import copy
 import hashlib
 import json
 from pathlib import Path
 
 import pytest
+
+GOLDEN_PATH = Path(__file__).resolve().parent / "baselines" / "openapi_golden.json"
 
 RUNTIME_DIAGNOSTICS_PATH = "/api/ops/runtime-diagnostics"
 BASELINE_OPS_DIGEST = "0de70ff0f101efe52b3550bc7ccd2f333e16e1607e4816218e730905fa5f9d7b"
@@ -259,3 +262,158 @@ def test_debug_contract_is_additive_and_authenticated():
         ] == {
             "$ref": f"#/components/schemas/{model}",
         }
+
+
+ALL_ADDITIVE_SCHEMAS = (
+    ADDITIVE_RUNTIME_SCHEMAS
+    | ADDITIVE_CLEANUP_SCHEMAS
+    | ADDITIVE_DEBUG_SCHEMAS
+    | ADDITIVE_TOTP_RECOVERY_SCHEMAS
+    | ADDITIVE_PASSKEY_SCHEMAS
+    | ADDITIVE_PHASE2_SCHEMAS
+    | ADDITIVE_PHASE3_SCHEMAS
+)
+
+
+def _diff_schema_fields(name: str, current: dict, golden: dict) -> list[str]:
+    """逐字段比对单个 OpenAPI schema，输出可读差异列表。"""
+    diffs: list[str] = []
+    cur_props = current.get("properties") or {}
+    gld_props = golden.get("properties") or {}
+
+    for field in sorted(set(gld_props) - set(cur_props)):
+        diffs.append(f"schema '{name}': removed property '{field}'")
+    for field in sorted(set(cur_props) - set(gld_props)):
+        diffs.append(f"schema '{name}': added unexpected property '{field}'")
+    for field in sorted(set(cur_props) & set(gld_props)):
+        if cur_props[field] != gld_props[field]:
+            diffs.append(
+                f"schema '{name}': property '{field}' changed "
+                f"(expected {gld_props[field]!r}, got {cur_props[field]!r})"
+            )
+
+    cur_req = sorted(current.get("required") or [])
+    gld_req = sorted(golden.get("required") or [])
+    if cur_req != gld_req:
+        diffs.append(
+            f"schema '{name}': required fields changed "
+            f"(expected {gld_req!r}, got {cur_req!r})"
+        )
+
+    for key in ("type", "enum"):
+        if current.get(key) != golden.get(key):
+            diffs.append(
+                f"schema '{name}': '{key}' changed "
+                f"(expected {golden.get(key)!r}, got {current.get(key)!r})"
+            )
+
+    if not diffs and current != golden:
+        diffs.append(f"schema '{name}': metadata changed relative to golden")
+    return diffs
+
+
+def validate_openapi_against_golden(current: dict, golden: dict) -> list[str]:
+    """对比当前 OpenAPI 文档与 golden 快照，返回逐路径/逐字段的可读差异。"""
+    diffs: list[str] = []
+
+    cur_paths = current.get("paths") or {}
+    gld_paths = golden.get("paths") or {}
+    for path in sorted(set(gld_paths) - set(cur_paths)):
+        diffs.append(f"path '{path}': removed from OpenAPI")
+    for path in sorted(set(cur_paths) - set(gld_paths)):
+        diffs.append(
+            f"path '{path}': added to OpenAPI (run scripts/update_openapi_golden.py)"
+        )
+    for path in sorted(set(cur_paths) & set(gld_paths)):
+        cur_methods = set(cur_paths[path])
+        gld_methods = set(gld_paths[path])
+        if cur_methods != gld_methods:
+            diffs.append(
+                f"path '{path}': methods changed "
+                f"(expected {sorted(gld_methods)}, got {sorted(cur_methods)})"
+            )
+        elif cur_paths[path] != gld_paths[path]:
+            diffs.append(f"path '{path}': operation contract changed")
+
+    cur_schemas = (current.get("components") or {}).get("schemas") or {}
+    gld_schemas = (golden.get("components") or {}).get("schemas") or {}
+    for name in sorted(set(gld_schemas) - set(cur_schemas)):
+        diffs.append(f"schema '{name}': removed from components.schemas")
+    for name in sorted(set(cur_schemas) - set(gld_schemas)):
+        diffs.append(
+            f"schema '{name}': added to components.schemas "
+            "(run scripts/update_openapi_golden.py)"
+        )
+    for name in sorted(set(cur_schemas) & set(gld_schemas)):
+        diffs.extend(_diff_schema_fields(name, cur_schemas[name], gld_schemas[name]))
+
+    return diffs
+
+
+def _load_golden() -> dict:
+    assert GOLDEN_PATH.exists(), (
+        f"Missing OpenAPI golden file: {GOLDEN_PATH}. "
+        "Run `.venv/bin/python scripts/update_openapi_golden.py` to generate it."
+    )
+    return json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
+
+
+def test_openapi_matches_golden_snapshot():
+    """完整 OpenAPI（含所有 additive 路径与 schema）必须与 golden 逐字段一致。"""
+    from backend.main import app
+
+    current = app.openapi()
+    golden = _load_golden()
+    diffs = validate_openapi_against_golden(current, golden)
+    assert not diffs, (
+        "OpenAPI contract drifted from tests/baselines/openapi_golden.json:\n"
+        + "\n".join(f"  - {line}" for line in diffs[:40])
+    )
+
+
+def test_additive_schemas_are_field_guarded_by_golden():
+    """所有 additive schema 必须存在于 golden 且包含实际字段定义。"""
+    golden = _load_golden()
+    golden_schemas = golden["components"]["schemas"]
+    missing = sorted(ALL_ADDITIVE_SCHEMAS - set(golden_schemas))
+    assert not missing, f"Additive schemas missing from golden: {missing}"
+    for name in sorted(ALL_ADDITIVE_SCHEMAS):
+        model = golden_schemas[name]
+        assert "properties" in model or "enum" in model, (
+            f"Additive schema '{name}' lacks field/enum definition in golden"
+        )
+
+
+def test_additive_schema_field_regression_is_detected():
+    """负例校验：删除或篡改 additive schema 字段必须导致契约校验失败。"""
+    golden = _load_golden()
+
+    # 负例 1：删除 additive schema 的属性字段
+    mutated_delete = copy.deepcopy(golden)
+    del mutated_delete["components"]["schemas"]["HealthAuditResponse"]["properties"][
+        "score"
+    ]
+    diffs_delete = validate_openapi_against_golden(mutated_delete, golden)
+    assert any(
+        "HealthAuditResponse" in d and "removed property 'score'" in d
+        for d in diffs_delete
+    ), diffs_delete
+
+    # 负例 2：篡改 additive schema 字段类型
+    mutated_type = copy.deepcopy(golden)
+    mutated_type["components"]["schemas"]["AIDiagnoseResponse"]["properties"][
+        "confidence"
+    ]["type"] = "integer"
+    diffs_type = validate_openapi_against_golden(mutated_type, golden)
+    assert any(
+        "AIDiagnoseResponse" in d and "property 'confidence' changed" in d
+        for d in diffs_type
+    ), diffs_type
+
+    # 负例 3：移除 additive schema 的必填约束
+    mutated_req = copy.deepcopy(golden)
+    mutated_req["components"]["schemas"]["HealthAuditResponse"]["required"] = ["score"]
+    diffs_req = validate_openapi_against_golden(mutated_req, golden)
+    assert any(
+        "HealthAuditResponse" in d and "required fields changed" in d for d in diffs_req
+    ), diffs_req

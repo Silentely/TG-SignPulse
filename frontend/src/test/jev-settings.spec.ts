@@ -1,9 +1,10 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import i18n from '../i18n'
 import JevSettings from '../components/settings/JevSettings.vue'
 import * as semanticApi from '../lib/api/semantic'
-import * as coreApi from '../lib/api/core'
+import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'
 
 const toast = useToast()
@@ -11,7 +12,8 @@ const toast = useToast()
 describe('JevSettings 组件测试', () => {
   afterEach(() => toast.clear())
   beforeEach(() => {
-    vi.spyOn(coreApi, 'getAuthToken').mockReturnValue('mock-token')
+    setActivePinia(createPinia())
+    useAuthStore().setToken('mock-token')
     vi.spyOn(semanticApi, 'getSemanticConfig').mockResolvedValue({
       enabled: true,
       drift_enabled: false,

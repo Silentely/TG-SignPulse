@@ -11,8 +11,8 @@ import {
   type AccountDeviceInfo,
   type OfficialMessageInfo,
 } from '../../lib/api'
-import { getAuthToken } from '../../lib/api/core'
 import { useI18n } from '../../composables/useI18n'
+import { useAuthStore } from '../../stores/auth'
 import { useConfirm } from '../../composables/useConfirm'
 import { formatDateTime } from '../../lib/datetime'
 import { copyToClipboard } from '../../lib/clipboard'
@@ -30,6 +30,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const authStore = useAuthStore()
 const { confirm } = useConfirm()
 // 关闭弹窗或切换账号后，仍在途的响应不得回写列表
 const devicesGuard = useLatestResponseGuard()
@@ -60,14 +61,13 @@ const handleExportSession = async () => {
   })
   if (!ok) return
 
-  const token = getAuthToken()
-  if (!token || !props.accountName) return
+  if (!authStore.token || !props.accountName) return
 
   exportingSession.value = true
   error.value = ""
   successMessage.value = ""
   try {
-    const res = await exportStandaloneSession(token, props.accountName)
+    const res = await exportStandaloneSession(props.accountName)
     exportedSessionString.value = res.session_string || ""
     exportedDcId.value = res.dc_id ?? null
     exportedUserId.value = res.user_id ?? null
@@ -133,14 +133,13 @@ const sortedOfficialMessages = computed(() => {
 })
 
 const loadDevices = async () => {
-  const token = getAuthToken()
-  if (!token || !props.accountName) return
+  if (!authStore.token || !props.accountName) return
 
   const seq = devicesGuard.next()
   loading.value = true
   error.value = ''
   try {
-    const res = await listAccountDevices(token, props.accountName)
+    const res = await listAccountDevices(props.accountName)
     if (!devicesGuard.isCurrent(seq)) return // 过期响应：账号已切换或弹窗已关闭
     devices.value = res.devices || []
   } catch (e: unknown) {
@@ -152,7 +151,7 @@ const loadDevices = async () => {
 }
 
 const loadOfficialMessages = async () => {
-  const token = getAuthToken()
+  const token = authStore.token
   if (!token || !props.accountName) return
 
   const seq = officialGuard.next()
@@ -184,14 +183,13 @@ const handleTerminate = async (device: AccountDeviceInfo) => {
   })
   if (!ok) return
 
-  const token = getAuthToken()
-  if (!token || !props.accountName) return
+  if (!authStore.token || !props.accountName) return
 
   terminatingHash.value = device.hash
   error.value = ''
   successMessage.value = ''
   try {
-    const res = await terminateAccountDevice(token, props.accountName, device.hash)
+    const res = await terminateAccountDevice(props.accountName, device.hash)
     successMessage.value = res.message || t('accounts.terminateDeviceSuccess')
     devices.value = devices.value.filter((d) => d.hash !== device.hash)
   } catch (e: unknown) {
@@ -210,14 +208,13 @@ const handleResetOthers = async () => {
   })
   if (!ok) return
 
-  const token = getAuthToken()
-  if (!token || !props.accountName) return
+  if (!authStore.token || !props.accountName) return
 
   resettingOthers.value = true
   error.value = ''
   successMessage.value = ''
   try {
-    const res = await resetOtherDevices(token, props.accountName)
+    const res = await resetOtherDevices(props.accountName)
     successMessage.value = res.message || t('accounts.resetOtherDevicesSuccess')
     await refreshAll()
     emit('reset-others')

@@ -11,21 +11,17 @@ import {
   runDeviceKeepalive,
   testBotNotification,
 } from '../lib/api'
-import { withToken } from '../lib/api/core'
-import type { AiFormState, SettingsSection, TgFormState } from '../lib/settings-form'
-import { resolveApiErrorMessage } from '../lib/notify'
+import {
+  maskSecret,
+  type AiFormState,
+  type SettingsSection,
+  type TgFormState,
+} from '../lib/settings-form'
 import { devLog } from '../lib/devLog'
 import { setPanelTimezone } from '../lib/datetime'
 import { useI18n } from './useI18n'
-import { useToast } from './useToast'
 import { useConfirm } from './useConfirm'
-
-const maskSecret = (raw: string) => {
-  const trimmed = raw.trim()
-  return trimmed.length > 8
-    ? trimmed.slice(0, 4) + '*'.repeat(Math.max(trimmed.length - 8, 0)) + trimmed.slice(-4)
-    : '****'
-}
+import { useSettingsAction } from './useSettingsAction'
 
 export function useSettingsSave(options: {
   tgConfig: Ref<TgFormState>
@@ -52,10 +48,8 @@ export function useSettingsSave(options: {
   saveJev?: () => Promise<boolean>
 }) {
   const { t } = useI18n()
-  const toast = useToast()
   const { confirm } = useConfirm()
-  const notifySuccess = (msg: string) => toast.success(msg)
-  const notifyError = (msg: string) => toast.error(msg)
+  const { notifySuccess, notifyError, runSettingAction } = useSettingsAction()
 
   const loading = ref(false)
   const botLoading = ref(false)
@@ -71,8 +65,8 @@ export function useSettingsSave(options: {
     const ai = options.aiConfig.value
     const hasPrimary = !!(
       ai.provider === 'cloudflare'
-        ? (ai.cloudflare_account_id || ai.api_key || ai.model)
-        : (ai.base_url || ai.model || ai.api_key)
+        ? ai.cloudflare_account_id || ai.api_key || ai.model
+        : ai.base_url || ai.model || ai.api_key
     )
     const hasFallback = (ai.fallback_providers || []).some(
       (p) => (p.base_url || '').trim() || (p.api_key || '').trim() || (p.model || '').trim(),
@@ -101,10 +95,7 @@ export function useSettingsSave(options: {
     await saveAIConfig(token, {
       provider: ai.provider || 'openai',
       cloudflare_account_id: ai.cloudflare_account_id?.trim() || undefined,
-      base_url:
-        ai.provider === 'cloudflare'
-          ? undefined
-          : (ai.base_url || undefined),
+      base_url: ai.provider === 'cloudflare' ? undefined : ai.base_url || undefined,
       model: ai.model || undefined,
       api_key: ai.api_key || undefined,
       ...(ai.allow_private_endpoints !== undefined
@@ -130,27 +121,23 @@ export function useSettingsSave(options: {
     }
   }
 
-  const saveSettings = async () => {
-    return withToken(async (token) => {
-      loading.value = true
-      try {
-        await saveGlobalSettings(token, options.buildGeneralPayload())
+  const saveSettings = () =>
+    runSettingAction(
+      { loading, fallbackErrorKey: 'settings.saveFailed', requireToken: true },
+      async (token) => {
+        const generalPayload = options.buildGeneralPayload()
+        await saveGlobalSettings(token, generalPayload)
         // 保存成功后立即同步面板展示时区，Dashboard/Logs 等页时间格式跟随
-        setPanelTimezone(String(options.buildGeneralPayload().timezone || ''))
+        setPanelTimezone(String(generalPayload.timezone || ''))
         options.markSectionClean('general')
         notifySuccess(t('settings.saveSuccess'))
-      } catch (e: unknown) {
-        notifyError(resolveApiErrorMessage(e, 'settings.saveFailed'))
-      } finally {
-        loading.value = false
-      }
-    })
-  }
+      },
+    )
 
-  const runKeepaliveNow = async () => {
-    return withToken(async (token) => {
-      keepaliveLoading.value = true
-      try {
+  const runKeepaliveNow = () =>
+    runSettingAction(
+      { loading: keepaliveLoading, fallbackErrorKey: 'settings.keepaliveFailed', requireToken: true },
+      async (token) => {
         const res = await runDeviceKeepalive(token)
         // 整句走 i18n 插值：标点与语序交给词条，避免英文界面混入中文全角标点
         notifySuccess(
@@ -160,34 +147,24 @@ export function useSettingsSave(options: {
             failed: res.failed,
           }),
         )
-      } catch (e: unknown) {
-        notifyError(resolveApiErrorMessage(e, 'settings.keepaliveFailed'))
-      } finally {
-        keepaliveLoading.value = false
-      }
-    })
-  }
+      },
+    )
 
-  const saveBotSettings = async () => {
-    return withToken(async (token) => {
-      botLoading.value = true
-      try {
+  const saveBotSettings = () =>
+    runSettingAction(
+      { loading: botLoading, fallbackErrorKey: 'settings.saveFailed', requireToken: true },
+      async (token) => {
         await saveGlobalSettings(token, options.buildBotPayload())
         options.afterBotTokenSaved()
         options.markSectionClean('bot')
         notifySuccess(t('settings.saveSuccess'))
-      } catch (e: unknown) {
-        notifyError(resolveApiErrorMessage(e, 'settings.saveFailed'))
-      } finally {
-        botLoading.value = false
-      }
-    })
-  }
+      },
+    )
 
-  const saveAdvancedSettings = async () => {
-    return withToken(async (token) => {
-      advancedLoading.value = true
-      try {
+  const saveAdvancedSettings = () =>
+    runSettingAction(
+      { loading: advancedLoading, fallbackErrorKey: 'settings.saveFailed', requireToken: true },
+      async (token) => {
         await saveGlobalSettings(token, options.buildBackupPayload())
         options.afterWebdavSettingsSaved()
         options.markSectionClean('advanced')
@@ -197,27 +174,23 @@ export function useSettingsSave(options: {
         } catch {
           /* ignore */
         }
-      } catch (e: unknown) {
-        notifyError(resolveApiErrorMessage(e, 'settings.saveFailed'))
-      } finally {
-        advancedLoading.value = false
-      }
-    })
-  }
+      },
+    )
 
-  const saveAllSettings = async () => {
-    return withToken(async (token) => {
-      saveAllLoading.value = true
-      const partial: string[] = []
-      try {
+  const saveAllSettings = () =>
+    runSettingAction(
+      { loading: saveAllLoading, fallbackErrorKey: 'settings.saveFailed', requireToken: true },
+      async (token) => {
+        const partial: string[] = []
+        const generalPayload = options.buildGeneralPayload()
         await saveGlobalSettings(token, {
-          ...options.buildGeneralPayload(),
+          ...generalPayload,
           ...options.buildBotPayload(),
           ...options.buildAdvancedPayload(),
           ...options.buildAiRuntimePayload(),
         })
         // 保存成功后立即同步面板展示时区，Dashboard/Logs 等页时间格式跟随
-        setPanelTimezone(String(options.buildGeneralPayload().timezone || ''))
+        setPanelTimezone(String(generalPayload.timezone || ''))
         options.afterWebdavSettingsSaved()
         options.afterBotTokenSaved()
         options.markSectionClean('general')
@@ -229,8 +202,7 @@ export function useSettingsSave(options: {
         } catch {
           /* ignore */
         }
-        // 任一字段有值即保存（与独立保存一致）：原来用 AND 守卫，
-        // 只填一个字段时静默走 else 不保存，用户输入丢失且仍提示"全部已保存"
+        // 任一字段有值即保存（与独立保存一致）
         if (options.tgConfig.value.api_id || options.tgConfig.value.api_hash) {
           try {
             await saveTelegramConfig(token, {
@@ -246,8 +218,7 @@ export function useSettingsSave(options: {
         } else {
           options.markSectionClean('tg')
         }
-        const hasAllAiInput = hasPrimaryOrFallbackAiInput()
-        if (hasAllAiInput) {
+        if (hasPrimaryOrFallbackAiInput()) {
           try {
             await submitAiConfig(token)
             options.markSectionClean('ai')
@@ -272,33 +243,23 @@ export function useSettingsSave(options: {
         } else {
           notifySuccess(t('settings.saveAllSuccess'))
         }
-      } catch (e: unknown) {
-        notifyError(resolveApiErrorMessage(e, 'settings.saveFailed'))
-      } finally {
-        saveAllLoading.value = false
-      }
-    })
-  }
+      },
+    )
 
-  const testBot = async () => {
-    return withToken(async (token) => {
-      botTestLoading.value = true
-      try {
+  const testBot = () =>
+    runSettingAction(
+      { loading: botTestLoading, fallbackErrorKey: 'settings.testFailed', requireToken: true },
+      async (token) => {
         const res = await testBotNotification(token)
         if (res.success) notifySuccess(res.message)
         else notifyError(res.message)
-      } catch (e: unknown) {
-        notifyError(resolveApiErrorMessage(e, 'settings.testFailed'))
-      } finally {
-        botTestLoading.value = false
-      }
-    })
-  }
+      },
+    )
 
-  const saveTgConfig = async () => {
-    return withToken(async (token) => {
-      tgLoading.value = true
-      try {
+  const saveTgConfig = () =>
+    runSettingAction(
+      { loading: tgLoading, fallbackErrorKey: 'settings.saveFailed', requireToken: true },
+      async (token) => {
         await saveTelegramConfig(token, {
           api_id: options.tgConfig.value.api_id,
           api_hash: options.tgConfig.value.api_hash,
@@ -306,43 +267,38 @@ export function useSettingsSave(options: {
         options.afterTgSaved()
         options.markSectionClean('tg')
         notifySuccess(t('settings.tgConfigSaved'))
-      } catch (e: unknown) {
-        notifyError(resolveApiErrorMessage(e, 'settings.saveFailed'))
-      } finally {
-        tgLoading.value = false
-      }
-    })
-  }
+      },
+    )
 
-  const resetTgConfig = async () => {
-    return withToken(async (token) => {
-      const ok = await confirm({
-        title: t('settings.resetDefault'),
-        message: t('settings.resetConfirm'),
-        confirmText: t('common.continue'),
-        danger: true,
-      })
-      if (!ok) return
-      tgLoading.value = true
-      try {
-        await resetTelegramConfig(token)
-        options.tgConfig.value.api_id = ''
-        options.tgConfig.value.api_hash = ''
-        options.afterTgReset()
-        options.markSectionClean('tg')
-        notifySuccess(t('settings.resetSuccess'))
-      } catch (e: unknown) {
-        notifyError(resolveApiErrorMessage(e, 'settings.resetFailed'))
-      } finally {
-        tgLoading.value = false
-      }
-    })
-  }
+  const resetTgConfig = () =>
+    runSettingAction(
+      { fallbackErrorKey: 'settings.resetFailed', requireToken: true },
+      async (token) => {
+        const ok = await confirm({
+          title: t('settings.resetDefault'),
+          message: t('settings.resetConfirm'),
+          confirmText: t('common.continue'),
+          danger: true,
+        })
+        if (!ok) return
+        tgLoading.value = true
+        try {
+          await resetTelegramConfig(token)
+          options.tgConfig.value.api_id = ''
+          options.tgConfig.value.api_hash = ''
+          options.afterTgReset()
+          options.markSectionClean('tg')
+          notifySuccess(t('settings.resetSuccess'))
+        } finally {
+          tgLoading.value = false
+        }
+      },
+    )
 
-  const saveAiConfig = async () => {
-    return withToken(async (token) => {
-      aiLoading.value = true
-      try {
+  const saveAiConfig = () =>
+    runSettingAction(
+      { loading: aiLoading, fallbackErrorKey: 'settings.saveFailed', requireToken: true },
+      async (token) => {
         const hasAiInput = hasPrimaryOrFallbackAiInput()
         try {
           await submitAiConfig(token)
@@ -352,46 +308,31 @@ export function useSettingsSave(options: {
         }
         options.markSectionClean('ai')
         notifySuccess(t('settings.aiConfigSaved'))
-      } catch (e: unknown) {
-        notifyError(resolveApiErrorMessage(e, 'settings.saveFailed'))
-      } finally {
-        aiLoading.value = false
-      }
-    })
-  }
+      },
+    )
 
-  const saveAiRuntime = async () => {
-    return withToken(async (token) => {
-      aiRuntimeLoading.value = true
-      try {
+  const saveAiRuntime = () =>
+    runSettingAction(
+      { loading: aiRuntimeLoading, fallbackErrorKey: 'settings.saveFailed', requireToken: true },
+      async (token) => {
         await saveGlobalSettings(token, options.buildAiRuntimePayload())
         options.markSectionClean('runtime')
         notifySuccess(t('settings.saveSuccess'))
-      } catch (e: unknown) {
-        notifyError(resolveApiErrorMessage(e, 'settings.saveFailed'))
-      } finally {
-        aiRuntimeLoading.value = false
-      }
-    })
-  }
+      },
+    )
 
-  const testAi = async () => {
-    return withToken(async (token) => {
-      aiLoading.value = true
-      try {
+  const testAi = () =>
+    runSettingAction(
+      { loading: aiLoading, fallbackErrorKey: 'settings.testFailed', requireToken: true },
+      async (token) => {
         const res = await testAIConnection(token)
         if (res.success) {
           notifySuccess(res.message || t('settings.testSuccess'))
         } else {
           notifyError(res.message || t('settings.testFailed'))
         }
-      } catch (e: unknown) {
-        notifyError(resolveApiErrorMessage(e, 'settings.testFailed'))
-      } finally {
-        aiLoading.value = false
-      }
-    })
-  }
+      },
+    )
 
   return {
     loading,

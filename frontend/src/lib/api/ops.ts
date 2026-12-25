@@ -16,6 +16,7 @@ import {
   triggerUrlDownload,
 } from "../download";
 import type { SignTaskRunStatus } from "./sign-tasks";
+import type { ApiSchema } from "./openapi-types";
 
 export interface ScheduledJob {
   id: string;
@@ -47,7 +48,7 @@ export interface ScheduledJobsResponse {
   visibility_state?: ScheduledJobsVisibilityState;
 }
 
-export const listScheduledJobs = (token: string) =>
+export const listScheduledJobs = (token?: string) =>
   request<ScheduledJobsResponse>("/ops/scheduled-jobs", {}, token);
 
 export interface BackupStatus {
@@ -78,7 +79,7 @@ export interface BackupStatus {
   }>;
 }
 
-export const getBackupStatus = (token: string) =>
+export const getBackupStatus = (token?: string) =>
   request<BackupStatus>("/ops/backup/status", {}, token);
 
 /** 完整备份的可选归档参数 */
@@ -175,9 +176,9 @@ export async function exportBackupArchive(
 
 /** 导入 .spbak/.tar.gz 备份归档并恢复到数据目录 */
 export async function importBackupArchive(
-  token: string,
   file: File,
   password?: string,
+  token?: string,
 ): Promise<{ success: boolean; message: string; extracted_files: number }> {
   const formData = new FormData();
   formData.append("file", file);
@@ -190,7 +191,7 @@ export async function importBackupArchive(
   }>("/ops/backup/import", formData, token);
 }
 
-export const testWebdavBackup = (token: string) =>
+export const testWebdavBackup = (token?: string) =>
   request<{ success: boolean; message: string; status_code?: number }>(
     "/ops/backup/webdav/test",
     { method: "POST" },
@@ -206,7 +207,7 @@ export interface RemoteBackupFile {
   mtime?: string | null;
 }
 
-export const listWebdavBackupFiles = (token: string) =>
+export const listWebdavBackupFiles = (token?: string) =>
   request<{
     success: boolean;
     files: RemoteBackupFile[];
@@ -216,8 +217,8 @@ export const listWebdavBackupFiles = (token: string) =>
 
 /** 从 WebDAV 下载指定备份包到浏览器 */
 export async function downloadWebdavBackup(
-  token: string,
   name: string,
+  token?: string,
 ): Promise<{ filename: string }> {
   const qs = new URLSearchParams({ name });
   const abort = createRequestAbort(LONG_TIMEOUT_MS, null);
@@ -247,7 +248,7 @@ export interface MemoryStatsResponse {
   stats: Record<string, unknown>;
 }
 
-export const getMemoryStats = (token: string) =>
+export const getMemoryStats = (token?: string) =>
   request<MemoryStatsResponse>("/ops/memory", {}, token);
 
 export interface RuntimeStatus {
@@ -266,7 +267,7 @@ export interface RuntimeStatus {
   execution_engine_source?: string;
 }
 
-export const getRuntimeStatus = (token: string) =>
+export const getRuntimeStatus = (token?: string) =>
   request<RuntimeStatus>("/ops/runtime-status", {}, token);
 
 export interface AppVersionInfo {
@@ -295,7 +296,7 @@ export interface AppVersionCheckResult extends AppVersionInfo {
   update_check: UpdateCheckInfo;
 }
 
-export const getAppVersion = (token: string) =>
+export const getAppVersion = (token?: string) =>
   request<AppVersionInfo>("/ops/version", {}, token);
 
 export const checkAppVersion = (token: string, force = false) =>
@@ -341,38 +342,20 @@ export const getRunbookDiagnosis = (token: string, accountName: string, taskName
     token,
   );
 
-export interface HealthAuditCheck {
-  id: string;
-  category: string;
-  status: "ok" | "warn" | "error" | string;
-  title: string;
-  detail: string;
-  action_hint: string;
-}
+export type HealthAuditCheck = ApiSchema<'HealthAuditCheckOut'>;
 
-export interface HealthAuditResponse {
-  score: number;
-  checks: HealthAuditCheck[];
-}
+export type HealthAuditResponse = ApiSchema<'HealthAuditResponse'>;
 
-export interface AIDiagnoseRequest {
-  account_name?: string;
-  task_name?: string;
-  log_excerpt?: string;
-  question?: string;
-}
+export type AIDiagnoseRequest = ApiSchema<'AIDiagnoseRequest'>;
 
-export interface AIDiagnoseResponse {
-  root_cause: string;
-  confidence: "high" | "medium" | "low" | string;
+export type AIDiagnoseResponse = Omit<ApiSchema<'AIDiagnoseResponse'>, 'suggestions'> & {
   suggestions: string[];
-  sanitized_context_bytes: number;
-}
+};
 
-export const getHealthAudit = (token: string) =>
+export const getHealthAudit = (token?: string) =>
   request<HealthAuditResponse>("/ops/health-audit", {}, token);
 
-export const runAiDiagnose = (token: string, payload: AIDiagnoseRequest) =>
+export const runAiDiagnose = (payload: AIDiagnoseRequest, token?: string) =>
   request<AIDiagnoseResponse>(
     "/ops/ai-diagnose",
     {

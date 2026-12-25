@@ -7,7 +7,6 @@ import {
   listPasskeys, registerPasskey, registerPasskeyOptions, renamePasskey, revokePasskey,
   type PasskeyOut, type PasskeyStepUp,
 } from '../../lib/api'
-import { getAuthToken } from '../../lib/api/core'
 import { formatDateTime } from '../../lib/datetime'
 import { normalizeSecondFactor } from '../../lib/second-factor'
 import { getErrorCode } from '../../lib/types'
@@ -68,13 +67,12 @@ onBeforeUnmount(() => {
 })
 
 const refresh = async () => {
-  const token = getAuthToken()
-  if (!token || listLoading.value) return
+  if (!authStore.token || listLoading.value) return
 
   listLoading.value = true
   listFailed.value = false
   try {
-    const result = await listPasskeys(token)
+    const result = await listPasskeys()
     if (!disposed) passkeys.value = result
   } catch {
     if (!disposed) listFailed.value = true
@@ -118,7 +116,7 @@ const actionErrorKey = (cause: unknown): string => {
 
 const submit = async () => {
   const current = action.value
-  const token = getAuthToken()
+  const token = authStore.token
   if (!current || !canSubmit.value || !token) return
   const desiredName = name.value.trim()
   if ([...desiredName].length > 100 || /[\p{C}\p{Z}]/u.test(desiredName.replaceAll(' ', ''))) {
@@ -139,8 +137,8 @@ const submit = async () => {
 
   try {
     if (current.kind === 'revoke') {
-      await revokePasskey(current.passkey.id, stepUp, token)
-      if (getAuthToken() === token) {
+      await revokePasskey(current.passkey.id, stepUp)
+      if (authStore.token === token) {
         toast.success(t('profile.passkeys.revoked'))
         authStore.clearToken()
         try {
@@ -155,8 +153,8 @@ const submit = async () => {
 
     let message: string
     if (current.kind === 'register') {
-      const { ceremony_id, options } = await registerPasskeyOptions(stepUp, token)
-      if (disposed || getAuthToken() !== token) return
+      const { ceremony_id, options } = await registerPasskeyOptions(stepUp)
+      if (disposed || authStore.token !== token) return
       verifyingIdentity = false
       password.value = ''
       code.value = ''
@@ -166,7 +164,7 @@ const submit = async () => {
         publicKey: decodeCreationOptions(options),
         signal: registrationAbort.signal,
       }) as PublicKeyCredential | null
-      if (disposed || getAuthToken() !== token) return
+      if (disposed || authStore.token !== token) return
       if (!credential) {
         success.value = t('passkey.errors.cancelled')
         return
@@ -175,12 +173,12 @@ const submit = async () => {
         ceremony_id,
         credential: serializeRegistrationCredential(credential),
         ...(desiredName ? { name: desiredName } : {}),
-      }, token)
+      })
       if (disposed) return
       passkeys.value = [...(passkeys.value ?? []), created]
       message = t('profile.passkeys.added')
     } else {
-      const updated = await renamePasskey(current.passkey.id, desiredName, token)
+      const updated = await renamePasskey(current.passkey.id, desiredName)
       if (disposed) return
       passkeys.value = passkeys.value?.map((item) => item.id === updated.id ? updated : item) ?? [updated]
       message = t('profile.passkeys.renamed')

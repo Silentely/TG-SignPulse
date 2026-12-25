@@ -3,7 +3,6 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import Modal from '../Modal.vue'
 import PageRetry from '../PageRetry.vue'
 import { useI18n } from '../../composables/useI18n'
-import { getAuthToken } from '../../lib/api/core'
 import { CHECKPOINT_PAGE_SIZE, getRuntimeRun } from '../../lib/api/runtime'
 import { formatDateTime } from '../../lib/datetime'
 
@@ -33,7 +32,7 @@ async function load() {
   missing.value = false
   const { signal } = request
   try {
-    const result = await getRuntimeRun(getAuthToken(), props.runId, checkpointOffset.value, operationOffset.value, signal)
+    const result = await getRuntimeRun(props.runId, checkpointOffset.value, operationOffset.value, signal)
     if (!signal.aborted) detail.value = result
   } catch (error: unknown) {
     if (!signal.aborted) {

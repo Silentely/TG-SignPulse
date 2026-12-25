@@ -9,13 +9,13 @@ vi.mock('../lib/api/core', () => ({
 
 it('encodes cleanup account names and sends an explicitly confirmed request with a stable receipt ID', async () => {
   expect(accounts).toHaveProperty('listAccountCleanupTargets')
-  await accounts.listAccountCleanupTargets('token', '测试 account')
+  await accounts.listAccountCleanupTargets('测试 account', 'token')
   expect(request).toHaveBeenLastCalledWith('/accounts/%E6%B5%8B%E8%AF%95%20account/cleanup/targets', {}, 'token', 60_000)
   const items = [{ account_name: 'alpha', target_id: -100123, operation: 'leave_chat' as const }]
-  await accounts.executeAccountCleanup('token', 'request-id', items)
+  await accounts.executeAccountCleanup('request-id', items, 'token')
   expect(request).toHaveBeenLastCalledWith('/accounts/cleanup/execute', {
     method: 'POST', body: JSON.stringify({ request_id: 'request-id', confirmed: true, items }),
   }, 'token', 600_000)
-  await accounts.getAccountCleanupReceipt('token', 'request-id')
+  await accounts.getAccountCleanupReceipt('request-id', 'token')
   expect(request).toHaveBeenLastCalledWith('/accounts/cleanup/receipts/request-id', {}, 'token', 60_000)
 })

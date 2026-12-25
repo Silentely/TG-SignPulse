@@ -8,14 +8,67 @@ import type { OpenApiPaths, OpenApiSchemas } from '../lib/api'
 type AssertKey<T, K extends keyof T> = K
 
 describe('OpenAPI 契约类型守卫', () => {
-  it('核心后端接口路径在 OpenAPI 契约中均有定义', () => {
-    const corePaths: Array<AssertKey<OpenApiPaths, '/api/accounts' | '/api/sign-tasks' | '/api/events/ticket' | '/api/plugins'>> = [
+  it('核心与新增后端接口路径在 OpenAPI 契约中均有定义', () => {
+    const corePaths: Array<
+      AssertKey<
+        OpenApiPaths,
+        | '/api/accounts'
+        | '/api/accounts/{account_name}/session/reset'
+        | '/api/accounts/{account_name}/folders/{folder_id}/chats'
+        | '/api/ops/health-audit'
+        | '/api/ops/ai-diagnose'
+        | '/api/sign-tasks'
+        | '/api/events/ticket'
+        | '/api/plugins'
+      >
+    > = [
       '/api/accounts',
+      '/api/accounts/{account_name}/session/reset',
+      '/api/accounts/{account_name}/folders/{folder_id}/chats',
+      '/api/ops/health-audit',
+      '/api/ops/ai-diagnose',
       '/api/sign-tasks',
       '/api/events/ticket',
       '/api/plugins',
     ]
-    expect(corePaths).toHaveLength(4)
+    expect(corePaths).toHaveLength(8)
+  })
+
+  it('新增端点请求与响应 Schema 字段与 OpenAPI 契约对齐', () => {
+    const resetRes: OpenApiSchemas['AccountSessionResetResponse'] = {
+      ok: true,
+      backed_up: true,
+      backup_dir: '/data/backups/demo',
+      message: 'reset ok',
+    }
+    const auditRes: OpenApiSchemas['HealthAuditResponse'] = {
+      score: 95,
+      checks: [
+        {
+          id: 'session_health',
+          category: 'accounts',
+          status: 'ok',
+          title: '账号会话正常',
+          detail: '0 异常',
+          action_hint: '',
+        },
+      ],
+    }
+    const diagReq: OpenApiSchemas['AIDiagnoseRequest'] = {
+      account_name: 'demo',
+      task_name: 'daily',
+      question: '为什么失败',
+    }
+    const diagRes: OpenApiSchemas['AIDiagnoseResponse'] = {
+      root_cause: 'timeout',
+      confidence: 'high',
+      suggestions: ['检查代理'],
+      sanitized_context_bytes: 128,
+    }
+    expect(resetRes.ok).toBe(true)
+    expect(auditRes.score).toBe(95)
+    expect(diagReq.account_name).toBe('demo')
+    expect(diagRes.sanitized_context_bytes).toBe(128)
   })
 
   it('OpenApiSchemas 类型工具可正常引用', () => {
