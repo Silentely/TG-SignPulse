@@ -5,119 +5,28 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests.fixtures.plugin_probes import (
+    PLUGIN_PROBES_PATH,
+    register_plugin_host_probes,
+)
 from tg_signer.core.plugin_host import PluginProcessHost, kill_process_tree
 from tg_signer.core.plugins import PluginContext, PluginRegistry
 
 
-# Module-level registrations so that worker subprocess can resolve plugins when loading this file
-def _register_worker_fixtures():
-    PluginRegistry._plugins.pop("test_hang_with_child_process", None)
-
-    @PluginRegistry.register(
-        name="test_hang_with_child_process",
-        mode="active",
-        context_version=2,
-    )
-    def hang_handler(ctx: PluginContext):
-        import subprocess
-        import sys
-        import time
-
-        subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(100)"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            close_fds=True,
-        )
-        while True:
-            time.sleep(0.05)
-
-    PluginRegistry._plugins.pop("test_plugin_with_prints", None)
-
-    @PluginRegistry.register(
-        name="test_plugin_with_prints",
-        mode="active",
-        context_version=2,
-    )
-    def print_handler(ctx: PluginContext):
-        print("Hello from stdout banner!")
-        ctx.log("formal log")
-        return True
-
-    PluginRegistry._plugins.pop("test_plugin_edit_delete_rpc", None)
-
-    @PluginRegistry.register(
-        name="test_plugin_edit_delete_rpc",
-        mode="active",
-        context_version=2,
-        permissions=["message_write"],
-    )
-    async def edit_delete_handler(ctx: PluginContext):
-        edited = await ctx.edit_message("new text", message_id=888)
-        deleted = await ctx.delete_message(message_id=888)
-        return bool(edited) and bool(deleted)
-
-    PluginRegistry._plugins.pop("test_plugin_rpc_roundtrip", None)
-
-    @PluginRegistry.register(
-        name="test_plugin_rpc_roundtrip",
-        mode="active",
-        context_version=2,
-        permissions=["message_write", "buttons"],
-    )
-    async def rpc_handler(ctx: PluginContext):
-        ctx.log("starting rpc")
-        rep = await ctx.reply("hello reply")
-        sent = await ctx.send_message("hello send")
-        clicked = await ctx.click("confirm_button")
-        if rep and sent and clicked == "clicked_confirm_button":
-            return True
-        return False
-
-    PluginRegistry._plugins.pop("test_plugin_worker_exception", None)
-
-    @PluginRegistry.register(
-        name="test_plugin_worker_exception",
-        mode="active",
-        context_version=2,
-    )
-    def err_handler(ctx: PluginContext):
-        raise ValueError("Simulated worker error")
-
-
-_register_worker_fixtures()
-
-
 @pytest.fixture(autouse=True)
-def ensure_fixtures_registered():
-    _register_worker_fixtures()
+def ensure_fixtures_registered(isolated_plugin_registry):
+    register_plugin_host_probes()
+
+
+def test_probe_plugins_resolve_to_lightweight_fixture_module():
+    meta = PluginRegistry.get("test_plugin_with_prints")
+    assert meta is not None
+    assert meta.source_path is not None
+    assert os.path.samefile(meta.source_path, PLUGIN_PROBES_PATH)
 
 
 @pytest.mark.asyncio
 async def test_subprocess_host_kills_infinite_loop_and_cleans_process_group():
-    PluginRegistry._plugins.pop("test_hang_with_child_process", None)
-
-    @PluginRegistry.register(
-        name="test_hang_with_child_process",
-        mode="active",
-        context_version=2,
-    )
-    def hang_handler(ctx: PluginContext):
-        import subprocess
-        import sys
-        import time
-
-        subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(100)"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            close_fds=True,
-        )
-        while True:
-            time.sleep(0.05)
-
     mock_app = MagicMock()
     mock_logger = MagicMock()
     ctx = PluginContext(app=mock_app, chat_id=123, logger=mock_logger)
@@ -134,25 +43,13 @@ async def test_subprocess_host_kills_infinite_loop_and_cleans_process_group():
 
 
 @pytest.mark.asyncio
-async def test_subprocess_host_tolerates_arbitrary_print_output():
-    PluginRegistry._plugins.pop("test_plugin_with_prints", None)
-
-    @PluginRegistry.register(
-        name="test_plugin_with_prints",
-        mode="active",
-        context_version=2,
-    )
-    def print_handler(ctx: PluginContext):
-        print("Hello from stdout banner!")
-        ctx.log("formal log")
-        return True
-
+async def test_subprocess_host_tolerates_arbitrary_print_output(plugin_host_timeout):
     mock_app = MagicMock()
     mock_logger = MagicMock()
     ctx = PluginContext(app=mock_app, chat_id=123, logger=mock_logger)
 
     host = PluginProcessHost(
-        plugin_name="test_plugin_with_prints", ctx=ctx, timeout=5.0
+        plugin_name="test_plugin_with_prints", ctx=ctx, timeout=plugin_host_timeout
     )
     res = await host.execute()
     assert res is True
@@ -161,8 +58,7 @@ async def test_subprocess_host_tolerates_arbitrary_print_output():
 
 
 @pytest.mark.asyncio
-async def test_subprocess_host_bidirectional_rpc():
-    _register_worker_fixtures()
+async def test_subprocess_host_bidirectional_rpc(plugin_host_timeout):
     mock_app = MagicMock()
     mock_app.send_message = AsyncMock(return_value={"id": 999, "text": "mocked"})
     mock_logger = MagicMock()
@@ -179,7 +75,7 @@ async def test_subprocess_host_bidirectional_rpc():
     )
 
     host = PluginProcessHost(
-        plugin_name="test_plugin_rpc_roundtrip", ctx=ctx, timeout=10.0
+        plugin_name="test_plugin_rpc_roundtrip", ctx=ctx, timeout=plugin_host_timeout
     )
     res = await host.execute()
 
@@ -188,8 +84,7 @@ async def test_subprocess_host_bidirectional_rpc():
 
 
 @pytest.mark.asyncio
-async def test_subprocess_host_edit_and_delete_message():
-    _register_worker_fixtures()
+async def test_subprocess_host_edit_and_delete_message(plugin_host_timeout):
     mock_app = MagicMock()
     mock_app.edit_message_text = AsyncMock(return_value={"id": 888, "text": "new text"})
     mock_app.delete_messages = AsyncMock(return_value=True)
@@ -204,7 +99,7 @@ async def test_subprocess_host_edit_and_delete_message():
     )
 
     host = PluginProcessHost(
-        plugin_name="test_plugin_edit_delete_rpc", ctx=ctx, timeout=10.0
+        plugin_name="test_plugin_edit_delete_rpc", ctx=ctx, timeout=plugin_host_timeout
     )
     res = await host.execute()
 
@@ -214,14 +109,13 @@ async def test_subprocess_host_edit_and_delete_message():
 
 
 @pytest.mark.asyncio
-async def test_subprocess_host_captures_worker_exception():
-    _register_worker_fixtures()
+async def test_subprocess_host_captures_worker_exception(plugin_host_timeout):
     mock_app = MagicMock()
     mock_logger = MagicMock()
     ctx = PluginContext(app=mock_app, chat_id=123, logger=mock_logger)
 
     host = PluginProcessHost(
-        plugin_name="test_plugin_worker_exception", ctx=ctx, timeout=5.0
+        plugin_name="test_plugin_worker_exception", ctx=ctx, timeout=plugin_host_timeout
     )
 
     with pytest.raises(RuntimeError) as exc_info:

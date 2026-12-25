@@ -36,7 +36,12 @@ from tg_signer.config import (
 from tg_signer.context_vars import task_retry_count_var
 from tg_signer.core.client import Client, get_now
 from tg_signer.core.context import chat_scope_key, get_chat_text, set_chat_text
-from tg_signer.core.flow_adapter import TelegramNodeExecutor
+from tg_signer.core.flow_adapter import (
+    TelegramNodeExecutor,
+)
+from tg_signer.core.flow_adapter import (
+    copy_action_with as _copy_action_with,
+)
 from tg_signer.core.plugins import PluginAccountUnavailableError
 from tg_signer.core.template import render_template, render_template_recursive
 from tg_signer.log_utils import safe_text_preview
@@ -44,14 +49,6 @@ from tg_signer.utils import read_positive_float_env, read_positive_int_env
 
 logger = logging.getLogger("tg_signer.runtime.runner")
 SIGN_REPLY_HANDLER_GROUP = -1
-
-
-def _copy_action_with(action, **kwargs):
-    if hasattr(action, "model_copy"):
-        return action.model_copy(update=kwargs)
-    elif hasattr(action, "copy"):
-        return action.copy(update=kwargs)
-    return action
 
 
 def _is_join_chat_kind(kind) -> bool:

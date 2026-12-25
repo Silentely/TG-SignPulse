@@ -387,6 +387,8 @@ Standalone 持续使用单容器与 SQLite。镜像在降权后以同 UID 的 Ti
 
 ### ADR-019（Batch 11）最终复审的生产接线边界与收口清理
 
+> 历史快照提示：本节记录 Batch 11 时的阶段边界；后续持久执行队列（ADR-020）、Telegram Gateway（ADR-021）及 Durable Checkpoint 均已按可回退方式切入默认执行路径，当前接线现状请以 [第 8 节 当前接线状态总表](#_8-当前接线状态总表-基于-dev-源码) 为准。
+
 - **原有问题**：五轮最终复审确认，Batch 1–10 中的 Gateway、持久化执行队列、`PersistentSchedulePlanner`、Durable Checkpoint 适配器与 DecisionEngine 的 L0/L2 能力均已实现并通过组件级测试，但默认生产入口仍直接走 `client.py` 引用计数客户端、APScheduler 直接派发与 `PulseFlowEngine.run()`。此前的交付描述容易被读成"线上已启用"，与真实执行路径不符。
 - **最终方案**：
   - 保持默认执行语义不变，不把未经生产灰度验证的队列/网关/检查点切入主链路；在 [系统架构](./architecture.md#自动化运行时分层-下一代演进) 与 [最终交付报告](./next-gen-baseline-and-roadmap.md#_4-最终交付报告-a–g-batch-11-终态) 中逐项标注"已接入 / 部分接入 / 组件级"，并保留 `PULSEFLOW_ENGINE_OVERRIDE=classic` 回滚闸门。
@@ -427,3 +429,24 @@ Standalone 持续使用单容器与 SQLite。镜像在降权后以同 UID 的 Ti
 | **账号、凭据、全局设置、模板、数据字典、JEV 记录、监听游标** | **JSON 文件**（`accounts.json` 等） | 尚未迁入主库 ORM；已修复 `api_hash`/`configured_api_hash` 导出脱敏与 `SemanticStore` 只读路径 | JSON 权威（待后续批次） | 结合安全与业务优先级按需引入 `AccountRepository` / `CredentialRepository` |
 | **Session 文件、运行工件、备份归档、图片缓存** | **文件系统**（`/data/sessions`, `run_artifacts`, `backups`） | 文件系统原生适合大对象与 Pyrogram SQLite | 长期保持文件系统 | 保持文件系统存储与 `.spbak` 校验兼容 |
 | **活跃运行态、调度补偿、熔断状态** | **进程内存** | 部分已接入 `RunManager`（Batch 1） | 待 Batch 3 / Batch 5 持久化 | Batch 3 落地 Durable Checkpoint；Batch 5 落地持久化队列与计划时间 |
+
+---
+
+## 8. 当前接线状态总表（基于 dev 源码）
+
+下表以当前 `dev` 源码实现为准，逐项说明下一代架构组件的真实生产接线程度、保留原因与运行限制（不改变默认策略）：
+
+| 组件 / 抽象 | 源码位置 | 当前接线状态 | 说明与已知限制 |
+|---|---|---|---|
+| **Runtime Foundation**（生命周期/任务监督/资源管理/诊断） | `tg_signer/runtime/`、`backend/main.py` | **已接入** | 启动/关闭、后台任务监督、事件循环延迟与只读诊断 `/api/ops/runtime-diagnostics`、`/api/runtime/*` 已进入默认运行路径 |
+| **Persistent Execution Queue & Worker** | `backend/services/execution_queue_runtime.py`、`backend/infrastructure/queue/`、`backend/scheduler/trigger_idempotency.py` | **已接入（可回退）** | 调度触发经幂等键写入 SQLite `execution_queue`，由持调度锁实例的 Fencing Worker 消费；`execution_queue_enabled=false` 或 `APP_EXECUTION_QUEUE_ENABLED=false` 回退直接派发 |
+| **Durable PulseFlow（检查点 + 副作用回执）** | `backend/services/durable_execution.py`、`tg_signer/core/flow_durable*.py`、`tg_signer/core/flow_checkpoint_adapter.py` | **已接入（Worker 默认，可回退）** | 队列 Worker 默认经 `DurableExecutionController.prepare -> run_task_with_logs -> conclude` 执行，PulseFlow 默认走 `run_pulseflow_with_checkpoints`；`durable_execution_enabled=false` 或 `APP_DURABLE_EXECUTION_ENABLED=false` 回退直接执行。手动「立即执行」保持同步直跑 |
+| **Telegram Gateway（借用式 AccountActor）** | `tg_signer/core/gateway/runtime.py`、`tg_signer/core/runtime.py`、`tg_signer/core/signer_runner.py`、`backend/services/keyword_monitor/runtime.py` | **已接入（默认执行路径，可回退）** | 启动注册 Gateway 开关解析器；签到、PulseFlow 与关键词监听写/读默认经 `gateway_runtime.ensure_binding` 借用 `AccountActor`；`gateway_enabled=false` / `APP_GATEWAY_ENABLED=false` 或绑定失败时回退直连 |
+| **Unified Persistence（UnitOfWork / Bridge / Migration）** | `backend/infrastructure/persistence/`、`backend/core/database.py`（`SCHEMA_VERSION=6`） | **部分接入** | 通配墓碑已在 DB 权威；任务配置与运行历史仍以 JSON 为主写 + ORM 镜像双写；九阶段 `StorageMigrationOrchestrator` 的正式 Cutover 读切换尚未执行（需人工拍板） |
+| **Event-Driven（ModularEventBus / Outbox）** | `tg_signer/runtime/events/`、`backend/infrastructure/events/` | **部分接入** | SSE/通知/关键词命中/ChatOps 桥接已向 `ModularEventBus` 发布；`/api/events` 等消费方仍订阅既有本地总线，部分集成事件暂无生产订阅者 |
+| **Decision Engine（L0 / L1 / L2 / L3）** | `tg_signer/decision/`、`tg_signer/semantic/service.py` | **部分接入** | 生产路径 `SemanticService.evaluate` 默认仅允许 `(L1_JEV, L3_SAFE_STOP)`；L0 规则与 L2 LLM Provider 已有组件与单测，未在默认策略启用 |
+| **Plugin Architecture（Manifest / 生命周期）** | `tg_signer/plugins/manager.py`、`tg_signer/core/plugin_runtime.py` | **部分接入** | Manifest、权限边界与运行记录已接入；实际执行仍走 `PluginProcessHost`，`PluginLifecycleManager.invoke` 为组件级未替换旧执行链 |
+| **DurableWaitScheduler** | `backend/infrastructure/persistence/flow_adapters.py` | **组件级** | `claim_due_waits` 仅由组件/故障注入测试调用，未接入默认 durable 路径；**运行限制**：长等待步骤执行期间会占用默认有界 Worker 槽位与账号锁 |
+| **PersistentSchedulePlanner** | `backend/scheduler/schedule_planner.py` | **组件级** | 仅由单测覆盖，生产调度仍由 APScheduler + Trigger Idempotency Key 驱动，保留作后续调度计划持久化扩展点 |
+| **UpdateDispatcher 监听接入（`set_update_dispatcher`）** | `backend/services/keyword_monitor/runtime.py`、`backend/infrastructure/events/bridges.py` | **组件级** | `set_update_dispatcher` 暂无生产调用方；关键词监听与签到仍维持各自既有更新接收入口 |
+| **RuntimeSettingsProvider** | `tg_signer/runtime/settings.py`、`tg_signer/runtime/lifecycle.py` | **预留** | 仅由 `RuntimeContext` 构造保存，全仓暂无 `.settings.get*` 读取方；生产运行时设置当前统一由 `backend/services/runtime_settings.py` 与 `tg_signer/reply_settings.py` 提供 |

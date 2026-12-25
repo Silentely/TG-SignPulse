@@ -256,3 +256,37 @@ def test_session_invalid_rejects_transient_and_parse_failures():
     ]
     for err in non_invalid:
         assert not is_invalid_session_error(err), f"不该误判: {err!r}"
+
+
+@pytest.mark.asyncio
+async def test_handle_invalid_session_cleanup_uses_public_cache_invalidation(
+    tmp_path: Path, monkeypatch
+):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from backend.services.sign_task_chats import (
+        cleanup_invalid_session_and_chat_cache,
+    )
+
+    fake_tg = SimpleNamespace(
+        session_dir=tmp_path / "sessions",
+        invalidate_accounts_cache=MagicMock(),
+    )
+    monkeypatch.setattr(
+        "backend.services.telegram.get_telegram_service", lambda: fake_tg
+    )
+    monkeypatch.setattr(
+        "backend.services.account_session_recovery.backup_and_reset_account_session",
+        AsyncMock(),
+    )
+    monkeypatch.setattr("backend.utils.tg_session.set_account_status", MagicMock())
+
+    signs_dir = tmp_path / "signs"
+    cache_file = signs_dir / "alice" / "chats_cache.json"
+    cache_file.parent.mkdir(parents=True)
+    cache_file.write_text("[]", encoding="utf-8")
+
+    await cleanup_invalid_session_and_chat_cache("alice", signs_dir=signs_dir)
+
+    fake_tg.invalidate_accounts_cache.assert_called_once()
+    assert not cache_file.exists()

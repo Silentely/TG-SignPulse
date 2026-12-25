@@ -4,8 +4,7 @@ from pathlib import Path
 from tg_signer.core.plugins import PluginRegistry
 
 
-def test_plugin_diagnostics_missing_dependency():
-    PluginRegistry.clear()
+def test_plugin_diagnostics_missing_dependency(isolated_plugin_registry):
     with tempfile.TemporaryDirectory() as tmp_dir:
         broken_plugin = Path(tmp_dir) / "broken_dep.py"
         broken_plugin.write_text(
@@ -30,8 +29,7 @@ async def handler(ctx: PluginContext):
         assert err.plugin_name == "broken_dep"
 
 
-def test_plugin_diagnostics_syntax_error():
-    PluginRegistry.clear()
+def test_plugin_diagnostics_syntax_error(isolated_plugin_registry):
     with tempfile.TemporaryDirectory() as tmp_dir:
         syntax_err_plugin = Path(tmp_dir) / "broken_syntax.py"
         syntax_err_plugin.write_text(
@@ -49,8 +47,7 @@ def broken_syntax_func(
         assert "broken_syntax" in err.plugin_name
 
 
-def test_plugin_diagnostics_clear():
-    PluginRegistry.clear()
+def test_plugin_diagnostics_clear(isolated_plugin_registry):
     with tempfile.TemporaryDirectory() as tmp_dir:
         broken = Path(tmp_dir) / "bad.py"
         broken.write_text("import bad_module_abc\n", encoding="utf-8")

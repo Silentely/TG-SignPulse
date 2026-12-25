@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -14,12 +14,9 @@ from sqlalchemy.orm import Session, defer
 from backend.infrastructure.persistence.execution_repositories import (
     ExecutionRepository,
 )
+from backend.infrastructure.persistence.time_utils import utc_now as _utc_now
 from backend.models.execution import ExecutionQueueItemModel, SchedulePlanModel
 from tg_signer.core.flow_durable import ExecutionStatus, is_terminal_status
-
-
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 class QueueJobStatus(str, Enum):

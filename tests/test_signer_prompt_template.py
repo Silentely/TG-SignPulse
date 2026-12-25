@@ -19,3 +19,20 @@ def test_ai_prompt_template_rendering():
     assert rendered_prompt == "当前账号: test_bot_1，请解决题目"
     new_action = _copy_action_with(action, ai_prompt=rendered_prompt)
     assert new_action.ai_prompt == "当前账号: test_bot_1，请解决题目"
+
+
+def test_copy_action_with_is_shared_between_flow_adapter_and_signer_runner():
+    from types import SimpleNamespace
+
+    from tg_signer.core import flow_adapter, signer_runner
+
+    assert flow_adapter._copy_action_with is signer_runner._copy_action_with
+    assert flow_adapter.copy_action_with is signer_runner._copy_action_with
+
+    # 覆盖普通对象（无 model_copy / copy 方法）的浅拷贝与字段更新
+    plain = SimpleNamespace(text="old", extra=1)
+    cloned = flow_adapter.copy_action_with(plain, text="new")
+    assert cloned is not plain
+    assert cloned.text == "new"
+    assert cloned.extra == 1
+    assert plain.text == "old"

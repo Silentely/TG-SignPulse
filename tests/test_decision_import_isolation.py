@@ -42,3 +42,9 @@ def test_decision_import_does_not_pull_in_core_package():
     )
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.strip().endswith("ok")
+
+
+def test_ai_tools_uses_canonical_ai_failover_import():
+    """生产内部模块 tg_signer/ai_tools.py 不得继续依赖旧 shim tg_signer.core.ai_failover。"""
+    source = (REPO_ROOT / "tg_signer" / "ai_tools.py").read_text(encoding="utf-8")
+    assert "tg_signer.core.ai_failover" not in source

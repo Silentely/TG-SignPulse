@@ -212,6 +212,9 @@ async def test_background_invalid_session_cleanup_backups_and_marks_needs_relogi
     fake_tg_svc.session_dir = session_dir
     fake_tg_svc.delete_account = AsyncMock()
     fake_tg_svc._accounts_cache = [{"name": account_name}]
+    fake_tg_svc.invalidate_accounts_cache = MagicMock(
+        side_effect=lambda: setattr(fake_tg_svc, "_accounts_cache", None)
+    )
 
     with (
         patch(
@@ -244,4 +247,5 @@ async def test_background_invalid_session_cleanup_backups_and_marks_needs_relogi
     st = tg_session.get_account_status(account_name)
     assert st["status"] == "invalid"
     assert st["needs_relogin"] is True
+    fake_tg_svc.invalidate_accounts_cache.assert_called_once()
     assert fake_tg_svc._accounts_cache is None

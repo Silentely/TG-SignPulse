@@ -97,3 +97,37 @@ def test_sign_interval_clamped():
         return_value={"sign_interval": 99999},
     ):
         assert get_sign_interval_seconds() == 3600
+
+
+def test_dead_reply_getters_removed_from_backend_runtime_settings():
+    from backend.services import runtime_settings
+
+    for dead_name in (
+        "get_reply_timeout",
+        "get_retry_interval",
+        "get_retry_max_attempts",
+        "get_retry_keywords",
+    ):
+        assert not hasattr(runtime_settings, dead_name)
+
+
+def test_persistence_repositories_share_utc_now_helper():
+    from datetime import timezone
+
+    from backend.infrastructure.persistence import (
+        execution_repositories,
+        outbox_repository,
+        queue_repositories,
+        repositories,
+    )
+    from backend.infrastructure.persistence.time_utils import utc_now
+
+    for mod in (
+        repositories,
+        queue_repositories,
+        execution_repositories,
+        outbox_repository,
+    ):
+        assert mod._utc_now is utc_now
+    now = utc_now()
+    assert now.tzinfo == timezone.utc

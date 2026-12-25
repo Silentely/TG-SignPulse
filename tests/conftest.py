@@ -16,6 +16,8 @@ import asyncio
 import importlib
 import os
 import sys
+import time
+from collections import deque
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Dict
@@ -97,6 +99,174 @@ def _reset_global_test_state():
     _reset()
     yield
     _reset()
+
+
+def _snapshot_plugin_registry(registry_cls: Any) -> dict[str, Any]:
+    return {
+        "plugins": dict(registry_cls._plugins),
+        "loaded_files": set(registry_cls._loaded_files),
+        "disabled_plugins": set(registry_cls._disabled_plugins),
+        "gate_off_enabled_plugins": set(registry_cls._gate_off_enabled_plugins),
+        "load_errors": dict(registry_cls._load_errors),
+        "metrics": dict(registry_cls._metrics),
+        "execution_history": {
+            name: deque(records, maxlen=30)
+            for name, records in registry_cls._execution_history.items()
+        },
+        "plugin_modules": {
+            name: mod
+            for name, mod in sys.modules.items()
+            if name.startswith("tg_signer_plugin_")
+        },
+    }
+
+
+def _restore_plugin_registry(registry_cls: Any, snapshot: dict[str, Any]) -> None:
+    registry_cls._plugins.clear()
+    registry_cls._plugins.update(snapshot["plugins"])
+    registry_cls._loaded_files.clear()
+    registry_cls._loaded_files.update(snapshot["loaded_files"])
+    registry_cls._disabled_plugins.clear()
+    registry_cls._disabled_plugins.update(snapshot["disabled_plugins"])
+    registry_cls._gate_off_enabled_plugins.clear()
+    registry_cls._gate_off_enabled_plugins.update(snapshot["gate_off_enabled_plugins"])
+    registry_cls._load_errors.clear()
+    registry_cls._load_errors.update(snapshot["load_errors"])
+    registry_cls._metrics.clear()
+    registry_cls._metrics.update(snapshot["metrics"])
+    registry_cls._execution_history.clear()
+    registry_cls._execution_history.update(snapshot["execution_history"])
+    for module_name in list(sys.modules):
+        if (
+            module_name.startswith("tg_signer_plugin_")
+            and module_name not in snapshot["plugin_modules"]
+        ):
+            sys.modules.pop(module_name, None)
+    for module_name, mod in snapshot["plugin_modules"].items():
+        sys.modules[module_name] = mod
+
+
+@pytest.fixture(autouse=True)
+def _preserve_plugin_registry_snapshot() -> Iterator[None]:
+    """每个测试自动快照并恢复全局 PluginRegistry，防止跨文件顺序敏感竞态。"""
+    plugins_mod = sys.modules.get("tg_signer.core.plugins")
+    snapshot = (
+        _snapshot_plugin_registry(plugins_mod.PluginRegistry)
+        if plugins_mod is not None
+        else None
+    )
+    yield
+    plugins_mod = sys.modules.get("tg_signer.core.plugins")
+    if plugins_mod is not None:
+        if snapshot is not None:
+            _restore_plugin_registry(plugins_mod.PluginRegistry, snapshot)
+        else:
+            plugins_mod.PluginRegistry.clear()
+
+
+@pytest.fixture
+def isolated_plugin_registry() -> Iterator[Any]:
+    """提供一个清空但测试后自动恢复原快照的 PluginRegistry。"""
+    from tg_signer.core.plugins import PluginRegistry
+
+    snapshot = _snapshot_plugin_registry(PluginRegistry)
+    PluginRegistry.clear()
+    try:
+        yield PluginRegistry
+    finally:
+        _restore_plugin_registry(PluginRegistry, snapshot)
+
+
+@pytest.fixture
+def plugin_host_timeout() -> float:
+    """插件子进程测试统一超时预算（默认 30s，可通过 PLUGIN_TEST_TIMEOUT 调整）。"""
+    raw = os.environ.get("PLUGIN_TEST_TIMEOUT", "30").strip()
+    try:
+        value = float(raw)
+        return value if value > 0 else 30.0
+    except ValueError:
+        return 30.0
+
+
+class _ModuleProxy:
+    def __init__(self, target: Any, **overrides: Any):
+        self._target = target
+        self._overrides = overrides
+
+    def __getattr__(self, name: str) -> Any:
+        if name in self._overrides:
+            return self._overrides[name]
+        return getattr(self._target, name)
+
+
+class FakeFlowClock:
+    """面向 PulseFlowEngine 的虚拟时钟，消除等待/超时测试对墙钟的依赖。"""
+
+    def __init__(self, start: float = 1000.0, *, yield_ticks: int = 4):
+        self.now = float(start)
+        self._yield_ticks = max(1, int(yield_ticks))
+        self._real_sleep = asyncio.sleep
+
+    def perf_counter(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += max(0.0, float(seconds))
+
+    async def sleep(self, delay: float) -> None:
+        self.advance(delay)
+        await self._real_sleep(0)
+
+    async def wait_for(self, awaitable: Any, timeout: float | None = None) -> Any:
+        # 仅对 WaitEventNode 的 Queue.get 等待执行虚拟时钟超时推进；
+        # 外层 _execute_node / recover 协程直接执行，避免嵌套 wait_for 误杀内部协程。
+        if getattr(awaitable, "__qualname__", "") != "Queue.get":
+            return await awaitable
+
+        task = asyncio.ensure_future(awaitable)
+        try:
+            for _ in range(self._yield_ticks):
+                if task.done():
+                    return task.result()
+                await self._real_sleep(0)
+            if task.done():
+                return task.result()
+            if timeout is None:
+                return await task
+            self.advance(timeout)
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            raise asyncio.TimeoutError()
+        except BaseException:
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+            raise
+
+
+@pytest.fixture
+def fake_flow_clock(monkeypatch: pytest.MonkeyPatch) -> FakeFlowClock:
+    """将虚拟时钟注入 PulseFlowEngine，使其超时与重试等待完全确定性且无墙钟延迟。"""
+    from tg_signer.core import flow_engine
+
+    clock = FakeFlowClock()
+    monkeypatch.setattr(
+        flow_engine,
+        "time",
+        _ModuleProxy(time, perf_counter=clock.perf_counter),
+    )
+    monkeypatch.setattr(
+        flow_engine,
+        "asyncio",
+        _ModuleProxy(asyncio, wait_for=clock.wait_for, sleep=clock.sleep),
+    )
+    return clock
 
 
 # ============================================================================

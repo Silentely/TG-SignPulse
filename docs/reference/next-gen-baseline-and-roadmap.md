@@ -122,27 +122,27 @@
 
 ---
 
-## 4. 最终交付报告 A–G（Batch 11 终态）
+## 4. 最终交付报告 A–G（Batch 11 历史快照 + 后续接线同步）
 
-> 状态标记约定：**已实现且已验证** / **已实现且已验证（组件级），默认生产路径未接入** / **部分实现（组件级有效）** / **未实现**。
-> 「默认生产路径未接入」指组件本身已通过单元/集成/故障注入测试，但主执行链路仍走既有实现，**不是"没测"或"验证受限"**；真正的验证受限项（真实 PostgreSQL、真实 Telegram/AI 联网）在 F.2 单独说明。
-> 本节为 Batch 11 收口后的实测终态，覆盖 §3 路线图的全部批次；`a390e697` 为改造前基线。
+> **历史快照说明**：本节正文（B–F 与五轮复审记录）保留为 Batch 11 收口时的历史快照；后续 Batch 12 及 Gateway/Durable 默认接线已将持久执行队列、Telegram Gateway 与 Durable PulseFlow 切入默认执行路径（均保留开关可回退）。下表 A 与 G.2 已同步至当前 `dev` 源码现状，完整逐项清单见 [next-gen-architecture.md §8 当前接线状态总表](./next-gen-architecture.md#_8-当前接线状态总表-基于-dev-源码)。
+> 状态标记约定：**已实现且已验证** / **已接入（可回退）** / **部分接入** / **组件级（默认生产路径未接入）** / **预留**。
+> 「组件级（默认生产路径未接入）」指组件本身已通过单元/集成/故障注入测试，但主执行链路仍走既有实现，**不是"没测"或"验证受限"**；真正的验证受限项（真实 PostgreSQL、真实 Telegram/AI 联网）在 F.2 单独说明。`a390e697` 为改造前基线。
 
 ### A. Architecture Summary
 
 **改造前（`a390e697`）**：FastAPI 胖路由 → 进程内全局单例服务（`SignTaskService` 2,137 行、`PluginService` 3,556 行）→ `UserSigner` Mixin 组合壳 → `PulseFlowEngine`（纯内存运行态）；持久化是「JSON 主数据 + 4 个独立 SQLite + 8 个 ORM 模型仅启用 3 个」的混合形态；调度为内存 APScheduler + 文件锁。
 
-**改造后（`7d8c09a8` + Batch 11 收口）**：保留原有主链路语义不变，新增可独立测试的分层：
+**改造后（当前 `dev` 接线状态）**：保留原有主链路语义不变，新增可独立测试的分层：
 
 | 层 | 模块 | 接线程度 |
 |---|---|---|
 | Runtime Foundation | `tg_signer/runtime/`（`RuntimeContext`、`TaskSupervisor`、`RuntimeLifecycle`、`ResourceManager`、`RunManager`、`ErrorClassifier`、`CancellationToken`、`RuntimeDiagnostics`、`RuntimeSettingsProvider`） | **已接入**启动/关闭、后台任务监督、事件循环延迟与资源释放；`RuntimeSettingsProvider` 仅预留 |
-| Unified Persistence | `backend/infrastructure/persistence/`（`UnitOfWork` + 8 类 Repository、`PersistenceBridge`、九阶段 `StorageMigrationOrchestrator`） | **部分接入**：通配墓碑走 ORM；任务/历史 JSON 主写 + ORM 镜像 |
-| Durable PulseFlow | `tg_signer/core/flow_durable.py`、`flow_checkpoint_adapter.py`、`flow_side_effects.py`、`flow_replay.py`、`flow_wait_scheduler.py` | **组件级**：13 态状态机、检查点、Intent/Receipt/`UNCERTAIN` 已实现并通过故障注入；默认执行仍直接 `engine.run()` |
-| Telegram Gateway | `tg_signer/core/gateway/`（`TelegramGateway`、`SessionManager`、`AccountActor`、`RateLimitManager`、`PeerResolver`、`KurigramAdapter`、`UpdateDispatcher`） | **组件级**：生产仍用 `client.py` 引用计数缓存；`UpdateDispatcher` 仅由事件桥接适配器构造 |
-| Persistent Queue & Scheduler | `backend/infrastructure/queue/`、`backend/services/execution_queue_runtime.py`、`backend/scheduler/{schedule_planner,coordinator,trigger_idempotency}.py` | **已接入（可回退）**：调度触发入队、Fencing Worker 消费；开关关闭或 Worker 不可用时回退 APScheduler 直接派发 |
-| Event-Driven | `tg_signer/runtime/events/`、`backend/infrastructure/events/` | **子集接入**：SSE/通知/命中/ChatOps 会向 `ModularEventBus` 发布；消费方仍用既有本地总线 |
-| Decision & Plugin | `tg_signer/decision/`、`tg_signer/plugins/` | **子集接入**：L1 JEV + L3 安全停止默认启用；L0/L2 与 `PluginLifecycleManager.invoke` 已有实现与单测，未替换默认链路 |
+| Unified Persistence | `backend/infrastructure/persistence/`（`UnitOfWork` + 8 类 Repository、`PersistenceBridge`、九阶段 `StorageMigrationOrchestrator`） | **部分接入**：通配墓碑走 ORM；任务/历史 JSON 主写 + ORM 镜像；数据库 schema 已演进至 `SCHEMA_VERSION=6` |
+| Durable PulseFlow | `tg_signer/core/flow_durable.py`、`flow_checkpoint_adapter.py`、`flow_side_effects.py`、`flow_durable_binding.py`、`backend/services/durable_execution.py`、`flow_wait_scheduler.py` | **已接入（Worker 默认，可回退）**：队列 Worker 默认走持久检查点与 Intent/Receipt/`UNCERTAIN` 熔断，`durable_execution_enabled=false` 可回退；`DurableWaitScheduler` 仍为组件级（长等待占用默认 Worker 槽位与账号锁） |
+| Telegram Gateway | `tg_signer/core/gateway/`（`TelegramGateway`、`SessionManager`、`AccountActor`、`RateLimitManager`、`PeerResolver`、`KurigramAdapter`、`UpdateDispatcher`） | **已接入（默认执行路径，可回退）**：签到、PulseFlow 与关键词监听在既有引用计数连接内借用 `AccountActor`；`gateway_enabled=false` 或绑定失败回退直连；`UpdateDispatcher` 监听接入仍为组件级 |
+| Persistent Queue & Scheduler | `backend/infrastructure/queue/`、`backend/services/execution_queue_runtime.py`、`backend/scheduler/{schedule_planner,coordinator,trigger_idempotency}.py` | **已接入（可回退）**：调度触发入队、Fencing Worker 消费；开关关闭或 Worker 不可用时回退 APScheduler 直接派发；`PersistentSchedulePlanner` 仍为组件级 |
+| Event-Driven | `tg_signer/runtime/events/`、`backend/infrastructure/events/` | **部分接入**：SSE/通知/命中/ChatOps 会向 `ModularEventBus` 发布；消费方仍用既有本地总线 |
+| Decision & Plugin | `tg_signer/decision/`、`tg_signer/plugins/` | **部分接入**：L1 JEV + L3 安全停止默认启用；L0/L2 与 `PluginLifecycleManager.invoke` 已有实现与单测，未替换默认链路 |
 | Observability | `tg_signer/runtime/diagnostics.py`、`GET /api/ops/runtime-diagnostics`、`/api/runtime/*`（5 个只读端点，均需登录） | **已接入** |
 
 **主要架构决策**：ADR-001~013（分层/持久化/PulseFlow/Gateway/Queue/Event）、ADR-014~015（DecisionEngine 与插件标准契约）、ADR-016~018（应用边界、事件循环卸载、只读运行时面板），Batch 11 新增 [ADR-019](./next-gen-architecture.md#adr-019-batch-11-最终复审的生产接线边界与收口清理) 明确"未接线组件不冒充已上线"。
@@ -320,7 +320,7 @@ Batch 0 历史值保留在 §1.2。下表使用同一依赖镜像重测 Batch 9 
 | 现有业务功能（账号/任务/PulseFlow/JEV/AI/插件/监听/备份/ChatOps/SSE/CLI/前端） | **已实现且已验证** | 全量 3,868 通过；API 契约与旧配置形状测试通过 |
 | Runtime Foundation（监督/生命周期/诊断/资源释放） | **已实现且已验证** | 默认生产路径已接入 |
 | Unified Persistence（UnitOfWork/Repository/桥接/迁移编排） | **部分实现** | 通配墓碑 + JSON→ORM 镜像已接入；正式读 Cutover 未执行 |
-| Durable PulseFlow（状态机/检查点/回执） | **已实现且已验证（组件级），默认生产路径未接入** | 13 态状态机、检查点、Intent/Receipt/`UNCERTAIN` 已通过组件与故障注入测试；**不是验证受限**——默认签到执行仍直接 `engine.run()`，未启用持久检查点，未宣称上线 |
+| Durable PulseFlow（状态机/检查点/回执） | **已接入 Worker 默认路径（可一键回退）** | 队列 Worker 默认走持久检查点与 Intent/Receipt/`UNCERTAIN` 熔断，`durable_execution_enabled=false` / `APP_DURABLE_EXECUTION_ENABLED=false` 回退直接执行；手动立即执行保持同步直跑；`DurableWaitScheduler` 仍为组件级 |
 | Telegram Gateway（Actor/会话/限流/分发） | **已接入默认执行路径（可一键回退）** | 签到/PulseFlow/关键词监听在既有引用计数连接内借用 `AccountActor`：账号级写串行、FloodWait 冷却隔离、peer TTL 缓存生效；`APP_GATEWAY_ENABLED=false` 或绑定失败自动回退直连，手动立即执行不变 |
 | Persistent Queue & Planner | **已接入默认调度（可一键回退）** | 调度触发经幂等键入队，Fencing Worker 消费并调用既有执行入口；`execution_queue_enabled=false` 或 Worker 不可用时回退直接派发；`PersistentSchedulePlanner` 仍为组件级扩展点 |
 | Event-Driven（三层总线/Outbox/桥接） | **部分实现** | 发布与 Outbox 已接入；部分集成事件暂无生产订阅者 |
@@ -380,7 +380,7 @@ Batch 0 历史值保留在 §1.2。下表使用同一依赖镜像重测 Batch 9 
 #### 轮次 4：Runtime & Performance Review（死锁/泄漏/阻塞/重复执行）
 
 - **无新增死锁/泄漏证据**：500 轮长跑 RSS `+0.31 MB`、asyncio task 增量 `0`；SQLite 8/16 线程 `0` 锁错误；后台任务由 `TaskSupervisor` 统一监督并在关闭时收尾。
-- **重复执行保护**：外部副作用组件具备 Intent/Receipt/`UNCERTAIN` 阻断（组件级）；队列 Worker 有 fencing 租约测试。默认路径未启用这两层，因此**不能宣称线上已具备 Exactly-Once**。
+- **重复执行保护**：队列 Worker 具备 fencing 租约与幂等准入，Worker 侧 Durable PulseFlow 具备检查点与 Intent/Receipt/`UNCERTAIN` 阻断；但外部副作用不确定时以 `UNCERTAIN` 熔断而非盲目重发，且手动直跑不经持久检查点，因此**仍不宣称线上具备跨崩溃 Exactly-Once**。
 - **性能**：见 D.1；空闲内存未达标，已如实记录。
 - **事件循环**：SSE 兜底、调度扫盘、Session String 写入等已卸载线程（Batch 9）；本轮基准未发现新阻塞。
 

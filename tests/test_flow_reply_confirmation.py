@@ -51,7 +51,12 @@ from tg_signer.core.signer_runner import _CutoverNodeExecutor
     ],
 )
 async def test_button_callback_confirms_only_its_own_step(
-    monkeypatch, callback, stop_on_terminal, expected_status, expected_actions
+    monkeypatch,
+    fake_flow_clock,
+    callback,
+    stop_on_terminal,
+    expected_status,
+    expected_actions,
 ):
     signer = UserSigner.__new__(UserSigner)
     # 若本次没有回调，上一动作的成功提示也不能被用于本次确认。
@@ -97,7 +102,6 @@ async def test_button_callback_confirms_only_its_own_step(
         ],
     )
     graph = GraphNormalizer.from_chat(chat)
-    graph.nodes["step_0_wait"].timeout_seconds = 0.02
     ctx = ScopedFlowContext()
     result = await PulseFlowEngine(event_bus=TelegramEventBus()).run(
         graph, ctx, _CutoverNodeExecutor(signer, chat, graph)
@@ -113,7 +117,7 @@ async def test_button_callback_confirms_only_its_own_step(
 
 
 @pytest.mark.asyncio
-async def test_button_callback_confirmation_survives_checkpoint_resume():
+async def test_button_callback_confirmation_survives_checkpoint_resume(fake_flow_clock):
     chat = SignChatV3(
         chat_id=123,
         actions=[
@@ -124,7 +128,6 @@ async def test_button_callback_confirmation_survives_checkpoint_resume():
         ],
     )
     graph = GraphNormalizer.from_chat(chat)
-    graph.nodes["step_0_wait"].timeout_seconds = 0.02
     sink = InMemoryCheckpointSink()
     engine = PulseFlowEngine(event_bus=TelegramEventBus())
     executor = AsyncMock(
@@ -165,6 +168,7 @@ async def test_button_callback_confirmation_survives_checkpoint_resume():
 async def test_1_send_checkin_success_reply():
     """TEST 1: 发送 /checkin，收到 成功回复 -> SUCCESS"""
     bus = TelegramEventBus()
+    subscribed = _watch_first_subscribe(bus)
     engine = PulseFlowEngine(event_bus=bus)
     chat_id = 8300459562
 
@@ -193,27 +197,16 @@ async def test_1_send_checkin_success_reply():
     ctx = ScopedFlowContext()
     ctx.system["chat_id"] = chat_id
 
-    async def executor(node, context):
-        if node.id == "send_checkin":
-            context.system["last_sent_message_id"] = 100
-            context.system["last_action_finished_at"] = time.time()
-            # 机器人随后回复
-            asyncio.create_task(
-                _delayed_publish(
-                    bus, chat_id, 101, "🎉 出席率 成功！\n💎 +1 硬币", delay=0.05
-                )
-            )
-            return node.to_dict() if hasattr(node, "to_dict") else None
-        return None
-
-    from tg_signer.core.flow_models import StepOutcome
-
     async def mock_exec(node, context):
         context.system["last_sent_message_id"] = 100
         context.system["last_action_finished_at"] = time.time()
         asyncio.create_task(
-            _delayed_publish(
-                bus, chat_id, 101, "🎉 出席率 成功！\n💎 +1 硬币", delay=0.05
+            _publish_after_event(
+                bus,
+                subscribed,
+                chat_id,
+                101,
+                "🎉 出席率 成功！\n💎 +1 硬币",
             )
         )
         return StepOutcome(
@@ -225,17 +218,30 @@ async def test_1_send_checkin_success_reply():
     assert "wait_checkin_reply" in res["path"]
 
 
-async def _delayed_publish(
+def _watch_first_subscribe(bus: TelegramEventBus) -> asyncio.Event:
+    ready = asyncio.Event()
+    original_subscribe = bus.subscribe
+
+    def _wrapped(*args, **kwargs):
+        queue = original_subscribe(*args, **kwargs)
+        ready.set()
+        return queue
+
+    bus.subscribe = _wrapped
+    return ready
+
+
+async def _publish_after_event(
     bus,
+    ready_event: asyncio.Event,
     chat_id,
     msg_id,
     text,
-    delay=0.05,
     event_type="NEW_MESSAGE",
     thread_id=None,
     is_outgoing=False,
 ):
-    await asyncio.sleep(delay)
+    await ready_event.wait()
     ev = TelegramMessageEvent(
         event_id=f"ev_{chat_id}_{msg_id}",
         chat_id=chat_id,
@@ -250,10 +256,33 @@ async def _delayed_publish(
     await bus.publish(ev)
 
 
+async def _publish_sequence_after_event(
+    bus,
+    ready_event: asyncio.Event,
+    events: list[tuple[int, int, str, str, int | None]],
+):
+    await ready_event.wait()
+    for chat_id, msg_id, text, event_type, thread_id in events:
+        ev = TelegramMessageEvent(
+            event_id=f"ev_{chat_id}_{msg_id}_{event_type}",
+            chat_id=chat_id,
+            message_thread_id=thread_id,
+            message_id=msg_id,
+            sender_id=chat_id,
+            event_type=event_type,
+            text=text,
+            occurred_at=time.time(),
+            is_outgoing=False,
+        )
+        await bus.publish(ev)
+        await asyncio.sleep(0)
+
+
 @pytest.mark.asyncio
 async def test_2_send_checkin_failure_reply():
     """TEST 2: 发送 /checkin，收到 签到失败 -> FAILED 立即结束，不等到超时"""
     bus = TelegramEventBus()
+    subscribed = _watch_first_subscribe(bus)
     engine = PulseFlowEngine(event_bus=bus)
     chat_id = 8300459562
 
@@ -280,14 +309,11 @@ async def test_2_send_checkin_failure_reply():
     ctx = ScopedFlowContext()
     ctx.system["chat_id"] = chat_id
 
-    from tg_signer.core.flow_models import StepOutcome
-
     async def mock_exec(node, context):
         context.system["last_sent_message_id"] = 100
         context.system["last_action_finished_at"] = time.time()
-        # 0.05秒后机器人返回失败
         asyncio.create_task(
-            _delayed_publish(bus, chat_id, 101, "签到失败，请明日再试", delay=0.05)
+            _publish_after_event(bus, subscribed, chat_id, 101, "签到失败，请明日再试")
         )
         return StepOutcome(node_id=node.id, status=NodeStatus.SUCCESS)
 
@@ -299,7 +325,7 @@ async def test_2_send_checkin_failure_reply():
 
 
 @pytest.mark.asyncio
-async def test_3_send_checkin_timeout_failure():
+async def test_3_send_checkin_timeout_failure(fake_flow_clock):
     """TEST 3: 发送 /checkin，没有任何回复 -> TIMEOUT / FAILED"""
     bus = TelegramEventBus()
     engine = PulseFlowEngine(event_bus=bus)
@@ -313,7 +339,7 @@ async def test_3_send_checkin_timeout_failure():
                 event_type="ANY",
                 success_patterns=[r"出席率\s*成功"],
                 failure_patterns=[r"签到失败"],
-                timeout_seconds=0.2,
+                timeout_seconds=30.0,
                 next_node_id=TERMINAL_COMPLETE_ID,
                 on_failure_node_id=TERMINAL_FAIL_ID,
                 metadata={"chat_id": chat_id},
@@ -334,6 +360,7 @@ async def test_3_send_checkin_timeout_failure():
 async def test_4_intermediate_unrelated_messages_ignored():
     """TEST 4: 收到无关消息继续等待，之后收到成功消息 -> SUCCESS"""
     bus = TelegramEventBus()
+    subscribed = _watch_first_subscribe(bus)
     engine = PulseFlowEngine(event_bus=bus)
     chat_id = 8300459562
 
@@ -359,13 +386,15 @@ async def test_4_intermediate_unrelated_messages_ignored():
 
     # 先发无关消息，再发成功消息
     asyncio.create_task(
-        _delayed_publish(bus, chat_id, 101, "欢迎使用机器人，功能加载中...", delay=0.05)
-    )
-    asyncio.create_task(
-        _delayed_publish(bus, chat_id, 102, "提示：每天可签到一次", delay=0.10)
-    )
-    asyncio.create_task(
-        _delayed_publish(bus, chat_id, 103, "🎉 出席率 成功！", delay=0.15)
+        _publish_sequence_after_event(
+            bus,
+            subscribed,
+            [
+                (chat_id, 101, "欢迎使用机器人，功能加载中...", "NEW_MESSAGE", None),
+                (chat_id, 102, "提示：每天可签到一次", "NEW_MESSAGE", None),
+                (chat_id, 103, "🎉 出席率 成功！", "NEW_MESSAGE", None),
+            ],
+        )
     )
 
     res = await engine.run(graph, ctx, AsyncMock(), event_bus=bus)
@@ -373,7 +402,7 @@ async def test_4_intermediate_unrelated_messages_ignored():
 
 
 @pytest.mark.asyncio
-async def test_5_historical_message_watermark_protection():
+async def test_5_historical_message_watermark_protection(fake_flow_clock):
     """TEST 5: 历史消息含有成功文本，今天发送后机器人无回复 -> 必须 TIMEOUT，绝不能读取历史成功"""
     bus = TelegramEventBus()
     engine = PulseFlowEngine(event_bus=bus)
@@ -400,7 +429,7 @@ async def test_5_historical_message_watermark_protection():
                 event_type="ANY",
                 success_patterns=[r"出席率\s*成功"],
                 failure_patterns=[r"签到失败"],
-                timeout_seconds=0.2,
+                timeout_seconds=30.0,
                 next_node_id=TERMINAL_COMPLETE_ID,
                 on_failure_node_id=TERMINAL_FAIL_ID,
                 metadata={"chat_id": chat_id},
@@ -472,6 +501,7 @@ async def test_6_fast_reply_race_condition_history_replay():
 async def test_7_edited_message_reply():
     """TEST 7: Bot 先发送“正在处理...”，然后 EDIT_MESSAGE 为成功 -> SUCCESS"""
     bus = TelegramEventBus()
+    subscribed = _watch_first_subscribe(bus)
     engine = PulseFlowEngine(event_bus=bus)
     chat_id = 8300459562
 
@@ -494,26 +524,14 @@ async def test_7_edited_message_reply():
     ctx.system["chat_id"] = chat_id
     ctx.system["last_sent_message_id"] = 100
 
-    # 先发普通消息：正在处理... (message_id=101)
     asyncio.create_task(
-        _delayed_publish(
+        _publish_sequence_after_event(
             bus,
-            chat_id,
-            101,
-            "正在处理签到请求...",
-            delay=0.05,
-            event_type="NEW_MESSAGE",
-        )
-    )
-    # 然后编辑同一条消息为：🎉 出席率 成功！
-    asyncio.create_task(
-        _delayed_publish(
-            bus,
-            chat_id,
-            101,
-            "🎉 出席率 成功！已更新",
-            delay=0.15,
-            event_type="EDITED_MESSAGE",
+            subscribed,
+            [
+                (chat_id, 101, "正在处理签到请求...", "NEW_MESSAGE", None),
+                (chat_id, 101, "🎉 出席率 成功！已更新", "EDITED_MESSAGE", None),
+            ],
         )
     )
 
@@ -523,9 +541,10 @@ async def test_7_edited_message_reply():
 
 
 @pytest.mark.asyncio
-async def test_8_chat_isolation():
+async def test_8_chat_isolation(fake_flow_clock):
     """TEST 8: Chat A 收到成功消息，Chat B 等待，B 不得被 A 的消息触发"""
     bus = TelegramEventBus()
+    subscribed = _watch_first_subscribe(bus)
     engine = PulseFlowEngine(event_bus=bus)
     chat_a = 111
     chat_b = 222
@@ -538,7 +557,7 @@ async def test_8_chat_isolation():
                 id="wait_reply_b",
                 event_type="ANY",
                 success_patterns=[r"成功"],
-                timeout_seconds=0.2,
+                timeout_seconds=30.0,
                 next_node_id=TERMINAL_COMPLETE_ID,
                 on_failure_node_id=TERMINAL_FAIL_ID,
                 metadata={"chat_id": chat_b},
@@ -550,19 +569,23 @@ async def test_8_chat_isolation():
     ctx_b.system["last_sent_message_id"] = 10
 
     # Chat A 发生成功消息
-    asyncio.create_task(
-        _delayed_publish(bus, chat_a, 20, "🎉 出席率 成功！这是 A 的消息", delay=0.05)
+    pub_task = asyncio.create_task(
+        _publish_after_event(
+            bus, subscribed, chat_a, 20, "🎉 出席率 成功！这是 A 的消息"
+        )
     )
 
     res_b = await engine.run(graph_b, ctx_b, AsyncMock(), event_bus=bus)
+    await pub_task
     assert res_b["status"] == "failed"
     assert ctx_b.step_outcomes["wait_reply_b"].status == NodeStatus.TIMEOUT
 
 
 @pytest.mark.asyncio
-async def test_9_thread_isolation():
+async def test_9_thread_isolation(fake_flow_clock):
     """TEST 9: Thread A 成功，Thread B 等待，不得跨话题混淆"""
     bus = TelegramEventBus()
+    subscribed = _watch_first_subscribe(bus)
     engine = PulseFlowEngine(event_bus=bus)
     chat_id = 999
     thread_a = 1001
@@ -575,7 +598,7 @@ async def test_9_thread_isolation():
                 id="wait_reply_b",
                 event_type="ANY",
                 success_patterns=[r"成功"],
-                timeout_seconds=0.2,
+                timeout_seconds=30.0,
                 next_node_id=TERMINAL_COMPLETE_ID,
                 on_failure_node_id=TERMINAL_FAIL_ID,
                 metadata={"chat_id": chat_id, "message_thread_id": thread_b},
@@ -588,19 +611,21 @@ async def test_9_thread_isolation():
     ctx_b.system["last_sent_message_id"] = 10
 
     # Thread A 收到成功消息
-    asyncio.create_task(
-        _delayed_publish(bus, chat_id, 20, "成功", delay=0.05, thread_id=thread_a)
+    pub_task = asyncio.create_task(
+        _publish_after_event(bus, subscribed, chat_id, 20, "成功", thread_id=thread_a)
     )
 
     res_b = await engine.run(graph_b, ctx_b, AsyncMock(), event_bus=bus)
+    await pub_task
     assert res_b["status"] == "failed"
     assert ctx_b.step_outcomes["wait_reply_b"].status == NodeStatus.TIMEOUT
 
 
 @pytest.mark.asyncio
-async def test_10_account_concurrency_isolation():
+async def test_10_account_concurrency_isolation(fake_flow_clock):
     """TEST 10: 账号 A 和账号 B 同时运行，各自独立总线与上下文，互不影响"""
     bus_a = TelegramEventBus()
+    subscribed_a = _watch_first_subscribe(bus_a)
     bus_b = TelegramEventBus()
     engine_a = PulseFlowEngine(event_bus=bus_a)
     engine_b = PulseFlowEngine(event_bus=bus_b)
@@ -615,7 +640,7 @@ async def test_10_account_concurrency_isolation():
                     id="wait_node",
                     event_type="ANY",
                     success_patterns=[r"成功"],
-                    timeout_seconds=0.5,
+                    timeout_seconds=30.0,
                     next_node_id=TERMINAL_COMPLETE_ID,
                     metadata={"chat_id": chat_id},
                 )
@@ -631,12 +656,15 @@ async def test_10_account_concurrency_isolation():
     ctx_b.system["last_sent_message_id"] = 100
 
     # 只给 A 发布消息
-    asyncio.create_task(_delayed_publish(bus_a, chat_id, 101, "签到成功！", delay=0.05))
+    pub_task = asyncio.create_task(
+        _publish_after_event(bus_a, subscribed_a, chat_id, 101, "签到成功！")
+    )
 
     res_a, res_b = await asyncio.gather(
         engine_a.run(make_graph(), ctx_a, AsyncMock(), event_bus=bus_a),
         engine_b.run(make_graph(), ctx_b, AsyncMock(), event_bus=bus_b),
     )
+    await pub_task
     assert res_a["status"] == "success"
     assert res_b["status"] == "failed"
 
@@ -645,6 +673,7 @@ async def test_10_account_concurrency_isolation():
 async def test_11_failure_priority_over_success():
     """TEST 11: 消息同时匹配成功和失败规则时，必须优先按失败处理"""
     bus = TelegramEventBus()
+    subscribed = _watch_first_subscribe(bus)
     engine = PulseFlowEngine(event_bus=bus)
     chat_id = 8300459562
 
@@ -669,7 +698,9 @@ async def test_11_failure_priority_over_success():
 
     # 消息中同时出现“操作失败”与“成功”
     asyncio.create_task(
-        _delayed_publish(bus, chat_id, 101, "操作失败，请在签到成功前重试", delay=0.05)
+        _publish_after_event(
+            bus, subscribed, chat_id, 101, "操作失败，请在签到成功前重试"
+        )
     )
 
     res = await engine.run(graph, ctx, AsyncMock(), event_bus=bus)
@@ -752,6 +783,7 @@ def test_14_listen_mode_and_requires_updates_regression():
 async def test_15_cancellation_cleans_up_subscriber():
     """TEST 15: 任务取消期间 WaitEvent 正在等待，应正确取消订阅，无残留 subscriber"""
     bus = TelegramEventBus()
+    subscribed = _watch_first_subscribe(bus)
     engine = PulseFlowEngine(event_bus=bus)
     chat_id = 99999
 
@@ -773,7 +805,7 @@ async def test_15_cancellation_cleans_up_subscriber():
     ctx.system["chat_id"] = chat_id
 
     task = asyncio.create_task(engine.run(graph, ctx, AsyncMock(), event_bus=bus))
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(subscribed.wait(), timeout=2.0)
     # 确认已订阅
     key = (chat_id, None)
     assert key in bus._subscribers and len(bus._subscribers[key]) == 1
@@ -914,7 +946,7 @@ async def test_18_fast_reply_before_action_finish_accepted_by_message_id():
 
 
 @pytest.mark.asyncio
-async def test_19_watermark_in_ttl_window_rejected_by_message_id():
+async def test_19_watermark_in_ttl_window_rejected_by_message_id(fake_flow_clock):
     """TEST 19 (F2/F4验证): TTL窗口内（如60秒前）的旧消息，因 message_id <= min_msg_id 必须被严格过滤"""
     bus = TelegramEventBus()
     engine = PulseFlowEngine(event_bus=bus)
@@ -946,7 +978,7 @@ async def test_19_watermark_in_ttl_window_rejected_by_message_id():
                 id="wait_node",
                 event_type="ANY",
                 success_patterns=[r"出席率\s*成功"],
-                timeout_seconds=0.2,
+                timeout_seconds=30.0,
                 next_node_id=TERMINAL_COMPLETE_ID,
                 metadata={"chat_id": chat_id},
             )
@@ -1053,6 +1085,7 @@ async def test_22_multi_step_send_then_click_button_with_reply_confirmation():
     assert graph.nodes["step_1_wait"].next_node_id == TERMINAL_COMPLETE_ID
 
     bus = TelegramEventBus()
+    subscribed = _watch_first_subscribe(bus)
     engine = PulseFlowEngine(event_bus=bus)
     ctx = ScopedFlowContext()
     ctx.system["chat_id"] = 8300459562
@@ -1066,12 +1099,12 @@ async def test_22_multi_step_send_then_click_button_with_reply_confirmation():
         elif node.id == "step_1":
             # 第二步点击按钮，模拟点击后 Bot 发出/编辑成功消息
             asyncio.create_task(
-                _delayed_publish(
+                _publish_after_event(
                     bus,
+                    subscribed,
                     chat_id=8300459562,
                     msg_id=202,
                     text="🎉 签到成功！获得 10 积分",
-                    delay=0.05,
                     event_type="EDITED_MESSAGE",
                 )
             )
@@ -1088,9 +1121,12 @@ async def test_22_multi_step_send_then_click_button_with_reply_confirmation():
 
 
 @pytest.mark.asyncio
-async def test_23_unmatched_bot_replies_logged_and_timeout_includes_reply_preview():
+async def test_23_unmatched_bot_replies_logged_and_timeout_includes_reply_preview(
+    fake_flow_clock,
+):
     """TEST 23: 机器人回复了内容但未匹配规则时，必须在日志回显并在超时信息中展示收到的回复"""
     bus = TelegramEventBus()
+    subscribed = _watch_first_subscribe(bus)
     engine = PulseFlowEngine(event_bus=bus)
     chat_id = 8300459562
 
@@ -1104,13 +1140,13 @@ async def test_23_unmatched_bot_replies_logged_and_timeout_includes_reply_previe
     reply_text = "\n".join(
         ["🎉 出席率 成功！", "=====================", "💎 +1 硬币| $0.04"]
     )
-    asyncio.create_task(
-        _delayed_publish(
+    pub_task = asyncio.create_task(
+        _publish_after_event(
             bus,
+            subscribed,
             chat_id=chat_id,
             msg_id=101,
             text=reply_text,
-            delay=0.05,
         )
     )
 
@@ -1121,7 +1157,7 @@ async def test_23_unmatched_bot_replies_logged_and_timeout_includes_reply_previe
                 id="wait_node",
                 event_type="ANY",
                 success_patterns=["签到成功"],
-                timeout_seconds=0.2,
+                timeout_seconds=30.0,
                 next_node_id=TERMINAL_COMPLETE_ID,
                 metadata={"chat_id": chat_id},
             )
@@ -1129,6 +1165,7 @@ async def test_23_unmatched_bot_replies_logged_and_timeout_includes_reply_previe
     )
 
     res = await engine.run(graph, ctx, AsyncMock(), event_bus=bus)
+    await pub_task
     assert res["status"] == "failed"
     outcome = ctx.step_outcomes["wait_node"]
     assert outcome.status == NodeStatus.TIMEOUT

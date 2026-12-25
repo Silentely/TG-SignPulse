@@ -11,6 +11,7 @@ from typing import Dict, List, Optional, Tuple
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from backend.infrastructure.persistence.time_utils import utc_now as _utc_now
 from backend.models.execution import EventOutboxModel
 from tg_signer.runtime.events import EventEnvelope, EventLayer
 
@@ -25,10 +26,6 @@ class OutboxStatus(str, Enum):
 
 class OutboxReliabilityError(ValueError):
     """Raised when an ephemeral Telegram update event is mistakenly routed to DB outbox."""
-
-
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 class EventOutboxRepository:

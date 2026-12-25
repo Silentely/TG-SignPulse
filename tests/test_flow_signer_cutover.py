@@ -27,7 +27,9 @@ from tg_signer.core.runtime import UserSigner
 @pytest.mark.parametrize(
     "delivery", ["history", "late_history", "live", "old", "other_command", "human"]
 )
-async def test_private_bot_busy_reply_recovery(delivery, config_source, monkeypatch):
+async def test_private_bot_busy_reply_recovery(
+    delivery, config_source, monkeypatch, fake_flow_clock
+):
     actions = [
         SendTextAction(
             text="/checkin",
@@ -72,8 +74,6 @@ async def test_private_bot_busy_reply_recovery(delivery, config_source, monkeypa
     if config_source != "actions":
         assert wait.action_node_id is None
         assert wait.retry_interval == 11
-    wait.timeout_seconds = 0.2
-    wait.retry_interval = 0.001
     monkeypatch.setattr(ExecutionGraph, "compile", lambda chat: graph)
 
     signer = UserSigner.__new__(UserSigner)

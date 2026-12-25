@@ -9,6 +9,10 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from pyrogram import raw
 
+from tests.fixtures.plugin_probes import (
+    PLUGIN_PROBES_PATH,
+    register_real_ipc_probes,
+)
 from tg_signer.core.plugin_host import PluginProcessHost
 from tg_signer.core.plugins import (
     PluginConnectionResetError,
@@ -33,127 +37,21 @@ def _make_identity(chat_id: int = 12345) -> PluginExecutionIdentity:
     )
 
 
-def _register_worker_fixtures() -> None:
-    PluginRegistry._plugins.pop("real_ipc_send_chat_action", None)
-
-    @PluginRegistry.register(
-        name="real_ipc_send_chat_action",
-        mode="active",
-        context_version=2,
-        plugin_api="2.0",
-        permissions=["message_write"],
-    )
-    async def handle_send_chat_action(ctx: PluginContext) -> bool:
-        return await ctx.send_chat_action("typing")
-
-    PluginRegistry._plugins.pop("real_ipc_permission_denied", None)
-
-    @PluginRegistry.register(
-        name="real_ipc_permission_denied",
-        mode="active",
-        context_version=2,
-        plugin_api="2.0",
-        permissions=[],
-    )
-    async def handle_permission_denied(ctx: PluginContext) -> bool:
-        return await ctx.send_chat_action("typing")
-
-    PluginRegistry._plugins.pop("real_ipc_read_chat_history", None)
-
-    @PluginRegistry.register(
-        name="real_ipc_read_chat_history",
-        mode="active",
-        context_version=2,
-        plugin_api="2.0",
-        permissions=["message_read"],
-    )
-    async def handle_read_chat_history(ctx: PluginContext) -> bool:
-        return await ctx.read_chat_history(max_id=0)
-
-    PluginRegistry._plugins.pop("real_ipc_flood_wait", None)
-
-    @PluginRegistry.register(
-        name="real_ipc_flood_wait",
-        mode="active",
-        context_version=2,
-        plugin_api="2.0",
-    )
-    async def handle_flood_wait(ctx: PluginContext) -> bool:
-        raise PluginFloodWaitError(42)
-
-    PluginRegistry._plugins.pop("real_ipc_not_supported", None)
-
-    @PluginRegistry.register(
-        name="real_ipc_not_supported",
-        mode="active",
-        context_version=2,
-        plugin_api="2.0",
-    )
-    async def handle_not_supported(ctx: PluginContext) -> bool:
-        raise PluginNotSupportedError("Action not supported on channel")
-
-    PluginRegistry._plugins.pop("real_ipc_message_not_found", None)
-
-    @PluginRegistry.register(
-        name="real_ipc_message_not_found",
-        mode="active",
-        context_version=2,
-        plugin_api="2.0",
-    )
-    async def handle_message_not_found(ctx: PluginContext) -> bool:
-        raise PluginMessageNotFoundError("Target message 999 deleted")
-
-    PluginRegistry._plugins.pop("real_ipc_timeout_err", None)
-
-    @PluginRegistry.register(
-        name="real_ipc_timeout_err",
-        mode="active",
-        context_version=2,
-        plugin_api="2.0",
-    )
-    async def handle_timeout_err(ctx: PluginContext) -> bool:
-        raise PluginTimeoutError("Operation timed out after 15s")
-
-    PluginRegistry._plugins.pop("real_ipc_request_web_view", None)
-
-    @PluginRegistry.register(
-        name="real_ipc_request_web_view",
-        mode="active",
-        context_version=2,
-        plugin_api="2.0",
-        permissions=["web_app"],
-    )
-    async def handle_request_web_view(ctx: PluginContext) -> bool:
-        res = await ctx.request_web_view(bot_peer="test_bot", from_bot_menu=True)
-        return bool(res and res.get("query_id") == 12345)
-
-    PluginRegistry._plugins.pop("real_ipc_disconnected_err", None)
-
-    @PluginRegistry.register(
-        name="real_ipc_disconnected_err",
-        mode="active",
-        context_version=2,
-        plugin_api="2.0",
-    )
-    async def handle_disconnected_err(ctx: PluginContext) -> bool:
-        raise PluginConnectionResetError("Worker IPC pipe terminated")
-
-
-_register_worker_fixtures()
-
-
 @pytest.fixture(autouse=True)
-def clean_registry():
-    """Cleanup and re-register test plugins before and after each test."""
-    PluginRegistry.clear()
-    _register_worker_fixtures()
-    yield
-    PluginRegistry.clear()
-    _register_worker_fixtures()
+def clean_registry(isolated_plugin_registry):
+    """在隔离快照中注册探针插件，测试结束后由快照自动恢复。"""
+    register_real_ipc_probes()
+
+
+def test_real_ipc_probe_plugins_resolve_to_lightweight_fixture_module():
+    meta = PluginRegistry.get("real_ipc_send_chat_action")
+    assert meta is not None
+    assert meta.source_path is not None
+    assert Path(meta.source_path).resolve() == PLUGIN_PROBES_PATH
 
 
 @pytest.mark.asyncio
-async def test_real_subprocess_rpc_send_chat_action_success():
+async def test_real_subprocess_rpc_send_chat_action_success(plugin_host_timeout):
     """Test real subprocess worker calls send_chat_action via IPC and host dispatches to mock app."""
     mock_app = MagicMock()
     mock_app.send_chat_action = AsyncMock(return_value=True)
@@ -170,7 +68,7 @@ async def test_real_subprocess_rpc_send_chat_action_success():
     host = PluginProcessHost(
         plugin_name="real_ipc_send_chat_action",
         ctx=ctx,
-        timeout=10.0,
+        timeout=plugin_host_timeout,
     )
 
     result = await host.execute()
@@ -182,7 +80,9 @@ async def test_real_subprocess_rpc_send_chat_action_success():
 
 
 @pytest.mark.asyncio
-async def test_real_subprocess_rpc_permission_denied_raises_typed_error():
+async def test_real_subprocess_rpc_permission_denied_raises_typed_error(
+    plugin_host_timeout,
+):
     """Test real subprocess worker with empty permissions calling send_chat_action fails with permission error."""
     mock_app = MagicMock()
     mock_app.send_chat_action = AsyncMock(return_value=True)
@@ -199,7 +99,7 @@ async def test_real_subprocess_rpc_permission_denied_raises_typed_error():
     host = PluginProcessHost(
         plugin_name="real_ipc_permission_denied",
         ctx=ctx,
-        timeout=10.0,
+        timeout=plugin_host_timeout,
     )
 
     with pytest.raises(PluginPermissionDeniedError) as exc_info:
@@ -211,7 +111,7 @@ async def test_real_subprocess_rpc_permission_denied_raises_typed_error():
 
 
 @pytest.mark.asyncio
-async def test_real_subprocess_rpc_read_chat_history_success():
+async def test_real_subprocess_rpc_read_chat_history_success(plugin_host_timeout):
     """Test real subprocess worker calls read_chat_history via IPC and host dispatches to mock app."""
     mock_app = MagicMock()
     mock_app.read_chat_history = AsyncMock(return_value=True)
@@ -228,7 +128,7 @@ async def test_real_subprocess_rpc_read_chat_history_success():
     host = PluginProcessHost(
         plugin_name="real_ipc_read_chat_history",
         ctx=ctx,
-        timeout=10.0,
+        timeout=plugin_host_timeout,
     )
 
     result = await host.execute()
@@ -237,7 +137,9 @@ async def test_real_subprocess_rpc_read_chat_history_success():
 
 
 @pytest.mark.asyncio
-async def test_real_subprocess_community_plugin_dice_roller(monkeypatch):
+async def test_real_subprocess_community_plugin_dice_roller(
+    monkeypatch, plugin_host_timeout
+):
     """Test real community plugin (dice_roller) executes in subprocess with IPC reply."""
     community_dir = Path(__file__).resolve().parent.parent / "community_plugins"
     if not community_dir.is_dir():
@@ -269,7 +171,7 @@ async def test_real_subprocess_community_plugin_dice_roller(monkeypatch):
     host = PluginProcessHost(
         plugin_name="dice_roller",
         ctx=ctx,
-        timeout=10.0,
+        timeout=plugin_host_timeout,
         trigger_type="reactive",
     )
 
@@ -283,7 +185,9 @@ async def test_real_subprocess_community_plugin_dice_roller(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_real_subprocess_worker_reconstructs_typed_exceptions():
+async def test_real_subprocess_worker_reconstructs_typed_exceptions(
+    plugin_host_timeout,
+):
     """Verify all 5 other typed exceptions from subprocess worker are reconstructed as typed instances on host."""
     cases = [
         ("real_ipc_flood_wait", PluginFloodWaitError, lambda exc: exc.seconds == 42),
@@ -318,7 +222,9 @@ async def test_real_subprocess_worker_reconstructs_typed_exceptions():
             context_version=2,
             logger=MagicMock(spec=["log"]),
         )
-        host = PluginProcessHost(plugin_name=plugin_name, ctx=ctx, timeout=5.0)
+        host = PluginProcessHost(
+            plugin_name=plugin_name, ctx=ctx, timeout=plugin_host_timeout
+        )
         with pytest.raises(expected_cls) as exc_info:
             await host.execute()
         assert isinstance(exc_info.value, expected_cls), (
@@ -330,7 +236,9 @@ async def test_real_subprocess_worker_reconstructs_typed_exceptions():
 
 
 @pytest.mark.asyncio
-async def test_production_runtime_path_propagates_typed_exceptions_and_marks_attempted_receipt_unknown():
+async def test_production_runtime_path_propagates_typed_exceptions_and_marks_attempted_receipt_unknown(
+    plugin_host_timeout,
+):
     """生产路径端到端测试（不使用测试替身，使用默认 SubprocessPluginAdapter）：
     构造真实子进程分别抛出 flood_wait / permission_denied / IPC断开 三种情况，
     断言 signer_actions 拿到的是对应的 typed 异常（isinstance），
@@ -404,7 +312,7 @@ async def test_production_runtime_path_propagates_typed_exceptions_and_marks_att
             mock_msg = MagicMock()
             mock_msg.text = "test_trigger"
             return await self._dispatch_reactive_plugin_message(
-                action, chat, mock_msg, eff_timeout=5.0
+                action, chat, mock_msg, eff_timeout=plugin_host_timeout
             )
 
     for plugin_name, expected_cls, check_fn in cases:
@@ -417,7 +325,7 @@ async def test_production_runtime_path_propagates_typed_exceptions_and_marks_att
         mock_msg.text = "trigger"
         with pytest.raises(expected_cls) as exc_info:
             await signer._dispatch_reactive_plugin_message(
-                action, chat, mock_msg, eff_timeout=5.0
+                action, chat, mock_msg, eff_timeout=plugin_host_timeout
             )
         assert isinstance(exc_info.value, expected_cls)
         assert check_fn(exc_info.value)
@@ -451,7 +359,7 @@ async def test_production_runtime_path_propagates_typed_exceptions_and_marks_att
 
 
 @pytest.mark.asyncio
-async def test_real_subprocess_rpc_request_web_view_success():
+async def test_real_subprocess_rpc_request_web_view_success(plugin_host_timeout):
     """Test real subprocess worker calls request_web_view via IPC and host dispatches to mock app."""
     mock_app = MagicMock()
     mock_app.resolve_peer = AsyncMock(
@@ -481,7 +389,7 @@ async def test_real_subprocess_rpc_request_web_view_success():
     host = PluginProcessHost(
         plugin_name="real_ipc_request_web_view",
         ctx=ctx,
-        timeout=10.0,
+        timeout=plugin_host_timeout,
     )
 
     result = await host.execute()

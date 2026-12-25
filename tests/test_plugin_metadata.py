@@ -5,8 +5,7 @@ from pathlib import Path
 from tg_signer.core.plugins import PluginContext, PluginRegistry
 
 
-def test_plugin_metadata_explicit_decorator():
-    PluginRegistry.clear()
+def test_plugin_metadata_explicit_decorator(isolated_plugin_registry):
 
     @PluginRegistry.register(
         name="test_meta_explicit",
@@ -25,8 +24,7 @@ def test_plugin_metadata_explicit_decorator():
     assert meta.author == "Alice"
 
 
-def test_plugin_metadata_module_globals():
-    PluginRegistry.clear()
+def test_plugin_metadata_module_globals(isolated_plugin_registry):
     with tempfile.TemporaryDirectory() as tmp_dir:
         plugin_file = Path(tmp_dir) / "sample_globals.py"
         plugin_file.write_text(
@@ -52,8 +50,7 @@ async def handle_sample(ctx: PluginContext):
         assert meta.author == "Bob Developer"
 
 
-def test_plugin_metadata_fallback_to_defaults_and_mtime():
-    PluginRegistry.clear()
+def test_plugin_metadata_fallback_to_defaults_and_mtime(isolated_plugin_registry):
     with tempfile.TemporaryDirectory() as tmp_dir:
         plugin_file = Path(tmp_dir) / "sample_mtime.py"
         plugin_file.write_text(
@@ -80,8 +77,7 @@ async def handle_sample(ctx: PluginContext):
         assert meta.updated_at == now_str
 
 
-def test_plugin_metadata_priority_decorator_over_globals():
-    PluginRegistry.clear()
+def test_plugin_metadata_priority_decorator_over_globals(isolated_plugin_registry):
     with tempfile.TemporaryDirectory() as tmp_dir:
         plugin_file = Path(tmp_dir) / "sample_priority.py"
         plugin_file.write_text(

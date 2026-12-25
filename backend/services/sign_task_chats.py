@@ -508,7 +508,7 @@ async def cleanup_invalid_session_and_chat_cache(
             code="SESSION_INVALID",
             needs_relogin=True,
         )
-        tg_service._accounts_cache = None
+        tg_service.invalidate_accounts_cache()
     except Exception as e:
         _fetch_logger.warning(
             "安全备份清理无效 Session 失败 account=%s: %s", account_name, e

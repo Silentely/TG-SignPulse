@@ -48,16 +48,28 @@ _GRAPH_ACTION_TYPES = {
 }
 
 
-def _copy_action_with(action: Any, **updates: Any) -> Any:
+def copy_action_with(action: Any, **updates: Any) -> Any:
+    """浅拷贝动作对象并应用字段更新，兼容 Pydantic v2/v1 与普通对象。"""
+    if hasattr(action, "model_copy"):
+        try:
+            return action.model_copy(update=updates)
+        except Exception:
+            pass
     if hasattr(action, "copy"):
         try:
             return action.copy(update=updates)
         except Exception:
             pass
-    cloned = copy.copy(action)
-    for k, v in updates.items():
-        setattr(cloned, k, v)
-    return cloned
+    try:
+        cloned = copy.copy(action)
+        for k, v in updates.items():
+            setattr(cloned, k, v)
+        return cloned
+    except Exception:
+        return action
+
+
+_copy_action_with = copy_action_with
 
 
 class TelegramNodeExecutor:

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
+from backend.infrastructure.persistence.time_utils import utc_now as _utc_now
 from backend.models.sign_task import (
     SignTaskHistoryModel,
     SignTaskModel,
@@ -13,10 +14,6 @@ from backend.models.sign_task import (
     cas_update_sign_task,
 )
 from backend.models.wildcard_tombstone import WildcardTombstoneModel
-
-
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 class TaskRepository:

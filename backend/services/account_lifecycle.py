@@ -442,7 +442,7 @@ async def apply_account_change_plan(
             if original_profile is not None:
                 store["accounts"][plan.old_name] = original_profile
             tg_session._save_account_store(store)
-            telegram._accounts_cache = None
+            telegram.invalidate_accounts_cache()
             tasks._refresh_tasks_cache_after_write()
             try:
                 await _sync_runtime(monitor)
@@ -453,7 +453,7 @@ async def apply_account_change_plan(
                 )
             shutil.rmtree(staging)
             raise
-        telegram._accounts_cache = None
+        telegram.invalidate_accounts_cache()
         if plan.operation == "rename":
             telegram._rename_pending_login_records(plan.old_name, plan.new_name)
         else:

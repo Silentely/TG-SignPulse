@@ -925,7 +925,7 @@ class AITools:
         if thinking_disabled:
             payload["chat_template_kwargs"] = {"enable_thinking": False}
         body = await self._cloudflare_post_with_model_agreement(url, payload)
-        from tg_signer.core.ai_failover import (
+        from tg_signer.ai_failover import (
             AIProviderResponseError,
             normalize_ai_response,
         )
@@ -1983,7 +1983,7 @@ class AITools:
         max_tokens: int,
         expect_json: bool,
     ):
-        from tg_signer.core.ai_failover import (
+        from tg_signer.ai_failover import (
             AIAllProvidersFailedError,
             AIProviderManager,
             as_attribute_object,
@@ -2039,7 +2039,7 @@ class AITools:
 
         复用截断翻倍 max_tokens 重试策略，重试耗尽仍被截断时抛出 AIResponseTruncatedError。
         """
-        from tg_signer.core.ai_failover import (
+        from tg_signer.ai_failover import (
             AIProviderManager,
             ProviderConfig,
             as_attribute_object,
@@ -2179,7 +2179,7 @@ class AITools:
                 max_tokens=max_tokens,
                 temperature=temperature,
             )
-            from tg_signer.core.ai_failover import (
+            from tg_signer.ai_failover import (
                 as_attribute_object,
                 normalize_ai_response,
             )

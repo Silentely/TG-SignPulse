@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import and_, func
 from sqlalchemy.orm import Session, defer
 
+from backend.infrastructure.persistence.time_utils import utc_now as _utc_now
 from backend.models.execution import (
     FlowCheckpointModel,
     FlowOperationIntentModel,
@@ -21,10 +22,6 @@ from tg_signer.core.flow_durable import (
     validate_status_transition,
 )
 from tg_signer.core.operation_receipts import OperationAttemptState
-
-
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 class ExecutionRepository:

@@ -4,7 +4,7 @@ import json
 from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -43,8 +43,11 @@ def resources(tmp_path, monkeypatch):
     set_account_profile("alice", remark="keep")
     telegram = SimpleNamespace(
         session_dir=session,
-        _accounts_cache=None,
+        _accounts_cache=[{"name": "alice"}],
         _rename_pending_login_records=lambda *a: None,
+    )
+    telegram.invalidate_accounts_cache = MagicMock(
+        side_effect=lambda: setattr(telegram, "_accounts_cache", None)
     )
     tasks = SimpleNamespace(
         signs_dir=signs,
@@ -69,7 +72,7 @@ def resources(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_preview_delete_retains_history_removes_runnable_resources(resources):
-    root, _, _ = resources
+    root, telegram, _ = resources
     plan = await lifecycle.build_account_change_plan("alice", "delete")
     assert plan.affected_tasks[0]["name"] == "daily"
     assert plan.affected_monitors == ["alice/daily"]
@@ -79,6 +82,8 @@ async def test_preview_delete_retains_history_removes_runnable_resources(resourc
     json.dumps(asdict(plan))
     result = await lifecycle.apply_account_change_plan(plan)
     assert result["success"]
+    telegram.invalidate_accounts_cache.assert_called_once()
+    assert telegram._accounts_cache is None
     assert not (root / "signs/alice").exists()
     assert not (root / "sessions/alice.session").exists()
     assert (root / "history/alice__daily.json").exists()
@@ -102,7 +107,7 @@ async def test_stale_and_tampered_plan_rejected(resources):
 async def test_rename_failure_restores_sessions_profile_and_configs(
     resources, monkeypatch
 ):
-    root, _, _ = resources
+    root, telegram, _ = resources
     plan = await lifecycle.build_account_change_plan("alice", "rename", "bob")
     monkeypatch.setattr(
         lifecycle,
@@ -111,6 +116,8 @@ async def test_rename_failure_restores_sessions_profile_and_configs(
     )
     with pytest.raises(RuntimeError, match="injected"):
         await lifecycle.apply_account_change_plan(plan)
+    telegram.invalidate_accounts_cache.assert_called_once()
+    assert telegram._accounts_cache is None
     assert (root / "sessions/alice.session").exists()
     assert not (root / "sessions/bob.session").exists()
     assert (

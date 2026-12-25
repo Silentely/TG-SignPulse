@@ -51,10 +51,8 @@ class _CaptureLogger:
 
 
 @pytest.fixture(autouse=True)
-def _clean_registry():
-    PluginRegistry.clear()
+def _clean_registry(isolated_plugin_registry):
     yield
-    PluginRegistry.clear()
 
 
 def test_group_keepalive_manifest_validates_against_community_schema_and_loads_main_py():
