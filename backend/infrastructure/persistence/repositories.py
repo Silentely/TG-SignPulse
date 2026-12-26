@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, List, Optional, Tuple
 
+from sqlalchemy import tuple_
 from sqlalchemy.orm import Session
 
 from backend.infrastructure.persistence.time_utils import utc_now as _utc_now
@@ -230,13 +231,23 @@ class TaskHistoryRepository:
         status: Optional[str] = None,
         limit: int = 50,
         offset: int = 0,
+        before: tuple[datetime, int] | None = None,
     ) -> List[SignTaskHistoryModel]:
+        """`before` 接受上一页最后一行的 `(executed_at, id)`，边界不包含该行。"""
+        if before is not None and (offset != 0 or limit <= 0):
+            raise ValueError("游标分页要求 offset 为 0 且 limit 大于 0")
+
         query = self._filtered_query(
             account_name=account_name, task_name=task_name, status=status
         ).order_by(
             SignTaskHistoryModel.executed_at.desc(),
             SignTaskHistoryModel.id.desc(),
         )
+        if before is not None:
+            query = query.filter(
+                tuple_(SignTaskHistoryModel.executed_at, SignTaskHistoryModel.id)
+                < before
+            )
         if offset > 0:
             query = query.offset(offset)
         if limit > 0:

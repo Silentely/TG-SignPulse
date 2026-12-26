@@ -69,8 +69,17 @@ class ExecutionQueueRepository:
         )
 
     def list_recent_metadata(
-        self, *, status: Optional[QueueJobStatus], limit: int, offset: int
+        self,
+        *,
+        status: Optional[QueueJobStatus],
+        limit: int,
+        offset: int = 0,
+        before_id: int | None = None,
     ) -> List[ExecutionQueueItemModel]:
+        """`before_id` 接受上一页最后一行的主键，边界不包含该行。"""
+        if before_id is not None and (offset != 0 or limit <= 0):
+            raise ValueError("游标分页要求 offset 为 0 且 limit 大于 0")
+
         query = self._session.query(ExecutionQueueItemModel).options(
             defer(ExecutionQueueItemModel.payload_json, raiseload=True),
             defer(ExecutionQueueItemModel.error_message, raiseload=True),
@@ -80,12 +89,12 @@ class ExecutionQueueRepository:
         )
         if status is not None:
             query = query.filter(ExecutionQueueItemModel.status == status.value)
-        return (
-            query.order_by(ExecutionQueueItemModel.id.desc())
-            .offset(offset)
-            .limit(limit)
-            .all()
-        )
+        query = query.order_by(ExecutionQueueItemModel.id.desc())
+        if before_id is not None:
+            query = query.filter(ExecutionQueueItemModel.id < before_id)
+        elif offset:
+            query = query.offset(offset)
+        return query.limit(limit).all()
 
     def find_active_by_idempotency_key(
         self, idempotency_key: str

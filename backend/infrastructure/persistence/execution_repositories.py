@@ -4,7 +4,7 @@ import json
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import and_, func
+from sqlalchemy import and_, func, tuple_
 from sqlalchemy.orm import Session, defer
 
 from backend.infrastructure.persistence.time_utils import utc_now as _utc_now
@@ -144,7 +144,12 @@ class ExecutionRepository:
         limit: int = 50,
         offset: int = 0,
         metadata_only: bool = False,
+        before: tuple[datetime, int] | None = None,
     ) -> List[FlowRunModel]:
+        """`before` 接受上一页最后一行的 `(created_at, id)`，边界不包含该行。"""
+        if before is not None and (offset != 0 or limit <= 0):
+            raise ValueError("游标分页要求 offset 为 0 且 limit 大于 0")
+
         query = self._query_runs(metadata_only=metadata_only)
         if account_name is not None:
             query = query.filter(FlowRunModel.account_name == account_name)
@@ -157,6 +162,10 @@ class ExecutionRepository:
                 else str(execution_status)
             )
             query = query.filter(FlowRunModel.execution_status == status_val)
+        if before is not None:
+            query = query.filter(
+                tuple_(FlowRunModel.created_at, FlowRunModel.id) < before
+            )
         query = query.order_by(FlowRunModel.created_at.desc(), FlowRunModel.id.desc())
         if offset > 0:
             query = query.offset(offset)

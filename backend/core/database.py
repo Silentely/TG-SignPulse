@@ -16,7 +16,7 @@ logger = logging.getLogger("backend.database")
 Base = declarative_base()
 
 # 当前代码期望的数据库 schema 版本。新增结构变更时递增版本号并追加迁移函数。
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 _engine: Optional[Engine] = None
 _SessionLocal: Optional[sessionmaker] = None
@@ -198,6 +198,25 @@ def _migrate_to_v6(conn: Connection) -> None:
     PasskeyCredential.__table__.create(bind=conn, checkfirst=True)
 
 
+def _migrate_to_v7(conn: Connection) -> None:
+    """补齐运行记录和签到历史按时间、主键倒序分页所需的索引。"""
+    from backend.models.execution import FlowRunModel
+    from backend.models.sign_task import SignTaskHistoryModel
+
+    # 独立迁移旧库时可能尚未执行 create_all。
+    for model in (FlowRunModel, SignTaskHistoryModel):
+        model.__table__.create(bind=conn, checkfirst=True)
+    for statement in (
+        "CREATE INDEX IF NOT EXISTS ix_flow_runs_created_id "
+        "ON flow_runs (created_at, id)",
+        "CREATE INDEX IF NOT EXISTS ix_flow_runs_status_created_id "
+        "ON flow_runs (execution_status, created_at, id)",
+        "CREATE INDEX IF NOT EXISTS ix_history_executed_id "
+        "ON sign_task_histories (executed_at, id)",
+    ):
+        conn.execute(text(statement))
+
+
 # 版本号 -> 迁移函数。必须连续覆盖 1..SCHEMA_VERSION，缺失时启动报错。
 MIGRATIONS: dict[int, Callable[[Connection], None]] = {
     1: _migrate_to_v1,
@@ -206,6 +225,7 @@ MIGRATIONS: dict[int, Callable[[Connection], None]] = {
     4: _migrate_to_v4,
     5: _migrate_to_v5,
     6: _migrate_to_v6,
+    7: _migrate_to_v7,
 }
 
 _SCHEMA_VERSION_DDL = """

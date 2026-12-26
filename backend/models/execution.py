@@ -41,6 +41,8 @@ class FlowRunModel(Base):
     __table_args__ = (
         Index("ix_flow_runs_account_status", "account_name", "execution_status"),
         Index("ix_flow_runs_task_created", "account_name", "task_name", "created_at"),
+        Index("ix_flow_runs_created_id", "created_at", "id"),
+        Index("ix_flow_runs_status_created_id", "execution_status", "created_at", "id"),
     )
 
 

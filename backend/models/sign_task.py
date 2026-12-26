@@ -58,6 +58,7 @@ class SignTaskHistoryModel(Base):
 
     __table_args__ = (
         Index("ix_history_lookup", "account_name", "task_name", "executed_at"),
+        Index("ix_history_executed_id", "executed_at", "id"),
     )
 
 

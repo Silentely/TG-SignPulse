@@ -137,7 +137,7 @@
 | 层 | 模块 | 接线程度 |
 |---|---|---|
 | Runtime Foundation | `tg_signer/runtime/`（`RuntimeContext`、`TaskSupervisor`、`RuntimeLifecycle`、`ResourceManager`、`RunManager`、`ErrorClassifier`、`CancellationToken`、`RuntimeDiagnostics`、`RuntimeSettingsProvider`） | **已接入**启动/关闭、后台任务监督、事件循环延迟与资源释放；`RuntimeSettingsProvider` 仅预留 |
-| Unified Persistence | `backend/infrastructure/persistence/`（`UnitOfWork` + 8 类 Repository、`PersistenceBridge`、九阶段 `StorageMigrationOrchestrator`） | **部分接入**：通配墓碑走 ORM；任务/历史 JSON 主写 + ORM 镜像；数据库 schema 已演进至 `SCHEMA_VERSION=6` |
+| Unified Persistence | `backend/infrastructure/persistence/`（`UnitOfWork` + 8 类 Repository、`PersistenceBridge`、九阶段 `StorageMigrationOrchestrator`） | **部分接入**：通配墓碑走 ORM；任务/历史 JSON 主写 + ORM 镜像；数据库 schema 已演进至 `SCHEMA_VERSION=7` |
 | Durable PulseFlow | `tg_signer/core/flow_durable.py`、`flow_checkpoint_adapter.py`、`flow_side_effects.py`、`flow_durable_binding.py`、`backend/services/durable_execution.py`、`flow_wait_scheduler.py` | **已接入（Worker 默认，可回退）**：队列 Worker 默认走持久检查点与 Intent/Receipt/`UNCERTAIN` 熔断，`durable_execution_enabled=false` 可回退；`DurableWaitScheduler` 仍为组件级（长等待占用默认 Worker 槽位与账号锁） |
 | Telegram Gateway | `tg_signer/core/gateway/`（`TelegramGateway`、`SessionManager`、`AccountActor`、`RateLimitManager`、`PeerResolver`、`KurigramAdapter`、`UpdateDispatcher`） | **已接入（默认执行路径，可回退）**：签到、PulseFlow 与关键词监听在既有引用计数连接内借用 `AccountActor`；`gateway_enabled=false` 或绑定失败回退直连；`UpdateDispatcher` 监听接入仍为组件级 |
 | Persistent Queue & Scheduler | `backend/infrastructure/queue/`、`backend/services/execution_queue_runtime.py`、`backend/scheduler/{schedule_planner,coordinator,trigger_idempotency}.py` | **已接入（可回退）**：调度触发入队、Fencing Worker 消费；开关关闭或 Worker 不可用时回退 APScheduler 直接派发；`PersistentSchedulePlanner` 仍为组件级 |

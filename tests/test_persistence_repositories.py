@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
@@ -12,6 +12,8 @@ from backend.infrastructure.persistence import (
     is_sqlite_busy_error,
     run_with_sqlite_retry,
 )
+from backend.infrastructure.persistence.queue_repositories import QueueJobStatus
+from tg_signer.core.flow_durable import ExecutionStatus, build_execution_snapshot
 
 
 @pytest.fixture
@@ -147,6 +149,102 @@ def test_history_and_migration_ledger_repositories(session_factory):
         assert len(items) == 1
         assert items[0].source_sha256 == "abc123"
         uow.commit()
+
+
+@pytest.mark.parametrize(
+    ("repository", "cursor_arg", "timestamp_field"),
+    [
+        ("histories", "before", "executed_at"),
+        ("executions", "before", "created_at"),
+        ("queue", "before_id", None),
+    ],
+)
+def test_repository_cursor_pagination(
+    session_factory, repository, cursor_arg, timestamp_field
+):
+    now = datetime(2026, 12, 23, 8, 0, tzinfo=timezone.utc)
+    with UnitOfWork(session_factory) as uow:
+        for number in range(5):
+            key = f"run-{number}"
+            stamp = now - timedelta(days=1) if number == 0 else now
+            if repository == "histories":
+                uow.histories.record(
+                    key,
+                    "acc",
+                    "daily",
+                    status="success" if number != 2 else "failed",
+                    executed_at=stamp,
+                )
+            elif repository == "executions":
+                snapshot = build_execution_snapshot(
+                    run_id=key,
+                    account_name="acc",
+                    task_name="daily",
+                    config_revision="rev",
+                    graph_definition={"entry": "s1"},
+                )
+                uow.executions.create_run(
+                    snapshot,
+                    initial_status=(
+                        ExecutionStatus.PENDING
+                        if number != 2
+                        else ExecutionStatus.RUNNING
+                    ),
+                    now=stamp,
+                )
+            else:
+                row, _ = uow.queue.enqueue(
+                    job_id=key,
+                    account_name="acc",
+                    task_name="daily",
+                    trigger_source="scheduled",
+                    idempotency_key=key,
+                )
+                if number == 2:
+                    row.status = QueueJobStatus.SUCCEEDED.value
+        uow.commit()
+
+    with UnitOfWork(session_factory) as uow:
+        if repository == "histories":
+            list_rows = uow.histories.list_history
+            filters = {"account_name": "acc", "task_name": "daily", "status": "success"}
+            key_field = "run_id"
+            deferred = None
+        elif repository == "executions":
+            list_rows = uow.executions.list_runs
+            filters = {
+                "execution_status": ExecutionStatus.PENDING,
+                "metadata_only": True,
+            }
+            key_field = "run_id"
+            deferred = "snapshot_json"
+        else:
+            list_rows = uow.queue.list_recent_metadata
+            filters = {"status": QueueJobStatus.QUEUED}
+            key_field = "job_id"
+            deferred = "payload_json"
+
+        first = list_rows(**filters, limit=2)
+        assert [getattr(row, key_field) for row in first] == ["run-4", "run-3"]
+        last = first[-1]
+        cursor = (
+            (getattr(last, timestamp_field), last.id) if timestamp_field else last.id
+        )
+        second = list_rows(**filters, limit=2, **{cursor_arg: cursor})
+        assert [getattr(row, key_field) for row in second] == ["run-1", "run-0"]
+        assert second == list_rows(**filters, limit=2, offset=2)
+        if deferred:
+            assert all(deferred in inspect(row).unloaded for row in first + second)
+
+        last = second[-1]
+        cursor = (
+            (getattr(last, timestamp_field), last.id) if timestamp_field else last.id
+        )
+        assert list_rows(**filters, limit=2, **{cursor_arg: cursor}) == []
+        with pytest.raises(ValueError, match="offset"):
+            list_rows(**filters, limit=2, offset=1, **{cursor_arg: cursor})
+        with pytest.raises(ValueError, match="limit"):
+            list_rows(**filters, limit=0, **{cursor_arg: cursor})
 
 
 def test_uow_rollback_on_exception_and_sqlite_retry(session_factory):

@@ -8,13 +8,16 @@
 """
 
 import sqlite3
+from datetime import datetime
 
 import pytest
-from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy import create_engine, insert, inspect, select, text
 from sqlalchemy.orm import Session
 
 import backend.core.database as database
+from backend.models.execution import FlowRunModel
 from backend.models.passkey import PasskeyCredential
+from backend.models.sign_task import SignTaskHistoryModel
 from backend.models.user import User
 from backend.services.backup_archive import (
     create_backup_tarball,
@@ -145,8 +148,8 @@ def test_database_newer_than_program_is_rejected(tmp_path):
         database.run_migrations(engine)
 
 
-@pytest.mark.parametrize("supported_version", [3, 5])
-def test_schema_v6_is_rejected_by_older_program(
+@pytest.mark.parametrize("supported_version", [3, 5, 6])
+def test_schema_v7_is_rejected_by_older_program(
     tmp_path, monkeypatch, supported_version
 ):
     engine = _fresh_engine(tmp_path)
@@ -155,11 +158,11 @@ def test_schema_v6_is_rejected_by_older_program(
 
     with pytest.raises(
         RuntimeError,
-        match=rf"^数据库 schema 版本 v6 高于当前程序支持的 v{supported_version}，请升级程序版本后再启动$",
+        match=rf"^数据库 schema 版本 v7 高于当前程序支持的 v{supported_version}，请升级程序版本后再启动$",
     ):
         database.run_migrations(engine)
 
-    assert [row[0] for row in _schema_rows(engine)] == [1, 2, 3, 4, 5, 6]
+    assert [row[0] for row in _schema_rows(engine)] == list(range(1, 8))
     assert inspect(engine).has_table("passkey_credentials")
 
 
@@ -406,7 +409,7 @@ def test_v3_database_upgrades_to_current_preserving_synthetic_data(tmp_path):
     assert "flow_debug_sessions" in inspector.get_table_names()
     columns = {col["name"] for col in inspector.get_columns("users")}
     assert "totp_recovery_codes" in columns
-    assert [int(row[0]) for row in _schema_rows(engine)] == [1, 2, 3, 4, 5, 6]
+    assert [int(row[0]) for row in _schema_rows(engine)] == list(range(1, 8))
     with engine.connect() as conn:
         user = conn.execute(
             text(
@@ -429,7 +432,7 @@ def test_v3_database_upgrades_to_current_preserving_synthetic_data(tmp_path):
 
     # 幂等：再次启动不会重复登记版本或改动数据
     database.run_migrations(engine)
-    assert [int(row[0]) for row in _schema_rows(engine)] == [1, 2, 3, 4, 5, 6]
+    assert [int(row[0]) for row in _schema_rows(engine)] == list(range(1, 8))
     with engine.connect() as conn:
         assert (
             conn.execute(text("SELECT COUNT(*) FROM execution_queue")).scalar_one() == 1
@@ -442,7 +445,98 @@ def _upgrade_to_v5(engine, monkeypatch):
         database.run_migrations(engine)
 
 
-def test_v5_backup_restore_upgrades_to_v6_and_preserves_passkey(tmp_path, monkeypatch):
+def test_v6_upgrade_adds_seek_indexes_and_preserves_records(tmp_path, monkeypatch):
+    engine = _fresh_engine(tmp_path)
+    expected_indexes = {
+        "ix_flow_runs_created_id": ("flow_runs", ["created_at", "id"]),
+        "ix_flow_runs_status_created_id": (
+            "flow_runs",
+            ["execution_status", "created_at", "id"],
+        ),
+        "ix_history_executed_id": ("sign_task_histories", ["executed_at", "id"]),
+    }
+    inspector = inspect(engine)
+    for name, (table, columns) in expected_indexes.items():
+        assert {i["name"]: i["column_names"] for i in inspector.get_indexes(table)}[
+            name
+        ] == columns
+
+    with monkeypatch.context() as version:
+        version.setattr(database, "SCHEMA_VERSION", 6)
+        database.run_migrations(engine)
+    stamp = datetime(2026, 12, 14, 12)
+    with engine.begin() as conn:
+        for name in expected_indexes:
+            conn.execute(text(f"DROP INDEX {name}"))
+        conn.execute(
+            insert(FlowRunModel).values(
+                run_id="v6-flow",
+                account_name="fixture",
+                task_name="daily",
+                execution_status="pending",
+                snapshot_sha256="fixture",
+                snapshot_json="{}",
+                created_at=stamp,
+                updated_at=stamp,
+            )
+        )
+        conn.execute(
+            insert(SignTaskHistoryModel).values(
+                run_id="v6-history",
+                account_name="fixture",
+                task_name="daily",
+                status="success",
+                executed_at=stamp,
+            )
+        )
+        # 模拟迁移已建出一个索引，但尚未登记 v7。
+        conn.execute(
+            text("CREATE INDEX ix_flow_runs_created_id ON flow_runs (created_at, id)")
+        )
+    assert [row[0] for row in _schema_rows(engine)] == list(range(1, 7))
+
+    database.run_migrations(engine)
+    database.run_migrations(engine)
+
+    assert [row[0] for row in _schema_rows(engine)] == list(range(1, 8))
+    inspector = inspect(engine)
+    for name, (table, columns) in expected_indexes.items():
+        assert {i["name"]: i["column_names"] for i in inspector.get_indexes(table)}[
+            name
+        ] == columns
+
+    seek_queries = {
+        "ix_flow_runs_created_id": (
+            "SELECT * FROM flow_runs WHERE (created_at, id) < (:stamp, 2) "
+            "ORDER BY created_at DESC, id DESC LIMIT 10"
+        ),
+        "ix_flow_runs_status_created_id": (
+            "SELECT * FROM flow_runs WHERE execution_status = 'pending' "
+            "AND (created_at, id) < (:stamp, 2) "
+            "ORDER BY created_at DESC, id DESC LIMIT 10"
+        ),
+        "ix_history_executed_id": (
+            "SELECT * FROM sign_task_histories WHERE (executed_at, id) < (:stamp, 2) "
+            "ORDER BY executed_at DESC, id DESC LIMIT 10"
+        ),
+    }
+    with engine.connect() as conn:
+        assert conn.execute(select(FlowRunModel.run_id)).scalar_one() == "v6-flow"
+        assert (
+            conn.execute(select(SignTaskHistoryModel.run_id)).scalar_one()
+            == "v6-history"
+        )
+        for index, query in seek_queries.items():
+            steps = conn.execute(
+                text(f"EXPLAIN QUERY PLAN {query}"),
+                {"stamp": "2026-12-14 12:00:00.000000"},
+            )
+            plan = [row[3] for row in steps]
+            assert any("SEARCH" in step and index in step for step in plan)
+            assert not any("TEMP B-TREE" in step for step in plan)
+
+
+def test_v5_backup_restore_upgrades_to_v7_and_preserves_passkey(tmp_path, monkeypatch):
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     engine = _v3_engine_with_fixtures(data_dir, "db.sqlite")
@@ -457,7 +551,7 @@ def test_v5_backup_restore_upgrades_to_v6_and_preserves_passkey(tmp_path, monkey
     assert extract_backup_archive(v5_backup, upgraded_dir) == 1
     upgraded = create_engine(f"sqlite:///{upgraded_dir / 'db.sqlite'}")
     database.run_migrations(upgraded)
-    assert [row[0] for row in _schema_rows(upgraded)] == [1, 2, 3, 4, 5, 6]
+    assert [row[0] for row in _schema_rows(upgraded)] == list(range(1, 8))
     with Session(upgraded) as session:
         user = session.execute(
             select(User).where(User.username == "fixture_v3_user")
@@ -483,13 +577,13 @@ def test_v5_backup_restore_upgrades_to_v6_and_preserves_passkey(tmp_path, monkey
         conn.execute(text("DELETE FROM schema_version WHERE version=6"))
     database.run_migrations(upgraded)
     database.run_migrations(upgraded)
-    assert [row[0] for row in _schema_rows(upgraded)] == [1, 2, 3, 4, 5, 6]
+    assert [row[0] for row in _schema_rows(upgraded)] == list(range(1, 8))
 
-    v6_backup = create_backup_tarball(
-        upgraded_dir, tmp_path / "v6.tar.gz", paths=["db.sqlite"]
+    v7_backup = create_backup_tarball(
+        upgraded_dir, tmp_path / "v7.tar.gz", paths=["db.sqlite"]
     )
     restored_dir = tmp_path / "restored"
-    assert extract_backup_archive(v6_backup, restored_dir) == 1
+    assert extract_backup_archive(v7_backup, restored_dir) == 1
     restored = create_engine(f"sqlite:///{restored_dir / 'db.sqlite'}")
     database.run_migrations(restored)
     with Session(restored) as session:
