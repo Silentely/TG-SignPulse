@@ -639,16 +639,19 @@ async def on_startup() -> None:
     app.state.execution_worker_status = queue_status
 
     async def _close_semantic_runtime_if_active() -> None:
-        from backend.services.semantic.runtime import get_active_semantic_runtime
+        from backend.services.semantic.runtime import close_all_semantic_runtimes
 
-        active_semantic = get_active_semantic_runtime()
-        if active_semantic is not None:
-            await active_semantic.close()
+        await close_all_semantic_runtimes()
 
     async def _close_monitor_http_if_active() -> None:
         from tg_signer.core.monitor import close_monitor_http_client
 
         await close_monitor_http_client()
+
+    async def _close_event_bus_if_active() -> None:
+        from tg_signer.runtime.events import get_event_bus
+
+        await get_event_bus().close()
 
     runtime_ctx.resources.register(
         "monitor_http_client", _close_monitor_http_if_active, timeout=5.0
@@ -656,6 +659,7 @@ async def on_startup() -> None:
     runtime_ctx.resources.register(
         "semantic_runtime", _close_semantic_runtime_if_active, timeout=5.0
     )
+    runtime_ctx.resources.register("event_bus", _close_event_bus_if_active, timeout=5.0)
 
     # 启动内存监控后台任务（阈值可通过 MEMORY_THRESHOLD_MB 覆盖）
     app.state.memory_monitor_task = runtime_ctx.supervisor.spawn(
@@ -1019,15 +1023,50 @@ async def on_shutdown() -> None:
             log.exception("Plugin worker processes cleanup failed")
 
         # 统一收尾剩余受监督后台任务（延迟清理/后台 Job 等）并释放已注册资源
-        # （包括 SemanticRuntime 与 monitor_http_client）
+        # （包括 SemanticRuntime、EventBus 与 monitor_http_client）
         try:
             from tg_signer.runtime import get_runtime_context
 
             runtime_ctx = get_runtime_context()
-            await runtime_ctx.lifecycle.shutdown(task_timeout=5.0)
+            shutdown_result = await runtime_ctx.lifecycle.shutdown(task_timeout=5.0)
+            supervisor_res = (shutdown_result or {}).get("supervisor") or {}
+            remaining = int(supervisor_res.get("remaining", 0) or 0)
+            if remaining > 0:
+                pending_names = [
+                    item["name"]
+                    for item in runtime_ctx.supervisor.snapshot()
+                    if not item.get("done")
+                ]
+                log.warning(
+                    "Runtime shutdown left %d remaining supervised task(s): %s",
+                    remaining,
+                    pending_names,
+                )
+                # reset 前做一次短时二次收敛，不阻塞停机
+                second_res = await runtime_ctx.supervisor.shutdown(timeout=1.0)
+                still_remaining = int((second_res or {}).get("remaining", 0) or 0)
+                if still_remaining > 0:
+                    still_names = [
+                        item["name"]
+                        for item in runtime_ctx.supervisor.snapshot()
+                        if not item.get("done")
+                    ]
+                    log.warning(
+                        "Runtime shutdown still has %d supervised task(s) before reset: %s",
+                        still_remaining,
+                        still_names,
+                    )
             runtime_ctx.supervisor.reset()
         except Exception:
             log.exception("Runtime lifecycle shutdown failed")
+
+        # 兜底排空全局事件总线消费者（即使未经过 on_startup 注册 resource）
+        try:
+            from tg_signer.runtime.events import get_event_bus
+
+            await get_event_bus().close()
+        except Exception:
+            log.exception("Event bus shutdown failed")
 
         # 受监督任务停止后再释放 Gateway 借用绑定与 Actor，避免已取消任务
         # 在注册表清空后重新创建一套无人关闭的运行时。

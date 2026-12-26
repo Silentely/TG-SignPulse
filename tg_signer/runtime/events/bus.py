@@ -273,6 +273,7 @@ class ModularEventBus:
         self._clock = clock
         self._lock = threading.Lock()
         self._subscriptions: Dict[str, EventSubscription] = {}
+        self._pending_worker_tasks: Set[asyncio.Task[Any]] = set()
         self._dedup_cache: collections.OrderedDict[str, float] = (
             collections.OrderedDict()
         )
@@ -402,9 +403,16 @@ class ModularEventBus:
             except asyncio.CancelledError:
                 return
 
-        sub._worker_task = loop.create_task(
-            _consumer_loop(), name=f"event-sub:{sub.name}"
-        )
+        task = loop.create_task(_consumer_loop(), name=f"event-sub:{sub.name}")
+        sub._worker_task = task
+        with self._lock:
+            self._pending_worker_tasks.add(task)
+
+        def _on_worker_done(done: asyncio.Task[Any]) -> None:
+            with self._lock:
+                self._pending_worker_tasks.discard(done)
+
+        task.add_done_callback(_on_worker_done)
         return sub
 
     def unsubscribe(self, subscription: EventSubscription) -> None:
@@ -523,6 +531,25 @@ class ModularEventBus:
             subs = list(self._subscriptions.values())
         for sub in subs:
             await sub.aclose()
+        try:
+            current_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            current_loop = None
+        with self._lock:
+            pending = [
+                t
+                for t in list(self._pending_worker_tasks)
+                if not t.done()
+                and (current_loop is None or t.get_loop() is current_loop)
+            ]
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        with self._lock:
+            for task in list(self._pending_worker_tasks):
+                if task.done():
+                    self._pending_worker_tasks.discard(task)
 
 
 _default_event_bus: Optional[ModularEventBus] = None

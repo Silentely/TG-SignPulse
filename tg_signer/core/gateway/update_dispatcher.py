@@ -358,6 +358,7 @@ class UpdateDispatcher:
         self._max_history_keys = int(max_history_keys)
         self._lock = threading.Lock()
         self._subscriptions: Dict[str, UpdateSubscription] = {}
+        self._pending_worker_tasks: Set[asyncio.Task[Any]] = set()
         self._history: Dict[
             Tuple[str, Optional[int], Optional[int]], List[UpdateEvent]
         ] = {}
@@ -466,7 +467,16 @@ class UpdateDispatcher:
             except asyncio.CancelledError:
                 return
 
-        sub._worker_task = loop.create_task(_worker(), name=f"tg-upd:{sub.name}")
+        task = loop.create_task(_worker(), name=f"tg-upd:{sub.name}")
+        sub._worker_task = task
+        with self._lock:
+            self._pending_worker_tasks.add(task)
+
+        def _on_worker_done(done: asyncio.Task[Any]) -> None:
+            with self._lock:
+                self._pending_worker_tasks.discard(done)
+
+        task.add_done_callback(_on_worker_done)
         return sub
 
     def bridge_to_flow_bus(
@@ -729,6 +739,25 @@ class UpdateDispatcher:
             attached = list(self._attached_clients.keys())
         for sub in subs:
             await sub.aclose()
+        try:
+            current_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            current_loop = None
+        with self._lock:
+            pending = [
+                t
+                for t in list(self._pending_worker_tasks)
+                if not t.done()
+                and (current_loop is None or t.get_loop() is current_loop)
+            ]
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        with self._lock:
+            for task in list(self._pending_worker_tasks):
+                if task.done():
+                    self._pending_worker_tasks.discard(task)
         for account_name, _client_id in attached:
             with self._lock:
                 entry = self._attached_clients.pop((account_name, _client_id), None)

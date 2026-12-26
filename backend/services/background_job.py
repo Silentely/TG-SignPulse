@@ -312,14 +312,16 @@ class BackgroundJobStore:
 
         task_name = name or f"bg-job-{job_id}"
         supervisor = get_runtime_context().supervisor
-        if not supervisor.is_closing:
-            task = supervisor.spawn(
-                coro_factory(),
-                name=task_name,
-                group="background_jobs",
-                replace_existing=True,
-            )
-        else:
-            task = asyncio.create_task(coro_factory(), name=task_name)
+        if supervisor.is_closing:
+            msg = f"TaskSupervisor is shutting down; cannot start background job '{task_name}'"
+            logger.warning(msg)
+            self.mark_failed(job_id, "服务正在关闭，无法启动新的后台任务")
+            raise RuntimeError(msg)
+        task = supervisor.spawn(
+            coro_factory(),
+            name=task_name,
+            group="background_jobs",
+            replace_existing=True,
+        )
         self.attach_task(job_id, task)
         return task
