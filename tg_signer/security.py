@@ -3,8 +3,10 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import json
 import logging
 import os
+import re
 import secrets
 import stat
 import time
@@ -19,15 +21,20 @@ _logger = logging.getLogger("tg_signer.security")
 _ENCRYPTED_PREFIX = "fernet:"
 _MASKED_VALUE = "********"
 SECRET_KEY_FILENAME = ".app_secret_key"
+DEFAULT_SECRET_KEY_ID = "default"
+_KEY_ID_PATTERN = re.compile(r"[a-zA-Z0-9_-]{1,32}")
+_MAX_PREVIOUS_KEYS = 8
 
 # 默认密钥提供者：由宿主应用（backend）启动时注册，避免引擎反向依赖宿主模块
 _secret_key_provider = None
+_secret_env_provider = None
 
 
-def register_secret_key_provider(provider) -> None:
+def register_secret_key_provider(provider, *, env_provider=None) -> None:
     """注册默认密钥提供者（宿主应用注入，用于 env 缺失时的持久化密钥）。"""
-    global _secret_key_provider
+    global _secret_key_provider, _secret_env_provider
     _secret_key_provider = provider
+    _secret_env_provider = env_provider
 
 
 class SecretKeyError(RuntimeError):
@@ -222,36 +229,131 @@ def get_fernet() -> Fernet:
     return _fernet_for_secret(_read_app_secret_key())
 
 
+def _unique_keys(pairs: list[tuple[str, str]]) -> dict[str, str]:
+    keys = dict(pairs)
+    if len(keys) != len(pairs):
+        raise ValueError("duplicate key ID")
+    return keys
+
+
+class SecretKeyRing:
+    """当前数据密钥用于写入，历史数据密钥仅用于解密。"""
+
+    def __init__(self, secret: str, key_id: str, previous: dict[str, str]) -> None:
+        self.key_id = key_id
+        self._keys = {key_id: secret, **previous}
+
+    @property
+    def secrets(self) -> tuple[str, ...]:
+        """兼容没有密钥 ID 的密文，按当前、历史密钥顺序尝试。"""
+        return tuple(dict.fromkeys(self._keys.values()))
+
+    def encrypt(self, plaintext: str) -> str:
+        token = (
+            _fernet_for_secret(self._keys[self.key_id])
+            .encrypt(plaintext.encode("utf-8"))
+            .decode("ascii")
+        )
+        return f"{_ENCRYPTED_PREFIX}{self.key_id}:{token}"
+
+    def decrypt(self, value: str) -> str:
+        payload = value.removeprefix(_ENCRYPTED_PREFIX)
+        key_id, separator, token = payload.partition(":")
+        if separator:
+            if ":" in token:
+                raise InvalidToken("Invalid APP_SECRET_KEY envelope")
+            secret = self._keys.get(key_id)
+            candidates = (secret,) if secret is not None else ()
+        else:
+            token = payload
+            candidates = self.secrets
+
+        try:
+            data = token.encode("ascii")
+            for secret in candidates:
+                try:
+                    return _fernet_for_secret(secret).decrypt(data).decode("utf-8")
+                except InvalidToken:
+                    continue
+        except UnicodeError:
+            pass
+        raise InvalidToken(
+            "Failed to decrypt secret value (wrong APP_SECRET_KEY, unknown key ID or corrupted data)"
+        )
+
+    def rotate(self, value: str) -> str:
+        """验证已有密文并按需更新到当前 ID，保留已更新密文的原始字节。"""
+        plaintext = self.decrypt(value)
+        if value.startswith(f"{_ENCRYPTED_PREFIX}{self.key_id}:"):
+            return value
+        return self.encrypt(plaintext)
+
+
+@lru_cache(maxsize=8)
+def _parse_keyring(secret: str, key_id: str, previous_json: str) -> SecretKeyRing:
+    if not secret:
+        raise SecretKeyError("APP_SECRET_KEY is required")
+    if not _KEY_ID_PATTERN.fullmatch(key_id):
+        raise SecretKeyError("APP_SECRET_KEY_ID must match [a-zA-Z0-9_-]{1,32}")
+    try:
+        previous = json.loads(previous_json, object_pairs_hook=_unique_keys)
+    except (ValueError, RecursionError):
+        raise SecretKeyError(
+            "APP_SECRET_KEY_PREVIOUS must be a JSON object with unique key IDs"
+        ) from None
+    if not isinstance(previous, dict) or len(previous) > _MAX_PREVIOUS_KEYS:
+        raise SecretKeyError(
+            "APP_SECRET_KEY_PREVIOUS must map up to 8 key IDs to secrets"
+        )
+    if key_id in previous or any(
+        not _KEY_ID_PATTERN.fullmatch(name)
+        or not isinstance(value, str)
+        or not value.strip()
+        for name, value in previous.items()
+    ):
+        raise SecretKeyError(
+            "APP_SECRET_KEY_PREVIOUS contains an invalid ID, the current ID or an empty secret"
+        )
+    return SecretKeyRing(
+        secret, key_id, {name: value.strip() for name, value in previous.items()}
+    )
+
+
+def get_secret_keyring(
+    secret: Optional[str] = None, *, env: Optional[Mapping[str, str]] = None
+) -> SecretKeyRing:
+    if env is None:
+        env = _secret_env_provider() if _secret_env_provider is not None else os.environ
+    return _parse_keyring(
+        secret.strip()
+        if secret is not None
+        else (env.get("APP_SECRET_KEY", "").strip() or _read_app_secret_key()),
+        env.get("APP_SECRET_KEY_ID", "").strip() or DEFAULT_SECRET_KEY_ID,
+        env.get("APP_SECRET_KEY_PREVIOUS", "").strip() or "{}",
+    )
+
+
 def encrypt_secret(value: Optional[str]) -> Optional[str]:
     if value is None:
         return None
-    if not isinstance(value, str):
-        value = str(value)
+    value = str(value)
     if not value:
         return value
+    keyring = get_secret_keyring()
     if is_encrypted_secret(value):
-        # 验证前缀字符串确实可解密，防止伪造前缀绕过加密
+        # 验证前缀字符串确实可解密，防止伪造前缀绕过加密。
         try:
-            token = value[len(_ENCRYPTED_PREFIX) :]
-            get_fernet().decrypt(token.encode("ascii"))
-            return value  # 已正确加密，直接返回
+            keyring.decrypt(value)
+            return value
         except InvalidToken:
-            pass  # 伪造前缀，重新加密
-    token = get_fernet().encrypt(value.encode("utf-8")).decode("ascii")
-    return f"{_ENCRYPTED_PREFIX}{token}"
+            pass
+    return keyring.encrypt(value)
 
 
 def decrypt_secret(value: Optional[str]) -> Optional[str]:
     if value is None:
         return None
-    if not isinstance(value, str):
-        value = str(value)
+    value = str(value)
     if not is_encrypted_secret(value):
         return value
-    try:
-        token = value[len(_ENCRYPTED_PREFIX) :]
-        return get_fernet().decrypt(token.encode("ascii")).decode("utf-8")
-    except InvalidToken:
-        raise InvalidToken(
-            "Failed to decrypt secret value (wrong APP_SECRET_KEY or corrupted data)"
-        )
+    return get_secret_keyring().decrypt(value)

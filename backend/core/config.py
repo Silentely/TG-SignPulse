@@ -3,12 +3,15 @@ from __future__ import annotations
 import os
 from functools import lru_cache
 from pathlib import Path
-from typing import Mapping, Optional
+from typing import TYPE_CHECKING, Mapping, Optional
 
 from pydantic import BaseModel, Field
 
 from backend.core.passkey_config import PasskeySettings
 from backend.utils.storage import get_initial_data_dir, get_writable_base_dir
+
+if TYPE_CHECKING:
+    from tg_signer.security import SecretKeyRing
 
 DEFAULT_DURABLE_RUN_RETENTION_DAYS = 30
 
@@ -89,7 +92,8 @@ class Settings(BaseModel):
     port: int = 3000
     cors_allow_origins_raw: str = "http://127.0.0.1:3000,http://localhost:3000"
     trusted_proxies_raw: str = "127.0.0.1,::1"
-    secret_key: str = Field(default_factory=get_default_secret_key)
+    secret_key: str = Field(default_factory=get_default_secret_key, repr=False)
+    jwt_secret_key: Optional[str] = Field(default=None, repr=False, exclude=True)
     access_token_expire_hours: int = 12
     timezone: str = "Asia/Hong_Kong"
     data_dir: Path = Field(default_factory=get_initial_data_dir)
@@ -105,8 +109,28 @@ class Settings(BaseModel):
     passkey: PasskeySettings = Field(default_factory=PasskeySettings)
 
     @classmethod
-    def from_environment(cls) -> "Settings":
+    def from_environment(cls, *, offline: bool = False) -> "Settings":
+        from tg_signer.security import SECRET_KEY_FILENAME, get_secret_keyring
+
         env = _merged_env()
+        data_dir = _read_path_env(env, "APP_DATA_DIR") or get_initial_data_dir()
+        if offline:
+            # 离线检查不得触发首次启动引导、权限修复或目录可写性探测。
+            if not data_dir.is_dir():
+                raise FileNotFoundError("APP_DATA_DIR")
+            secret_key = (
+                _read_env(env, "APP_SECRET_KEY")
+                or (data_dir / SECRET_KEY_FILENAME).read_text(encoding="utf-8").strip()
+            )
+        else:
+            secret_key = get_default_secret_key(env)
+        get_secret_keyring(secret_key, env=env)
+
+        def storage_path(name: str, default: str) -> Optional[Path]:
+            return _read_path_env(env, name) or (
+                data_dir / default if offline else None
+            )
+
         retention_days = _read_int_env(
             env,
             "APP_DURABLE_RUN_RETENTION_DAYS",
@@ -128,20 +152,21 @@ class Settings(BaseModel):
                 "TRUSTED_PROXIES",
                 default="127.0.0.1,::1",
             ),
-            secret_key=get_default_secret_key(env),
+            secret_key=secret_key,
+            jwt_secret_key=_read_env(env, "APP_JWT_SECRET_KEY"),
             access_token_expire_hours=_read_int_env(
                 env,
                 "APP_ACCESS_TOKEN_EXPIRE_HOURS",
                 default=12,
             ),
             timezone=_read_env(env, "TZ", "APP_TIMEZONE", default="Asia/Hong_Kong"),
-            data_dir=_read_path_env(env, "APP_DATA_DIR") or get_initial_data_dir(),
-            db_path=_read_path_env(env, "APP_DB_PATH"),
+            data_dir=data_dir,
+            db_path=storage_path("APP_DB_PATH", "db.sqlite"),
             database_url_override=_read_env(
                 env, "APP_DATABASE_URL", "DATABASE_URL", default=None
             ),
-            signer_workdir=_read_path_env(env, "APP_SIGNER_WORKDIR"),
-            session_dir=_read_path_env(env, "APP_SESSION_DIR"),
+            signer_workdir=storage_path("APP_SIGNER_WORKDIR", ".signer"),
+            session_dir=storage_path("APP_SESSION_DIR", "sessions"),
             logs_dir=_read_path_env(env, "APP_LOGS_DIR"),
             log_level=_read_env(env, "LOG_LEVEL", "APP_LOG_LEVEL", default="INFO"),
             enable_api_docs=_read_env(env, "ENABLE_API_DOCS", default="").lower()
@@ -150,6 +175,17 @@ class Settings(BaseModel):
             if retention_days > 0
             else DEFAULT_DURABLE_RUN_RETENTION_DAYS,
         )
+
+    @property
+    def data_keyring(self) -> "SecretKeyRing":
+        """后端与离线工具均从服务配置解析，独立于 signer CLI 的默认提供者。"""
+        from tg_signer.security import get_secret_keyring
+
+        return get_secret_keyring(self.secret_key, env=_merged_env())
+
+    @property
+    def jwt_signing_key(self) -> str:
+        return self.jwt_secret_key or self.secret_key
 
     @property
     def database_url(self) -> str:
@@ -211,7 +247,9 @@ def get_settings() -> Settings:
 def _register_secret_provider() -> None:
     from tg_signer.security import register_secret_key_provider
 
-    register_secret_key_provider(get_default_secret_key)
+    register_secret_key_provider(
+        lambda: get_default_secret_key(_merged_env()), env_provider=_merged_env
+    )
 
 
 _register_secret_provider()

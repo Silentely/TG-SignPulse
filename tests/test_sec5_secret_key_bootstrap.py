@@ -22,10 +22,12 @@ from tg_signer.security import (
 @pytest.fixture(autouse=True)
 def _restore_secret_provider():
     previous = security_mod._secret_key_provider
+    previous_env = security_mod._secret_env_provider
     try:
         yield
     finally:
         security_mod._secret_key_provider = previous
+        security_mod._secret_env_provider = previous_env
 
 
 def _mode(path: Path) -> int:

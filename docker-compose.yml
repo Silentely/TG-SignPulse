@@ -20,6 +20,9 @@ services:
       - APP_LEGACY_TASKS_READONLY=1
       - APP_SCHEDULER_LOCK=1
       # - APP_SECRET_KEY=replace-me
+      # - APP_SECRET_KEY_ID
+      # - APP_SECRET_KEY_PREVIOUS
+      # - APP_JWT_SECRET_KEY
       # - ADMIN_PASSWORD=replace-me
       # - ENABLE_API_DOCS=false
     healthcheck:

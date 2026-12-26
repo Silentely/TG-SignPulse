@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -218,11 +219,15 @@ def validate_backup_manifest(
             is_sqlite = source.read(16) == b"SQLite format 3\x00"
         if is_sqlite or path.name in {"db.sqlite", "plugin_storage.db"}:
             try:
-                with sqlite3.connect(
-                    path.as_uri() + "?mode=ro", uri=True, timeout=10
+                with closing(
+                    sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=10)
                 ) as conn:
                     if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                         raise ValueError(f"SQLite integrity failure: {path.name}")
+                    columns = conn.execute("PRAGMA table_info(users)")
+                    if any(column[1] == "totp_secret" for column in columns):
+                        for (secret,) in conn.execute("SELECT totp_secret FROM users"):
+                            _validate_secret_keys(secret)
             except sqlite3.DatabaseError as exc:
                 raise ValueError(f"SQLite integrity failure: {path.name}") from exc
         if path.name in {
@@ -260,5 +265,5 @@ def _validate_secret_keys(value: Any) -> None:
             decrypt_secret(value)
         except (InvalidToken, RuntimeError) as exc:
             raise ValueError(
-                "Cannot decrypt backup secrets with the current APP_SECRET_KEY"
+                "Cannot decrypt backup secrets with APP_SECRET_KEY or APP_SECRET_KEY_PREVIOUS"
             ) from exc

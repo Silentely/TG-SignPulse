@@ -4,7 +4,10 @@
 
 | 变量 | 默认值 | 必须 | 说明 |
 |------|--------|------|------|
-| `APP_SECRET_KEY` | 自动生成并落盘 | ✅ 生产必设 | 面板 JWT 签名及敏感设置、TOTP 密钥加密 |
+| `APP_SECRET_KEY` | 自动生成并落盘 | ✅ 生产必设 | 当前数据密钥，用于敏感设置、TOTP 和默认备份加密 |
+| `APP_SECRET_KEY_ID` | `default` | | 当前数据密钥标识，轮换时使用新 ID |
+| `APP_SECRET_KEY_PREVIOUS` | `{}` | | 历史数据密钥 JSON 对象，最多 8 个，仅用于解密 |
+| `APP_JWT_SECRET_KEY` | 回退到当前 `APP_SECRET_KEY` | | 独立签发和验证 JWT，详见[停服轮换](#离线密钥轮换) |
 | `ADMIN_PASSWORD` | 随机生成 | ✅ 建议设置 | 首次启动时 `admin` 的初始密码 |
 | `APP_CORS_ALLOW_ORIGINS` | `http://127.0.0.1:3000,http://localhost:3000` | | 允许访问后端 API 的前端来源（逗号分隔） |
 | `APP_DATA_DIR` | `/data` | | 数据目录 |
@@ -168,7 +171,7 @@ environment:
 
 | 文件 | 说明 |
 |------|------|
-| `.app_secret_key` | JWT 密钥（自动生成） |
+| `.app_secret_key` | 自动生成的数据密钥 |
 | `.admin_bootstrap_password` | 初始管理员密码（自动生成时写入） |
 | `.global_settings.json` | 全局设置（面板「系统设置」保存） |
 | `.openai_config.json` | AI 配置（面板「AI 设置」保存） |
@@ -195,7 +198,7 @@ environment:
 }
 ```
 
-> ⚠️ `telegram_bot_token`、`webdav_password`、通知 Webhook 与推送密钥（`wecom_webhook_url` / `feishu_webhook_url` / `dingtalk_webhook_url` / `discord_webhook_url` / `server_chan_send_key` / `bark_url` / `apprise_urls`）、`custom_url` 与 `global_proxy` 会以 `fernet:` 密文落盘，面板读写时自动加解密；首次读取旧版明文设置文件会自动原子迁移为密文（权限 `0600`）。备份归档中同样保存密文，恢复时需保持 `APP_SECRET_KEY` 一致；密钥不匹配或密文损坏时，相关字段按未配置处理且不会误发通知。
+> ⚠️ `telegram_bot_token`、`webdav_password`、通知 Webhook 与推送密钥（`wecom_webhook_url` / `feishu_webhook_url` / `dingtalk_webhook_url` / `discord_webhook_url` / `server_chan_send_key` / `bark_url` / `apprise_urls`）、`custom_url` 与 `global_proxy` 会以 `fernet:` 密文落盘，面板读写时自动加解密；首次读取旧版明文设置文件会自动原子迁移为密文（权限 `0600`）。备份归档中同样保存密文，恢复时需提供对应的数据密钥和 ID；密钥不匹配或密文损坏时，相关字段按未配置处理且不会误发通知。
 
 ## AI 配置文件
 
@@ -254,7 +257,7 @@ environment:
 ```text
 /data
 ├── db.sqlite                    # 主数据库（SQLite WAL）
-├── .app_secret_key              # JWT 密钥
+├── .app_secret_key              # 自动生成的数据密钥
 ├── .admin_bootstrap_password    # 初始密码
 ├── .global_settings.json        # 全局设置
 ├── .openai_config.json          # AI 配置
@@ -293,11 +296,48 @@ environment:
 
 切换模式：设置 `TG_SESSION_MODE=string`。
 
+## 离线密钥轮换
+
+新写入的密文形如 `fernet:<id>:<token>`。ID 公开可见，可用 1–32 个英文字母、数字、下划线或短横线，区分大小写。带 ID 的密文只用对应密钥验证。没有 ID 的旧 `fernet:<token>` 和默认加密的 v1 归档依次尝试当前和历史数据密钥。历史密钥使用 JSON 对象配置，键为旧 ID，值为对应的原始密钥字符串。重复 ID、当前 ID、空密钥或超过 8 个历史密钥都会导致配置检查失败。
+
+**升级前先做快照。** 首次写入新格式后，旧程序无法识别。停掉所有面板、调度器、CLI 和副本，备份整个数据目录、自定义目录、数据库、原有环境配置和密钥。外部 PostgreSQL 另做快照或 `pg_dump`。使用自动密钥时，先从原数据目录的 `.app_secret_key` 取得旧值，和快照分开保管。保留已有的历史密钥条目。
+
+1. 在密钥管理系统中分别生成高强度数据密钥和 JWT 签名密钥，例如各执行一次 `openssl rand -hex 32`。新部署可以直接分离。已有部署首次换用独立 JWT 密钥时，原登录令牌立即失效，需要重新登录。如需延续会话，可先把 `APP_JWT_SECRET_KEY` 固定为此前签名密钥，待计划中的会话切换窗口再独立更换。未固定 JWT 密钥时，轮换数据密钥也会使旧令牌失效。历史数据密钥不会参与 JWT 验签。
+2. 在服务和工具共用的环境中设置以下变量。将占位值替换为实际密钥。首次从默认 ID 轮换的配置示例如下，已有自定义 ID 时把 `default` 换为实际旧 ID。**每次更换数据密钥都要更换 ID**，保留期内不得复用。Compose 需在服务的 `environment` 中传入这些变量，独立命令行进程也需使用同一组环境变量。
+
+   ```dotenv
+   APP_SECRET_KEY=<新的数据密钥>
+   APP_SECRET_KEY_ID=v2
+   APP_SECRET_KEY_PREVIOUS='{"default":"<原数据密钥>"}'
+   APP_JWT_SECRET_KEY=<稳定的签名密钥>
+   ```
+
+3. 在仓库根目录用服务账号执行以下命令。先核对 `APP_DATA_DIR`、`APP_SIGNER_WORKDIR`、`APP_SESSION_DIR`、`APP_DB_PATH` 和数据库 URL 与实际部署一致，完整 URL 优先。使用 SQLite 时先正常关闭连接，确认 WAL 已合并，保留所有待恢复的日志文件。PostgreSQL 需安装与服务相同的同步驱动。
+
+   ```bash
+   python tools/rotate_secret_keys.py --dry-run
+   python tools/rotate_secret_keys.py --apply
+   python tools/rotate_secret_keys.py --dry-run
+   ```
+
+   默认只读预检。`checked` 是成功解密验证的密文数，`pending` 是执行前需重加密的数量，`rotated` 是实际更新数。工具检查工作目录和数据根目录中的全局设置、Telegram API、AI 主备节点和语义服务配置，会话目录的 `accounts.json`（代理、API Hash、会话字符串）、会话及工作目录顶层的 `.session_string` 和数据库 `users.totp_secret`。只处理已有密文，保留已有明文。损坏密文或缺失密钥会使预检以非零状态退出。先排查配置及原备份再执行写入。
+
+   Docker 默认服务名为 `app`。停服后，使用包含工具的新镜像及原挂载卷，按实际 UID/GID 运行。将最后的 `--dry-run` 换为 `--apply` 执行写入。
+
+   ```bash
+   docker compose stop app
+   docker compose run --rm --no-deps --user 10001:10001 --entrypoint python app /app/tools/rotate_secret_keys.py --dry-run
+   ```
+
+4. 再次预检，确认 `checked` 与部署相符且 `pending=0`。在隔离副本上移除历史密钥并验证读取、2FA、任务与新备份恢复。各实例使用相同配置重启。历史归档、账号重置产生的带校验清单的会话副本、其他 CLI 工作目录需单独管理，工具不会改写归档。历史快照仍可能需要旧密钥，按保留期离线托管，恢复前临时配置匹配的历史 ID 和密钥。还原旧数据后重新预检并轮换。
+
+**中断与回滚。** 工具在写入前验证全部目标，文件逐个原子替换，TOTP 批量使用数据库事务。中断时部分文件可能已写入新版本，保留同一套新旧密钥并停服重跑即可。若要退回旧程序，同时恢复写入前的文件、数据库和对应密钥配置，回滚会丢失快照后的变更。遇到密钥泄露时应同步更换受影响的实际凭据和签名密钥，旧归档中的数据仍可用旧密钥解开。
+
 ## 安全建议
 
 | 建议 | 说明 |
 |------|------|
-| 固定 `APP_SECRET_KEY` | 容器重建及备份恢复后继续验证 Token 并解密敏感设置和 TOTP 密钥 |
+| 固定 `APP_SECRET_KEY` | 持久保存数据密钥及 ID，独立管理 JWT 签名密钥 |
 | 设置 `ADMIN_PASSWORD` | 避免使用随机密码后忘记 |
 | 启用 HTTPS | 通过 Nginx/Caddy 反向代理 |
 | 收紧 CORS | 只允许实际前端域名 |

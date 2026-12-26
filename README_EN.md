@@ -201,7 +201,7 @@ Full documentation is available at **[https://tg.cosr.eu.org](https://tg.cosr.eu
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `APP_SECRET_KEY` | JWT secret (required in prod) | auto-generated |
+| `APP_SECRET_KEY` | Data encryption and default JWT signing key (required in prod) | auto-generated |
 | `ADMIN_PASSWORD` | Initial admin password | randomly generated |
 | `APP_DATA_DIR` | Data directory | `/data` |
 | `APP_DATABASE_URL` | Optional DB URL; empty=SQLite | empty |

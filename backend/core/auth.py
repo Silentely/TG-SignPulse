@@ -54,7 +54,7 @@ def create_access_token(
         expires_delta or timedelta(hours=settings.access_token_expire_hours)
     )
     to_encode.update({"exp": expire, "tep": int(token_epoch)})
-    return jwt.encode(to_encode, settings.secret_key, algorithm="HS256")
+    return jwt.encode(to_encode, settings.jwt_signing_key, algorithm="HS256")
 
 
 def verify_totp(secret: str, code: str) -> bool:
@@ -129,7 +129,7 @@ def _resolve_user_from_token(token: str, db: Session) -> Optional[User]:
     debug 日志便于排障区分 token 过期 / 篡改 / 格式错误。
     """
     try:
-        payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
+        payload = jwt.decode(token, settings.jwt_signing_key, algorithms=["HS256"])
         username: Optional[str] = payload.get("sub")
         if username is None:
             logger.debug("JWT 解码成功但缺少 sub，按未认证处理")

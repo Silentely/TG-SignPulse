@@ -65,7 +65,7 @@ docker compose up -d
 
 | 变量 | 必须 | 说明 |
 |------|------|------|
-| `APP_SECRET_KEY` | ✅ 强烈建议 | JWT 密钥，不设置则自动生成 |
+| `APP_SECRET_KEY` | ✅ 强烈建议 | 数据密钥及默认 JWT 签名密钥，未设置时自动生成 |
 | `ADMIN_PASSWORD` | ✅ 强烈建议 | 管理员密码，不设置则随机生成到 `data/.admin_bootstrap_password` |
 | `TZ` | 建议 | 时区，影响任务调度时间 |
 

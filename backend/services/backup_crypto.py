@@ -82,7 +82,9 @@ def _encryption_material(
     return header, key, nonce
 
 
-def _decryption_material(header: bytes, password: Optional[str]) -> tuple[bytes, bytes]:
+def _decryption_material(
+    header: bytes, password: Optional[str]
+) -> Iterator[tuple[bytes, bytes]]:
     if len(header) != HEADER_LENGTH:
         raise BackupDecryptionError("备份文件长度过短，非合规 .spbak 格式")
     magic = header[:5]
@@ -109,15 +111,17 @@ def _decryption_material(header: bytes, password: Optional[str]) -> tuple[bytes,
     if mode == MODE_USER_PASSWORD:
         if not password:
             raise BackupDecryptionError("该归档由用户密码加密，请输入密码")
-        secret = password
+        candidates = (password,)
     elif mode == MODE_APP_SECRET:
-        secret = get_settings().secret_key
-        if not secret:
+        settings = get_settings()
+        if not settings.secret_key:
             raise BackupDecryptionError("系统缺少 secret_key")
+        candidates = settings.data_keyring.secrets
     else:
         raise BackupDecryptionError(f"未知的加密模式: {mode}")
 
-    return _derive_key(secret, salt, iterations), nonce
+    for secret in candidates:
+        yield _derive_key(secret, salt, iterations), nonce
 
 
 def encrypt_backup(
@@ -137,11 +141,12 @@ def decrypt_backup(spbak_bytes: bytes, password: Optional[str] = None) -> bytes:
     if len(spbak_bytes) < HEADER_LENGTH + TAG_LENGTH:
         raise BackupDecryptionError("备份文件长度过短，非合规 .spbak 格式")
     header = spbak_bytes[:HEADER_LENGTH]
-    key, nonce = _decryption_material(header, password)
-    try:
-        return AESGCM(key).decrypt(nonce, spbak_bytes[HEADER_LENGTH:], header)
-    except InvalidTag as exc:
-        raise BackupDecryptionError("备份解密认证失败，密码错误或归档已被篡改") from exc
+    for key, nonce in _decryption_material(header, password):
+        try:
+            return AESGCM(key).decrypt(nonce, spbak_bytes[HEADER_LENGTH:], header)
+        except InvalidTag:
+            continue
+    raise BackupDecryptionError("备份解密认证失败，密码错误或归档已被篡改")
 
 
 class _EncryptedBackupWriter:
@@ -180,23 +185,25 @@ def open_decrypted_backup(
     tag = source.read(TAG_LENGTH)
     source.seek(0)
     header = source.read(HEADER_LENGTH)
-    key, nonce = _decryption_material(header, password)
-    cipher = Cipher(algorithms.AES(key), modes.GCM(nonce, tag)).decryptor()
-    cipher.authenticate_additional_data(header)
-
-    remaining = end - HEADER_LENGTH - TAG_LENGTH
     with tempfile.TemporaryFile(mode="w+b") as payload:
-        while remaining:
-            chunk = source.read(min(remaining, BACKUP_CHUNK_BYTES))
-            if not chunk:
-                raise BackupDecryptionError("备份密文长度与文件大小不符")
-            payload.write(cipher.update(chunk))
-            remaining -= len(chunk)
-        try:
-            payload.write(cipher.finalize())
-        except InvalidTag as exc:
-            raise BackupDecryptionError(
-                "备份解密认证失败，密码错误或归档已被篡改"
-            ) from exc
-        payload.seek(0)
-        yield payload
+        for key, nonce in _decryption_material(header, password):
+            source.seek(HEADER_LENGTH)
+            payload.seek(0)
+            payload.truncate()
+            cipher = Cipher(algorithms.AES(key), modes.GCM(nonce, tag)).decryptor()
+            cipher.authenticate_additional_data(header)
+            remaining = end - HEADER_LENGTH - TAG_LENGTH
+            while remaining:
+                chunk = source.read(min(remaining, BACKUP_CHUNK_BYTES))
+                if not chunk:
+                    raise BackupDecryptionError("备份密文长度与文件大小不符")
+                payload.write(cipher.update(chunk))
+                remaining -= len(chunk)
+            try:
+                payload.write(cipher.finalize())
+            except InvalidTag:
+                continue
+            payload.seek(0)
+            yield payload
+            return
+    raise BackupDecryptionError("备份解密认证失败，密码错误或归档已被篡改")

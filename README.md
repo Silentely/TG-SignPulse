@@ -205,7 +205,7 @@ TG-SignPulse/
 
 | 变量 | 说明 | 默认值 |
 |------|------|--------|
-| `APP_SECRET_KEY` | JWT 密钥（生产必设） | 自动生成 |
+| `APP_SECRET_KEY` | 数据密钥及默认 JWT 签名密钥（生产必设） | 自动生成 |
 | `ADMIN_PASSWORD` | 管理员初始密码 | 随机生成 |
 | `APP_DATA_DIR` | 数据目录 | `/data` |
 | `APP_DATABASE_URL` | 可选；空=SQLite，可设 Postgres URL | 空 |
