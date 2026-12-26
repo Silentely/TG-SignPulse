@@ -1894,14 +1894,26 @@ class SignTaskService(SignTaskCrudMixin):
         """返回指定任务当前实时日志行的浅拷贝快照。"""
         return list(self._active_logs.get(task_key, []))
 
-    def clear_active_logs(self, task_key: Optional[tuple[str, str]] = None) -> None:
-        """清理运行期实时日志（指定 task_key 或全部）。"""
-        if task_key is None:
-            self._active_logs.clear()
-            if hasattr(self, "_active_logs_by_run"):
-                self._active_logs_by_run.clear()
+    def _clear_broadcaster_runs(self, run_keys: List[tuple[str, str, str]]) -> None:
+        """清理指定 run_keys 对应的 TaskLogBroadcaster 历史缓冲（PERF-4）。"""
+        if not run_keys:
             return
-        self._active_logs.pop(task_key, None)
+        try:
+            from backend.services.task_log_broadcaster import (
+                StreamKey,
+                get_task_log_broadcaster,
+            )
+
+            broadcaster = get_task_log_broadcaster()
+            for acc, task, rid in run_keys:
+                broadcaster.clear_stream(
+                    StreamKey(account_name=acc, task_name=task, run_id=rid)
+                )
+        except Exception as exc:
+            _service_logger.debug("清理日志广播器历史失败: %s", exc)
+
+    def _clear_active_logs_by_run_for(self, task_key: tuple[str, str]) -> None:
+        cleared_runs: List[tuple[str, str, str]] = []
         if hasattr(self, "_active_logs_by_run"):
             for run_key in [
                 rk
@@ -1909,6 +1921,27 @@ class SignTaskService(SignTaskCrudMixin):
                 if (rk[0], rk[1]) == task_key
             ]:
                 self._active_logs_by_run.pop(run_key, None)
+                cleared_runs.append(run_key)
+        status = (
+            self._run_statuses.get(task_key) if hasattr(self, "_run_statuses") else None
+        )
+        if isinstance(status, dict) and status.get("run_id"):
+            rk = (task_key[0], task_key[1], str(status.get("run_id") or ""))
+            if rk not in cleared_runs:
+                cleared_runs.append(rk)
+        self._clear_broadcaster_runs(cleared_runs)
+
+    def clear_active_logs(self, task_key: Optional[tuple[str, str]] = None) -> None:
+        """清理运行期实时日志（指定 task_key 或全部）。"""
+        if task_key is None:
+            self._active_logs.clear()
+            if hasattr(self, "_active_logs_by_run"):
+                all_runs = list(self._active_logs_by_run.keys())
+                self._active_logs_by_run.clear()
+                self._clear_broadcaster_runs(all_runs)
+            return
+        self._active_logs.pop(task_key, None)
+        self._clear_active_logs_by_run_for(task_key)
 
     def schedule_active_log_cleanup(
         self,
@@ -1917,7 +1950,7 @@ class SignTaskService(SignTaskCrudMixin):
         delay_seconds: float = ACTIVE_LOG_CLEANUP_DELAY_SECONDS,
         description: Optional[str] = None,
     ) -> None:
-        """调度运行期实时日志的延迟清理（无新日志后自动回收）。"""
+        """调度运行期实时日志的延迟清理（无新日志后自动回收，并同步清理广播器历史）。"""
         desc = description or f"active log cleanup {task_key[0]}/{task_key[1]}"
         schedule_deferred_cleanup(
             task_key=task_key,
@@ -1927,6 +1960,7 @@ class SignTaskService(SignTaskCrudMixin):
             target=self._active_logs,
             logger=_service_logger,
             description=desc,
+            on_cleanup=lambda: self._clear_active_logs_by_run_for(task_key),
         )
 
     def append_active_log(

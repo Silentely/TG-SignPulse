@@ -288,3 +288,24 @@ async def test_restart_from_tasks_plans_rule_state_catch_up(tmp_path, monkeypatc
     rule_id, trigger_id = service._rule_state_ids(rule)
     state = store.get(rule_id, trigger_id)
     assert state.get("catch_up_pending") is True
+
+
+def test_rule_batch_failure_preserves_pending_state(tmp_path, monkeypatch):
+    from backend.services.keyword_monitor import rule_state
+
+    store = _store(tmp_path)
+    original = rule_state.write_json_atomic
+
+    def fail_write(*args):
+        raise OSError("write failed")
+
+    monkeypatch.setattr(rule_state, "write_json_atomic", fail_write)
+    with pytest.raises(OSError, match="write failed"):
+        store.record_trigger("rule", "keyword")
+
+    monkeypatch.setattr(rule_state, "write_json_atomic", original)
+    store.record_success("rule", "keyword", defer_persist=True)
+    assert store.flush()
+    reloaded = _store(tmp_path).get("rule", "keyword")
+    assert reloaded["last_trigger_at"]
+    assert reloaded["last_success_at"]

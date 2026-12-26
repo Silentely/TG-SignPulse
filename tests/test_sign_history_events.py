@@ -106,3 +106,54 @@ async def test_bounded_queue_overflow_drop_oldest():
     # 清理注销
     unsubscribe(q)
     assert subscriber_count() == 0
+
+
+def test_no_matching_subscription_skips_payload_and_envelope(monkeypatch):
+    from backend.infrastructure.events import bridges
+    from tg_signer.runtime.events import ModularEventBus
+
+    bus = ModularEventBus()
+    monkeypatch.setattr("tg_signer.runtime.events.get_event_bus", lambda: bus)
+    monkeypatch.setattr(bridges, "get_event_bus", lambda: bus)
+
+    class UnreadEntry(dict):
+        def get(self, key, default=None):
+            pytest.fail(f"无订阅时读取了历史条目字段 {key}")
+
+    def unexpected_envelope(*args, **kwargs):
+        pytest.fail("无订阅时构造了事件信封")
+
+    monkeypatch.setattr(bridges, "create_event", unexpected_envelope)
+    sub = bus.subscribe(["domain.*"])
+    try:
+        publish_sign_history(UnreadEntry())
+        assert bridges.publish_sse_event({}) is False
+        assert bus.metrics().published_events == 0
+    finally:
+        sub.unsubscribe()
+
+
+@pytest.mark.asyncio
+async def test_history_fanout_schedules_once_per_loop_and_skips_unsubscribed(
+    monkeypatch,
+):
+    loop = asyncio.get_running_loop()
+    schedule = loop.call_soon_threadsafe
+    scheduled = []
+
+    def track(callback, *args):
+        scheduled.append(callback)
+        return schedule(callback, *args)
+
+    monkeypatch.setattr(loop, "call_soon_threadsafe", track)
+    queues = [subscribe() for _ in range(3)]
+    try:
+        publish_sign_history({"task_name": "daily"})
+        assert len(scheduled) == 1
+        unsubscribe(queues[0])
+        await asyncio.sleep(0)
+        assert queues[0].empty()
+        assert [q.get_nowait()["task_name"] for q in queues[1:]] == ["daily", "daily"]
+    finally:
+        for queue in queues:
+            unsubscribe(queue)

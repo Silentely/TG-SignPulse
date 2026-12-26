@@ -20,6 +20,7 @@ from tg_signer.runtime.diagnostics import log_runtime_event
 from tg_signer.runtime.events import (
     DomainEventType,
     EventEnvelope,
+    EventLayer,
     IntegrationEventType,
     ModularEventBus,
     TelegramUpdateEventType,
@@ -139,8 +140,16 @@ def publish_sse_event(
     run_id: Optional[str] = None,
     bus: Optional[ModularEventBus] = None,
 ) -> bool:
-    """Publish a low-overhead in-memory SSEEventPublished envelope."""
+    """Publish a low-overhead in-memory SSEEventPublished envelope.
+
+    Short-circuits immediately when no active bus subscriber listens for
+    SSE_EVENT_PUBLISHED, avoiding EventEnvelope allocation and dedup cache churn (PERF-4).
+    """
     target = bus or get_event_bus()
+    if not target.has_subscribers(
+        IntegrationEventType.SSE_EVENT_PUBLISHED, layer=EventLayer.INTEGRATION
+    ):
+        return False
     env = create_event(
         IntegrationEventType.SSE_EVENT_PUBLISHED,
         payload,

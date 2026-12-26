@@ -16,7 +16,8 @@ import asyncio
 import logging
 import os
 import threading
-from typing import Any, Dict, Optional, Set
+from collections import defaultdict
+from typing import Any, Dict, Optional
 
 logger = logging.getLogger("backend.sign_history_events")
 
@@ -45,28 +46,16 @@ def get_max_subscribers() -> int:
 
 
 _lock = threading.Lock()
-_subscribers: Set[asyncio.Queue] = set()
-_loop: Optional[asyncio.AbstractEventLoop] = None
+_subscribers: dict[asyncio.Queue, Optional[asyncio.AbstractEventLoop]] = {}
 _dropped_events = 0
-
-
-def _get_loop() -> Optional[asyncio.AbstractEventLoop]:
-    global _loop
-    try:
-        loop = asyncio.get_running_loop()
-        _loop = loop
-        return loop
-    except RuntimeError:
-        return _loop
 
 
 def subscribe() -> asyncio.Queue:
     """注册订阅队列（须在事件循环内调用）；超上限时抛出 HistorySubscriberCapacityError。"""
-    global _loop
     try:
-        _loop = asyncio.get_running_loop()
+        loop = asyncio.get_running_loop()
     except RuntimeError:
-        pass
+        loop = None
     max_subs = get_max_subscribers()
     q: asyncio.Queue = asyncio.Queue(maxsize=_QUEUE_MAXSIZE)
     with _lock:
@@ -74,13 +63,13 @@ def subscribe() -> asyncio.Queue:
             raise HistorySubscriberCapacityError(
                 f"history sub capacity exceeded ({max_subs})"
             )
-        _subscribers.add(q)
+        _subscribers[q] = loop
     return q
 
 
 def unsubscribe(q: asyncio.Queue) -> None:
     with _lock:
-        _subscribers.discard(q)
+        _subscribers.pop(q, None)
     # 排空，避免悬挂引用
     try:
         while not q.empty():
@@ -89,15 +78,39 @@ def unsubscribe(q: asyncio.Queue) -> None:
         pass
 
 
+def _has_sse_bus_subscribers() -> bool:
+    """检查统一事件总线是否存在 SSE_EVENT_PUBLISHED 订阅者（无订阅时避免构造事件）。"""
+    try:
+        from tg_signer.runtime.events import (
+            EventLayer,
+            IntegrationEventType,
+            get_event_bus,
+        )
+
+        return get_event_bus().has_subscribers(
+            IntegrationEventType.SSE_EVENT_PUBLISHED, layer=EventLayer.INTEGRATION
+        )
+    except Exception:
+        return False
+
+
 def publish_sign_history(entry: Dict[str, Any]) -> None:
     """
     发布一条历史摘要。可从任意线程/协程调用。
 
     entry 字段与索引一致：time/created_at, account_name, task_name,
     success, message, failure_category。
+    没有匹配的订阅者时跳过摘要构造。
     """
     if not isinstance(entry, dict):
         return
+
+    with _lock:
+        subscribers = tuple(_subscribers.items())
+    has_bus_subs = _has_sse_bus_subscribers()
+    if not subscribers and not has_bus_subs:
+        return
+
     payload = {
         "account_name": str(entry.get("account_name") or ""),
         "task_name": str(entry.get("task_name") or ""),
@@ -108,47 +121,47 @@ def publish_sign_history(entry: Dict[str, Any]) -> None:
         "time": str(entry.get("time") or entry.get("created_at") or ""),
     }
 
-    try:
-        from backend.infrastructure.events.bridges import publish_sse_event
+    if has_bus_subs:
+        try:
+            from backend.infrastructure.events.bridges import publish_sse_event
 
-        publish_sse_event(
-            payload,
-            account_id=payload["account_name"] or None,
-            task_id=payload["task_name"] or None,
-            run_id=str(entry.get("run_id") or "") or None,
-        )
-    except Exception as exc:
-        logger.debug("发布 SSE 事件至统一事件总线失败: %s", exc)
+            publish_sse_event(
+                payload,
+                account_id=payload["account_name"] or None,
+                task_id=payload["task_name"] or None,
+                run_id=str(entry.get("run_id") or "") or None,
+            )
+        except Exception as exc:
+            logger.debug("发布 SSE 事件至统一事件总线失败: %s", exc)
 
-    with _lock:
-        queues = list(_subscribers)
-    if not queues:
+    if not subscribers:
         return
 
-    loop = _get_loop()
-
-    def _put(q: asyncio.Queue) -> None:
+    def _deliver(queues: list[asyncio.Queue]) -> None:
         global _dropped_events
-        try:
-            if q.full():
-                try:
+        with _lock:
+            for q in queues:
+                if q not in _subscribers:
+                    continue
+                if q.full():
                     q.get_nowait()
-                    with _lock:
-                        _dropped_events += 1
-                except asyncio.QueueEmpty:
-                    pass
-            q.put_nowait(payload)
-        except Exception as exc:
-            logger.debug("订阅者推送失败: %s", exc)
+                    _dropped_events += 1
+                q.put_nowait(payload)
 
-    for q in queues:
-        if loop is not None and loop.is_running():
+    by_loop: dict[Optional[asyncio.AbstractEventLoop], list[asyncio.Queue]] = (
+        defaultdict(list)
+    )
+    for q, loop in subscribers:
+        by_loop[loop].append(q)
+    for loop, queues in by_loop.items():
+        if loop is None:
+            _deliver(queues)
+        elif loop.is_running():
             try:
-                loop.call_soon_threadsafe(_put, q)
+                loop.call_soon_threadsafe(_deliver, queues)
             except RuntimeError:
-                _put(q)
-        else:
-            _put(q)
+                # 订阅方已关闭事件循环。
+                continue
 
 
 def subscriber_count() -> int:

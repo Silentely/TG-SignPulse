@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import csv
 import io
@@ -30,9 +31,144 @@ MAX_LIST_LIMIT = 500
 # 攒够一批才整文件重写，避免稳态下每条命中都全量重写 5000 行
 _REWRITE_BATCH = 100
 
+# 单写者在短时间内合并多条命中，达到批量阈值时立即写入。
+_WRITER_BATCH_WINDOW_SECONDS = 0.02
+_WRITER_MAX_BATCH_SIZE = 64
+
 _lock = threading.Lock()
 _records: List["HitRecord"] = []
 _loaded = False
+
+
+def _write_lines_append(path: Path, lines: List[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fp:
+        fp.writelines(lines)
+
+
+def _write_records_atomic(path: Path, ordered: List["HitRecord"]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(".tmp")
+    try:
+        with temp.open("w", encoding="utf-8") as fp:
+            for item in ordered:
+                fp.write(json.dumps(item, ensure_ascii=False) + "\n")
+        temp.replace(path)
+    finally:
+        if temp.exists():
+            with contextlib.suppress(OSError):
+                temp.unlink()
+
+
+class _HitBatchWriter:
+    """按入队顺序合并追加和整文件重写，磁盘写入期间允许继续入队。"""
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._pending: Dict[Path, List[HitRecord]] = defaultdict(list)
+        self._rewrites: Dict[Path, List[HitRecord]] = {}
+        self._errors: Dict[Path, Exception] = {}
+        self._flush_requested = False
+        self._thread: Optional[threading.Thread] = None
+
+    def enqueue(
+        self, path: Path, record: HitRecord, records: List[HitRecord], *, rewrite: bool
+    ) -> None:
+        with self._cond:
+            if rewrite or path in self._errors:
+                self._enqueue_rewrite_locked(path, list(reversed(records)))
+            else:
+                self._pending[path].append(record)
+            self._start_writer_locked()
+
+    def rewrite(self, path: Path, records: List[HitRecord]) -> None:
+        with self._cond:
+            self._enqueue_rewrite_locked(path, list(reversed(records)))
+            self._start_writer_locked()
+
+    def _enqueue_rewrite_locked(self, path: Path, ordered: List[HitRecord]) -> None:
+        self._pending.pop(path, None)
+        self._errors.pop(path, None)
+        self._rewrites[path] = ordered
+
+    def _start_writer_locked(self) -> None:
+        if self._thread is None:
+            self._thread = threading.Thread(
+                target=self._run,
+                name="keyword-hits-writer",
+                daemon=True,
+            )
+            self._thread.start()
+        self._cond.notify_all()
+
+    def flush(self, path: Path, timeout: float = 5.0) -> bool:
+        with self._cond:
+            self._flush_requested = True
+            self._cond.notify_all()
+            if not self._cond.wait_for(lambda: self._thread is None, timeout=timeout):
+                return False
+            self._flush_requested = False
+            if path in self._errors:
+                raise self._errors[path]
+            return True
+
+    def reset(self) -> None:
+        with self._cond:
+            self._pending.clear()
+            self._rewrites.clear()
+            self._flush_requested = True
+            self._cond.notify_all()
+            self._cond.wait_for(lambda: self._thread is None)
+            self._flush_requested = False
+            self._errors.clear()
+
+    def _run(self) -> None:
+        while True:
+            with self._cond:
+                self._cond.wait_for(
+                    lambda: (
+                        self._flush_requested
+                        or bool(self._rewrites)
+                        or any(
+                            len(records) >= _WRITER_MAX_BATCH_SIZE
+                            for records in self._pending.values()
+                        )
+                    ),
+                    timeout=_WRITER_BATCH_WINDOW_SECONDS,
+                )
+                pending, self._pending = self._pending, defaultdict(list)
+                rewrites, self._rewrites = self._rewrites, {}
+            for path in rewrites.keys() | pending.keys():
+                try:
+                    records = pending.get(path, [])
+                    if path in rewrites:
+                        _write_records_atomic(path, rewrites[path] + records)
+                    else:
+                        _write_lines_append(
+                            path,
+                            [
+                                json.dumps(record, ensure_ascii=False) + "\n"
+                                for record in records
+                            ],
+                        )
+                except (OSError, TypeError, ValueError) as exc:
+                    logger.warning("批量写入关键词命中记录失败: %s", exc)
+                    with self._cond:
+                        self._errors[path] = exc
+                else:
+                    if path in rewrites:
+                        with self._cond:
+                            self._errors.pop(path, None)
+
+            with self._cond:
+                if not self._pending and not self._rewrites:
+                    self._thread = None
+                    self._flush_requested = False
+                    self._cond.notify_all()
+                    return
+
+
+_hit_writer = _HitBatchWriter()
 
 # Excel/CSV 公式注入前缀
 _CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
@@ -83,9 +219,7 @@ class HitGroupResponse(TypedDict):
 
 
 def _hits_path() -> Path:
-    path = get_settings().resolve_workdir() / "keyword_monitor" / "hits.jsonl"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return path
+    return get_settings().resolve_workdir() / "keyword_monitor" / "hits.jsonl"
 
 
 def _csv_cell(value: Any) -> str:
@@ -230,21 +364,17 @@ def _ensure_loaded() -> None:
         _loaded = True
 
 
-def _rewrite_file_locked() -> None:
-    """按旧→新重写文件（调用方需持锁）。"""
+def flush_keyword_hits(timeout: float = 5.0) -> bool:
+    """等待批写，失败后从内存镜像恢复完整文件。"""
+    if not _loaded:
+        return True
     path = _hits_path()
-    temp = path.with_suffix(".tmp")
-    # 内存新→旧，写盘旧→新便于 append
-    ordered = list(reversed(_records))
     try:
-        with temp.open("w", encoding="utf-8") as fp:
-            for item in ordered:
-                fp.write(json.dumps(item, ensure_ascii=False) + "\n")
-        temp.replace(path)
-    finally:
-        if temp.exists():
-            with contextlib.suppress(OSError):
-                temp.unlink()
+        return _hit_writer.flush(path, timeout=timeout)
+    except (OSError, TypeError, ValueError):
+        with _lock:
+            _hit_writer.rewrite(path, _records)
+        return _hit_writer.flush(path, timeout=timeout)
 
 
 def record_keyword_hit(
@@ -261,8 +391,13 @@ def record_keyword_hit(
     url: str = "",
     push_channel: str = "",
     message_thread_id: Optional[int] = None,
+    defer_flush: bool = False,
 ) -> HitRecord:
-    """追加一条命中记录并落盘。"""
+    """追加一条命中记录并落盘。
+
+    defer_flush=True 时仅更新内存并交由单写者后台批量落盘（事件循环热路径零磁盘 I/O）；
+    defer_flush=False（默认）时等待本条落盘完成，保持同步调用方既有持久化保证。
+    """
     _ensure_loaded()
     record: HitRecord = {
         "id": uuid.uuid4().hex,
@@ -280,18 +415,23 @@ def record_keyword_hit(
         "push_channel": _clip(push_channel, 40),
         "message_thread_id": message_thread_id,
     }
+    path = _hits_path()
     with _lock:
         _records.insert(0, record)
-        if len(_records) >= MAX_RECORDS + _REWRITE_BATCH:
-            # 批量整文件重写：满额稳态下每 _REWRITE_BATCH 条才重写一次，
-            # 期间以追加写落盘；重启加载时仍按 MAX_RECORDS 截断（见 _ensure_loaded）
+        rewrite = len(_records) >= MAX_RECORDS + _REWRITE_BATCH
+        if rewrite:
             del _records[MAX_RECORDS:]
-            _rewrite_file_locked()
-        else:
-            path = _hits_path()
-            with path.open("a", encoding="utf-8") as fp:
-                fp.write(json.dumps(record, ensure_ascii=False) + "\n")
+        _hit_writer.enqueue(path, record, _records, rewrite=rewrite)
+    if not defer_flush and not _hit_writer.flush(path):
+        raise TimeoutError("关键词命中记录落盘超时")
     return record
+
+
+async def record_keyword_hit_async(**kwargs: Any) -> HitRecord:
+    """异步监听使用内存镜像，首次读盘在线程完成。"""
+    if not _loaded:
+        await asyncio.to_thread(_ensure_loaded)
+    return record_keyword_hit(**kwargs, defer_flush=True)
 
 
 def list_keyword_hits(
@@ -476,6 +616,7 @@ def clear_keyword_hits(
     _ensure_loaded()
     account = _normalize_account(account_name)
     task = (task_name or "").strip()
+    path = _hits_path()
     with _lock:
         before = len(_records)
         if not account and not task:
@@ -494,13 +635,16 @@ def clear_keyword_hits(
             ]
             _records[:] = kept
         deleted = before - len(_records)
-        _rewrite_file_locked()
-        return deleted
+        _hit_writer.rewrite(path, _records)
+    if not _hit_writer.flush(path):
+        raise TimeoutError("清空关键词命中记录落盘超时")
+    return deleted
 
 
 def reset_hits_for_tests() -> None:
     """测试用：清空内存与文件状态。"""
     global _loaded, _records
     with _lock:
+        _hit_writer.reset()
         _records = []
         _loaded = False

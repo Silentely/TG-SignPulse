@@ -39,6 +39,7 @@ def schedule_deferred_cleanup(
     target: dict[Hashable, Any],
     logger: logging.Logger | None = None,
     description: str = "deferred cleanup",
+    on_cleanup: Callable[[], None] | None = None,
 ) -> None:
     """注册延迟清理任务：延迟结束后若条目不再活跃则从 target 弹出并自动注销。
 
@@ -58,6 +59,8 @@ def schedule_deferred_cleanup(
             await asyncio.sleep(delay_seconds)
             if not active.get(task_key):
                 target.pop(task_key, None)
+                if on_cleanup is not None:
+                    on_cleanup()
         finally:
             if registry.get(task_key) is cleanup_task:
                 registry.pop(task_key, None)

@@ -26,6 +26,8 @@ from backend.utils.time import utc_now_iso_z_seconds
 logger = logging.getLogger("backend.keyword_monitor.rule_state")
 
 RULE_STATE_FILENAME = "rule_state.json"
+# 单写者合并落盘窗口：聚合同一规则短时间内的状态更新。
+_RULE_STATE_PERSIST_BATCH_WINDOW = 0.02
 
 
 def make_rule_state_key(rule_id: str, trigger_id: str) -> str:
@@ -133,18 +135,38 @@ def evaluate_trigger(
 
 
 class RuleStateStore:
-    """按规则/触发器键持久化的状态存储（JSON + 原子写 + 文件锁）。"""
+    """按规则/触发器键持久化的状态存储（内存镜像 + 单写者合并原子写 + 文件锁）。"""
 
     def __init__(self, path: Path | str):
         self.path = Path(path)
-        self._lock = threading.Lock()
+        self._cond = threading.Condition()
+        self._load_lock = threading.Lock()
+        self._cache: Optional[Dict[str, Dict[str, Any]]] = None
+        self._pending: Dict[str, Dict[str, Any]] = {}
+        self._writer_thread: Optional[threading.Thread] = None
+        self._flush_requested = False
+        self._write_error: Optional[Exception] = None
 
-    def load(self) -> Dict[str, Dict[str, Any]]:
-        if not self.path.exists():
-            return {}
+    @property
+    def is_cache_warm(self) -> bool:
+        return self._cache is not None
+
+    def warm_cache(self) -> None:
+        with self._load_lock:
+            if self._cache is None:
+                self._cache = self._read_disk_raw()
+
+    def _read_disk_raw(self, *, for_write: bool = False) -> Dict[str, Dict[str, Any]]:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
+        except FileNotFoundError:
+            return {}
+        except OSError as exc:
+            if for_write:
+                raise
+            logger.warning("规则状态文件读取失败: %s", exc)
+            return {}
+        except ValueError as exc:
             logger.warning("规则状态文件损坏,已降级为空状态: %s", exc)
             return {}
         if not isinstance(raw, dict):
@@ -156,26 +178,99 @@ class RuleStateStore:
             if isinstance(value, dict)
         }
 
+    def load(self) -> Dict[str, Dict[str, Any]]:
+        if not self.is_cache_warm:
+            self.warm_cache()
+        with self._cond:
+            return {key: dict(state) for key, state in (self._cache or {}).items()}
+
     def get(self, rule_id: str, trigger_id: str) -> Dict[str, Any]:
-        return dict(self.load().get(make_rule_state_key(rule_id, trigger_id)) or {})
+        if not self.is_cache_warm:
+            self.warm_cache()
+        key = make_rule_state_key(rule_id, trigger_id)
+        with self._cond:
+            return dict((self._cache or {}).get(key) or {})
+
+    def _start_writer_locked(self) -> None:
+        if self._writer_thread is None:
+            self._write_error = None
+            self._writer_thread = threading.Thread(
+                target=self._writer_loop,
+                name="keyword-rule-state-writer",
+                daemon=True,
+            )
+            self._writer_thread.start()
+
+    def _writer_loop(self) -> None:
+        while True:
+            with self._cond:
+                self._cond.wait_for(
+                    lambda: self._flush_requested,
+                    timeout=_RULE_STATE_PERSIST_BATCH_WINDOW,
+                )
+                pending, self._pending = self._pending, {}
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                with path_write_lock(self.path):
+                    payload = self._read_disk_raw(for_write=True)
+                    payload.update(pending)
+                    write_json_atomic(self.path, payload)
+            except (OSError, TypeError, ValueError) as exc:
+                logger.warning("规则状态后台落盘失败: %s", exc)
+                with self._cond:
+                    pending.update(self._pending)
+                    self._pending = pending
+                    self._write_error = exc
+                    self._finish_writer_locked()
+                return
+            with self._cond:
+                if not self._pending:
+                    self._finish_writer_locked()
+                    return
+
+    def _finish_writer_locked(self) -> None:
+        self._writer_thread = None
+        self._flush_requested = False
+        self._cond.notify_all()
+
+    def flush(self, timeout: float = 5.0) -> bool:
+        """等待批写完成，并重试上一批失败后保留的状态。"""
+        with self._cond:
+            if self._pending:
+                self._start_writer_locked()
+            if self._writer_thread is None:
+                return True
+            self._flush_requested = True
+            self._cond.notify_all()
+            if not self._cond.wait_for(
+                lambda: self._writer_thread is None, timeout=timeout
+            ):
+                return False
+            if self._write_error is not None:
+                raise self._write_error
+            return True
 
     def _update(
         self,
         rule_id: str,
         trigger_id: str,
         mutate,
+        *,
+        defer_persist: bool = False,
     ) -> Dict[str, Any]:
+        if not self.is_cache_warm:
+            self.warm_cache()
         key = make_rule_state_key(rule_id, trigger_id)
-        with self._lock:
-            payload = self.load()
-            state = dict(payload.get(key) or {})
-            updated = mutate(state)
+        with self._cond:
+            assert self._cache is not None
+            updated = mutate(dict(self._cache.get(key) or {}))
             updated["updated_at"] = utc_now_iso_z_seconds()
-            payload[key] = updated
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            with path_write_lock(self.path):
-                write_json_atomic(self.path, payload)
-        return updated
+            self._cache[key] = updated
+            self._pending[key] = updated
+            self._start_writer_locked()
+        if not defer_persist and not self.flush():
+            raise TimeoutError("规则状态落盘超时")
+        return dict(updated)
 
     def record_trigger(
         self,
@@ -183,6 +278,7 @@ class RuleStateStore:
         trigger_id: str,
         *,
         now: Optional[datetime] = None,
+        defer_persist: bool = False,
     ) -> Dict[str, Any]:
         timestamp = _to_iso(_now(now))
 
@@ -191,15 +287,21 @@ class RuleStateStore:
             state["catch_up_pending"] = False
             return state
 
-        return self._update(rule_id, trigger_id, mutate)
+        return self._update(rule_id, trigger_id, mutate, defer_persist=defer_persist)
 
-    def record_success(self, rule_id: str, trigger_id: str) -> Dict[str, Any]:
+    def record_success(
+        self,
+        rule_id: str,
+        trigger_id: str,
+        *,
+        defer_persist: bool = False,
+    ) -> Dict[str, Any]:
         def mutate(state: Dict[str, Any]) -> Dict[str, Any]:
             state["consecutive_failures"] = 0
             state["last_success_at"] = utc_now_iso_z_seconds()
             return state
 
-        return self._update(rule_id, trigger_id, mutate)
+        return self._update(rule_id, trigger_id, mutate, defer_persist=defer_persist)
 
     def record_failure(
         self,
@@ -208,6 +310,7 @@ class RuleStateStore:
         policy: RulePolicy,
         *,
         now: Optional[datetime] = None,
+        defer_persist: bool = False,
     ) -> Dict[str, Any]:
         current = _now(now)
 
@@ -223,7 +326,7 @@ class RuleStateStore:
                     )
             return state
 
-        return self._update(rule_id, trigger_id, mutate)
+        return self._update(rule_id, trigger_id, mutate, defer_persist=defer_persist)
 
     def plan_startup_catch_up(
         self,

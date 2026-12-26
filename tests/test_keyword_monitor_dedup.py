@@ -5,8 +5,12 @@
 按 (账号, 会话) 已处理水位跳过，避免重复命中、推送与命中记录。
 """
 
+import asyncio
 import dataclasses
 import json
+import os
+import threading
+import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -390,3 +394,89 @@ async def test_push_failure_rule_log_is_sanitized(tmp_path: Path, monkeypatch):
     logs = service.get_task_logs("listen_a", "acc")
     assert any("关键词命中通知推送失败" in line for line in logs)
     assert all(bark_key not in line for line in logs)
+
+
+async def _run_keyword_io_probe(tmp_path, monkeypatch, *, write_delay=0.0):
+    from backend.services.keyword_monitor import hits, rule_state
+
+    monkeypatch.setattr(runtime_mod, "settings", _FakeSettings(tmp_path))
+    monkeypatch.setattr(hits, "get_settings", lambda: _FakeSettings(tmp_path))
+    monkeypatch.setattr(
+        "backend.services.config.get_config_service", lambda: _FakeConfig()
+    )
+    monkeypatch.setattr(runtime_mod, "send_keyword_push", AsyncMock())
+    monkeypatch.setattr(runtime_mod, "_SEEN_PERSIST_INTERVAL", 0)
+    hits.reset_hits_for_tests()
+    loop_thread = threading.get_ident()
+    writes = []
+
+    def instrument(module, name, kind):
+        original = getattr(module, name)
+
+        def write(*args):
+            writes.append((kind, threading.get_ident()))
+            if write_delay:
+                time.sleep(write_delay)
+            return original(*args)
+
+        monkeypatch.setattr(module, name, write)
+
+    instrument(hits, "_write_lines_append", "hits")
+    instrument(rule_state, "write_json_atomic", "rules")
+    instrument(runtime_mod, "write_json_atomic", "seen")
+
+    service = KeywordMonitorService()
+    service._rules = [_make_rule()]
+    client = MagicMock()
+    loop_lag = []
+    interval = 0.002
+
+    async def measure():
+        while True:
+            started = time.perf_counter()
+            await asyncio.sleep(interval)
+            loop_lag.append(time.perf_counter() - started - interval)
+
+    ticker = asyncio.create_task(measure())
+    try:
+        await asyncio.gather(
+            *(
+                service._on_message(
+                    "acc", client, _make_message(text="hello code", id=i, chat_id=1001)
+                )
+                for i in range(1, 33)
+            )
+        )
+        await service.stop()
+        assert {kind for kind, _ in writes} == {"hits", "rules", "seen"}
+        assert all(thread != loop_thread for _, thread in writes)
+        assert sum(kind == "hits" for kind, _ in writes) < 32
+        assert sum(kind == "rules" for kind, _ in writes) < 32
+        assert json.loads((tmp_path / "keyword_monitor" / "seen.json").read_text()) == {
+            "acc:1001": 32,
+        }
+        hits.reset_hits_for_tests()
+        assert hits.list_keyword_hits()["total"] == 32
+        return loop_lag
+    finally:
+        ticker.cancel()
+        await asyncio.gather(ticker, return_exceptions=True)
+        hits.reset_hits_for_tests()
+
+
+@pytest.mark.asyncio
+async def test_keyword_listener_batches_writes_off_loop(tmp_path, monkeypatch):
+    await _run_keyword_io_probe(tmp_path, monkeypatch)
+
+
+@pytest.mark.asyncio
+@pytest.mark.perf
+@pytest.mark.skipif(
+    os.getenv("SCALE_BENCH_FULL") != "1",
+    reason="关键词监听事件循环延迟探针由 SCALE_BENCH_FULL=1 启用",
+)
+async def test_keyword_listener_loop_lag_under_slow_writes(tmp_path, monkeypatch):
+    samples = await _run_keyword_io_probe(tmp_path, monkeypatch, write_delay=0.10)
+    assert len(samples) >= 20
+    p95 = sorted(samples)[int(0.95 * (len(samples) - 1))]
+    assert p95 < 0.05

@@ -534,6 +534,19 @@ class ModularEventBus:
             sub._newest_dropped_at = ts
         self._dropped_total += 1
 
+    def has_subscribers(self, event_type: EventTypeLike, *, layer: EventLayer) -> bool:
+        """Check active subscription type and layer filters before building an event."""
+        ev_type = (
+            str(event_type.value) if isinstance(event_type, Enum) else str(event_type)
+        )
+        with self._lock:
+            return any(
+                sub._active
+                and (sub._layers is None or layer in sub._layers)
+                and _matches_type_patterns(ev_type, sub._event_types)
+                for sub in self._subscriptions.values()
+            )
+
     def publish_nowait(self, event: EventEnvelope) -> bool:
         """Non-blocking, thread-safe publish. Returns False if deduplicated."""
         now_mono = self._clock()

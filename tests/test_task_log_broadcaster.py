@@ -91,6 +91,14 @@ async def test_task_log_broadcaster_does_not_exceed_history_stream_cap():
 
     assert len(broadcaster._history) == 2
     assert not broadcaster._history.get(active_keys[2])
+    assert len(broadcaster._seq_counters) == 2
+    first = queues[2].get_nowait()["seq"]
+
+    await broadcaster.publish(active_keys[2], {"text": "overflow"})
+    assert queues[2].get_nowait()["seq"] == first + 1
+    broadcaster.clear_stream(active_keys[0])
+    await broadcaster.publish(active_keys[2], {"text": "now replayable"})
+    assert queues[2].get_nowait()["seq"] == first + 2
 
     for key, queue in zip(active_keys, queues, strict=True):
         broadcaster.unsubscribe(key, queue)
@@ -461,3 +469,27 @@ def test_sign_task_logs_ws_run_switching_and_deduplication():
         assert "step 2 log" in msg2["data"]
         assert "step 1 log" not in msg2["data"]
         assert msg2.get("seq") == 2
+
+
+@pytest.mark.asyncio
+async def test_finished_run_replays_until_deferred_cleanup():
+    original = get_task_log_broadcaster()
+    broadcaster = TaskLogBroadcaster()
+    set_task_log_broadcaster(broadcaster)
+    service = get_sign_task_service()
+    task_key = ("perf4", "reconnect")
+    key = StreamKey(*task_key, "run")
+    try:
+        service._append_active_log(task_key, "last line", run_id=key.run_id)
+        broadcaster.publish_done_nowait(key)
+        replay = broadcaster.subscribe(key, after_seq=0)
+        assert [replay.get_nowait()["type"] for _ in range(2)] == ["logs", "done"]
+        broadcaster.unsubscribe(key, replay)
+
+        service.schedule_active_log_cleanup(task_key, delay_seconds=0)
+        await service._cleanup_tasks[task_key]
+        assert not service.get_active_logs(task_key[1], task_key[0])
+        assert key not in broadcaster._history
+        assert key not in broadcaster._seq_counters
+    finally:
+        set_task_log_broadcaster(original)

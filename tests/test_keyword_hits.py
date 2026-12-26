@@ -1,5 +1,6 @@
 """关键词命中记录落盘 / 分组 / 导出测试。"""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -168,6 +169,7 @@ def test_load_normalizes_dirty_jsonl(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(hits_mod, "get_settings", lambda: _Settings())
     path = hits_mod._hits_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
     lines = [
         '{"id":"good1","time":"2026-01-01T00:00:00Z","account_name":"a",'
         '"task_name":"t","keyword":"k","message_text":"ok",'
@@ -295,6 +297,7 @@ def test_load_bad_lines_logs_warning_count(tmp_path: Path, monkeypatch, caplog):
 
     monkeypatch.setattr(hits_mod, "get_settings", lambda: _Settings())
     path = hits_mod._hits_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         '{"id":"ok","time":"2026-01-01T00:00:00Z"}\nnot-json\n[1,2]\n',
         encoding="utf-8",
@@ -332,3 +335,35 @@ def test_account_session_suffix_normalized_in_queries_and_clear():
     deleted = hits_mod.clear_keyword_hits(account_name="my_bot.session")
     assert deleted == 1
     assert hits_mod.list_keyword_hits()["total"] == 1
+
+
+def test_deferred_hits_keep_append_after_compaction(monkeypatch):
+    monkeypatch.setattr(hits_mod, "MAX_RECORDS", 3)
+    monkeypatch.setattr(hits_mod, "_REWRITE_BATCH", 2)
+
+    for i in range(6):
+        hits_mod.record_keyword_hit(
+            account_name="acc", task_name="task", keyword=str(i), defer_flush=True
+        )
+
+    assert hits_mod.flush_keyword_hits()
+    stored = hits_mod._hits_path().read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["keyword"] for line in stored] == ["2", "3", "4", "5"]
+
+    assert hits_mod.clear_keyword_hits(account_name="acc") == 4
+    hits_mod.reset_hits_for_tests()
+    assert hits_mod.list_keyword_hits()["total"] == 0
+
+
+def test_deferred_hits_recover_after_append_failure(monkeypatch):
+    def fail_append(*args):
+        raise OSError("write failed")
+
+    monkeypatch.setattr(hits_mod, "_write_lines_append", fail_append)
+    hits_mod.record_keyword_hit(
+        account_name="acc", task_name="task", keyword="hit", defer_flush=True
+    )
+
+    assert hits_mod.flush_keyword_hits()
+    hits_mod.reset_hits_for_tests()
+    assert hits_mod.list_keyword_hits()["items"][0]["keyword"] == "hit"

@@ -102,7 +102,8 @@ class TaskLogBroadcaster:
         self._history: dict[StreamKey, collections.deque[Dict[str, Any]]] = (
             collections.defaultdict(lambda: collections.deque(maxlen=self.history_size))
         )
-        self._seq_counters: dict[StreamKey, int] = collections.defaultdict(int)
+        self._seq_counters: dict[StreamKey, int] = {}
+        self._overflow_seq = 0
 
     @staticmethod
     def _current_loop() -> Optional[asyncio.AbstractEventLoop]:
@@ -214,23 +215,14 @@ class TaskLogBroadcaster:
         """
         payload = dict(event)
         with self._lock:
-            seq = payload.get("seq")
-            if seq is None:
-                self._seq_counters[key] += 1
-                payload["seq"] = self._seq_counters[key]
-            else:
-                self._seq_counters[key] = max(self._seq_counters[key], int(seq))
-
-            can_store_history = True
             if len(self._history) >= self.max_streams and key not in self._history:
-                # Clean oldest inactive stream without subscribers
-                for old_key in list(self._history.keys()):
+                for old_key in self._history:
                     if not self._subscribers.get(old_key):
                         self._clear_stream_locked(old_key)
                         break
-                can_store_history = len(self._history) < self.max_streams
-            if can_store_history:
-                self._history[key].append(payload)
+            can_store_history = (
+                key in self._history or len(self._history) < self.max_streams
+            )
 
             matched_targets = []
             for q in self._subscribers.get(key, ()):
@@ -252,13 +244,26 @@ class TaskLogBroadcaster:
                     for q in self._subscribers.get(sub_k, ()):
                         matched_targets.append((sub_k, q, self._queue_loops.get(q)))
 
-            targets = matched_targets
+            if not can_store_history and not matched_targets:
+                return
+            # 历史容量耗尽时，共享一个序号计数器继续投递，避免为每个溢出流保留状态。
+            last_seq = self._seq_counters.get(key, self._overflow_seq)
+            seq = payload.get("seq")
+            if seq is None:
+                seq = last_seq + 1
+                payload["seq"] = seq
+            last_seq = max(last_seq, int(seq))
+            if can_store_history:
+                self._seq_counters[key] = last_seq
+                self._history[key].append(payload)
+            else:
+                self._overflow_seq = last_seq
 
-        if not targets:
+        if not matched_targets:
             return
 
         current_loop = self._current_loop()
-        for sub_k, q, loop in targets:
+        for sub_k, q, loop in matched_targets:
             if loop is None or loop is current_loop:
                 self._deliver_to_queue(sub_k, q, payload)
                 continue

@@ -109,6 +109,7 @@ class KeywordMonitorService:
         self._seen_window: dict[str, set[int]] = {}
         self._seen_dirty = False
         self._last_seen_persist = 0.0
+        self._seen_persist_task: Optional[asyncio.Task[None]] = None
         self._rule_state_store: Optional[Any] = None
         self._dispatcher_adapter: Optional[Any] = None
         # client -> AccountClientSpec；监听客户端启用更新，绑定借用其连接。
@@ -377,18 +378,42 @@ class KeywordMonitorService:
             logger.warning("规则状态判定失败,按允许触发处理: %s", exc)
             return True, "ok"
 
-    def _rule_state_record(self, rule: KeywordMonitorRule, kind: str) -> None:
+    def _rule_state_record(
+        self,
+        rule: KeywordMonitorRule,
+        kind: str,
+        *,
+        defer_persist: bool = False,
+    ) -> None:
         try:
             store = self._get_rule_state_store()
             rule_id, trigger_id = self._rule_state_ids(rule)
             if kind == "trigger":
-                store.record_trigger(rule_id, trigger_id)
+                store.record_trigger(rule_id, trigger_id, defer_persist=defer_persist)
             elif kind == "success":
-                store.record_success(rule_id, trigger_id)
+                store.record_success(rule_id, trigger_id, defer_persist=defer_persist)
             elif kind == "failure":
-                store.record_failure(rule_id, trigger_id, self._rule_state_policy(rule))
+                store.record_failure(
+                    rule_id,
+                    trigger_id,
+                    self._rule_state_policy(rule),
+                    defer_persist=defer_persist,
+                )
         except Exception as exc:
             logger.warning("规则状态写入失败(忽略): %s", exc)
+
+    async def _rule_state_gate_async(
+        self, rule: KeywordMonitorRule
+    ) -> tuple[bool, str]:
+        """首次加载在线程完成，后续判定读取内存状态。"""
+        store = self._get_rule_state_store()
+        if not store.is_cache_warm:
+            try:
+                await asyncio.to_thread(store.warm_cache)
+            except Exception as exc:
+                logger.warning("规则状态加载失败,按允许触发处理: %s", exc)
+                return True, "ok"
+        return self._rule_state_gate(rule)
 
     def _plan_rule_state_catch_up(self, rules: List[Any]) -> None:
         """重启后按配置放行一次补触发(不绕过冷却)。"""
@@ -625,15 +650,22 @@ class KeywordMonitorService:
         self._seen_dirty = False
         self._last_seen_persist = time.monotonic()
 
-    def _persist_seen_state(self) -> None:
-        """原子写盘已处理水位（调用方确保有变更）。"""
-        path = settings.resolve_workdir() / "keyword_monitor" / _SEEN_STATE_FILENAME
+    def _persist_seen_state_snapshot(self, snapshot: dict[str, int]) -> bool:
+        """原子写盘去重水位快照，由调用方确保写入顺序。"""
         try:
-            write_json_atomic(path, self._seen)
-            self._last_seen_persist = time.monotonic()
-            self._seen_dirty = False
+            path = settings.resolve_workdir() / "keyword_monitor" / _SEEN_STATE_FILENAME
+            write_json_atomic(path, snapshot)
+            return True
         except (OSError, TypeError, ValueError) as exc:
             logger.warning("持久化关键词监听去重水位失败: %s", exc)
+            return False
+
+    def _persist_seen_state(self) -> None:
+        """原子写盘已处理水位（调用方确保有变更）。"""
+        snapshot = dict(self._seen)
+        if self._persist_seen_state_snapshot(snapshot):
+            self._last_seen_persist = time.monotonic()
+            self._seen_dirty = False
 
     def _maybe_persist_seen_state(self, *, force: bool = False) -> None:
         if not self._seen_dirty:
@@ -645,11 +677,38 @@ class KeywordMonitorService:
             return
         self._persist_seen_state()
 
+    async def _persist_seen_state_async(self, snapshot: dict[str, int]) -> None:
+        if await asyncio.to_thread(self._persist_seen_state_snapshot, snapshot):
+            self._last_seen_persist = time.monotonic()
+        else:
+            self._seen_dirty = True
+
+    async def _maybe_persist_seen_state_async(self, *, force: bool = False) -> None:
+        task = self._seen_persist_task
+        if task is not None and not task.done():
+            if not force:
+                return
+            await asyncio.shield(task)
+        if not self._seen_dirty:
+            return
+        if (
+            not force
+            and time.monotonic() - self._last_seen_persist < _SEEN_PERSIST_INTERVAL
+        ):
+            return
+
+        self._seen_dirty = False
+        task = asyncio.create_task(self._persist_seen_state_async(dict(self._seen)))
+        self._seen_persist_task = task
+        await asyncio.shield(task)
+
     def _is_seen_message(
         self,
         account_name: str,
         chat_id: Union[int, str],
         message_id: Optional[int],
+        *,
+        persist: bool = True,
     ) -> bool:
         """重启去重与滑动窗口去重：
         1. 若 message_id <= 重启前基准水位线，说明是重启/重连补投的历史旧消息，直接跳过；
@@ -679,7 +738,10 @@ class KeywordMonitorService:
                 self._seen_baseline.pop(evicted, None)
                 self._seen_window.pop(evicted, None)
             self._seen_dirty = True
-            self._maybe_persist_seen_state()
+            if persist and (
+                self._seen_persist_task is None or self._seen_persist_task.done()
+            ):
+                self._maybe_persist_seen_state()
         else:
             _evict_oldest_keys(self._seen_window, _MAX_SEEN_KEYS)
 
@@ -706,9 +768,10 @@ class KeywordMonitorService:
                 return
             # 仅在有活动规则时消费去重水位；启动校验期间的补投仍可处理。
             if self._is_seen_message(
-                account_name, chat_id, getattr(message, "id", None)
+                account_name, chat_id, getattr(message, "id", None), persist=False
             ):
                 return
+            await self._maybe_persist_seen_state_async()
             message_thread_id = self._message_thread_id(message)
             is_self_message = _message_is_self(message)
             matched_rules = [
@@ -740,7 +803,9 @@ class KeywordMonitorService:
                     )
                 return
 
-            global_settings = get_config_service().get_global_settings()
+            global_settings = await asyncio.to_thread(
+                lambda: get_config_service().get_global_settings()
+            )
             url = _message_url(message)
             chat_title = (
                 getattr(message.chat, "title", None)
@@ -780,7 +845,7 @@ class KeywordMonitorService:
                             active=True,
                         )
                     continue
-                state_allowed, state_reason = self._rule_state_gate(rule)
+                state_allowed, state_reason = await self._rule_state_gate_async(rule)
                 if not state_allowed:
                     self._append_rule_log(
                         rule,
@@ -788,7 +853,7 @@ class KeywordMonitorService:
                         active=True,
                     )
                     continue
-                self._rule_state_record(rule, "trigger")
+                self._rule_state_record(rule, "trigger", defer_persist=True)
                 text_preview = text.replace("\n", " ").strip()
                 if len(text_preview) > 160:
                     text_preview = text_preview[:157] + "..."
@@ -804,11 +869,13 @@ class KeywordMonitorService:
                     f"消息ID={getattr(message, 'id', '')}，捕获值={capture_display}，消息={text_preview}",
                     active=True,
                 )
-                # 结构化命中记录（列表 / 分组 / 导出）
+                # 结构化命中记录（列表 / 分组 / 导出）：热路径走单写者批量落盘（PERF-3）
                 try:
-                    from backend.services.keyword_monitor.hits import record_keyword_hit
+                    from backend.services.keyword_monitor.hits import (
+                        record_keyword_hit_async,
+                    )
 
-                    record_keyword_hit(
+                    await record_keyword_hit_async(
                         account_name=account_name,
                         task_name=rule.task_name,
                         chat_id=getattr(message.chat, "id", None),
@@ -893,11 +960,11 @@ class KeywordMonitorService:
                         )
                 except Exception:
                     # 连续失败计数用于触发静默,异常照旧向上传播
-                    self._rule_state_record(rule, "failure")
+                    self._rule_state_record(rule, "failure", defer_persist=True)
                     raise
                 else:
                     self._rule_state_record(
-                        rule, "success" if handler_ok else "failure"
+                        rule, "success" if handler_ok else "failure", defer_persist=True
                     )
         except Exception as exc:
             logger.warning("关键词监听处理失败: %s", exc, exc_info=True)
@@ -1195,12 +1262,16 @@ class KeywordMonitorService:
                 return
 
             # 重启后加载已处理水位，跳过补投的旧消息
-            self._load_seen_state()
-            self._plan_rule_state_catch_up(rules)
+            await asyncio.to_thread(self._load_seen_state)
+            await asyncio.to_thread(self._plan_rule_state_catch_up, rules)
 
             session_dir = settings.resolve_session_dir()
-            global_settings = get_config_service().get_global_settings()
-            tg_config = get_config_service().get_telegram_config()
+            global_settings = await asyncio.to_thread(
+                lambda: get_config_service().get_global_settings()
+            )
+            tg_config = await asyncio.to_thread(
+                lambda: get_config_service().get_telegram_config()
+            )
 
             accounts = sorted({rule.account_name for rule in rules})
             started_accounts: set[str] = set()
@@ -1487,8 +1558,19 @@ class KeywordMonitorService:
         self._active_key = ""
         self._bot_cmd_last_sent.clear()
         self._skip_log_times.clear()
-        # 停机前落盘已处理水位，供下次启动去重
-        self._maybe_persist_seen_state(force=True)
+        # 停机前落盘已处理水位、规则状态与批量命中记录，供下次启动去重且不丢数据
+        await self._maybe_persist_seen_state_async(force=True)
+        from backend.services.keyword_monitor.hits import flush_keyword_hits
+
+        stores = [("关键词命中", flush_keyword_hits)]
+        if self._rule_state_store is not None:
+            stores.append(("关键词规则状态", self._rule_state_store.flush))
+        for name, flush in stores:
+            try:
+                if not await asyncio.to_thread(flush):
+                    logger.warning("%s停机刷盘超时", name)
+            except (OSError, TypeError, ValueError) as exc:
+                logger.warning("%s停机刷盘失败: %s", name, exc)
 
 
 _keyword_monitor_service: Optional[KeywordMonitorService] = None
