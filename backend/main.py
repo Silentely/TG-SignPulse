@@ -1038,6 +1038,15 @@ async def on_shutdown() -> None:
             await shutdown_gateway_runtime()
         except Exception:
             log.exception("Telegram Gateway shutdown failed")
+
+        # 停机收尾所有缓存的 Telegram 客户端并排空待回收/延迟关闭任务，
+        # 避免停机后残留 connected 孤儿连接；失败仅告警不阻断停机。
+        try:
+            from tg_signer.core.client import close_cached_clients
+
+            await close_cached_clients()
+        except Exception as exc:
+            log.warning("Close cached Telegram clients on shutdown failed: %s", exc)
     finally:
         # 必须在所有后台生产者停止且在途任务排空后再释放调度锁，防止新旧主节点所有权重叠
         try:

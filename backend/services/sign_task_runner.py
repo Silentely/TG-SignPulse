@@ -241,31 +241,44 @@ async def _runner_acquire_lock(state: TaskExecutionContext | Dict[str, Any]) -> 
         phase_detail=f"等待账号锁 {state['account_name']}",
     )
 
-    async with account_lock:
-        _set_ctx(state, "lock_acquired", True)
-        last_end = svc.get_account_last_run_end(state["account_name"])
-        if last_end:
-            gap = time.time() - last_end
-            wait_seconds = svc._account_cooldown_seconds - gap
-            if wait_seconds > 0:
-                wait_i = max(
-                    1,
-                    int(wait_seconds)
-                    if wait_seconds == int(wait_seconds)
-                    else int(wait_seconds) + 1,
-                )
-                svc._update_run_phase(
-                    state["account_name"],
-                    state["task_name"],
-                    run_id=state.get("run_id"),
-                    phase=PHASE_COOLDOWN,
-                    phase_detail=f"等待账号冷却 {wait_i} 秒",
-                    wait_seconds=float(wait_i),
-                )
-                svc.append_active_log(state["task_key"], f"等待账号冷却 {wait_i} 秒")
-                await asyncio.sleep(wait_seconds)
+    try:
+        async with account_lock:
+            _set_ctx(state, "lock_acquired", True)
+            try:
+                last_end = svc.get_account_last_run_end(state["account_name"])
+                if last_end:
+                    gap = time.time() - last_end
+                    wait_seconds = svc._account_cooldown_seconds - gap
+                    if wait_seconds > 0:
+                        wait_i = max(
+                            1,
+                            int(wait_seconds)
+                            if wait_seconds == int(wait_seconds)
+                            else int(wait_seconds) + 1,
+                        )
+                        svc._update_run_phase(
+                            state["account_name"],
+                            state["task_name"],
+                            run_id=state.get("run_id"),
+                            phase=PHASE_COOLDOWN,
+                            phase_detail=f"等待账号冷却 {wait_i} 秒",
+                            wait_seconds=float(wait_i),
+                        )
+                        svc.append_active_log(
+                            state["task_key"], f"等待账号冷却 {wait_i} 秒"
+                        )
+                        await asyncio.sleep(wait_seconds)
 
-        await _runner_run_task(state)
+                await _runner_run_task(state)
+            except asyncio.CancelledError:
+                _set_ctx(state, "cancelled", True)
+                raise
+            except Exception as e:
+                await _runner_handle_error(state, e)
+            finally:
+                await _runner_finalize(state)
+    finally:
+        _set_ctx(state, "lock_acquired", False)
 
 
 async def _runner_run_task(state: TaskExecutionContext | Dict[str, Any]) -> None:
@@ -1204,7 +1217,14 @@ async def _runner_record_artifact(state: TaskExecutionContext | Dict[str, Any]) 
 
 
 async def _runner_finalize(state: TaskExecutionContext | Dict[str, Any]) -> None:
-    """统一收尾：更新时间、解析回复、补抓消息、持久化、通知、清理。"""
+    """统一收尾：更新时间、解析回复、补抓消息、持久化、通知、清理。
+
+    幂等：同一执行上下文只执行一次，避免在持锁收尾与外层 finally 之间重复执行。
+    """
+    if state.get("finalized"):
+        return
+    _set_ctx(state, "finalized", True)
+
     svc: SignTaskService = state["svc"]
     account_name = state["account_name"]
     signer_context = getattr(state.get("signer"), "context", None)
@@ -1397,17 +1417,6 @@ async def _runner_finalize(state: TaskExecutionContext | Dict[str, Any]) -> None
                         exc_info=True,
                     )
     finally:
-        # 严格遵守锁所有权契约：只有真正成功持有锁（state['lock_acquired']）的任务才能 release，
-        # 绝不盲目通过 locked() 误释放其他并发任务持有的锁。
-        account_lock = state.get("account_lock")
-        if state.get("lock_acquired") is True and account_lock is not None:
-            if hasattr(account_lock, "release"):
-                try:
-                    account_lock.release()
-                except RuntimeError:
-                    pass
-            _set_ctx(state, "lock_acquired", False)
-
         svc._active_tasks[task_key] = False
 
         if not state.get("artifact_id") and not state.get("skipped_today"):

@@ -192,7 +192,13 @@ async def test_runner_phases_lifecycle_transitions():
 
     assert ctx.phase == TaskPhase.STARTING
 
-    # Step through acquire lock -> run_task
+    async def _run_ok(state):
+        assert state.phase == TaskPhase.RUNNING
+        assert state.lock_acquired is True
+        assert state.account_lock.owned is True
+        state.success = True
+
+    # Step through acquire lock -> run_task -> finalize (all under account lock)
     with (
         patch(
             "backend.services.sign_task_runner._runner_setup_logging",
@@ -212,22 +218,22 @@ async def test_runner_phases_lifecycle_transitions():
         ),
         patch(
             "backend.services.sign_task_runner._runner_execute_with_retry",
+            side_effect=_run_ok,
+        ),
+        patch(
+            "backend.services.sign_task_runner._runner_schedule_cleanup",
             new_callable=AsyncMock,
         ),
     ):
         await _runner_acquire_lock(ctx)
 
-    assert ctx.phase == TaskPhase.RUNNING
-    assert ctx.lock_acquired is True
+    assert ctx.phase == TaskPhase.FINISHED
+    assert ctx.finalized is True
+    assert ctx.lock_acquired is False
+    assert ctx.account_lock.owned is False
 
-    # Finalize success
-    ctx.success = True
-    with patch(
-        "backend.services.sign_task_runner._runner_schedule_cleanup",
-        new_callable=AsyncMock,
-    ):
-        await _runner_finalize(ctx)
-
+    # Re-invoking finalize is idempotent
+    await _runner_finalize(ctx)
     assert ctx.phase == TaskPhase.FINISHED
 
 
@@ -237,7 +243,6 @@ async def test_runner_phases_lifecycle_transitions_failed():
 
     from backend.services.sign_task_runner import (
         _runner_acquire_lock,
-        _runner_finalize,
     )
 
     svc = MagicMock()
@@ -261,6 +266,11 @@ async def test_runner_phases_lifecycle_transitions_failed():
         account_lock=account_lock,
     )
 
+    async def _run_fail(state):
+        assert state.phase == TaskPhase.RUNNING
+        assert state.lock_acquired is True
+        raise RuntimeError("Task crashed")
+
     with (
         patch(
             "backend.services.sign_task_runner._runner_setup_logging",
@@ -280,23 +290,19 @@ async def test_runner_phases_lifecycle_transitions_failed():
         ),
         patch(
             "backend.services.sign_task_runner._runner_execute_with_retry",
+            side_effect=_run_fail,
+        ),
+        patch(
+            "backend.services.sign_task_runner._runner_schedule_cleanup",
             new_callable=AsyncMock,
         ),
     ):
         await _runner_acquire_lock(ctx)
 
-    assert ctx.phase == TaskPhase.RUNNING
-
-    # Finalize failure
-    ctx.success = False
-    ctx.error_msg = "Task crashed"
-    with patch(
-        "backend.services.sign_task_runner._runner_schedule_cleanup",
-        new_callable=AsyncMock,
-    ):
-        await _runner_finalize(ctx)
-
     assert ctx.phase == TaskPhase.FAILED
+    assert ctx.finalized is True
+    assert ctx.lock_acquired is False
+    assert ctx.account_lock.owned is False
 
 
 @pytest.mark.asyncio
@@ -305,7 +311,6 @@ async def test_runner_phases_lifecycle_transitions_cancelled():
 
     from backend.services.sign_task_runner import (
         _runner_acquire_lock,
-        _runner_finalize,
     )
 
     svc = MagicMock()
@@ -329,6 +334,11 @@ async def test_runner_phases_lifecycle_transitions_cancelled():
         account_lock=account_lock,
     )
 
+    async def _run_cancel(state):
+        assert state.phase == TaskPhase.RUNNING
+        assert state.lock_acquired is True
+        raise asyncio.CancelledError()
+
     with (
         patch(
             "backend.services.sign_task_runner._runner_setup_logging",
@@ -348,22 +358,21 @@ async def test_runner_phases_lifecycle_transitions_cancelled():
         ),
         patch(
             "backend.services.sign_task_runner._runner_execute_with_retry",
+            side_effect=_run_cancel,
+        ),
+        patch(
+            "backend.services.sign_task_runner._runner_schedule_cleanup",
             new_callable=AsyncMock,
         ),
     ):
-        await _runner_acquire_lock(ctx)
-
-    assert ctx.phase == TaskPhase.RUNNING
-
-    # Finalize cancelled
-    ctx.cancelled = True
-    with patch(
-        "backend.services.sign_task_runner._runner_schedule_cleanup",
-        new_callable=AsyncMock,
-    ):
-        await _runner_finalize(ctx)
+        with pytest.raises(asyncio.CancelledError):
+            await _runner_acquire_lock(ctx)
 
     assert ctx.phase == TaskPhase.CANCELLED
+    assert ctx.cancelled is True
+    assert ctx.finalized is True
+    assert ctx.lock_acquired is False
+    assert ctx.account_lock.owned is False
 
 
 def test_task_context_early_exit_finishes_to_terminal():

@@ -834,14 +834,20 @@ class TelegramAccountsMixin:
                 "needs_relogin": False,
             }
 
+        from tg_signer.core.client import borrow_cached_client
+
         try:
-            # Reuse shared clients and avoid context-manager disconnect on each refresh.
+            # 受管借用共享客户端：保持先账号锁后客户端锁顺序；
+            # 若已有其它引用则仅递减不关闭，若仅本次探活持有则退出时关闭并移出缓存。
             async with acquire_account_lock_with_timeout(
                 account_name, timeout=timeout_seconds
             ):
-                if not getattr(client, "is_connected", False):
-                    await client.connect()
-                me = await asyncio.wait_for(client.get_me(), timeout=timeout_seconds)
+                async with borrow_cached_client(
+                    client, connect_timeout=timeout_seconds
+                ):
+                    me = await asyncio.wait_for(
+                        client.get_me(), timeout=timeout_seconds
+                    )
             set_account_status(
                 account_name,
                 status="connected",

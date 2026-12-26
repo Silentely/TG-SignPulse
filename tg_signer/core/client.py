@@ -1,6 +1,7 @@
 """Client 生命周期与工厂（从 core 拆分）。"""
 
 import asyncio
+import contextlib
 import logging
 import os
 import pathlib
@@ -165,6 +166,72 @@ _CLIENT_REFS: defaultdict[str, int] = defaultdict(int)
 # 旧客户端在缓存中被替换后，其异步关闭任务按缓存键暂存；新客户端开始
 # 连接前会等待同键的回收任务，避免同一 SQLite session 文件被新旧连接同时占用。
 _PENDING_CLIENT_RETIRES: dict[str, set[asyncio.Task]] = {}
+
+# close_client_by_name(strict=False) 等锁超时后登记的延迟关闭任务（按缓存键去重）。
+# 与 _PENDING_CLIENT_RETIRES 分离存放：延迟关闭任务自身需等待客户端锁，
+# 不能在持锁中的 __aenter__ 内被 await（避免死锁），但会在停机/close_cached_clients 时统一排空。
+_PENDING_DEFERRED_CLOSES: dict[str, asyncio.Task] = {}
+
+CLIENT_CLOSE_LOCK_TIMEOUT_SECONDS: float = 5.0
+CLIENT_DEFERRED_CLOSE_ENABLED: bool = True
+
+# __aenter__ 遇到 SQLite "database is locked" 时的有界/可配置重试退避参数
+CLIENT_ENTER_DB_LOCK_MAX_RETRIES: int = 5
+CLIENT_ENTER_DB_LOCK_BASE_DELAY_SECONDS: float = 1.5
+CLIENT_ENTER_DB_LOCK_STEP_DELAY_SECONDS: float = 1.5
+CLIENT_ENTER_DB_LOCK_MAX_WAIT_SECONDS: float = 5.0
+CLIENT_ENTER_DB_LOCK_TOTAL_BUDGET_SECONDS: float = 15.0
+
+
+def _resolve_db_lock_retry_policy() -> tuple[int, float, float, float, float]:
+    """解析 __aenter__ 的 database-locked 重试策略（支持环境变量覆盖并强制有界）。"""
+
+    def _env_int(name: str, default: int, lo: int, hi: int) -> int:
+        raw_val = os.getenv(name)
+        if raw_val is None or not raw_val.strip():
+            return max(lo, min(int(default), hi))
+        try:
+            return max(lo, min(int(raw_val), hi))
+        except ValueError:
+            return max(lo, min(int(default), hi))
+
+    def _env_float(name: str, default: float, lo: float, hi: float) -> float:
+        raw_val = os.getenv(name)
+        if raw_val is None or not raw_val.strip():
+            return max(lo, min(float(default), hi))
+        try:
+            return max(lo, min(float(raw_val), hi))
+        except ValueError:
+            return max(lo, min(float(default), hi))
+
+    max_retries = _env_int(
+        "TG_CLIENT_DB_LOCK_MAX_RETRIES", CLIENT_ENTER_DB_LOCK_MAX_RETRIES, 1, 10
+    )
+    base_delay = _env_float(
+        "TG_CLIENT_DB_LOCK_BASE_DELAY_SECONDS",
+        CLIENT_ENTER_DB_LOCK_BASE_DELAY_SECONDS,
+        0.0,
+        30.0,
+    )
+    step_delay = _env_float(
+        "TG_CLIENT_DB_LOCK_STEP_DELAY_SECONDS",
+        CLIENT_ENTER_DB_LOCK_STEP_DELAY_SECONDS,
+        0.0,
+        30.0,
+    )
+    max_wait = _env_float(
+        "TG_CLIENT_DB_LOCK_MAX_WAIT_SECONDS",
+        CLIENT_ENTER_DB_LOCK_MAX_WAIT_SECONDS,
+        0.0,
+        30.0,
+    )
+    total_budget = _env_float(
+        "TG_CLIENT_DB_LOCK_TOTAL_BUDGET_SECONDS",
+        CLIENT_ENTER_DB_LOCK_TOTAL_BUDGET_SECONDS,
+        0.0,
+        60.0,
+    )
+    return max_retries, base_delay, step_delay, max_wait, total_budget
 
 
 def _resolve_loop(
@@ -450,8 +517,15 @@ class Client(BaseClient):
                         "No session_string available for in-memory mode: expected "
                         f"{self.session_string_file} or an explicit session_string"
                     )
-                # Retry loop for database locks
-                max_retries = 5
+                # Retry loop for database locks (bounded & configurable)
+                (
+                    max_retries,
+                    base_delay,
+                    step_delay,
+                    max_wait,
+                    total_budget,
+                ) = _resolve_db_lock_retry_policy()
+                total_slept = 0.0
                 connected_ok = False
                 try:
                     for attempt in range(max_retries):
@@ -510,6 +584,9 @@ class Client(BaseClient):
                             # If this is a database lock and we have retries left, wait and retry
                             is_locked = "database is locked" in str(e).lower()
                             if is_locked and attempt < max_retries - 1:
+                                remaining_budget = total_budget - total_slept
+                                if total_budget > 0 and remaining_budget <= 0:
+                                    raise e
                                 # Cleanup before retry
                                 try:
                                     if self.is_connected:
@@ -517,10 +594,16 @@ class Client(BaseClient):
                                 except Exception:
                                     pass
 
-                                # SQLite 锁等待用线性退避 + 随机抖动（连接启动场景，与瞬态网络
+                                # SQLite 锁等待用有界线性退避 + 随机抖动（连接启动场景，与瞬态网络
                                 # 错误的指数退避 compute_backoff 刻意区分，抖动避免并发惊群）
-                                jitter = random.uniform(0.1, 0.9)
-                                wait_time = round(2 + (attempt * 3) + jitter, 2)
+                                jitter = (
+                                    random.uniform(0.1, 0.5) if max_wait > 0 else 0.0
+                                )
+                                raw_wait = base_delay + (attempt * step_delay) + jitter
+                                wait_time = min(raw_wait, max_wait)
+                                if total_budget > 0:
+                                    wait_time = min(wait_time, remaining_budget)
+                                wait_time = round(max(0.0, wait_time), 3)
                                 logger.warning(
                                     "Database locked when starting client %s, retrying in %ss... (%s/%s)",
                                     self.name,
@@ -528,7 +611,9 @@ class Client(BaseClient):
                                     attempt + 1,
                                     max_retries,
                                 )
-                                await asyncio.sleep(wait_time)
+                                if wait_time > 0:
+                                    await asyncio.sleep(wait_time)
+                                    total_slept += wait_time
                                 continue
 
                             raise e
@@ -1257,11 +1342,225 @@ async def _await_pending_client_retires(key: str) -> None:
             pass
 
 
-async def close_cached_clients() -> None:
-    """关闭已缓存会话及其存储句柄，供维护操作在替换数据前调用。"""
+def _schedule_deferred_client_close(key: str, name: str) -> Optional[asyncio.Task]:
+    """为等锁超时的非 strict close 登记去重后的延迟关闭任务。
+
+    任务等待目标客户端锁释放后检查引用计数：
+    - 若已有活跃引用（refs > 0），不打断在途客户端，交由持有者 __aexit__ 归零时收敛；
+    - 若无活跃引用（refs <= 0），安全关闭连接并从 _CLIENT_INSTANCES/_CLIENT_REFS 移出。
+    """
+    existing = _PENDING_DEFERRED_CLOSES.get(key)
+    if existing is not None and not existing.done():
+        return existing
+
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        logger.warning("无运行中的事件循环，无法调度客户端延迟关闭: key=%s", key)
+        return None
+    if loop.is_closed():
+        logger.warning("事件循环已关闭，无法调度客户端延迟关闭: key=%s", key)
+        return None
+
+    async def _deferred_close() -> None:
+        lock = get_client_lock(key)
+        async with lock:
+            client = _CLIENT_INSTANCES.get(key)
+            if client is None:
+                _CLIENT_REFS.pop(key, None)
+                return
+            refs = _CLIENT_REFS.get(key, 0)
+            if refs > 0:
+                logger.info(
+                    "延迟关闭检测到客户端仍有活跃引用，交由持有者退出时收敛: key=%s, refs=%d",
+                    key,
+                    refs,
+                )
+                return
+            if getattr(client, "is_connected", False):
+                try:
+                    await _safe_close_client(client, timeout=5.0, strict=False)
+                except Exception as exc:
+                    logger.warning(
+                        "延迟关闭客户端 %s 失败: key=%s, error=%s", name, key, exc
+                    )
+            if _CLIENT_INSTANCES.get(key) is client:
+                _CLIENT_INSTANCES.pop(key, None)
+            _CLIENT_REFS.pop(key, None)
+
+    task = loop.create_task(_deferred_close())
+    _PENDING_DEFERRED_CLOSES[key] = task
+
+    def _cleanup(completed: asyncio.Task) -> None:
+        if _PENDING_DEFERRED_CLOSES.get(key) is completed:
+            _PENDING_DEFERRED_CLOSES.pop(key, None)
+        if completed.cancelled():
+            return
+        exc = completed.exception()
+        if exc is not None:
+            logger.warning("客户端延迟关闭任务异常: key=%s, error=%s", key, exc)
+
+    task.add_done_callback(_cleanup)
+    return task
+
+
+async def drain_pending_client_retires(timeout: float = 5.0) -> int:
+    """等待并排空当前事件循环上所有待完成的客户端回收与延迟关闭任务。
+
+    返回已处理的任务数量；超时仅告警并取消剩余任务，不阻断停机流程。
+    """
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return 0
+
+    tasks: list[asyncio.Task] = []
+    for key, task_set in list(_PENDING_CLIENT_RETIRES.items()):
+        for task in list(task_set):
+            if task.done():
+                task_set.discard(task)
+            elif task.get_loop() is loop:
+                tasks.append(task)
+        if not task_set:
+            _PENDING_CLIENT_RETIRES.pop(key, None)
+
+    for key, task in list(_PENDING_DEFERRED_CLOSES.items()):
+        if task.done():
+            _PENDING_DEFERRED_CLOSES.pop(key, None)
+        elif task.get_loop() is loop:
+            tasks.append(task)
+
+    if not tasks:
+        return 0
+
+    try:
+        await asyncio.wait_for(
+            asyncio.gather(*tasks, return_exceptions=True), timeout=timeout
+        )
+    except asyncio.TimeoutError:
+        remaining = [t for t in tasks if not t.done()]
+        logger.warning(
+            "等待 %d 个待回收 Telegram 客户端任务超时 (%.1fs)，转为取消清理",
+            len(remaining),
+            timeout,
+        )
+        for task in remaining:
+            task.cancel()
+        await asyncio.gather(*remaining, return_exceptions=True)
+
+    for key in list(_PENDING_CLIENT_RETIRES.keys()):
+        task_set = _PENDING_CLIENT_RETIRES.get(key)
+        if task_set is not None:
+            for t in list(task_set):
+                if t.done():
+                    task_set.discard(t)
+            if not task_set:
+                _PENDING_CLIENT_RETIRES.pop(key, None)
+
+    for key, task in list(_PENDING_DEFERRED_CLOSES.items()):
+        if task.done():
+            _PENDING_DEFERRED_CLOSES.pop(key, None)
+
+    return len(tasks)
+
+
+@contextlib.asynccontextmanager
+async def borrow_cached_client(
+    client: Any,
+    *,
+    connect_timeout: Optional[float] = None,
+):
+    """受管借用缓存客户端，保证引用计数与连接归属一致。
+
+    - 对纳入 _CLIENT_INSTANCES 缓存的客户端：持客户端锁递增 _CLIENT_REFS，
+      未连接时建立连接；退出（成功/失败/取消）时递减 _CLIENT_REFS，仅归零时
+      安全关闭并移出缓存，已有其它引用时绝不关闭共享连接。
+    - 对未纳入缓存的测试替身：优先走其 __aenter__/__aexit__，否则按需 connect
+      并在退出时清理新建连接。
+    """
+    key = getattr(client, "key", None)
+    managed = bool(key) and _CLIENT_INSTANCES.get(key) is client
+
+    if not managed:
+        if hasattr(client, "__aenter__") and hasattr(client, "__aexit__"):
+            async with client:
+                yield client
+            return
+        was_connected = bool(getattr(client, "is_connected", False))
+        if not was_connected:
+            if connect_timeout is not None:
+                await asyncio.wait_for(client.connect(), timeout=connect_timeout)
+            else:
+                await client.connect()
+        try:
+            yield client
+        finally:
+            if not was_connected and getattr(client, "is_connected", False):
+                with contextlib.suppress(Exception):
+                    await _safe_close_client(client, timeout=5.0)
+        return
+
+    lock = get_client_lock(key)
+    acquired_ref = False
+    async with lock:
+        await _await_pending_client_retires(key)
+        _CLIENT_REFS[key] += 1
+        acquired_ref = True
+        try:
+            if not getattr(client, "is_connected", False):
+                if connect_timeout is not None:
+                    await asyncio.wait_for(client.connect(), timeout=connect_timeout)
+                else:
+                    await client.connect()
+        except BaseException:
+            _CLIENT_REFS[key] -= 1
+            acquired_ref = False
+            if _CLIENT_REFS[key] <= 0:
+                _CLIENT_REFS.pop(key, None)
+                if _CLIENT_INSTANCES.get(key) is client:
+                    _CLIENT_INSTANCES.pop(key, None)
+                if getattr(client, "is_connected", False):
+                    with contextlib.suppress(Exception):
+                        await _safe_close_client(client, timeout=3.0)
+            raise
+
+    try:
+        yield client
+    finally:
+        if acquired_ref:
+
+            async def _release_borrowed() -> None:
+                async with lock:
+                    _CLIENT_REFS[key] -= 1
+                    if _CLIENT_REFS[key] <= 0:
+                        _CLIENT_REFS[key] = 0
+                        try:
+                            if getattr(client, "is_connected", False):
+                                await _safe_close_client(client, timeout=5.0)
+                        except Exception:
+                            pass
+                        finally:
+                            if _CLIENT_INSTANCES.get(key) is client:
+                                _CLIENT_INSTANCES.pop(key, None)
+                            _CLIENT_REFS.pop(key, None)
+
+            release_task = asyncio.ensure_future(_release_borrowed())
+            try:
+                await asyncio.shield(release_task)
+            except asyncio.CancelledError:
+                await asyncio.gather(release_task, return_exceptions=True)
+                raise
+
+
+async def close_cached_clients(retire_timeout: float = 5.0) -> None:
+    """关闭已缓存会话及其存储句柄，并排空待回收任务（幂等、并发安全）。"""
     for key, client in list(_CLIENT_INSTANCES.items()):
-        await _safe_close_client(client)
+        try:
+            await _safe_close_client(client)
+        except Exception as exc:
+            logger.warning("关闭缓存 Telegram 客户端失败: key=%s, error=%s", key, exc)
         invalidate_cached_client(key)
+    await drain_pending_client_retires(timeout=retire_timeout)
 
 
 def get_client(
@@ -1367,11 +1666,24 @@ def get_client(
 
 
 async def close_client_by_name(
-    name: str, workdir: Union[str, pathlib.Path] = ".", *, strict: bool = False
+    name: str,
+    workdir: Union[str, pathlib.Path] = ".",
+    *,
+    strict: bool = False,
+    lock_timeout: Optional[float] = None,
 ):
+    """Close cached client instance(s) by name and release resources safely.
+
+    When strict=False and acquiring the client lock times out (e.g. an in-flight
+    __aenter__ holds the lock), keep _CLIENT_INSTANCES and _CLIENT_REFS intact
+    instead of forcefully closing/popping, and schedule a tracked deferred close
+    that converges once the lock is released.
     """
-    Forcefully close a client instance by its name and release resources.
-    """
+    timeout = (
+        CLIENT_CLOSE_LOCK_TIMEOUT_SECONDS
+        if lock_timeout is None
+        else max(0.0, float(lock_timeout))
+    )
     base_key = str(pathlib.Path(workdir).joinpath(name).resolve())
     keys_to_clean = [
         k
@@ -1381,21 +1693,27 @@ async def close_client_by_name(
     if not keys_to_clean:
         keys_to_clean = [base_key]
 
+    deferred_keys: set[str] = set()
+
     for key in keys_to_clean:
         lock = _CLIENT_ASYNC_LOCKS.get(key)
         acquired = False
-        if lock:
+        if lock is not None:
             try:
                 # Try to acquire with timeout to serialize cleanup
-                await asyncio.wait_for(lock.acquire(), timeout=5.0)
+                await asyncio.wait_for(lock.acquire(), timeout=timeout)
                 acquired = True
             except asyncio.TimeoutError:
                 if strict:
                     raise
                 logger.warning(
-                    "Timeout waiting for lock on client key %s, proceeding with forceful cleanup",
+                    "Timeout waiting for lock on client key %s, scheduling deferred close",
                     key,
                 )
+                deferred_keys.add(key)
+                if CLIENT_DEFERRED_CLOSE_ENABLED:
+                    _schedule_deferred_client_close(key, name)
+                continue
         try:
             client = _CLIENT_INSTANCES.get(key)
             if client and getattr(client, "is_connected", False):
@@ -1410,10 +1728,15 @@ async def close_client_by_name(
             _CLIENT_INSTANCES.pop(key, None)
             _CLIENT_REFS.pop(key, None)
         finally:
-            if acquired and lock:
+            if acquired and lock is not None:
                 lock.release()
 
-    invalidate_cached_client(base_key)
+    if not deferred_keys:
+        invalidate_cached_client(base_key)
+    else:
+        for key in keys_to_clean:
+            if key not in deferred_keys:
+                invalidate_cached_client(key)
 
 
 def get_task_timezone():
