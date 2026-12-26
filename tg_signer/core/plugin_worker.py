@@ -604,7 +604,7 @@ async def run_worker_loop(
         if source_path:
             meta = import_single_plugin_source(source_path, plugin_name)
         if not meta:
-            PluginRegistry.load_all_configured_plugins()
+            PluginRegistry.ensure_configured_plugins_loaded()
             meta = PluginRegistry.get(plugin_name)
     except ModuleNotFoundError as e:
         missing = getattr(e, "name", None) or str(e)

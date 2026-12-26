@@ -74,7 +74,7 @@ logger = logging.getLogger("tg-signer")
 try:
     from tg_signer.core.plugins import PluginRegistry
 
-    PluginRegistry.load_all_configured_plugins()
+    PluginRegistry.ensure_configured_plugins_loaded()
 except Exception:
     logger.warning("插件目录扫描失败，后续自定义插件动作可能不可用", exc_info=True)
 

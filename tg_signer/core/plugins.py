@@ -1040,6 +1040,7 @@ def is_builtin_plugin_path(path: Union[str, Path, None]) -> bool:
 
 class PluginRegistry:
     _plugins: Dict[str, PluginMeta] = {}
+    _configured_plugins_loaded = False
     _loaded_files: set[Path] = set()
     _disabled_plugins: set[str] = set()
     # 社区开关关闭时，用户仍可逐个手动启用的社区插件名；
@@ -1274,6 +1275,7 @@ class PluginRegistry:
     @classmethod
     def clear(cls) -> None:
         cls._plugins.clear()
+        cls._configured_plugins_loaded = False
         cls._loaded_files.clear()
         cls._disabled_plugins.clear()
         cls._gate_off_enabled_plugins.clear()
@@ -1306,6 +1308,11 @@ class PluginRegistry:
 
     @classmethod
     def load_plugins_from_dir(cls, directory: Union[str, Path]) -> int:
+        return cls._scan_plugins_from_dir(directory) or 0
+
+    @classmethod
+    def _scan_plugins_from_dir(cls, directory: Union[str, Path]) -> Optional[int]:
+        """遍历失败返回 None，成功但无新增插件返回 0。"""
         dir_path = Path(directory).resolve()
         if not dir_path.is_dir():
             _logger.debug("插件目录不存在: %s", dir_path)
@@ -1327,7 +1334,7 @@ class PluginRegistry:
                     candidate_files.append(p)
         except OSError as exc:
             _logger.warning("遍历插件目录异常 %s: %s", dir_path, exc)
-            return 0
+            return None
 
         for plugin_file in candidate_files:
             resolved_file = plugin_file.resolve()
@@ -1942,7 +1949,15 @@ class PluginRegistry:
         return result
 
     @classmethod
+    def ensure_configured_plugins_loaded(cls) -> int:
+        """启动与 Worker 回退共享首次扫描，显式加载仍可发现新增插件。"""
+        if cls._configured_plugins_loaded:
+            return len(cls._plugins)
+        return cls.load_all_configured_plugins()
+
+    @classmethod
     def load_all_configured_plugins(cls) -> int:
+        cls._configured_plugins_loaded = False
         builtin_directories = cls.get_builtin_directories()
         configured_directories = [
             directory
@@ -1959,9 +1974,11 @@ class PluginRegistry:
         # 只有复制到自定义插件目录的市场安装副本才会加载。
         # 开关只控制已安装社区插件的运行状态，关闭时由 is_enabled 统一停用。
         directories = builtin_directories + configured_directories
-        for d in directories:
-            if d.is_dir():
-                cls.load_plugins_from_dir(d)
+        scan_complete = True
+        for directory in directories:
+            if directory.is_dir() and cls._scan_plugins_from_dir(directory) is None:
+                scan_complete = False
+        cls._configured_plugins_loaded = scan_complete
         return len(cls._plugins)
 
     @classmethod

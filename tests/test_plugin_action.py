@@ -19,7 +19,8 @@ from tg_signer.core.signer_matchers import SignerMatchersMixin
 
 
 @pytest.fixture(autouse=True)
-def _preserve_plugins_in_memory():
+def _preserve_plugins_in_memory(monkeypatch):
+    monkeypatch.setattr(PluginRegistry, "_configured_plugins_loaded", False)
     saved = dict(PluginRegistry._plugins)
     saved_loaded = set(PluginRegistry._loaded_files)
     try:
@@ -270,9 +271,47 @@ def test_plugin_registry_load_all_configured_plugins(monkeypatch, tmp_path):
         encoding="utf-8",
     )
     monkeypatch.setenv("PLUGINS_DIR", str(plugins_dir))
-    count = PluginRegistry.load_all_configured_plugins()
-    assert count == 1
+    assert PluginRegistry.ensure_configured_plugins_loaded() == 1
+    meta = PluginRegistry.get("env_plugin")
+    assert meta is not None
+    with patch.object(PluginRegistry, "load_all_configured_plugins") as scan:
+        assert PluginRegistry.ensure_configured_plugins_loaded() == 1
+        scan.assert_not_called()
+    assert PluginRegistry.get("env_plugin") is meta
+    assert PluginRegistry.reload_all_plugins() == 1
+    assert PluginRegistry.get("env_plugin") is not meta
     assert PluginRegistry.get("env_plugin") is not None
+
+
+def test_configured_plugins_retry_after_directory_error(monkeypatch, tmp_path):
+    PluginRegistry.clear()
+    (tmp_path / "retry.py").write_text(
+        "from tg_signer.core.plugins import PluginRegistry\n"
+        "@PluginRegistry.register('retry_plugin', mode='reactive', context_version=2)\n"
+        "def handler(ctx):\n    return True\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(PluginRegistry, "get_builtin_directories", lambda: [])
+    monkeypatch.setattr(
+        PluginRegistry,
+        "get_search_directories",
+        lambda: [tmp_path, tmp_path / "empty_plugins"],
+    )
+    (tmp_path / "empty_plugins").mkdir(exist_ok=True)
+    original_iterdir = Path.iterdir
+
+    def fail_first_directory(path):
+        if path == tmp_path:
+            raise PermissionError("temporary failure")
+        return original_iterdir(path)
+
+    with patch.object(Path, "iterdir", fail_first_directory):
+        assert PluginRegistry.ensure_configured_plugins_loaded() == 0
+    assert PluginRegistry.ensure_configured_plugins_loaded() == 1
+    assert PluginRegistry.get("retry_plugin") is not None
+    with patch.object(Path, "iterdir") as scan:
+        assert PluginRegistry.ensure_configured_plugins_loaded() == 1
+        scan.assert_not_called()
 
 
 def test_plugin_registry_idempotency_and_name_sanitization(monkeypatch, tmp_path):
