@@ -102,7 +102,7 @@ class SessionManager:
         for actor in to_close:
             await actor.close()
         self._adapter.invalidate_cache(account_name)
-        self._rate_limiter.clear_cooldown(account_name)
+        self._rate_limiter.invalidate_account(account_name)
         return len(to_close)
 
     async def relogin_account(self, spec: AccountClientSpec) -> AccountActor:

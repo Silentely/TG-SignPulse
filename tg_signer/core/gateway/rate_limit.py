@@ -109,6 +109,12 @@ class RateLimitManager:
     def clear_cooldown(self, account_name: str) -> None:
         self._cooldown_until.pop(account_name, None)
 
+    def invalidate_account(self, account_name: str) -> None:
+        """账号删除或改名时回收冷却、预算覆盖与累计统计条目。"""
+        self._cooldown_until.pop(account_name, None)
+        self._account_budgets.pop(account_name, None)
+        self._stats.pop(account_name, None)
+
     def get_stats(self, account_name: str) -> Dict[str, int]:
         return dict(
             self._stats.get(
