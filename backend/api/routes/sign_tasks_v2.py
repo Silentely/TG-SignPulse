@@ -1035,7 +1035,9 @@ async def sign_task_logs_ws(
         effective_account = get_sign_task_service().find_active_log_account(task_name)
 
     from backend.services.sign_task_log_stream import stream_sign_task_logs
+    from backend.services.task_log_broadcaster import StreamSubscriberCapacityError
 
+    closed_with_code = False
     try:
         await stream_sign_task_logs(
             task_name=task_name,
@@ -1044,13 +1046,24 @@ async def sign_task_logs_ws(
             run_id=run_id,
             after_seq=after_seq,
         )
+    except StreamSubscriberCapacityError as exc:
+        _sync_logger.warning("任务日志 WebSocket 订阅超限，拒绝连接: %s", exc)
+        closed_with_code = True
+        try:
+            await websocket.close(
+                code=status.WS_1008_POLICY_VIOLATION,
+                reason="Stream subscriber capacity exceeded",
+            )
+        except Exception:
+            pass
     except WebSocketDisconnect:
         pass
     except Exception:
         # 读取/发送循环异常不应静默断连，记录便于排障
         _sync_logger.debug("任务日志 WebSocket 流异常中断", exc_info=True)
     finally:
-        try:
-            await websocket.close()
-        except Exception:
-            pass
+        if not closed_with_code:
+            try:
+                await websocket.close()
+            except Exception:
+                pass

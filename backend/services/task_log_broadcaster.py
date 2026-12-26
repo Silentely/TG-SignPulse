@@ -7,9 +7,31 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import os
 import threading
 from dataclasses import dataclass
 from typing import Any, Dict, Optional, Set
+
+# 每 StreamKey 与全局任务日志订阅上限（现网并发查看单任务日志通常个位数，
+# 默认单流 32 / 全局 256 留足余量并防止 WS 订阅无限累积）；支持环境变量覆盖。
+DEFAULT_MAX_SUBSCRIBERS_PER_STREAM = 32
+DEFAULT_MAX_TOTAL_SUBSCRIBERS = 256
+
+
+class StreamSubscriberCapacityError(RuntimeError):
+    """Raised when TaskLogBroadcaster per-stream or global subscriber cap is exceeded."""
+
+
+def _read_positive_int_env(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is not None and raw.strip():
+        try:
+            parsed = int(raw.strip())
+            if parsed >= 1:
+                return parsed
+        except ValueError:
+            pass
+    return default
 
 
 @dataclass(frozen=True)
@@ -38,10 +60,32 @@ class TaskLogBroadcaster:
         max_queue_size: int = 1000,
         history_size: int = 1000,
         max_streams: int = 200,
+        max_subscribers_per_stream: Optional[int] = None,
+        max_total_subscribers: Optional[int] = None,
     ) -> None:
         self.max_queue_size = max_queue_size
         self.history_size = history_size
         self.max_streams = max_streams
+        resolved_per_stream = (
+            int(max_subscribers_per_stream)
+            if max_subscribers_per_stream is not None
+            else _read_positive_int_env(
+                "TASK_LOG_MAX_SUBSCRIBERS_PER_STREAM",
+                DEFAULT_MAX_SUBSCRIBERS_PER_STREAM,
+            )
+        )
+        resolved_total = (
+            int(max_total_subscribers)
+            if max_total_subscribers is not None
+            else _read_positive_int_env(
+                "TASK_LOG_MAX_TOTAL_SUBSCRIBERS",
+                DEFAULT_MAX_TOTAL_SUBSCRIBERS,
+            )
+        )
+        if resolved_per_stream < 1 or resolved_total < 1:
+            raise ValueError("Subscriber limits must be positive")
+        self.max_subscribers_per_stream = resolved_per_stream
+        self.max_total_subscribers = resolved_total
 
         # 保护序列号、历史缓冲与订阅注册表：发布可能来自非事件循环线程
         self._lock = threading.Lock()
@@ -79,6 +123,21 @@ class TaskLogBroadcaster:
         q: asyncio.Queue[Dict[str, Any]] = asyncio.Queue(maxsize=self.max_queue_size)
         loop = self._current_loop()
         with self._lock:
+            stream_subs = self._subscribers.get(key)
+            if (
+                stream_subs is not None
+                and len(stream_subs) >= self.max_subscribers_per_stream
+            ):
+                raise StreamSubscriberCapacityError(
+                    f"Task log stream subscriber capacity exceeded for {key} "
+                    f"({self.max_subscribers_per_stream})"
+                )
+            total_subs = sum(len(s) for s in self._subscribers.values())
+            if total_subs >= self.max_total_subscribers:
+                raise StreamSubscriberCapacityError(
+                    f"Task log global subscriber capacity exceeded "
+                    f"({self.max_total_subscribers})"
+                )
             self._subscribers[key].add(q)
             self._dropped_counts[key][q] = 0
             if loop is not None:
@@ -241,6 +300,17 @@ class TaskLogBroadcaster:
         """clear_stream 的无锁内部实现，供已持锁路径复用，避免自锁死。"""
         self._history.pop(key, None)
         self._seq_counters.pop(key, None)
+
+    def snapshot(self) -> dict[str, int]:
+        """诊断快照：暴露当前活跃流、订阅者数与上限配置。"""
+        with self._lock:
+            return {
+                "active_streams": len(self._subscribers),
+                "total_subscribers": sum(len(s) for s in self._subscribers.values()),
+                "max_subscribers_per_stream": self.max_subscribers_per_stream,
+                "max_total_subscribers": self.max_total_subscribers,
+                "max_streams": self.max_streams,
+            }
 
 
 _broadcaster_instance: Optional[TaskLogBroadcaster] = None

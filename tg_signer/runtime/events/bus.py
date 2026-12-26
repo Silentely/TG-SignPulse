@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import logging
+import os
 import threading
 import time
 import uuid
@@ -25,6 +26,28 @@ from typing import (
 from tg_signer.runtime.events.envelope import EventEnvelope, EventLayer, EventTypeLike
 
 logger = logging.getLogger("tg_signer.runtime.events")
+
+# 事件总线订阅上限（现网内部消费者数量通常为个位数，默认全局 128 / 单账号 32
+# 留足余量并防止订阅泄漏无限创建 Queue 与 consumer task）；支持环境变量覆盖。
+DEFAULT_MAX_SUBSCRIPTIONS = 128
+DEFAULT_MAX_SUBSCRIPTIONS_PER_ACCOUNT = 32
+
+
+class SubscriptionCapacityError(RuntimeError):
+    """Raised when ModularEventBus subscription limits are exceeded."""
+
+
+def _read_positive_int_env(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is not None and raw.strip():
+        try:
+            parsed = int(raw.strip())
+            if parsed >= 1:
+                return parsed
+        except ValueError:
+            pass
+    return default
+
 
 EventPredicate = Callable[[EventEnvelope], bool]
 EventHandler = Callable[[EventEnvelope], Awaitable[Any] | Any]
@@ -78,6 +101,8 @@ class BusMetrics:
     handler_errors: int
     active_subscriptions: int
     dedup_cache_size: int
+    max_subscriptions: int = DEFAULT_MAX_SUBSCRIPTIONS
+    max_subscriptions_per_account: int = DEFAULT_MAX_SUBSCRIPTIONS_PER_ACCOUNT
 
 
 def _normalize_event_types(
@@ -263,13 +288,34 @@ class ModularEventBus:
         default_queue_size: int = 256,
         dedup_max_size: int = 4096,
         dedup_ttl_seconds: float = 300.0,
+        max_subscriptions: Optional[int] = None,
+        max_subscriptions_per_account: Optional[int] = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if default_queue_size < 1 or dedup_max_size < 1:
             raise ValueError("Queue size and dedup cache size must be positive")
+        resolved_max_subs = (
+            int(max_subscriptions)
+            if max_subscriptions is not None
+            else _read_positive_int_env(
+                "EVENT_BUS_MAX_SUBSCRIPTIONS", DEFAULT_MAX_SUBSCRIPTIONS
+            )
+        )
+        resolved_max_per_acct = (
+            int(max_subscriptions_per_account)
+            if max_subscriptions_per_account is not None
+            else _read_positive_int_env(
+                "EVENT_BUS_MAX_SUBSCRIPTIONS_PER_ACCOUNT",
+                DEFAULT_MAX_SUBSCRIPTIONS_PER_ACCOUNT,
+            )
+        )
+        if resolved_max_subs < 1 or resolved_max_per_acct < 1:
+            raise ValueError("Subscription limits must be positive")
         self._default_queue_size = int(default_queue_size)
         self._dedup_max_size = int(dedup_max_size)
         self._dedup_ttl = max(0.0, float(dedup_ttl_seconds))
+        self._max_subscriptions = resolved_max_subs
+        self._max_subscriptions_per_account = resolved_max_per_acct
         self._clock = clock
         self._lock = threading.Lock()
         self._subscriptions: Dict[str, EventSubscription] = {}
@@ -341,6 +387,21 @@ class ModularEventBus:
             predicate=predicate,
         )
         with self._lock:
+            if len(self._subscriptions) >= self._max_subscriptions:
+                raise SubscriptionCapacityError(
+                    f"Event bus subscription capacity exceeded ({self._max_subscriptions})"
+                )
+            if account_id is not None:
+                acct_count = sum(
+                    1
+                    for existing in self._subscriptions.values()
+                    if existing._account_id == account_id
+                )
+                if acct_count >= self._max_subscriptions_per_account:
+                    raise SubscriptionCapacityError(
+                        f"Event bus per-account subscription capacity exceeded "
+                        f"for account '{account_id}' ({self._max_subscriptions_per_account})"
+                    )
             self._subscriptions[sub_id] = sub
         return sub
 
@@ -524,6 +585,8 @@ class ModularEventBus:
                 handler_errors=self._handler_errors_total,
                 active_subscriptions=len(self._subscriptions),
                 dedup_cache_size=len(self._dedup_cache),
+                max_subscriptions=self._max_subscriptions,
+                max_subscriptions_per_account=self._max_subscriptions_per_account,
             )
 
     async def close(self) -> None:

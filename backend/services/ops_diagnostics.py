@@ -246,6 +246,7 @@ def get_runtime_diagnostics(
     from backend.services.sign_task_history_diagnostics import (
         history_diagnostics_snapshot,
     )
+    from backend.services.task_log_broadcaster import get_task_log_broadcaster
     from tg_signer.core.client import count_connected_clients
     from tg_signer.core.plugins import PluginRegistry
     from tg_signer.runtime.events import get_event_bus
@@ -305,6 +306,7 @@ def get_runtime_diagnostics(
                 item.queue_depth for item in bus.list_subscription_metrics()
             ),
             "sign_history": delivery_snapshot(),
+            "task_log_broadcaster": get_task_log_broadcaster().snapshot(),
         },
         "history": history_diagnostics_snapshot(),
         "task_mirror": persistence_diagnostics_snapshot(),

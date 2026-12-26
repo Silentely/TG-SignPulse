@@ -115,7 +115,9 @@ def _read_recent_sign_history(limit: int) -> list[dict]:
     return get_sign_task_service().get_recent_history_logs(limit=limit)
 
 
-async def _sign_history_event_stream() -> AsyncGenerator[bytes, None]:
+async def _sign_history_event_stream(
+    queue: Optional[asyncio.Queue] = None,
+) -> AsyncGenerator[bytes, None]:
     """
     签到历史 SSE：优先订阅进程内事件总线；冷启动用索引种子；
     长时间无事件时用心跳 + 低频索引兜底（防 publish 丢失）。
@@ -129,7 +131,7 @@ async def _sign_history_event_stream() -> AsyncGenerator[bytes, None]:
     last_fallback_scan = 0.0
     fallback_interval = SSE_FALLBACK_SCAN_INTERVAL  # 兜底扫索引间隔（秒）
 
-    q = subscribe()
+    q = queue if queue is not None else subscribe()
     try:
         # 在发送 ready 之前订阅，确保客户端收到 ready 后发布的事件进入队列。
         try:
@@ -200,8 +202,22 @@ async def sign_history_events(
     # 票据兑换只碰内存字典，无需线程池；保留 _consume_stream_ticket 的同步签名
     _consume_stream_ticket(ticket)
 
+    from backend.services.sign_history_events import (
+        HistorySubscriberCapacityError,
+        subscribe,
+    )
+
+    try:
+        q = subscribe()
+    except HistorySubscriberCapacityError as exc:
+        _logger.warning("签到历史 SSE 订阅超限，拒绝新连接: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Sign history stream capacity exceeded",
+        ) from exc
+
     return StreamingResponse(
-        _sign_history_event_stream(),
+        _sign_history_event_stream(queue=q),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
