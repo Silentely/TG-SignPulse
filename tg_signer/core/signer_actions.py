@@ -66,6 +66,7 @@ from tg_signer.log_utils import (
     safe_ai_result_meta,
     safe_text_preview,
 )
+from tg_signer.runtime.errors import is_retry_blocked
 from tg_signer.semantic.action_policy import (
     resolve_action_semantic_policy,
     semantic_decision_summary,
@@ -1840,6 +1841,8 @@ class SignerActionsMixin:
                                     )
                                     return True
                         except Exception as e:
+                            if getattr(e, "gateway_retried", False):
+                                raise
                             self.log(f"最近消息按钮查找失败: {e}", level="WARNING")
 
                     await asyncio.sleep(0.3)
@@ -1975,7 +1978,7 @@ class SignerActionsMixin:
                                 self.context.last_handled_message_id = message.id
                             return None
                 except Exception as e:
-                    if getattr(e, "non_retryable", False):
+                    if is_retry_blocked(e):
                         raise
                     self.log(f"历史消息回退失败: {e}", level="WARNING")
 

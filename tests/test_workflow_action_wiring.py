@@ -342,7 +342,8 @@ async def test_workflow_step_continue_on_error_follows_success_branch():
 
 
 @pytest.mark.asyncio
-async def test_workflow_uses_task_retry_count_for_whole_run():
+@pytest.mark.parametrize("gateway_retried", [False, True])
+async def test_workflow_uses_task_retry_count_for_whole_run(gateway_retried):
     from tg_signer.config import WorkflowStepConfig
     from tg_signer.context_vars import task_retry_count_var
 
@@ -365,17 +366,26 @@ async def test_workflow_uses_task_retry_count_for_whole_run():
     async def mock_wait_for(c, action, next_action=None):
         nonlocal attempts
         attempts += 1
+        if gateway_retried:
+            error = TimeoutError("RPC timeout")
+            error.gateway_retried = True
+            raise error
         return attempts > 1
 
     signer.wait_for = mock_wait_for
     token = task_retry_count_var.set(2)
     try:
-        await signer.sign_a_chat(chat)
+        if gateway_retried:
+            with pytest.raises(TimeoutError, match="RPC timeout"):
+                await signer.sign_a_chat(chat)
+        else:
+            await signer.sign_a_chat(chat)
     finally:
         task_retry_count_var.reset(token)
 
-    assert attempts == 2
-    assert getattr(signer.context, "workflow_path", None) == ["s1"]
+    assert attempts == (1 if gateway_retried else 2)
+    if not gateway_retried:
+        assert getattr(signer.context, "workflow_path", None) == ["s1"]
 
 
 @pytest.mark.asyncio

@@ -43,6 +43,86 @@ class _DbCheckpointSink:
 
 
 @pytest.mark.asyncio
+async def test_failed_gateway_node_keeps_retry_budget_exhausted_after_resume():
+    from tg_signer.core.flow_checkpoint_adapter import retry_pulseflow_from_failed_node
+    from tg_signer.core.gateway.rate_limit import FloodWaitActiveError
+
+    engine = PulseFlowEngine()
+    graph = ExecutionGraph(entry_node_id="read", nodes={"read": ActionNode(id="read")})
+    sink = InMemoryCheckpointSink()
+    requests = 0
+
+    async def read(node, ctx):
+        nonlocal requests
+        requests += 1
+        raise FloodWaitActiveError("acc", 60, 100)
+
+    async def run(operation):
+        return await operation(
+            engine, graph, ScopedFlowContext(), read, run_id="gateway", sink=sink
+        )
+
+    initial = await run(run_pulseflow_with_checkpoints)
+    resumed = await run(retry_pulseflow_from_failed_node)
+    assert initial["status"] == resumed["status"] == "failed"
+    assert initial["gateway_retried"] is resumed["gateway_retried"] is True
+    assert requests == 1
+
+
+@pytest.mark.asyncio
+async def test_gateway_circuit_breaker_persists_terminal_checkpoint_without_replay(
+    tmp_path,
+):
+    from tg_signer.core.flow_checkpoint_adapter import retry_pulseflow_from_failed_node
+
+    db = create_engine(f"sqlite:///{tmp_path / 'breaker.db'}")
+    Base.metadata.create_all(bind=db)
+    sink = _DbCheckpointSink(sessionmaker(bind=db))
+    graph = ExecutionGraph(
+        entry_node_id="read",
+        consecutive_failure_limit=1,
+        nodes={
+            "read": ActionNode(id="read", on_failure_node_id="fallback"),
+            "fallback": ActionNode(id="fallback"),
+        },
+    )
+    calls = []
+
+    async def execute(node, ctx):
+        calls.append(node.id)
+        error = ConnectionResetError("connection reset")
+        error.gateway_retried = True
+        return StepOutcome(node_id=node.id, status=NodeStatus.FAILED, error=error)
+
+    async def run(operation):
+        return await operation(
+            PulseFlowEngine(),
+            graph,
+            ScopedFlowContext(),
+            execute,
+            run_id="breaker",
+            sink=sink,
+        )
+
+    try:
+        initial = await run(run_pulseflow_with_checkpoints)
+        assert initial["status"] == "failed"
+        assert "Circuit breaker triggered" in initial["error"]
+        latest = sink.load_latest("breaker")
+        assert latest is not None
+        assert latest.current_node_id == "read"
+        assert latest.next_node_id == TERMINAL_FAIL_ID
+        assert latest.node_results["read"]["gateway_retried"] is True
+        resumed = await run(retry_pulseflow_from_failed_node)
+        assert resumed["status"] == "failed"
+        assert resumed["error"] == initial["error"]
+        assert resumed["gateway_retried"] is True
+        assert calls == ["read"]
+    finally:
+        db.dispose()
+
+
+@pytest.mark.asyncio
 async def test_pulseflow_persists_checkpoints_and_resumes_skipping_completed(tmp_path):
     engine_db = create_engine(
         f"sqlite:///{tmp_path / 'cp_resume.db'}",

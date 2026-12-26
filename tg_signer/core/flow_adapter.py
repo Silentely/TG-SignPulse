@@ -37,6 +37,7 @@ from tg_signer.core.template import (
     render_template,
     render_template_recursive,
 )
+from tg_signer.runtime.errors import is_retry_blocked
 
 _GRAPH_ACTION_TYPES = {
     **{action.name: action for action in SupportAction},
@@ -556,7 +557,8 @@ class TelegramNodeExecutor:
                 )
             )
 
-            flood_sec = self._extract_flood_wait_seconds(exc)
+            retry_blocked = is_retry_blocked(exc)
+            flood_sec = None if retry_blocked else self._extract_flood_wait_seconds(exc)
             if flood_sec is not None and flood_sec <= 60:
                 if has_side_effect:
                     self._log(
@@ -592,7 +594,7 @@ class TelegramNodeExecutor:
                             )
                     except Exception as retry_exc:
                         exc = retry_exc
-            else:
+            elif not retry_blocked:
                 is_transient_fn = getattr(self.runner, "_is_transient_step_error", None)
                 if callable(is_transient_fn) and is_transient_fn(exc) is True:
                     if has_side_effect:
@@ -654,6 +656,6 @@ class TelegramNodeExecutor:
                     updates_last_output=False,
                 )
             # 未配置 continue_on_error 的异常向上抛出，使 PulseFlowEngine 的 RetryPolicy 重试机制生效
-            raise
+            raise exc
         finally:
             self.compat.clear_current_action_context()

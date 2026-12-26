@@ -57,6 +57,7 @@ try:
 except ImportError:
     WorkflowLoopExceededError = FlowLoopLimitExceededError  # type: ignore
 from tg_signer.log_utils import safe_exception_summary, safe_traceback_preview
+from tg_signer.runtime.errors import is_retry_blocked
 from tg_signer.utils import extract_flood_wait_seconds
 
 # 执行参数常量（原散落魔法数字，集中命名便于调参与审查）
@@ -536,7 +537,9 @@ async def _runner_execute_with_retry(
                     timeout=task_timeout,
                 )
                 break
-            except asyncio.TimeoutError:
+            except asyncio.TimeoutError as exc:
+                if is_retry_blocked(exc):
+                    raise
                 _set_ctx(state, "timed_out", True)
                 raise RuntimeError(f"任务执行超时（{int(task_timeout)}秒），已强制终止")
             except Exception as e:
@@ -551,7 +554,7 @@ async def _runner_execute_with_retry(
                         wait_seconds=wait_sec,
                         reason=f"Telegram API FloodWait: {str(e)[:100]}",
                     )
-                if "database is locked" in str(e).lower():
+                if not is_retry_blocked(e) and "database is locked" in str(e).lower():
                     if attempt < max_retries - 1:
                         # SQLite 锁等待用线性退避（与瞬态网络错误的指数退避
                         # compute_backoff 刻意区分）

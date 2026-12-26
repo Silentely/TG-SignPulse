@@ -11,6 +11,7 @@ from tg_signer.core.kurigram_compat import (
     cleanup_rpc_scope,
     connect_session_sqlite,
     get_invoke_diagnostics,
+    managed_rpc_scope,
     patched_invoke,
     register_flood_wait_observer,
     reset_invoke_diagnostics,
@@ -54,6 +55,7 @@ async def test_patched_invoke_waits_full_flood_wait_instead_of_truncating_to_3s(
 ):
     reset_invoke_diagnostics()
     monkeypatch.setenv("TG_UPDATES_MAX_RETRIES", "1")
+    monkeypatch.setenv("TG_UPDATES_INVOKE_RETRIES", "3")
     monkeypatch.setenv("TG_UPDATES_MAX_FLOOD_WAIT_SECONDS", "30")
 
     observed: list[tuple[float, str]] = []
@@ -66,6 +68,7 @@ async def test_patched_invoke_waits_full_flood_wait_instead_of_truncating_to_3s(
 
     async def fake_invoke(_self, _query, *_args, **_kwargs):
         nonlocal attempts
+        assert _kwargs["retries"] == 3
         attempts += 1
         if attempts == 1:
             raise _FakeFloodWait(12)
@@ -75,8 +78,11 @@ async def test_patched_invoke_waits_full_flood_wait_instead_of_truncating_to_3s(
         channel=MagicMock(), filter=MagicMock(), pts=5, limit=10, force=False
     )
     try:
-        with patch(
-            "tg_signer.core.kurigram_compat.asyncio.sleep", side_effect=fake_sleep
+        with (
+            managed_rpc_scope(),
+            patch(
+                "tg_signer.core.kurigram_compat.asyncio.sleep", side_effect=fake_sleep
+            ),
         ):
             res = await patched_invoke(MagicMock(), query, invoke_fn=fake_invoke)
         assert res == "recovered_updates"

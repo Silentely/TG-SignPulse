@@ -346,6 +346,8 @@ async def run_pulseflow_with_checkpoints(
             node_result_entry["callback_answer"] = outcome.callback_answer
         if failure_error is not None:
             node_result_entry["error"] = failure_error
+        if outcome.gateway_retried:
+            node_result_entry["gateway_retried"] = True
         node_results[node.id] = node_result_entry
         receipts = _extract_receipts_from_ctx(context)
         business_status = _derive_business_status(node_results, receipts)
@@ -690,6 +692,15 @@ async def retry_pulseflow_from_failed_node(
                 operation_ids=side_effect_records,
                 policy=uncertain_policy,
             )
+
+    if last_result.get("gateway_retried"):
+        return {
+            "status": "failed",
+            "error": last_result.get("error"),
+            "business_status": latest.business_status,
+            "gateway_retried": True,
+            "operation_receipts": latest.operation_receipts,
+        }
 
     for k, v in latest.variables.items():
         ctx.set_var(k, v)

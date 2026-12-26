@@ -241,6 +241,13 @@ class StepOutcome:
     callback_answer: str = ""
 
     @property
+    def gateway_retried(self) -> bool:
+        return self.status in {NodeStatus.FAILED, NodeStatus.TIMEOUT} and bool(
+            getattr(self.error, "gateway_retried", False)
+            or self.details.get("gateway_retried")
+        )
+
+    @property
     def reply_fields(self) -> Dict[str, Any]:
         return {
             key: self.details[key]
@@ -252,7 +259,7 @@ class StepOutcome:
         details = {
             key: value
             for key, value in self.details.items()
-            if key not in ("buttons", "links")
+            if key not in ("buttons", "links", "gateway_retried")
         }
         if isinstance(details.get("last_reply"), str):
             details["last_reply"] = redact_telegram_invites(details["last_reply"])

@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -7,6 +8,72 @@ from tg_signer.core.flow_adapter import TelegramNodeExecutor
 from tg_signer.core.flow_context import ScopedFlowContext
 from tg_signer.core.flow_engine import PulseFlowEngine
 from tg_signer.core.flow_models import ActionNode, ExecutionGraph, RetryPolicy
+from tg_signer.core.gateway.rate_limit import FloodWaitActiveError, RateLimitManager
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("flood", [False, True])
+async def test_adapter_and_node_do_not_retry_gateway_failure(flood):
+    from tg_signer.compat import errors
+
+    request = AsyncMock(side_effect=errors.FloodWait(10) if flood else TimeoutError())
+    limiter = RateLimitManager(sleep_fn=AsyncMock())
+    runner = SimpleNamespace(
+        context=SimpleNamespace(),
+        log=lambda *a, **k: None,
+        _is_transient_step_error=lambda exc: True,
+    )
+
+    async def wait_for(*args, **kwargs):
+        return await limiter.execute("account", request)
+
+    runner.wait_for = wait_for
+    chat = SignChatV3(chat_id=123, actions=[SendTextAction(text="hello")])
+    graph = ExecutionGraph(
+        entry_node_id="send",
+        nodes={
+            "send": ActionNode(
+                id="send",
+                action_type="SEND_TEXT",
+                params={"text": "hello"},
+                retry_policy=RetryPolicy(max_attempts=3, backoff_seconds=0),
+            )
+        },
+    )
+    ctx = ScopedFlowContext()
+    result = await PulseFlowEngine().run(
+        graph, ctx, TelegramNodeExecutor(runner, chat, graph)
+    )
+    assert result["status"] == "failed"
+    assert result["gateway_retried"] is True
+    assert request.await_count == (1 if flood else 2)
+    assert isinstance(
+        ctx.step_outcomes["send"].error, FloodWaitActiveError if flood else TimeoutError
+    )
+
+
+@pytest.mark.asyncio
+async def test_v4_workflow_does_not_replay_after_gateway_exhaustion(monkeypatch):
+    from tg_signer.core import UserSigner
+    from tg_signer.core.context import UserSignerWorkerContext
+
+    monkeypatch.setenv("SIGN_TASK_FLOW_RETRY_ATTEMPTS", "3")
+    monkeypatch.delenv("PULSEFLOW_ENGINE_OVERRIDE", raising=False)
+    signer = UserSigner.__new__(UserSigner)
+    signer.context = UserSignerWorkerContext(sign_chats={}, chat_messages={})
+    signer.log = lambda *args, **kwargs: None
+    limiter = RateLimitManager(sleep_fn=AsyncMock())
+    request = AsyncMock(side_effect=ConnectionResetError("connection reset"))
+
+    async def wait_for(*args, **kwargs):
+        return await limiter.execute("account", request)
+
+    signer.wait_for = wait_for
+    chat = SignChatV3(chat_id=123, actions=[SendTextAction(text="hello")])
+    with pytest.raises(ConnectionResetError) as caught:
+        await signer._run_pulseflow_chat(chat)
+    assert caught.value.gateway_retried is True
+    assert request.await_count == 2
 
 
 @pytest.mark.asyncio

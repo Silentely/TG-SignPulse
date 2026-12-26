@@ -66,6 +66,13 @@ _TRANSIENT_NETWORK_MARKERS = (
 )
 
 
+def is_retry_blocked(exc: BaseException | None) -> bool:
+    """网关已接管重试，或异常明确要求停止重试。"""
+    return bool(
+        getattr(exc, "gateway_retried", False) or getattr(exc, "non_retryable", False)
+    )
+
+
 class ErrorClassifier:
     """Centralized exception classifier for Automation Runtime."""
 
@@ -75,6 +82,7 @@ class ErrorClassifier:
         msg = str(exc) or exc_name
         msg_lower = msg.lower()
         failure_code_attr = getattr(exc, "failure_code", None)
+        retryable = not getattr(exc, "non_retryable", False)
 
         if isinstance(exc, asyncio.CancelledError):
             return ErrorClassification(
@@ -88,16 +96,23 @@ class ErrorClassifier:
             return ErrorClassification(
                 category=ErrorCategory.TIMEOUT,
                 failure_code="runtime_timeout",
-                retryable=True,
+                retryable=retryable,
                 message=msg,
             )
 
-        if "floodwait" in exc_name_lower or "flood_wait" in msg_lower:
+        if (
+            "floodwait" in exc_name_lower
+            or "flood_wait" in msg_lower
+            or (
+                getattr(exc, "VALUE_NAME", None) == "seconds"
+                and any(base.__name__ == "Flood" for base in type(exc).__mro__)
+            )
+        ):
             retry_after = self._extract_flood_wait_seconds(exc, msg)
             return ErrorClassification(
                 category=ErrorCategory.FLOOD_WAIT,
                 failure_code="telegram_flood_wait",
-                retryable=True,
+                retryable=retryable,
                 retry_after_seconds=retry_after,
                 message=msg,
             )
@@ -147,7 +162,7 @@ class ErrorClassifier:
             return ErrorClassification(
                 category=ErrorCategory.TRANSIENT_NETWORK,
                 failure_code="transient_network",
-                retryable=True,
+                retryable=retryable,
                 message=msg,
             )
 

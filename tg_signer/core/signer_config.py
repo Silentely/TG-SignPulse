@@ -36,6 +36,7 @@ from tg_signer.core.client import OPENAI_USE_PROMPT, make_dirs
 from tg_signer.core.context import UserSignerWorkerContext
 from tg_signer.core.plugins import PluginTimeoutError
 from tg_signer.pydantic_compat import model_validate
+from tg_signer.runtime.errors import is_retry_blocked
 from tg_signer.utils import UserInput, extract_flood_wait_seconds, print_to_user
 
 _logger = logging.getLogger("tg-signer.signer_config")
@@ -384,7 +385,7 @@ class SignerConfigMixin:
         长 FloodWait（超过 FLOOD_WAIT_RETRY_MAX_SECONDS）同样不重试：
         等待时间已超出单步可承受范围，应由上层登记冷却并结束本次运行。
         """
-        if getattr(exc, "non_retryable", False):
+        if is_retry_blocked(exc):
             return False
         if isinstance(exc, PluginTimeoutError):
             return False

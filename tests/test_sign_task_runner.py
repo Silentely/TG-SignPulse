@@ -554,6 +554,21 @@ class TestDatabaseLockedRetry:
         assert FakeSigner.instances[0].run_calls == 5  # 五次尝试后抛出
         assert len(runner_env.notifications) == 1
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("marker", ["gateway_retried", "non_retryable"])
+    async def test_does_not_retry_a_marked_gateway_failure(self, runner_env, marker):
+        async def behavior(run_calls: int):
+            error = OSError("database is locked")
+            setattr(error, marker, True)
+            raise error
+
+        FakeSigner.behavior = behavior
+        svc = FakeSvc(task_cfg={"name": "t"})
+        result = await execute_sign_task(svc, "acc", "t")
+        assert result["success"] is False
+        assert FakeSigner.instances[0].run_calls == 1
+        assert "Session 被锁定" not in result["output"]
+
 
 class TestTimeout:
     """执行超时"""

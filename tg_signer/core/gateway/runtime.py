@@ -38,6 +38,7 @@ from tg_signer.core.gateway.gateway import TelegramGateway
 from tg_signer.core.gateway.kurigram_adapter import AccountClientSpec
 from tg_signer.core.gateway.rate_limit import AccountRateBudget, RateLimitManager
 from tg_signer.core.gateway.session_manager import SessionManager
+from tg_signer.core.kurigram_compat import managed_rpc_scope
 
 T = TypeVar("T")
 
@@ -215,7 +216,8 @@ class GatewayBinding:
     async def execute_write_raw(self, fn: Callable[[], Awaitable[T]]) -> T:
         """仅串行化、保留调用方自带重试语义（如按钮回调确认）。"""
         if self.actor.is_write_held():
-            return await fn()
+            with managed_rpc_scope(False):
+                return await fn()
         return await self.actor.execute_write_raw(lambda _client: fn())
 
     async def execute_read(

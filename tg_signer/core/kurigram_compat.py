@@ -40,6 +40,8 @@ logger = logging.getLogger("tg-signer")
 _STORAGE_CLASS_CANDIDATES = (("pyrogram.storage.sqlite_storage", "SQLiteStorage"),)
 _ORIGINAL_SQLITE3_CONNECT = sqlite3.connect
 _ORIGINAL_INVOKE = BaseClient.invoke
+_INVOKE_SIGNATURE = inspect.signature(_ORIGINAL_INVOKE)
+_MANAGED_RPC = ContextVar("managed_rpc_scope", default=False)
 _CLEANUP_RPC_ACTIVE = ContextVar("cleanup_rpc_scope", default=False)
 join_chat_before_rpc: ContextVar[Optional[Callable[[], Awaitable[None]]]] = ContextVar(
     "join_chat_before_rpc", default=None
@@ -166,6 +168,20 @@ def _extract_flood_wait_seconds(exc: BaseException) -> Optional[float]:
     if isinstance(val, (int, float)) and val >= 0:
         return float(val)
     return None
+
+
+@contextmanager
+def managed_rpc_scope(active: bool = True):
+    """让受管回调内的 SDK 调用使用网关的重试预算。"""
+    token = _MANAGED_RPC.set(active)
+    try:
+        yield
+    finally:
+        _MANAGED_RPC.reset(token)
+
+
+def managed_rpc_active() -> bool:
+    return _MANAGED_RPC.get()
 
 
 @contextmanager
@@ -305,6 +321,17 @@ async def patched_invoke(
                             exc,
                         )
                     raise
+    if (
+        managed_rpc_active()
+        and not _CLEANUP_RPC_ACTIVE.get()
+        and before_join is None
+        and not interactive_debug.get()
+    ):
+        if args:
+            call = _INVOKE_SIGNATURE.bind(self, query, *args, **kwargs)
+            call.arguments.update(retries=1, sleep_threshold=0, retry_delay=0)
+            return await delegate(*call.args, **call.kwargs)
+        kwargs.update(retries=1, sleep_threshold=0, retry_delay=0)
     return await delegate(self, query, *args, **kwargs)
 
 

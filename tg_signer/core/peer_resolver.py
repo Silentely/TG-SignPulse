@@ -24,12 +24,16 @@ import threading
 from dataclasses import dataclass
 from typing import Any, Callable, List, Optional, Tuple
 
+from tg_signer.core.kurigram_compat import managed_rpc_active
+from tg_signer.runtime.errors import ErrorCategory, ErrorClassifier, is_retry_blocked
+
 logger = logging.getLogger("tg-signer.peer")
 
 DEFAULT_DIALOG_LIMIT = 500
 _WARM_FLAG = "_tg_signpulse_peers_warmed"
 _WARM_LOCK_ATTR = "_tg_signpulse_peers_warm_lock"
 _GLOBAL_THREAD_LOCK = threading.Lock()
+_ERROR_CLASSIFIER = ErrorClassifier()
 
 
 def _get_client_warm_lock(client: Any) -> asyncio.Lock:
@@ -61,6 +65,18 @@ class PeerResolveError(RuntimeError):
 
 class TargetPeerInaccessible(RuntimeError):
     """The resolved peer is blocked or does not match the confirmed target."""
+
+
+def _should_propagate(exc: BaseException) -> bool:
+    return is_retry_blocked(exc) or (
+        managed_rpc_active()
+        and _ERROR_CLASSIFIER.classify(exc).category
+        in {
+            ErrorCategory.FLOOD_WAIT,
+            ErrorCategory.TRANSIENT_NETWORK,
+            ErrorCategory.TIMEOUT,
+        }
+    )
 
 
 def _extract_chat_id(chat: Any, fallback: Any = None) -> int:
@@ -107,6 +123,8 @@ async def _attempt(
     except asyncio.CancelledError:
         raise
     except BaseException as exc:  # noqa: BLE001 - 记录后继续尝试其他方式
+        if _should_propagate(exc):
+            raise
         attempts.append((label, exc))
         return None
 
@@ -149,6 +167,8 @@ async def warm_peer_cache(
         except asyncio.CancelledError:
             raise
         except BaseException as exc:  # noqa: BLE001 - 预热失败不致命，允许下次重试
+            if _should_propagate(exc):
+                raise
             logger.warning(
                 "预热对话列表失败（limit=%s）：%s: %s", limit, type(exc).__name__, exc
             )

@@ -140,9 +140,43 @@ async def test_short_flood_wait_and_single_layer_transient_retry():
         perm_attempts += 1
         raise PermissionError("CHAT_WRITE_FORBIDDEN")
 
-    with pytest.raises(PermissionError):
+    with pytest.raises(PermissionError) as perm_exc:
         await limiter.execute("acc_p", perm_fail)
     assert perm_attempts == 1
+    assert perm_exc.value.non_retryable is True
+
+
+@pytest.mark.asyncio
+async def test_nested_gateway_does_not_reopen_exhausted_retry_budget():
+    from unittest.mock import AsyncMock
+
+    limiter = RateLimitManager(sleep_fn=AsyncMock())
+    request = AsyncMock(side_effect=ConnectionResetError("connection reset"))
+
+    async def nested():
+        return await limiter.execute("acc", request)
+
+    with pytest.raises(ConnectionResetError):
+        await limiter.execute("acc", nested)
+    assert request.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_retry_respects_cooldown_extended_by_another_request():
+    from unittest.mock import AsyncMock
+
+    clock = _FakeClock()
+
+    async def sleep(seconds):
+        limiter.record_flood_wait("acc", 90)
+        clock.advance(seconds)
+
+    limiter = RateLimitManager(clock=clock, sleep_fn=sleep)
+    request = AsyncMock(side_effect=_FloodWait(2))
+    with pytest.raises(FloodWaitActiveError) as caught:
+        await limiter.execute("acc", request)
+    assert caught.value.retry_after_seconds == 88
+    request.assert_awaited_once()
 
 
 @pytest.mark.asyncio

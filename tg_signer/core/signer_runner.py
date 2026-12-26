@@ -42,9 +42,11 @@ from tg_signer.core.flow_adapter import (
 from tg_signer.core.flow_adapter import (
     copy_action_with as _copy_action_with,
 )
+from tg_signer.core.gateway.rate_limit import FloodWaitActiveError
 from tg_signer.core.plugins import PluginAccountUnavailableError
 from tg_signer.core.template import render_template, render_template_recursive
 from tg_signer.log_utils import safe_text_preview
+from tg_signer.runtime.errors import ErrorCategory, is_retry_blocked
 from tg_signer.utils import read_positive_float_env, read_positive_int_env
 
 logger = logging.getLogger("tg_signer.runtime.runner")
@@ -312,9 +314,16 @@ class SignerRunnerMixin:
                     f"预热会话失败: chat_id={chat.chat_id}, error={type(e).__name__}: {e}",
                     level="ERROR",
                 )
-                raise RuntimeError(
-                    f"Failed to preheat chat_id {chat.chat_id}: {e}"
-                ) from e
+                if isinstance(e, FloodWaitActiveError):
+                    raise
+                error = RuntimeError(f"Failed to preheat chat_id {chat.chat_id}: {e}")
+                if is_retry_blocked(e):
+                    error.gateway_retried = getattr(e, "gateway_retried", False)
+                    error.non_retryable = getattr(e, "non_retryable", False)
+                    error.error_classification = getattr(
+                        e, "error_classification", None
+                    )
+                raise error from e
             self.log(
                 f"peer 预热异常: chat_id={chat.chat_id}, {type(e).__name__}: {e}",
                 level="WARNING",
@@ -488,7 +497,7 @@ class SignerRunnerMixin:
                     return await self._run_workflow_chat(chat)
                 except Exception as exc:
                     last_error = exc
-                    if attempt >= max_workflow_attempts:
+                    if is_retry_blocked(exc) or attempt >= max_workflow_attempts:
                         raise
                     if getattr(self.context, "pulseflow_side_effect_started", False):
                         self.log(
@@ -779,7 +788,7 @@ class SignerRunnerMixin:
                 last_error = exc
                 self.context.waiting_message = None
                 if (
-                    getattr(exc, "non_retryable", False)
+                    is_retry_blocked(exc)
                     or getattr(exc, "account_unavailable", None) is True
                     or getattr(self.context, "account_unavailable", None) is True
                     or flow_attempt >= max_flow_attempts
@@ -815,8 +824,10 @@ class SignerRunnerMixin:
                 )
                 await asyncio.sleep(retry_sleep)
 
-        if getattr(last_error, "account_unavailable", None) is True or getattr(
-            self.context, "account_unavailable", False
+        if (
+            is_retry_blocked(last_error)
+            or getattr(last_error, "account_unavailable", None) is True
+            or getattr(self.context, "account_unavailable", False)
         ):
             raise last_error
         raise RuntimeError(
@@ -873,14 +884,23 @@ class SignerRunnerMixin:
                 )
                 target["evidence"] = getattr(self.context, "operation_receipts", [])
             except Exception as exc:
-                last_chat_error = exc
+                # 任一目标已停止重试时，后续普通失败不能触发整个任务重放。
+                if not is_retry_blocked(last_chat_error) or is_retry_blocked(exc):
+                    last_chat_error = exc
                 is_account_err = (
                     isinstance(exc, PluginAccountUnavailableError)
                     or getattr(exc, "account_unavailable", None) is True
                     or getattr(self.context, "account_unavailable", None) is True
                 )
                 unknown = (
-                    getattr(exc, "non_retryable", False)
+                    (
+                        getattr(exc, "non_retryable", False)
+                        and not getattr(exc, "gateway_retried", False)
+                    )
+                    or getattr(
+                        getattr(exc, "error_classification", None), "category", None
+                    )
+                    == ErrorCategory.UNCERTAIN_SIDE_EFFECT
                     or self.context.business_status == "unknown"
                 )
                 stop_reason = (
@@ -907,7 +927,7 @@ class SignerRunnerMixin:
                     or str(getattr(exc, "failure_code", "")).startswith("join_chat_")
                     else ("unknown" if unknown else "failed"),
                     failure_category=failure_category,
-                    retry_safe=not (is_account_err or unknown),
+                    retry_safe=not (is_account_err or unknown or is_retry_blocked(exc)),
                     error=str(exc),
                     stop_reason=stop_reason if is_account_err else None,
                 )
@@ -1193,6 +1213,8 @@ class SignerRunnerMixin:
                                 level="WARNING",
                             )
                             result = True
+                        elif is_retry_blocked(step_exc):
+                            raise
                         else:
                             self.log(
                                 f"步骤 {step.step_id} 出现错误: {step_exc}",
@@ -1309,8 +1331,8 @@ class SignerRunnerMixin:
             if success_count == 0 and len(config.chats) > 0:
                 last_chat_err = getattr(self.context, "last_chat_error", None)
                 if last_chat_err:
-                    if isinstance(last_chat_err, Exception) and getattr(
-                        last_chat_err, "non_retryable", False
+                    if isinstance(last_chat_err, Exception) and is_retry_blocked(
+                        last_chat_err
                     ):
                         raise last_chat_err
                     raise RuntimeError(f"{last_chat_err}")
@@ -1944,7 +1966,16 @@ class SignerRunnerMixin:
                     failure_code = flow_res.get("failure_code")
                     failure_cat = flow_res.get("failure_category")
                     is_non_retryable = flow_res.get("non_retryable", False)
-                    if failure_code == "semantic_review_required":
+                    gateway_retried = flow_res.get("gateway_retried", False)
+                    failed_step = (
+                        ctx.step_outcomes.get(flow_path[-1]) if flow_path else None
+                    )
+                    step_error = failed_step.error if failed_step is not None else None
+                    if gateway_retried and getattr(
+                        step_error, "gateway_retried", False
+                    ):
+                        last_error = step_error
+                    elif failure_code == "semantic_review_required":
                         from tg_signer.semantic.models import SemanticReviewRequired
 
                         last_error = SemanticReviewRequired(err_detail)
@@ -1967,25 +1998,25 @@ class SignerRunnerMixin:
                         )
                         if is_non_retryable:
                             last_error.non_retryable = True
+                    if gateway_retried:
+                        last_error.gateway_retried = True
                     if str(failure_code).startswith("join_chat_"):
                         last_error.failure_code = failure_code
                     if failure_cat:
                         last_error.failure_category = failure_cat
 
-                    if is_non_retryable or getattr(last_error, "non_retryable", False):
+                    if is_non_retryable or is_retry_blocked(last_error):
                         break
                 except Exception as exc:
                     last_error = exc
                     if flow_executed_path:
                         self.context.workflow_path = list(flow_executed_path)
                         self.context.workflow_steps = len(flow_executed_path)
-                    if getattr(last_error, "non_retryable", False):
+                    if is_retry_blocked(last_error):
                         break
 
                 if flow_attempt < max_flow_attempts:
-                    if getattr(last_error, "non_retryable", False) or getattr(
-                        self.context, "pulseflow_side_effect_started", False
-                    ):
+                    if getattr(self.context, "pulseflow_side_effect_started", False):
                         self.log(
                             "PulseFlow 触发不可重试条件或已产生外部副作用，跳过整流程重试以避免重复执行",
                             level="ERROR",

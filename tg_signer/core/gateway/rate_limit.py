@@ -23,6 +23,7 @@ class FloodWaitActiveError(RuntimeError):
 
     failure_code = "telegram_flood_wait"
     retryable = True
+    gateway_retried = True
 
     def __init__(
         self,
@@ -159,7 +160,6 @@ class RateLimitManager:
         ``max_attempts`` 允许调用方收紧总尝试次数（例如既有 ``call_with_retry``
         的 ``max_retries``），但不会放大账号默认重试预算。
         """
-        self.ensure_not_cooling_down(account_name)
         budget = self.get_account_budget(account_name)
         attempts = 1 + (budget.max_gateway_retries if allow_retry else 0)
         if max_attempts is not None:
@@ -173,30 +173,35 @@ class RateLimitManager:
         )
 
         for attempt in range(1, max_attempts + 1):
+            self.ensure_not_cooling_down(account_name)
             try:
                 return await fn()
             except (asyncio.CancelledError, FloodWaitActiveError):
                 raise
             except Exception as exc:
+                if getattr(exc, "gateway_retried", False):
+                    raise
                 cls_info = self.classify_error(exc)
                 if cls_info.category == ErrorCategory.FLOOD_WAIT:
                     wait_sec = cls_info.retry_after_seconds or 1.0
                     until = self.record_flood_wait(account_name, wait_sec)
+                    cooldown = max(wait_sec, until - self._clock())
                     if (
                         allow_retry
+                        and cls_info.retryable
                         and attempt < max_attempts
-                        and wait_sec <= flood_wait_cap
+                        and cooldown <= flood_wait_cap
                     ):
                         acct_stats["retries"] += 1
                         logger.warning(
                             "账号 %s 触发 FloodWait，%ss 后重试 (%s/%s)",
                             account_name,
-                            int(wait_sec),
+                            int(cooldown),
                             attempt,
                             max_attempts,
                         )
                         await self._run_retry_hook(on_retry)
-                        await self._sleep(wait_sec)
+                        await self._sleep(cooldown)
                         self.clear_cooldown(account_name, expected_until=until)
                         continue
                     logger.warning(
@@ -204,13 +209,11 @@ class RateLimitManager:
                         account_name,
                         int(wait_sec),
                     )
-                    err = FloodWaitActiveError(
+                    raise FloodWaitActiveError(
                         account_name,
-                        retry_after_seconds=wait_sec,
+                        retry_after_seconds=cooldown,
                         cooldown_until=until,
-                    )
-                    err.gateway_retried = True  # type: ignore[attr-defined]
-                    raise err from exc
+                    ) from exc
 
                 if (
                     allow_retry
@@ -240,6 +243,8 @@ class RateLimitManager:
                 try:
                     exc.gateway_retried = True
                     exc.error_classification = cls_info
+                    if not cls_info.retryable:
+                        exc.non_retryable = True
                 except Exception:
                     pass
                 raise

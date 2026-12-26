@@ -11,6 +11,7 @@ from typing import Any, Awaitable, Callable, Dict, Optional, Set, TypeVar
 
 from tg_signer.core.gateway.kurigram_adapter import AccountClientSpec
 from tg_signer.core.gateway.rate_limit import AccountRateBudget, RateLimitManager
+from tg_signer.core.kurigram_compat import managed_rpc_scope
 from tg_signer.runtime.errors import ErrorCategory
 
 T = TypeVar("T")
@@ -261,9 +262,10 @@ class AccountActor:
                 if hasattr(client, "connect") and not getattr(
                     client, "is_connected", False
                 ):
-                    res = client.connect()
-                    if asyncio.iscoroutine(res):
-                        await res
+                    with managed_rpc_scope(False):
+                        res = client.connect()
+                        if asyncio.iscoroutine(res):
+                            await res
                 self._client = client
                 self._connection_state = ConnectionState.CONNECTED
                 self._last_error = None
@@ -294,9 +296,10 @@ class AccountActor:
                     if not getattr(client, "is_connected", False) and hasattr(
                         client, "connect"
                     ):
-                        res = client.connect()
-                        if asyncio.iscoroutine(res):
-                            await res
+                        with managed_rpc_scope(False):
+                            res = client.connect()
+                            if asyncio.iscoroutine(res):
+                                await res
                     self._connection_state = (
                         ConnectionState.CONNECTED
                         if getattr(client, "is_connected", False)
@@ -353,7 +356,8 @@ class AccountActor:
                     # 同一客户端后再取锁重试，避免直接失败或新建第二套会话。
                     client = await self.ensure_connected()
                     self.touch()
-                    return await fn(client)
+                    with managed_rpc_scope():
+                        return await fn(client)
                 finally:
                     _HELD_WRITE_ACTORS.reset(token)
                     self.touch()
@@ -399,7 +403,8 @@ class AccountActor:
                 try:
                     client = await self.ensure_connected()
                     self.touch()
-                    return await fn(client)
+                    with managed_rpc_scope(False):
+                        return await fn(client)
                 finally:
                     _HELD_WRITE_ACTORS.reset(token)
                     self.touch()
@@ -422,7 +427,8 @@ class AccountActor:
                 async def _run_read() -> T:
                     client = await self.ensure_connected()
                     self.touch()
-                    return await fn(client)
+                    with managed_rpc_scope():
+                        return await fn(client)
 
                 return await self._rate_limiter.execute(
                     self.account_name,

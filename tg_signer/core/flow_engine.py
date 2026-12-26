@@ -54,6 +54,7 @@ from tg_signer.runtime.diagnostics import (
     log_runtime_event,
     run_trace,
 )
+from tg_signer.runtime.errors import is_retry_blocked
 from tg_signer.semantic.action_policy import (
     evaluate_reply_assist,
     resolve_action_semantic_policy,
@@ -339,6 +340,7 @@ class PulseFlowEngine:
         last_failure_code: Optional[str] = None
         last_failure_category: Optional[str] = None
         last_non_retryable: bool = False
+        gateway_retry_exhausted = False
         last_semantic_disposition: Optional[str] = None
 
         def _record_node_duration(
@@ -541,6 +543,10 @@ class PulseFlowEngine:
                     else:
                         if outcome.signal != FlowSignal.RETRY_NODE:
                             break
+                        if outcome.error is not None and is_retry_blocked(
+                            outcome.error
+                        ):
+                            error = outcome.error
 
                     # wait_for 会先取消并等待执行器退出，再抛 TimeoutError。此时
                     # ATTEMPTED/UNKNOWN 回执比旧上下文标志更接近实际发送状态。
@@ -588,7 +594,7 @@ class PulseFlowEngine:
                             )
                         )
                         if (
-                            getattr(error, "non_retryable", False)
+                            is_retry_blocked(error)
                             or has_side_effect
                             or attempt >= node.retry_policy.max_attempts
                             or (
@@ -628,8 +634,12 @@ class PulseFlowEngine:
 
                 # 检查受控终止 (SemanticReviewRequired / SemanticStopRequested / non_retryable)
                 err = outcome.error
+                gateway_retry_exhausted |= outcome.gateway_retried
                 is_controlled = False
-                if err is not None:
+                if err is not None and not (
+                    outcome.status == NodeStatus.SKIPPED
+                    and getattr(err, "gateway_retried", False)
+                ):
                     if getattr(err, "failure_category", None):
                         last_failure_category = str(err.failure_category)
                     f_code = getattr(err, "failure_code", None)
@@ -638,8 +648,10 @@ class PulseFlowEngine:
                     if f_code or s_disp or nr:
                         last_failure_code = f_code
                         last_semantic_disposition = s_disp
-                        last_non_retryable = nr or True
-                        is_controlled = True
+                        last_non_retryable = True
+                        is_controlled = bool(
+                            f_code or s_disp or not outcome.gateway_retried
+                        )
                 if outcome.details and isinstance(outcome.details, dict):
                     f_cat = outcome.details.get("failure_category")
                     if f_cat:
@@ -656,6 +668,9 @@ class PulseFlowEngine:
                             last_failure_code = "semantic_stop_requested"
                         is_controlled = True
 
+                if is_controlled and outcome.gateway_retried:
+                    # 受管失败仍经过完成钩子，让检查点保留网关的重试结论。
+                    outcome.signal = FlowSignal.HALT_FAIL
                 if is_controlled and outcome.signal != FlowSignal.HALT_FAIL:
                     current_id = TERMINAL_FAIL_ID
                     last_failure_error = (
@@ -678,9 +693,9 @@ class PulseFlowEngine:
                         logger.error(
                             f"工作流触发连续失败熔断: 连续失败 {consecutive_failures} 次 (上限 {graph.consecutive_failure_limit})"
                         )
-                        current_id = TERMINAL_FAIL_ID
-                        last_failure_error = f"Circuit breaker triggered: consecutive failures reached {graph.consecutive_failure_limit}"
-                        break
+                        # 完成钩子与引擎共用终态路由，熔断时不能保存原失败分支。
+                        outcome.signal = FlowSignal.HALT_FAIL
+                        outcome.output_text = f"Circuit breaker triggered: consecutive failures reached {graph.consecutive_failure_limit}"
 
                 # 生命周期后置钩子
                 if on_step_finish is not None:
@@ -786,6 +801,8 @@ class PulseFlowEngine:
             res["failure_code"] = last_failure_code
             res["failure_category"] = last_failure_category
             res["non_retryable"] = last_non_retryable
+            if gateway_retry_exhausted:
+                res["gateway_retried"] = True
             res["semantic_disposition"] = last_semantic_disposition
 
         target_msg = getattr(ctx, "last_received_text", None) or (
@@ -959,7 +976,10 @@ class PulseFlowEngine:
             output_text=f"Subflow finished with status: {sub_res.get('status')}",
             extracted_vars=extracted,
             updates_last_output=True,
-            details={"business_status": sub_res.get("business_status")},
+            details={
+                "business_status": sub_res.get("business_status"),
+                "gateway_retried": sub_res.get("gateway_retried", False),
+            },
         )
 
     async def _run_parallel_node(
@@ -1089,6 +1109,7 @@ class PulseFlowEngine:
             merged_vars = {}
         branch_details = []
         child_results = []
+        gateway_retried = False
         receipts_before = len(ctx.operation_receipts)
         for index, result in enumerate(results):
             branch_ctx = branch_contexts.get(index)
@@ -1100,11 +1121,13 @@ class PulseFlowEngine:
                 else []
             )
             if isinstance(result, BaseException):
+                gateway_retried |= bool(getattr(result, "gateway_retried", False))
                 branch_details.append(
                     {"branch_index": index, "status": "failed", "error": str(result)}
                 )
                 continue
             branch_res, _ = result
+            gateway_retried |= bool(branch_res.get("gateway_retried"))
             child_results.append(branch_res)
             branch_details.append(
                 {
@@ -1157,6 +1180,7 @@ class PulseFlowEngine:
                     else ("failed" if failed_count else "confirmed")
                 ),
                 "variable_conflicts": conflicts,
+                "gateway_retried": gateway_retried,
             },
         )
 

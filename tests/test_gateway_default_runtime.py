@@ -311,7 +311,104 @@ async def test_raw_write_serializes_without_retry_or_cooldown_classification(
     with pytest.raises(_Flood):
         await binding.execute_write_raw(flood)
     assert runtime.rate_limiter.remaining_cooldown("acc_raw") == 0.0
+
+    from tg_signer.compat import raw
+    from tg_signer.core.kurigram_compat import patched_invoke
+
+    query = raw.functions.help.GetConfig()
+    delegate = AsyncMock()
+
+    async def rpc():
+        await patched_invoke(
+            binding.client, query, invoke_fn=delegate, retries=7, sleep_threshold=6
+        )
+
+    async def write():
+        await binding.execute_write_raw(rpc)
+        await rpc()
+
+    await binding.execute_write(write)
+    await rpc()
+    assert [call.kwargs for call in delegate.await_args_list] == [
+        {"retries": 7, "sleep_threshold": 6},
+        {"retries": 1, "sleep_threshold": 0, "retry_delay": 0},
+        {"retries": 7, "sleep_threshold": 6},
+    ]
     await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["execute_read", "execute_write"])
+@pytest.mark.parametrize("flood", [False, True])
+async def test_managed_rpc_uses_one_sdk_attempt_per_gateway_attempt(
+    monkeypatch, operation, flood
+):
+    from tg_signer.compat import Session, errors, raw
+    from tg_signer.core.kurigram_compat import patched_invoke
+
+    _bindable(monkeypatch)
+    client = _FakeClient()
+    client.no_updates = client.takeout_id = False
+    client.fetch_peers = AsyncMock()
+    session = Session.__new__(Session)
+    session.is_started = asyncio.Event()
+    session.is_started.set()
+    session.send = AsyncMock(
+        side_effect=errors.FloodWait(90) if flood else ConnectionResetError("reset")
+    )
+    client.session = session
+
+    sleep = AsyncMock()
+    limiter = RateLimitManager(sleep_fn=sleep)
+    runtime = gw_runtime.GatewayRuntime(rate_limiter=limiter)
+    binding = await runtime.ensure_binding(client, _spec("acc_rpc"))
+
+    async def request():
+        # 显式传入 SDK 重试/等待参数和自定义超时，模拟高层 SDK 方法。
+        return await patched_invoke(
+            client, raw.functions.help.GetConfig(), 10, 12.0, 100.0
+        )
+
+    try:
+        with pytest.raises(FloodWaitActiveError if flood else TimeoutError) as caught:
+            await getattr(binding, operation)(request)
+        assert caught.value.gateway_retried is True
+        assert session.send.await_count == (1 if flood else 2)
+        assert all(
+            call.kwargs["timeout"] == 12.0 for call in session.send.await_args_list
+        )
+        assert sleep.await_count == (0 if flood else 1)
+        if flood:
+            assert caught.value.retry_after_seconds == 90
+            with pytest.raises(FloodWaitActiveError) as cooling_down:
+                await getattr(binding, operation)(request)
+            assert cooling_down.value.gateway_retried is True
+            assert session.send.await_count == 1
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_peer_resolution_propagates_flood_wait_before_trying_alternative_peers(
+    monkeypatch,
+):
+    from tg_signer.compat import errors
+    from tg_signer.core.peer_resolver import resolve_peer_id
+
+    _bindable(monkeypatch)
+    client = _FakeClient()
+    client.get_chat = AsyncMock(side_effect=errors.SlowmodeWait(90))
+    client.get_dialogs = AsyncMock()
+    runtime = gw_runtime.GatewayRuntime(rate_limiter=RateLimitManager())
+    binding = await runtime.ensure_binding(client, _spec("acc_peer_flood"))
+    try:
+        with pytest.raises(FloodWaitActiveError) as caught:
+            await binding.resolve_peer(-123, lambda ref: resolve_peer_id(client, ref))
+        assert caught.value.retry_after_seconds == 90
+        client.get_chat.assert_awaited_once_with(-123)
+        client.get_dialogs.assert_not_called()
+    finally:
+        await runtime.shutdown()
 
 
 @pytest.mark.asyncio
