@@ -95,12 +95,16 @@ class AccountActor:
         # 借用模式：客户端由既有 client.py 引用计数生命周期持有，Actor 只负责
         # 串行化/限流/冷却与连接状态跟踪，绝不关闭借来的会话（默认执行路径）。
         self._adopted = False
+        # 每次 adopt_client 单调递增，用于锁外 release_adopted_client 校验归属，
+        # 防止旧的解绑回调误解除并发新建的借用绑定。
+        self._adopt_generation: int = 0
         # 借用绑定曾被显式释放：在重新 adopt 前禁止走工厂分支，避免释放并发
         # 窗口内又创建出第二套客户端/会话。
         self._detached = False
         self._write_lock = asyncio.Lock()
         self._connect_lock = asyncio.Lock()
         self._read_sem = asyncio.Semaphore(max(1, self._budget.max_concurrent_reads))
+        self._in_flight_writes: int = 0
         self._leases: Dict[str, ExecutionLease] = {}
         self._subscriptions: Set[str] = set()
         self._last_activity_at: float = clock()
@@ -153,7 +157,7 @@ class AccountActor:
     def is_idle(self, idle_ttl_seconds: float) -> bool:
         if self._leases or self._subscriptions:
             return False
-        if self._write_lock.locked():
+        if self._write_lock.locked() or self._in_flight_writes > 0:
             return False
         return (self._clock() - self._last_activity_at) >= float(idle_ttl_seconds)
 
@@ -167,11 +171,16 @@ class AccountActor:
         """是否绑定在外部（client.py 引用计数）持有并管理的客户端上。"""
         return self._adopted
 
+    @property
+    def adopt_generation(self) -> int:
+        """当前借用绑定的单调代际号。"""
+        return self._adopt_generation
+
     def is_write_held(self) -> bool:
         """当前协程是否已持有本 Actor 的写锁（用于安全跳过重入包装）。"""
         return self.actor_key in _HELD_WRITE_ACTORS.get()
 
-    async def adopt_client(self, client: Any) -> None:
+    async def adopt_client(self, client: Any) -> int:
         """绑定一个已存在/已连接的客户端，会话关闭权仍归属于原持有者。
 
         默认签到/监听执行由既有 ``Client.__aenter__`` 负责连接、校验与引用计数，
@@ -179,22 +188,36 @@ class AccountActor:
         不重复 connect，也不会在释放时 stop 客户端。
         """
         async with self._connect_lock:
+            if self._connection_state == ConnectionState.CLOSED:
+                raise ConnectionError(f"AccountActor '{self.actor_key}' is closed")
             self._client = client
             self._adopted = True
             self._detached = False
+            self._adopt_generation += 1
             self._last_error = None
             if getattr(client, "is_connected", False):
                 self._connection_state = ConnectionState.CONNECTED
             else:
                 self._connection_state = ConnectionState.CONNECTING
             self.touch()
+            return self._adopt_generation
 
-    async def release_adopted_client(self, client: Any = None) -> bool:
+    async def release_adopted_client(
+        self,
+        client: Any = None,
+        *,
+        expected_generation: Optional[int] = None,
+    ) -> bool:
         """解除借用绑定（不关闭客户端）。"""
         async with self._connect_lock:
             if not self._adopted:
                 return False
             if client is not None and self._client is not client:
+                return False
+            if (
+                expected_generation is not None
+                and self._adopt_generation != expected_generation
+            ):
                 return False
             self._client = None
             self._adopted = False
@@ -285,15 +308,18 @@ class AccountActor:
                     self._connection_state = ConnectionState.DISCONNECTED
                     raise
 
+        old_client: Optional[Any] = None
         async with self._connect_lock:
             self._connection_state = ConnectionState.RECONNECTING
-            if self._client is not None:
-                try:
-                    await self._client_closer(self._client)
-                except Exception:
-                    pass
+            if self._client is not None and not self._adopted:
+                old_client = self._client
                 self._client = None
             self._connection_state = ConnectionState.DISCONNECTED
+        if old_client is not None:
+            try:
+                await self._client_closer(old_client)
+            except Exception:
+                pass
         return await self.ensure_connected()
 
     async def execute_write(
@@ -305,66 +331,80 @@ class AccountActor:
         max_attempts: Optional[int] = None,
         inline_flood_wait_cap_seconds: Optional[float] = None,
     ) -> T:
-        """Serialize conflicting write operations for this account without self-deadlock."""
-        held = _HELD_WRITE_ACTORS.get()
-        if self.actor_key in held:
-            raise ActorReentrancyError(
-                f"Reentrant write detected on AccountActor '{self.actor_key}'"
-            )
+        """Serialize conflicting write operations for this account without self-deadlock.
 
-        self._rate_limiter.ensure_not_cooling_down(self.account_name)
-        async with self._write_lock:
-            token = _HELD_WRITE_ACTORS.set(held | {self.actor_key})
-            try:
-
-                async def _run_operation() -> T:
-                    # 连接建立也纳入单层重试：借用连接瞬断时由 on_retry 重连同
-                    # 一客户端后重试，避免直接失败或新建第二套会话。
-                    client = await self.ensure_connected()
-                    self.touch()
-                    return await fn(client)
-
-                return await self._rate_limiter.execute(
-                    self.account_name,
-                    _run_operation,
-                    allow_retry=allow_retry,
-                    on_retry=on_retry,
-                    max_attempts=max_attempts,
-                    inline_flood_wait_cap_seconds=inline_flood_wait_cap_seconds,
-                )
-            except Exception as exc:
-                cls_info = self._rate_limiter.classify_error(exc)
-                self._last_error = str(exc)
-                if cls_info.category == ErrorCategory.SESSION_INVALID:
-                    self._connection_state = ConnectionState.SESSION_INVALID
-                raise
-            finally:
-                _HELD_WRITE_ACTORS.reset(token)
-                self.touch()
-
-    async def execute_write_raw(
-        self,
-        fn: Callable[[Any], Awaitable[T]],
-    ) -> T:
-        """仅串行化写入，不接管重试/冷却分类。
-
-        供回调确认等自带重试与错误语义的既有链路使用：获得账号级互斥，
-        但保留调用方原本的 FloodWait/超时处理，避免双层重试改变行为。
+        ``_write_lock`` 仅包裹单次实际连接与发送尝试；FloodWait 休眠、退避等待与
+        ``on_retry`` 重连钩子均在释放写锁后执行，避免长等待阻塞同账号其他写入。
         """
         held = _HELD_WRITE_ACTORS.get()
         if self.actor_key in held:
             raise ActorReentrancyError(
                 f"Reentrant write detected on AccountActor '{self.actor_key}'"
             )
-        async with self._write_lock:
-            token = _HELD_WRITE_ACTORS.set(held | {self.actor_key})
-            try:
-                client = await self.ensure_connected()
-                self.touch()
-                return await fn(client)
-            finally:
-                _HELD_WRITE_ACTORS.reset(token)
-                self.touch()
+
+        async def _run_operation() -> T:
+            async with self._write_lock:
+                # 排队获得写锁后复查冷却：若前序写请求刚触发 FloodWait 并释放写锁，
+                # 后续等待者应立刻感知冷却快速失败，不再发出重复 RPC。
+                self._rate_limiter.ensure_not_cooling_down(self.account_name)
+                token = _HELD_WRITE_ACTORS.set(held | {self.actor_key})
+                try:
+                    # 连接建立也纳入单层重试：借用连接瞬断时由 on_retry 在锁外重连
+                    # 同一客户端后再取锁重试，避免直接失败或新建第二套会话。
+                    client = await self.ensure_connected()
+                    self.touch()
+                    return await fn(client)
+                finally:
+                    _HELD_WRITE_ACTORS.reset(token)
+                    self.touch()
+
+        self._in_flight_writes += 1
+        try:
+            return await self._rate_limiter.execute(
+                self.account_name,
+                _run_operation,
+                allow_retry=allow_retry,
+                on_retry=on_retry,
+                max_attempts=max_attempts,
+                inline_flood_wait_cap_seconds=inline_flood_wait_cap_seconds,
+            )
+        except Exception as exc:
+            cls_info = self._rate_limiter.classify_error(exc)
+            self._last_error = str(exc)
+            if cls_info.category == ErrorCategory.SESSION_INVALID:
+                self._connection_state = ConnectionState.SESSION_INVALID
+            raise
+        finally:
+            self._in_flight_writes = max(0, self._in_flight_writes - 1)
+            self.touch()
+
+    async def execute_write_raw(
+        self,
+        fn: Callable[[Any], Awaitable[T]],
+    ) -> T:
+        """仅串行化单次短临界区写入，不接管重试/冷却分类。
+
+        供回调确认等自带重试与错误语义的既有链路使用：获得账号级互斥，
+        但保留调用方原本的 FloodWait/超时处理（调用方应在锁外执行重试等待）。
+        """
+        held = _HELD_WRITE_ACTORS.get()
+        if self.actor_key in held:
+            raise ActorReentrancyError(
+                f"Reentrant write detected on AccountActor '{self.actor_key}'"
+            )
+        self._in_flight_writes += 1
+        try:
+            async with self._write_lock:
+                token = _HELD_WRITE_ACTORS.set(held | {self.actor_key})
+                try:
+                    client = await self.ensure_connected()
+                    self.touch()
+                    return await fn(client)
+                finally:
+                    _HELD_WRITE_ACTORS.reset(token)
+                    self.touch()
+        finally:
+            self._in_flight_writes = max(0, self._in_flight_writes - 1)
 
     async def execute_read(
         self,
@@ -416,18 +456,23 @@ class AccountActor:
         )
 
     async def close(self) -> None:
+        client_to_close: Optional[Any] = None
         async with self._connect_lock:
             self._connection_state = ConnectionState.CLOSED
             if self._client is not None:
                 # 借用的会话由 client.py 引用计数生命周期关闭；Actor 关闭时
                 # 只解除绑定，避免在仍被监听/其它任务引用时提前断开连接。
                 if not self._adopted:
-                    try:
-                        await self._client_closer(self._client)
-                    except Exception:
-                        pass
+                    client_to_close = self._client
                 self._client = None
             self._adopted = False
             self._detached = False
             self._leases.clear()
             self._subscriptions.clear()
+        # 在释放 _connect_lock 后再调用 _client_closer，避免 closer 回调
+        # release_gateway_client -> GatewayRuntime._lock 时形成 ABBA 锁序反转。
+        if client_to_close is not None:
+            try:
+                await self._client_closer(client_to_close)
+            except Exception:
+                pass

@@ -29,7 +29,11 @@ import weakref
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Dict, Optional, TypeVar
 
-from tg_signer.core.gateway.account_actor import AccountActor, ExecutionLease
+from tg_signer.core.gateway.account_actor import (
+    AccountActor,
+    ConnectionState,
+    ExecutionLease,
+)
 from tg_signer.core.gateway.gateway import TelegramGateway
 from tg_signer.core.gateway.kurigram_adapter import AccountClientSpec
 from tg_signer.core.gateway.rate_limit import AccountRateBudget, RateLimitManager
@@ -185,6 +189,7 @@ class GatewayBinding:
     client: Any
     spec: AccountClientSpec
     lease: ExecutionLease
+    adopt_generation: Optional[int] = None
 
     async def execute_write(
         self,
@@ -252,11 +257,13 @@ class GatewayBinding:
         )
 
     async def release(self) -> None:
-        """释放租约并解除借用；调用方需保证该绑定仍是当前注册绑定。"""
+        """释放租约并解除借用；通过代际号避免旧释放误解除并发新建的绑定。"""
         try:
             self.actor.release_lease(self.lease.owner_id)
         finally:
-            await self.actor.release_adopted_client(self.client)
+            await self.actor.release_adopted_client(
+                self.client, expected_generation=self.adopt_generation
+            )
 
 
 class GatewayRuntime:
@@ -299,20 +306,31 @@ class GatewayRuntime:
         finally:
             _LOCK_HELD.reset(token)
 
-    async def _drop_binding_locked(self, binding: GatewayBinding) -> None:
-        """在持有 ``_lock`` 时移除绑定并解除借用（不关闭客户端）。"""
-        self._bindings.pop(binding.client, None)
+    def _detach_binding_locked(self, binding: GatewayBinding) -> None:
+        """仅在持有 ``_lock`` 时从内存注册表摘除绑定，不执行任何 await。"""
+        if self._bindings.get(binding.client) is binding:
+            self._bindings.pop(binding.client, None)
         if self._by_actor.get(binding.actor.actor_key) is binding:
             self._by_actor.pop(binding.actor.actor_key, None)
-        try:
-            await binding.release()
-        except Exception:  # noqa: BLE001 - 清理失败不阻断新绑定
-            logger.debug("Gateway 绑定释放失败", exc_info=True)
+
+    @staticmethod
+    async def _release_bindings_unlocked(bindings: list[GatewayBinding]) -> None:
+        """在释放 ``_lock`` 后异步释放已摘除的绑定，不阻断全局绑定临界区。"""
+        for binding in bindings:
+            try:
+                await binding.release()
+            except Exception:  # noqa: BLE001 - 清理失败不阻断新绑定
+                logger.debug("Gateway 绑定释放失败", exc_info=True)
 
     async def ensure_binding(
         self, client: Any, spec: Optional[AccountClientSpec]
     ) -> Optional[GatewayBinding]:
-        """取得/创建绑定；任何初始化问题都返回 None 让调用方回退直连。"""
+        """取得/创建绑定；任何初始化问题都返回 None 让调用方回退直连。
+
+        锁协议：``_lock`` 仅保护内存注册表读写（无 await），``get_actor``、
+        ``adopt_client`` 与旧绑定释放全部在释放 ``_lock`` 后执行，消除
+        ``Runtime._lock`` 与 ``_connect_lock`` 的嵌套与潜在 ABBA 死锁。
+        """
         if self._shutdown or spec is None or not is_gateway_enabled():
             return None
         if not is_bindable_client(client):
@@ -323,43 +341,69 @@ class GatewayRuntime:
 
         actor_key = SessionManager.actor_key_for(spec)
         fingerprint = spec.config_fingerprint()
+
+        stale_bindings: list[GatewayBinding] = []
+        existing_rebind: Optional[GatewayBinding] = None
         async with self._critical_section():
             if self._shutdown:
                 return None
             existing = self._bindings.get(client)
-            if existing is not None and existing.actor.actor_key != actor_key:
-                # 模式（file/memory）切换：同一客户端不能同时属于两个 Actor。
-                await self._drop_binding_locked(existing)
-                existing = None
             if existing is not None:
-                if existing.actor.config_fingerprint != fingerprint:
-                    # 凭据/代理/设备/模式变更：释放旧绑定，交给 SessionManager
-                    # 按新指纹重建 Actor；旧客户端不被关闭。
-                    await self._drop_binding_locked(existing)
-                    existing = None
-                elif not existing.actor.adopted:
-                    # 连接中断后 Actor 会主动解除借用（避免指向失效连接）；
-                    # 客户端重新连上时应恢复借用，而不是让旧绑定永久失败。
-                    try:
-                        await existing.actor.adopt_client(client)
-                    except Exception:  # noqa: BLE001 - 恢复失败回退直连
-                        await self._drop_binding_locked(existing)
-                        return None
-                if existing is not None:
+                if (
+                    existing.actor.actor_key != actor_key
+                    or existing.actor.config_fingerprint != fingerprint
+                    or existing.actor.connection_state == ConnectionState.CLOSED
+                ):
+                    # 模式、凭据/代理/设备变更或 Actor 已关闭：摘除旧绑定，锁外释放
+                    self._detach_binding_locked(existing)
+                    stale_bindings.append(existing)
+                elif existing.actor.adopted:
                     existing.actor.touch()
                     return existing
+                else:
+                    # 连接中断后 Actor 会主动解除借用；客户端重连后在锁外恢复借用
+                    existing_rebind = existing
 
-            previous = self._by_actor.get(actor_key)
-            if previous is not None and previous.client is not client:
-                # 同一账号/模式出现新的客户端实例（上一连接已随引用计数关闭）：
-                # 旧绑定解除借用，但绝不关闭任何一方的客户端。
-                await self._drop_binding_locked(previous)
+        if stale_bindings:
+            await self._release_bindings_unlocked(stale_bindings)
 
+        if existing_rebind is not None:
+            try:
+                rebind_gen = await existing_rebind.actor.adopt_client(client)
+            except Exception:  # noqa: BLE001 - 恢复失败摘除旧绑定并回退直连
+                to_release: list[GatewayBinding] = []
+                async with self._critical_section():
+                    if self._bindings.get(client) is existing_rebind:
+                        self._detach_binding_locked(existing_rebind)
+                        to_release.append(existing_rebind)
+                if to_release:
+                    await self._release_bindings_unlocked(to_release)
+                return None
+
+            keep_rebind = False
+            async with self._critical_section():
+                if (
+                    not self._shutdown
+                    and self._bindings.get(client) is existing_rebind
+                    and existing_rebind.actor.connection_state != ConnectionState.CLOSED
+                ):
+                    existing_rebind.adopt_generation = rebind_gen
+                    existing_rebind.actor.touch()
+                    keep_rebind = True
+            if keep_rebind:
+                return existing_rebind
+            await existing_rebind.actor.release_adopted_client(
+                client, expected_generation=rebind_gen
+            )
+            return None
+
+        # 锁外获取/重建 Actor（可能触发旧 Actor 关闭）并执行 adopt_client
+        for _ in range(2):
             try:
                 actor = await self.gateway.sessions.get_actor(
                     spec, invalidate_client_cache=False
                 )
-                await actor.adopt_client(client)
+                adopt_gen = await actor.adopt_client(client)
             except Exception as exc:  # noqa: BLE001 - 初始化失败回退直连
                 logger.warning(
                     "Telegram Gateway 初始化失败，回退既有直连链路: account=%s error=%s",
@@ -368,17 +412,57 @@ class GatewayRuntime:
                 )
                 return None
 
-            lease = actor.acquire_lease(f"binding:{id(client)}")
-            binding = GatewayBinding(
-                runtime=self,
-                actor=actor,
-                client=client,
-                spec=spec,
-                lease=lease,
-            )
-            self._bindings[client] = binding
-            self._by_actor[actor_key] = binding
-            return binding
+            replaced_bindings: list[GatewayBinding] = []
+            registered: Optional[GatewayBinding] = None
+            retry_race = False
+            async with self._critical_section():
+                if self._shutdown or actor.connection_state == ConnectionState.CLOSED:
+                    pass
+                elif actor.adopt_generation != adopt_gen:
+                    # 并发 ensure_binding 对同一 Actor 执行了新的 adopt，重试一次对齐状态
+                    retry_race = True
+                else:
+                    current_for_client = self._bindings.get(client)
+                    if (
+                        current_for_client is not None
+                        and current_for_client.actor is actor
+                        and current_for_client.actor.actor_key == actor_key
+                        and current_for_client.actor.config_fingerprint == fingerprint
+                    ):
+                        current_for_client.adopt_generation = adopt_gen
+                        current_for_client.actor.touch()
+                        registered = current_for_client
+                    else:
+                        if current_for_client is not None:
+                            self._detach_binding_locked(current_for_client)
+                            replaced_bindings.append(current_for_client)
+                        previous = self._by_actor.get(actor_key)
+                        if previous is not None and previous.client is not client:
+                            self._detach_binding_locked(previous)
+                            replaced_bindings.append(previous)
+
+                        lease = actor.acquire_lease(f"binding:{id(client)}:{adopt_gen}")
+                        registered = GatewayBinding(
+                            runtime=self,
+                            actor=actor,
+                            client=client,
+                            spec=spec,
+                            lease=lease,
+                            adopt_generation=adopt_gen,
+                        )
+                        self._bindings[client] = registered
+                        self._by_actor[actor_key] = registered
+
+            if replaced_bindings:
+                await self._release_bindings_unlocked(replaced_bindings)
+            if registered is not None:
+                return registered
+            if retry_race:
+                continue
+            await actor.release_adopted_client(client, expected_generation=adopt_gen)
+            return None
+
+        return None
 
     def binding_for_client(self, client: Any) -> Optional[GatewayBinding]:
         """已绑定客户端的查表（不隐式创建绑定）。"""
@@ -389,8 +473,8 @@ class GatewayRuntime:
     async def release_client(self, client: Any) -> None:
         """解除某客户端的绑定（不关闭客户端）。
 
-        在临界区内完成 pop 与借用解除，避免并发 ``ensure_binding`` 在释放
-        空窗内接管同一客户端后被旧的 release 误解除。
+        仅在临界区内摘除注册表，释放锁后再异步解除借用；通过代际号防止旧的
+        释放回调误解除并发 ``ensure_binding`` 新建立的绑定。
         """
         async with self._critical_section():
             binding = self._bindings.pop(client, None)
@@ -398,10 +482,10 @@ class GatewayRuntime:
                 return
             if self._by_actor.get(binding.actor.actor_key) is binding:
                 self._by_actor.pop(binding.actor.actor_key, None)
-            try:
-                await binding.release()
-            except Exception:  # noqa: BLE001 - 关闭路径不得抛出
-                logger.debug("Gateway 绑定释放失败", exc_info=True)
+        try:
+            await binding.release()
+        except Exception:  # noqa: BLE001 - 关闭路径不得抛出
+            logger.debug("Gateway 绑定释放失败", exc_info=True)
 
     async def execute_write_for_client(
         self,

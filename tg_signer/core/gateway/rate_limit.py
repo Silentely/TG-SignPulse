@@ -106,7 +106,16 @@ class RateLimitManager:
             return 0.0
         return rem
 
-    def clear_cooldown(self, account_name: str) -> None:
+    def clear_cooldown(
+        self,
+        account_name: str,
+        *,
+        expected_until: Optional[float] = None,
+    ) -> None:
+        if expected_until is not None:
+            current = self._cooldown_until.get(account_name)
+            if current is None or current > expected_until:
+                return
         self._cooldown_until.pop(account_name, None)
 
     def invalidate_account(self, account_name: str) -> None:
@@ -166,7 +175,7 @@ class RateLimitManager:
         for attempt in range(1, max_attempts + 1):
             try:
                 return await fn()
-            except asyncio.CancelledError:
+            except (asyncio.CancelledError, FloodWaitActiveError):
                 raise
             except Exception as exc:
                 cls_info = self.classify_error(exc)
@@ -188,7 +197,7 @@ class RateLimitManager:
                         )
                         await self._run_retry_hook(on_retry)
                         await self._sleep(wait_sec)
-                        self.clear_cooldown(account_name)
+                        self.clear_cooldown(account_name, expected_until=until)
                         continue
                     logger.warning(
                         "账号 %s 触发 FloodWait (%ss)，进入冷却并交由上层失败分类",
