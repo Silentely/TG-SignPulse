@@ -56,6 +56,14 @@ def _no_env():
     return {"env_api_id": None, "env_api_hash": None}
 
 
+@pytest.fixture
+def broken_panel(isolated_env):
+    from backend.services.config import get_config_service
+
+    path = get_config_service()._get_telegram_config_file()
+    path.write_text(json.dumps({"api_id": "123", "api_hash": "fernet:bad"}))
+
+
 # ---------------------------------------------------------------------------
 # 统一凭据解析
 # ---------------------------------------------------------------------------
@@ -108,6 +116,36 @@ class TestCredentialResolution:
         assert resolved.as_tuple() == (111, "account-hash")
         assert resolved.source == "account"
         assert resolved.is_custom is True
+
+    def test_account_and_explicit_pairs_bypass_broken_panel(self, store, broken_panel):
+        tg_session.set_account_credentials("acct", 111, "acct-hash")
+
+        resolved = resolve_account_credentials("acct")
+        assert (resolved.source, resolved.as_tuple()) == ("account", (111, "acct-hash"))
+        resolved = resolve_telegram_credentials(
+            account_name="acct", profile={"api_id": 222, "api_hash": "explicit-hash"}
+        )
+        assert (resolved.source, resolved.as_tuple()) == (
+            "account",
+            (222, "explicit-hash"),
+        )
+
+    @pytest.mark.parametrize("use_env", [False, True])
+    def test_global_fallback_blocks_broken_panel(self, store, broken_panel, use_env):
+        env = {} if use_env else _no_env()
+        with pytest.raises(ValueError, match="Failed to decrypt Telegram api_hash"):
+            resolve_account_credentials("no-creds", **env)
+
+    def test_account_decryption_error_blocks_global_fallback(
+        self, store, isolated_env, monkeypatch
+    ):
+        tg_session.set_account_credentials("acct", 111, "acct-hash")
+        monkeypatch.setenv("APP_SECRET_KEY", "different-test-key")
+
+        with pytest.raises(
+            RuntimeError, match="Failed to decrypt api_hash for account acct"
+        ):
+            resolve_account_credentials("acct")
 
     def test_blank_account_falls_back_to_global_env(self, store, monkeypatch):
         monkeypatch.setenv("TG_API_ID", "333")
@@ -697,41 +735,11 @@ class TestLoginTransactionConsistency:
 class TestBackgroundCredentialUsage:
     @pytest.mark.asyncio
     async def test_runner_resolves_target_account_credentials(
-        self, store, monkeypatch, tmp_path
+        self, store, broken_panel, monkeypatch, tmp_path
     ):
         from backend.services import sign_task_runner
 
-        captured: list[str] = []
-
-        def fake_resolve(tg_config, *, account_name=None, **kwargs):
-            captured.append(account_name)
-            return ResolvedTelegramCredentials(
-                api_id=777,
-                api_hash="acc-hash",
-                source="account",
-                account_name=account_name,
-            )
-
-        monkeypatch.setattr(
-            "backend.services.telegram.credentials.resolve_telegram_credentials",
-            fake_resolve,
-        )
-        monkeypatch.setattr(
-            "backend.services.telegram.credentials.ensure_session_credentials_match",
-            lambda *args, **kwargs: None,
-        )
-
-        class FakeConfigService:
-            def get_telegram_config(self):
-                return {}
-
-            def require_proxy_for_telegram(self):
-                return False
-
-        monkeypatch.setattr(
-            "backend.services.config.get_config_service",
-            lambda: FakeConfigService(),
-        )
+        tg_session.set_account_credentials("target-acc", 777, "acc-hash")
         monkeypatch.setattr(
             "backend.utils.tg_session.load_account_session_string",
             lambda *args, **kwargs: None,
@@ -745,13 +753,16 @@ class TestBackgroundCredentialUsage:
         }
         await sign_task_runner._runner_resolve_credentials(state)
 
-        assert captured == ["target-acc"]
         assert state["api_id"] == 777
         assert state["api_hash"] == "acc-hash"
 
+        state["account_name"] = "no-creds"
+        with pytest.raises(ValueError, match="Failed to decrypt Telegram api_hash"):
+            await sign_task_runner._runner_resolve_credentials(state)
+
     @pytest.mark.asyncio
     async def test_keyword_monitor_resolves_each_account_independently(
-        self, store, monkeypatch, tmp_path
+        self, store, broken_panel, monkeypatch, tmp_path
     ):
         from backend.services.keyword_monitor import runtime
         from backend.services.keyword_monitor.rules import KeywordMonitorRule
@@ -777,39 +788,7 @@ class TestBackgroundCredentialUsage:
             ),
         ]
 
-        calls: list[str] = []
-
-        def fake_resolve(tg_config, *, account_name=None, **kwargs):
-            calls.append(account_name)
-            if account_name == "acc2":
-                raise ApiCredentialsPairRequired("单边配置")
-            return ResolvedTelegramCredentials(
-                api_id=100 if account_name == "acc1" else 200,
-                api_hash="hash",
-                source="account",
-                account_name=account_name,
-            )
-
-        monkeypatch.setattr(
-            "backend.services.telegram.credentials.resolve_telegram_credentials",
-            fake_resolve,
-        )
-        monkeypatch.setattr(
-            "backend.services.telegram.credentials.ensure_session_credentials_match",
-            lambda *args, **kwargs: None,
-        )
-
-        class FakeConfigService:
-            def get_global_settings(self):
-                return {}
-
-            def get_telegram_config(self):
-                return {}
-
-        monkeypatch.setattr(
-            "backend.services.config.get_config_service",
-            lambda: FakeConfigService(),
-        )
+        tg_session.set_account_credentials("acc1", 100, "acc1-hash")
         monkeypatch.setattr(
             runtime,
             "settings",
@@ -826,7 +805,7 @@ class TestBackgroundCredentialUsage:
             runtime, "resolve_effective_proxy", lambda *args, **kwargs: None
         )
 
-        client_calls: list[tuple[str, int]] = []
+        client_calls: list[tuple[str, int, str]] = []
 
         class FakeClient:
             def __init__(self, name, api_id, api_hash):
@@ -845,7 +824,7 @@ class TestBackgroundCredentialUsage:
                 return None
 
         def fake_get_client(name, **kwargs):
-            client_calls.append((name, kwargs.get("api_id")))
+            client_calls.append((name, kwargs["api_id"], kwargs["api_hash"]))
             return FakeClient(name, kwargs.get("api_id"), kwargs.get("api_hash"))
 
         monkeypatch.setattr("tg_signer.core.get_client", fake_get_client)
@@ -856,10 +835,9 @@ class TestBackgroundCredentialUsage:
         monkeypatch.setattr(service, "_load_rules", lambda: rules)
         await service.restart_from_tasks()
 
-        assert calls == ["acc1", "acc2"]
-        assert client_calls == [("acc1", 100)]
+        assert client_calls == [("acc1", 100, "acc1-hash")]
         logs = service.get_task_logs("t2", account_name="acc2")
-        assert any("API 凭据无效" in line for line in logs)
+        assert any("Failed to decrypt Telegram api_hash" in line for line in logs)
         service._handler_refs = []
 
 

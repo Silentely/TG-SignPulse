@@ -156,7 +156,6 @@ async def create_standalone_session_export(
         )
 
         credentials = resolve_telegram_credentials(
-            get_config_service().get_telegram_config(),
             account_name=account_name,
         )
         ensure_session_credentials_match(account_name, credentials)

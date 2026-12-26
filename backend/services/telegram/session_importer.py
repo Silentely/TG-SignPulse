@@ -465,7 +465,6 @@ async def verify_imported_session(
             resolved_credentials = provided_pair
         else:
             resolved_credentials = resolve_telegram_credentials(
-                config_service.get_telegram_config(),
                 account_name=account_name,
             )
     except Exception as exc:

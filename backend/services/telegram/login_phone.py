@@ -170,7 +170,6 @@ class TelegramPhoneLoginMixin:
         from backend.services.config import get_config_service
 
         config_service = get_config_service()
-        tg_config = config_service.get_telegram_config()
 
         from backend.services.telegram.credentials import (
             parse_credential_pair,
@@ -182,7 +181,6 @@ class TelegramPhoneLoginMixin:
                 api_id, api_hash, source="account", account_name=account_name
             )
             credentials = resolve_telegram_credentials(
-                tg_config,
                 account_name=account_name,
                 profile=(
                     {"api_id": provided_pair.api_id, "api_hash": provided_pair.api_hash}
@@ -193,6 +191,9 @@ class TelegramPhoneLoginMixin:
         except ValueError as exc:
             _release_account_lock()
             raise ValueError(str(exc)) from None
+        except Exception:
+            _release_account_lock()
+            raise
 
         api_id_value = credentials.api_id
         api_hash_value = credentials.api_hash

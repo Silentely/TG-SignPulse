@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Dict
 
 from backend.services.config_common import _warn_default_tg_credentials_once
+from backend.utils.atomic_io import path_write_lock, write_json_atomic
+from tg_signer import security as secret_security
 
 
 class TelegramConfigMixin:
@@ -44,6 +46,17 @@ class TelegramConfigMixin:
         raw_hash = config.get("api_hash")
         configured_id = str(raw_id).strip() if raw_id not in (None, "") else ""
         configured_hash = str(raw_hash).strip() if raw_hash not in (None, "") else ""
+        if secret_security.is_encrypted_secret(configured_hash):
+            try:
+                configured_hash = (
+                    secret_security.decrypt_secret(configured_hash) or ""
+                ).strip()
+            except secret_security.SecretKeyError:
+                raise
+            except Exception:
+                raise ValueError("Failed to decrypt Telegram api_hash") from None
+            if not configured_hash:
+                raise ValueError("Decrypted Telegram api_hash is empty")
 
         # 面板完整配置：直接使用面板值
         if configured_id and configured_hash:
@@ -83,12 +96,28 @@ class TelegramConfigMixin:
         """
         config = {
             "api_id": api_id,
-            "api_hash": api_hash,
+            "api_hash": secret_security.encrypt_secret(
+                api_hash.strip() if api_hash is not None else None
+            ),
         }
 
         config_file = self._get_telegram_config_file()
 
         return self._write_json_file(config_file, config)
+
+    def migrate_telegram_config_secret(self) -> None:
+        """原子加密历史 api_hash，保留其余字段及既有密文。"""
+        path = self._get_telegram_config_file()
+        with path_write_lock(path):
+            config = self._read_json_file(path)
+            if not isinstance(config, dict):
+                return
+            raw_value = config.get("api_hash")
+            value = str(raw_value).strip() if raw_value is not None else ""
+            if not value or secret_security.is_encrypted_secret(value):
+                return
+            config["api_hash"] = secret_security.encrypt_secret(value)
+            write_json_atomic(path, config)
 
     def reset_telegram_config(self) -> bool:
         """
@@ -99,11 +128,9 @@ class TelegramConfigMixin:
         """
         config_file = self._get_telegram_config_file()
 
-        if not config_file.exists():
-            return True
-
-        try:
-            config_file.unlink()
-            return True
-        except OSError:
-            return False
+        with path_write_lock(config_file):
+            try:
+                config_file.unlink(missing_ok=True)
+                return True
+            except OSError:
+                return False

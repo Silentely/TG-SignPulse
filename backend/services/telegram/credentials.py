@@ -245,7 +245,7 @@ def _resolve_account_pair(
 
 
 def resolve_telegram_credentials(
-    tg_config: Optional[Dict[str, Any]] = None,
+    tg_config: Any = _UNSET,
     *,
     env_api_id: Any = _UNSET,
     env_api_hash: Any = _UNSET,
@@ -253,7 +253,7 @@ def resolve_telegram_credentials(
     profile: Optional[Dict[str, Any]] = None,
     include_account: bool = True,
 ) -> ResolvedTelegramCredentials:
-    """唯一凭据解析入口：账号对优先，否则回退完整全局链。"""
+    """账号对优先。回退全局链时，省略的面板配置从磁盘读取，显式 None 表示无面板配置。"""
     if include_account and profile is None and account_name:
         from backend.utils.tg_session import get_account_credentials
 
@@ -263,6 +263,11 @@ def resolve_telegram_credentials(
     if account_pair is not None:
         return account_pair
 
+    if tg_config is _UNSET:
+        from backend.services.config import get_config_service
+
+        # 面板解密失败必须阻断全局凭据解析，即使环境变量提供了凭据对。
+        tg_config = get_config_service().get_telegram_config()
     return resolve_global_credentials(
         tg_config,
         env_api_id=env_api_id,
@@ -297,12 +302,8 @@ def resolve_account_credentials(
     env_api_hash: Any = _UNSET,
 ) -> ResolvedTelegramCredentials:
     """解析指定账号的生效凭据（账号对 > 全局链）。"""
-    if tg_config is None:
-        from backend.services.config import get_config_service
-
-        tg_config = get_config_service().get_telegram_config()
     return resolve_telegram_credentials(
-        tg_config,
+        _UNSET if tg_config is None else tg_config,
         env_api_id=env_api_id,
         env_api_hash=env_api_hash,
         account_name=account_name,

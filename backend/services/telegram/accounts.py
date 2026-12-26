@@ -24,6 +24,7 @@ from backend.utils.names import natural_sort_key, validate_storage_name
 from backend.utils.proxy import build_proxy_dict
 from backend.utils.storage import move_storage_path
 from backend.utils.tg_session import (
+    AccountProxyDecryptionError,
     clear_account_credentials_relogin,
     delete_account_session_string,
     delete_session_string_file,
@@ -81,6 +82,8 @@ def _resolve_proxy_and_device_kwargs(
 
     try:
         profile = get_account_profile(account_name) or {}
+    except AccountProxyDecryptionError:
+        raise
     except Exception as e:
         logger.debug("读取账号 profile 失败 %s: %s", account_name, e)
         profile = {}
@@ -284,7 +287,7 @@ class TelegramAccountsMixin:
                     seen.add(account_name)
                     if account_name in pending_accounts:
                         continue
-                    profile = get_account_profile(account_name)
+                    profile = get_account_profile(account_name, for_display=True)
                     # 单次 stat 取两值：避免 exists/stat 双调用的开销与间隙不一致
                     session_exists, session_size = _session_file_info(session_file)
                     accounts.append(
@@ -306,7 +309,7 @@ class TelegramAccountsMixin:
                     if account_name in pending_accounts:
                         continue
                     session_file = self.session_dir / f"{account_name}.session_string"
-                    profile = get_account_profile(account_name)
+                    profile = get_account_profile(account_name, for_display=True)
                     session_exists, session_size = _session_file_info(session_file)
                     accounts.append(
                         {
@@ -325,7 +328,7 @@ class TelegramAccountsMixin:
                     account_name = session_file.stem  # 文件名（不含扩展名）
                     if not account_name:
                         continue
-                    profile = get_account_profile(account_name)
+                    profile = get_account_profile(account_name, for_display=True)
 
                     if account_name in pending_accounts:
                         continue

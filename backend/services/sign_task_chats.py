@@ -561,13 +561,12 @@ async def refresh_account_chats(
     used_fallback_session = session_info["used_fallback_session"]
 
     config_service = get_config_service()
-    tg_config = config_service.get_telegram_config()
     from backend.services.telegram.credentials import (
         ensure_session_credentials_match,
         resolve_telegram_credentials,
     )
 
-    credentials = resolve_telegram_credentials(tg_config, account_name=account_name)
+    credentials = resolve_telegram_credentials(account_name=account_name)
     ensure_session_credentials_match(account_name, credentials, session_dir=session_dir)
     api_id, api_hash = credentials.as_tuple()
 

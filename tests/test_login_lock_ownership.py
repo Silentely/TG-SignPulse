@@ -25,6 +25,7 @@ from backend.services.telegram.sessions import (
     _release_login_session,
 )
 from backend.utils.account_locks import AccountLockLease, get_account_lock
+from tg_signer.security import SecretKeyError
 
 
 class _SemaphoreStub:
@@ -340,6 +341,29 @@ async def test_start_login_releases_own_lock_on_api_error(phone_service, monkeyp
             await phone_service.start_login(account, "+8613800000000")
 
     assert lock.locked() is False
+
+
+@pytest.mark.asyncio
+async def test_start_login_releases_own_lock_when_secret_key_is_unavailable(
+    phone_service, monkeypatch
+):
+    from backend.services.config import get_config_service
+
+    account = "lease_missing_secret_key"
+    monkeypatch.setattr(
+        "backend.services.telegram.login_phone._cleanup_expired_login_sessions",
+        AsyncMock(),
+    )
+    monkeypatch.setattr("tg_signer.core.close_client_by_name", AsyncMock())
+
+    def fail_to_decrypt():
+        raise SecretKeyError("Missing key")
+
+    monkeypatch.setattr(get_config_service(), "get_telegram_config", fail_to_decrypt)
+    with pytest.raises(SecretKeyError, match="Missing key"):
+        await phone_service.start_login(account, "+15555550100")
+
+    assert not get_account_lock(account).locked()
 
 
 @pytest.mark.asyncio

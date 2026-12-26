@@ -43,6 +43,7 @@ from backend.utils.account_locks import account_lock_context
 from backend.utils.atomic_io import write_json_atomic
 from backend.utils.proxy import build_proxy_dict
 from backend.utils.tg_session import (
+    AccountProxyDecryptionError,
     get_session_mode,
     load_account_session_string,
     resolve_effective_proxy,
@@ -1269,9 +1270,6 @@ class KeywordMonitorService:
             global_settings = await asyncio.to_thread(
                 lambda: get_config_service().get_global_settings()
             )
-            tg_config = await asyncio.to_thread(
-                lambda: get_config_service().get_telegram_config()
-            )
 
             accounts = sorted({rule.account_name for rule in rules})
             started_accounts: set[str] = set()
@@ -1283,8 +1281,8 @@ class KeywordMonitorService:
                 # 每个账号独立解析凭据：单账号配置异常只影响该账号，
                 # 不得让其他账号沿用上一次解析结果（凭据交叉污染）。
                 try:
-                    credentials = resolve_telegram_credentials(
-                        tg_config, account_name=account_name
+                    credentials = await asyncio.to_thread(
+                        resolve_telegram_credentials, account_name=account_name
                     )
                     ensure_session_credentials_match(
                         account_name, credentials, session_dir=session_dir
@@ -1301,10 +1299,19 @@ class KeywordMonitorService:
                             active=False,
                         )
                     continue
-                proxy_value = resolve_effective_proxy(
-                    account_name,
-                    global_proxy=global_settings.get("global_proxy"),
-                )
+                try:
+                    proxy_value = resolve_effective_proxy(
+                        account_name,
+                        global_proxy=global_settings.get("global_proxy"),
+                    )
+                except AccountProxyDecryptionError:
+                    for rule in account_rules:
+                        self._append_rule_log(
+                            rule,
+                            "关键词后台监听启动失败：账号代理无法解密",
+                            active=False,
+                        )
+                    continue
                 proxy = build_proxy_dict(proxy_value) if proxy_value else None
                 if proxy_value and not proxy:
                     for rule in account_rules:

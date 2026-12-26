@@ -17,6 +17,7 @@ from backend.core.config import get_settings
 from backend.utils.atomic_io import write_text_atomic
 from backend.utils.names import natural_sort_key
 from backend.utils.time import utc_now, utc_now_iso
+from tg_signer import security as secret_security
 
 # session_string 校验与格式常量统一收敛到 tg_signer.compat（全项目唯一判定入口），
 # 面板与 CLI 两条加载路径共享同一判定，避免同串不同判。
@@ -100,6 +101,10 @@ _account_store_cache: dict[str, tuple[float, Optional[tuple[int, int, int]], dic
 
 class AccountStoreLockTimeoutError(TimeoutError):
     """获取 accounts.json 跨进程文件锁超时。"""
+
+
+class AccountProxyDecryptionError(ValueError):
+    """已配置的账号代理无法解密，必须阻断连接。"""
 
 
 def _account_store_lock_path(store_path: Path) -> Path:
@@ -265,15 +270,40 @@ def _serialize_account_store_update(function):
     return update
 
 
-def _save_account_store(data: dict) -> None:
+def _save_account_store(data: dict, *, only_if_secrets_changed: bool = False) -> None:
     # 统一走 write_json_atomic：进程内写锁 + 唯一临时名 + fsync + rename，
     # 避免多协程/线程并发写固定 .tmp 文件时交错覆盖导致 accounts.json 损坏
     from backend.utils.atomic_io import write_json_atomic
+
+    changed = False
+    for entry in data["accounts"].values():
+        if not isinstance(entry, dict):
+            continue
+        for field in ("proxy", "api_hash"):
+            value = entry.get(field)
+            if field == "api_hash":
+                value = _normalize_account_api_hash(value)
+            if not isinstance(value, str) or not value.strip():
+                continue
+            if not secret_security.is_encrypted_secret(value):
+                entry[field] = secret_security.encrypt_secret(value)
+                changed = True
+    if only_if_secrets_changed and not changed:
+        return
 
     path = _account_store_path()
     write_json_atomic(path, data)
     # 写后失效缓存，下次读取重新落盘
     _account_store_cache.pop(str(path), None)
+
+
+def migrate_account_secret_fields() -> None:
+    """在写入锁内重新读盘并迁移旧代理和 API Hash。"""
+    path = _account_store_path()
+    if path.exists():
+        with _account_store_lock, _account_store_file_lock(path):
+            data = _read_account_store_file(path, strict=True)
+            _save_account_store(data, only_if_secrets_changed=True)
 
 
 def list_account_names() -> list[str]:
@@ -389,15 +419,30 @@ def rename_account_entry(old_account_name: str, new_account_name: str) -> None:
     _save_account_store(data)
 
 
-def get_account_profile(account_name: str) -> dict[str, Any]:
+def get_account_profile(
+    account_name: str, *, for_display: bool = False
+) -> dict[str, Any]:
     data = _load_account_store()
     entry = data.get("accounts", {}).get(account_name)
     if not isinstance(entry, dict):
         return {}
+    proxy = entry.get("proxy")
+    if secret_security.is_encrypted_secret(proxy):
+        try:
+            proxy = secret_security.decrypt_secret(proxy)
+            if not proxy or not proxy.strip():
+                raise ValueError("Empty proxy")
+        except Exception:
+            if not for_display:
+                raise AccountProxyDecryptionError(
+                    "PROXY_INVALID_BLOCKED: Failed to decrypt configured account proxy"
+                ) from None
+            _logger.warning("账号 %s 的代理无法解密", account_name)
+            proxy = None
     credentials_needs_relogin = bool(entry.get("api_credentials_needs_relogin", False))
     return {
         "remark": entry.get("remark"),
-        "proxy": entry.get("proxy"),
+        "proxy": proxy,
         "status": entry.get("status"),
         "status_message": entry.get("status_message"),
         "status_code": entry.get("status_code"),
@@ -430,10 +475,12 @@ def _account_entry_for_update(account_name: str) -> tuple[dict, dict]:
     return data, entry
 
 
+def _normalize_account_api_hash(raw: Any) -> Optional[str]:
+    return None if raw is None else str(raw).strip()
+
+
 def _decrypt_account_api_hash(account_name: str, raw: Any) -> Optional[str]:
-    if raw is None:
-        return None
-    value = raw.strip() if isinstance(raw, str) else str(raw).strip()
+    value = _normalize_account_api_hash(raw)
     if not value:
         return None
     from tg_signer.security import (
@@ -451,12 +498,7 @@ def _decrypt_account_api_hash(account_name: str, raw: Any) -> Optional[str]:
             raise RuntimeError(
                 f"Failed to decrypt api_hash for account {account_name}"
             ) from exc
-    # 兼容历史明文 Hash：accounts.json 是可人工编辑的明文 JSON，早期构建或
-    # 用户手工写入的 api_hash 可能没有 Fernet 前缀。放行读取可保证这类账号
-    # 不会因凭据不可解析而直接不可用；下次通过 set_account_credentials 写入
-    # 同一账号时，会自动改写为密文。读取路径必须保持只读，故不在此处改写。
-    # 移除条件：确认所有部署的 accounts.json 中都不存在无密文前缀的 api_hash
-    # （例如启动审计统计此类条目，数量归零后删除本分支）。
+    # 兼容尚未迁移的历史明文。启动迁移和账号存储写入负责加密，读取保持只读。
     return value
 
 
@@ -774,7 +816,7 @@ def set_account_profile(
     if remark is not None:
         entry["remark"] = remark.strip() if isinstance(remark, str) else remark
     if proxy is not None:
-        entry["proxy"] = proxy.strip() if isinstance(proxy, str) else proxy
+        entry["proxy"] = secret_security.encrypt_secret(proxy.strip())
     if tags is not None:
         entry["tags"] = [str(t).strip() for t in tags if str(t).strip()]
     if device_family is not None:
@@ -793,14 +835,17 @@ def set_account_profile(
 
 
 def get_account_status(account_name: str) -> dict[str, Any]:
-    profile = get_account_profile(account_name)
+    profile = _load_account_store()["accounts"].get(account_name)
+    if not isinstance(profile, dict):
+        profile = {}
     status = profile.get("status")
     return {
         "status": status if isinstance(status, str) and status else "connected",
         "message": profile.get("status_message") or "",
         "code": profile.get("status_code"),
         "checked_at": profile.get("status_checked_at"),
-        "needs_relogin": bool(profile.get("needs_relogin", False)),
+        "needs_relogin": bool(profile.get("needs_relogin", False))
+        or bool(profile.get("api_credentials_needs_relogin", False)),
         "invalid_notified_at": profile.get("invalid_notified_at"),
     }
 

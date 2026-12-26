@@ -209,14 +209,12 @@ class TelegramQrLoginMixin:
             if api_id and api_hash:
                 return api_id, api_hash
 
-        from backend.services.config import get_config_service
         from backend.services.telegram.credentials import (
             resolve_telegram_credentials,
         )
 
         try:
             resolved = resolve_telegram_credentials(
-                get_config_service().get_telegram_config(),
                 account_name=(data or {}).get("account_name"),
             )
         except Exception:
@@ -634,7 +632,6 @@ class TelegramQrLoginMixin:
                 api_id, api_hash, source="account", account_name=account_name
             )
             credentials = resolve_telegram_credentials(
-                config_service.get_telegram_config(),
                 account_name=account_name,
                 profile=(
                     {"api_id": provided_pair.api_id, "api_hash": provided_pair.api_hash}

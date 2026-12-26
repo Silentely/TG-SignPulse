@@ -499,6 +499,25 @@ async def serve_spa(full_path: str):
     return Response(content="Not Found", status_code=status.HTTP_404_NOT_FOUND)
 
 
+def _migrate_telegram_secrets() -> None:
+    from backend.services.config import get_config_service
+    from backend.utils.tg_session import migrate_account_secret_fields
+
+    for field, migrate in (
+        (
+            "Telegram api_hash",
+            lambda: get_config_service().migrate_telegram_config_secret(),
+        ),
+        ("账号 api_hash / proxy", migrate_account_secret_fields),
+    ):
+        try:
+            migrate()
+        except Exception as exc:
+            logging.getLogger("backend.startup").warning(
+                "%s 加密迁移失败，下次启动将重试: %s", field, type(exc).__name__
+            )
+
+
 async def on_startup() -> None:
     # 重新应用日志配置（uvicorn 启动后会重新配置 logging，覆盖之前的设置）
     _configure_backend_logging()
@@ -527,6 +546,7 @@ async def on_startup() -> None:
         logging.getLogger("backend.startup").warning(
             "收敛数据目录权限异常（可忽略）: %s", exc
         )
+    await asyncio.to_thread(_migrate_telegram_secrets)
     try:
         from backend.services.config import get_config_service
         from backend.services.config_mixins import apply_global_settings_to_env

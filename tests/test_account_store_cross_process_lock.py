@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from backend.utils import tg_session
+from tg_signer.security import decrypt_secret, is_encrypted_secret
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -70,9 +71,13 @@ for i in range({rounds}):
         data = json.loads(store_path.read_text(encoding="utf-8"))
         accounts = data["accounts"]
         assert accounts["acc_a"]["remark"] == f"a-{rounds - 1}"
-        assert accounts["acc_b"]["proxy"] == f"socks5://127.0.0.1:{1080 + rounds - 1}"
+        acc_b_proxy = accounts["acc_b"]["proxy"]
+        shared_proxy = accounts["shared"]["proxy"]
+        assert is_encrypted_secret(acc_b_proxy)
+        assert is_encrypted_secret(shared_proxy)
+        assert decrypt_secret(acc_b_proxy) == f"socks5://127.0.0.1:{1080 + rounds - 1}"
         assert accounts["shared"]["remark"] == f"shared-remark-{rounds - 1}"
-        assert accounts["shared"]["proxy"] == f"socks5://127.0.0.1:{2080 + rounds - 1}"
+        assert decrypt_secret(shared_proxy) == f"socks5://127.0.0.1:{2080 + rounds - 1}"
 
     def test_external_process_write_visible_immediately_within_ttl(
         self, isolated_env: Path
