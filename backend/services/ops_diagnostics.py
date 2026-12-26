@@ -239,6 +239,9 @@ def get_runtime_diagnostics(
     from backend.infrastructure.persistence.uow import UnitOfWork
     from backend.services.flood_backoff import get_flood_backoff_manager
     from backend.services.sign_history_events import delivery_snapshot
+    from backend.services.sign_task_history_diagnostics import (
+        history_diagnostics_snapshot,
+    )
     from tg_signer.core.client import count_connected_clients
     from tg_signer.core.plugins import PluginRegistry
     from tg_signer.runtime.events import get_event_bus
@@ -299,6 +302,7 @@ def get_runtime_diagnostics(
             ),
             "sign_history": delivery_snapshot(),
         },
+        "history": history_diagnostics_snapshot(),
         "plugins": {
             "registered": len(plugins),
             "disabled": sum(not meta.enabled for meta in plugins.values()),

@@ -170,8 +170,8 @@ class PersistenceBridge:
 
             return bool(self._run_with_table_ensure(_do))
         except Exception as exc:
-            logger.debug(
-                "镜像写入任务历史到 ORM 跳过 (%s/%s run_id=%s): %s",
+            logger.warning(
+                "镜像写入任务历史到 ORM 失败 (%s/%s run_id=%s): %s",
                 account_name,
                 task_name,
                 run_id,

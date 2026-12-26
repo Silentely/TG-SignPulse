@@ -53,6 +53,7 @@ def build_index_entry(
     failure_category: str = "",
     workflow_path: Optional[List[str]] = None,
     metrics: Optional[Dict[str, Any]] = None,
+    run_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """构造索引摘要行（无 flow_logs）。"""
     res = {
@@ -64,6 +65,9 @@ def build_index_entry(
         "message": str(message or "")[:500],
         "failure_category": str(failure_category or ""),
     }
+    normalized_run_id = str(run_id or "").strip()
+    if normalized_run_id:
+        res["run_id"] = normalized_run_id
     if workflow_path is not None:
         res["workflow_path"] = list(workflow_path)
     if metrics:
@@ -77,7 +81,7 @@ def entry_from_history_item(
     task_name: str,
     account_name: str,
 ) -> Dict[str, Any]:
-    ts = str(item.get("time") or "")
+    ts = str(item.get("time") or item.get("created_at") or "")
     acc = str(item.get("account_name") or account_name or "")
     return build_index_entry(
         time=ts,
@@ -88,10 +92,14 @@ def entry_from_history_item(
         failure_category=str(item.get("failure_category") or ""),
         workflow_path=item.get("workflow_path"),
         metrics=item.get("metrics") if isinstance(item.get("metrics"), dict) else None,
+        run_id=item.get("run_id"),
     )
 
 
 def _entry_key(entry: Dict[str, Any]) -> str:
+    run_id = str(entry.get("run_id") or "").strip()
+    if run_id:
+        return f"run:{run_id}"
     return (
         f"{entry.get('account_name')}|{entry.get('task_name')}|"
         f"{entry.get('time') or entry.get('created_at')}|{entry.get('success')}"
@@ -182,30 +190,53 @@ def _clear_filtered_cache() -> None:
         _filtered_cache.clear()
 
 
+def _index_contains_run_id_unlocked(path: Path, run_id: str) -> bool:
+    """检查索引文件中是否已存在相同 run_id（调用方已持有路径锁）。"""
+    if not run_id or not path.exists():
+        return False
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            text = line.strip()
+            if not text or run_id not in text:
+                continue
+            try:
+                obj = json.loads(text)
+            except (json.JSONDecodeError, TypeError, ValueError):
+                continue
+            if isinstance(obj, dict) and str(obj.get("run_id") or "").strip() == run_id:
+                return True
+    return False
+
+
 def append_index_entry(
     run_history_dir: Path,
     entry: Dict[str, Any],
     *,
     max_lines: int = DEFAULT_MAX_LINES,
     publish_event: bool = True,
-) -> None:
+) -> bool:
     """追加一条索引；超出 max_lines 时截断尾部旧行。
 
     追加与随后的截断必须持有同一把索引路径锁：截断是「读全文 → 原子替换」，
     若另一个线程在两者之间追加一行，该行会写进被替换掉的旧 inode 而永久丢失。
+    若条目带有 run_id 且索引中已存在相同 run_id，则幂等跳过追加并返回 True。
+    写入发生 OSError 时记录 warning 并返回 False。
     """
     run_history_dir = Path(run_history_dir)
     run_history_dir.mkdir(parents=True, exist_ok=True)
     path = index_file_path(run_history_dir)
+    run_id = str(entry.get("run_id") or "").strip()
     line = json.dumps(entry, ensure_ascii=False) + "\n"
     try:
         with path_write_lock(path):
+            if run_id and _index_contains_run_id_unlocked(path, run_id):
+                return True
             with open(path, "a", encoding="utf-8") as f:
                 f.write(line)
             _maybe_trim_index_file(path, max_lines=max_lines)
     except OSError as exc:
         logger.warning("写入历史索引失败 path=%s: %s", path, exc)
-        return
+        return False
 
     _prepend_memory(run_history_dir, entry)
     _clear_filtered_cache()  # 新条目落地后过滤缓存失效
@@ -217,6 +248,7 @@ def append_index_entry(
             publish_sign_history(entry)
         except Exception as exc:
             logger.debug("发布历史事件失败: %s", exc)
+    return True
 
 
 def _maybe_trim_index_file(path: Path, *, max_lines: int) -> None:
@@ -301,6 +333,7 @@ def read_index_entries(
             metrics=obj.get("metrics")
             if isinstance(obj.get("metrics"), dict)
             else None,
+            run_id=obj.get("run_id"),
         )
         collected.append(entry)
         if limit_val is not None and len(collected) >= limit_val:
@@ -437,6 +470,7 @@ def rebuild_index_from_history_files(
     # 重建同样要串行化：否则重建期间完成并追加的索引行会被整体替换写丢。
     with path_write_lock(path):
         entries: List[Dict[str, Any]] = []
+        seen_run_ids: set[str] = set()
         for history_file in run_history_dir.glob("*.json"):
             if history_file.name.startswith("_"):
                 continue
@@ -457,9 +491,15 @@ def rebuild_index_from_history_files(
                     continue
                 acc = str(item.get("account_name") or acc_part or "")
                 task = str(item.get("task_name") or task_part or "")
-                entries.append(
-                    entry_from_history_item(item, task_name=task, account_name=acc)
+                idx_entry = entry_from_history_item(
+                    item, task_name=task, account_name=acc
                 )
+                entry_run_id = str(idx_entry.get("run_id") or "").strip()
+                if entry_run_id:
+                    if entry_run_id in seen_run_ids:
+                        continue
+                    seen_run_ids.add(entry_run_id)
+                entries.append(idx_entry)
 
         # 按 time 升序写入，使文件尾部为最新
         entries.sort(key=lambda e: str(e.get("time") or ""))

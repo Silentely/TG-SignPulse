@@ -936,6 +936,7 @@ class SignTaskService(SignTaskCrudMixin):
         account_name: str = "",
         flow_logs: Optional[List[str]] = None,
         workflow_path: Optional[List[str]] = None,
+        run_id: Optional[str] = None,
         **result_details: Any,
     ) -> Dict[str, Any]:
         """保存任务执行历史并同步任务配置与内存缓存。"""
@@ -946,6 +947,8 @@ class SignTaskService(SignTaskCrudMixin):
             "workflow_path": workflow_path,
             **result_details,
         }
+        if run_id is not None and str(run_id).strip():
+            entry_payload["run_id"] = str(run_id).strip()
         run_entry = self.history_store.record_run(
             account=account_name,
             task=task_name,
@@ -981,6 +984,11 @@ class SignTaskService(SignTaskCrudMixin):
                                 config.pop("last_run", None)
                             write_json_atomic(config_file, config)
                 except Exception as exc:
+                    from backend.services.sign_task_history_diagnostics import (
+                        record_last_run_write_failure,
+                    )
+
+                    record_last_run_write_failure()
                     _service_logger.warning(
                         "回写任务元数据 last_run 失败: %s (%s)", config_file, exc
                     )

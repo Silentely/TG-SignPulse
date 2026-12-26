@@ -14,6 +14,12 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from backend.services.sign_task_failure import classify_failure
+from backend.services.sign_task_history_diagnostics import (
+    record_duplicate_run_skip,
+    record_index_write_failure,
+    record_mirror_write_failure,
+    record_missing_run_id_write,
+)
 from backend.services.sign_task_history_format import (
     build_history_run_entry,
     clamp_limit,
@@ -133,6 +139,8 @@ class SignTaskHistoryStore:
         message = str(entry.get("message") or entry.get("bot_message") or "")
         flow_logs = entry.get("flow_logs")
         workflow_path = entry.get("workflow_path")
+        raw_run_id = str(entry.get("run_id") or "").strip()
+        run_id: Optional[str] = raw_run_id or None
         created_at = str(
             entry.get("created_at")
             or entry.get("time")
@@ -175,6 +183,7 @@ class SignTaskHistoryStore:
             repair=self.repair,
             workflow_path=workflow_path,
             metrics=entry.get("metrics"),
+            run_id=run_id,
         )
         run_entry["created_at"] = created_at
         run_entry["task_name"] = task
@@ -195,53 +204,127 @@ class SignTaskHistoryStore:
             max_entries=self.max_entries_per_file,
         )
 
+        # 写入顺序固定为: 1) detail JSON -> 2) 轻量索引 -> 3) ORM 镜像
         target_file = self.get_history_file_path(account, task)
+        is_duplicate = False
         with path_write_lock(target_file):
             raw = (
                 load_history_payload_from_file(target_file)
                 if target_file.exists()
                 else []
             )
-            updated = prepend_history_entry(
-                raw, run_entry, max_entries=self.max_entries_per_file
+            existing_entry: Optional[Dict[str, Any]] = None
+            if run_id:
+                for item in raw:
+                    if (
+                        isinstance(item, dict)
+                        and str(item.get("run_id") or "").strip() == run_id
+                    ):
+                        existing_entry = item
+                        break
+            if existing_entry is not None:
+                is_duplicate = True
+                run_entry = existing_entry
+                record_duplicate_run_skip()
+                logger.debug(
+                    "跳过重复历史写入 (account=%s task=%s run_id=%s)",
+                    account,
+                    task,
+                    run_id,
+                )
+            else:
+                updated = prepend_history_entry(
+                    raw, run_entry, max_entries=self.max_entries_per_file
+                )
+                write_json_atomic(target_file, updated)
+
+        if not run_id:
+            record_missing_run_id_write()
+            logger.warning(
+                "历史记录缺少 run_id，ORM 镜像回退时间键 (account=%s task=%s)",
+                account,
+                task,
             )
-            write_json_atomic(target_file, updated)
+
+        effective_created_at = str(
+            run_entry.get("created_at") or run_entry.get("time") or created_at
+        )
+        effective_success = bool(run_entry.get("success", success))
+        effective_message = str(run_entry.get("message") or "")
+        effective_failure_category = str(
+            run_entry.get("failure_category") or failure_category
+        )
+        effective_workflow_path = run_entry.get("workflow_path", workflow_path)
+        effective_metrics = (
+            run_entry.get("metrics")
+            if isinstance(run_entry.get("metrics"), dict)
+            else None
+        )
 
         idx_entry = build_index_entry(
-            time=created_at,
+            time=effective_created_at,
             account_name=account,
             task_name=task,
-            success=success,
-            message=message,
-            failure_category=failure_category,
-            workflow_path=workflow_path,
-            metrics=run_entry.get("metrics"),
+            success=effective_success,
+            message=effective_message,
+            failure_category=effective_failure_category,
+            workflow_path=effective_workflow_path,
+            metrics=effective_metrics,
+            run_id=run_id,
         )
         try:
-            append_index_entry(
+            index_ok = append_index_entry(
                 self.history_dir,
                 idx_entry,
-                publish_event=publish_event,
+                publish_event=publish_event and not is_duplicate,
             )
+            if index_ok is False:
+                record_index_write_failure()
         except Exception as exc:
-            logger.debug("追加历史索引失败: %s", exc)
+            logger.warning(
+                "追加历史索引失败 (account=%s task=%s run_id=%s): %s",
+                account,
+                task,
+                run_id or "",
+                exc,
+            )
+            record_index_write_failure()
 
         # 渐进镜像写入 TaskHistoryRepository（JSON 仍为主存储，不阻断主写路径）
         from backend.infrastructure.persistence import get_persistence_bridge
 
-        history_run_id = (
-            str(entry.get("run_id") or run_entry.get("run_id") or "").strip()
-            or f"{account}:{task}:{created_at}"
-        )
-        get_persistence_bridge().record_task_history(
-            history_run_id,
-            account,
-            task,
-            status="success" if success else "failed",
-            message=message,
-            flow_logs=run_entry.get("flow_logs"),
-            executed_at=created_at,
-        )
+        history_run_id = run_id or f"{account}:{task}:{effective_created_at}"
+        mirrored = False
+        try:
+            mirrored = bool(
+                get_persistence_bridge().record_task_history(
+                    history_run_id,
+                    account,
+                    task,
+                    status="success" if effective_success else "failed",
+                    message=effective_message,
+                    flow_logs=run_entry.get("flow_logs"),
+                    executed_at=effective_created_at,
+                )
+            )
+        except Exception as exc:
+            logger.warning(
+                "镜像写入任务历史异常 (account=%s task=%s run_id=%s): %s",
+                account,
+                task,
+                history_run_id,
+                exc,
+            )
+            mirrored = False
+
+        if not mirrored and account and task:
+            logger.warning(
+                "镜像写入任务历史失败 (account=%s task=%s run_id=%s)",
+                account,
+                task,
+                history_run_id,
+            )
+            record_mirror_write_failure()
 
         return run_entry
 

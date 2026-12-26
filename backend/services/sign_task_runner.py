@@ -861,6 +861,7 @@ async def _runner_save_run_info(state: TaskExecutionContext | Dict[str, Any]) ->
             state["account_name"],
             flow_logs=state.get("final_logs", []),
             workflow_path=workflow_path,
+            run_id=state.get("run_id"),
             **details,
         )
     except TypeError as te:

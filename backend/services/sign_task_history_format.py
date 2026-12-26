@@ -58,6 +58,9 @@ def build_history_list_item(
     }
     if "workflow_path" in item:
         res["workflow_path"] = item.get("workflow_path")
+    run_id = str(item.get("run_id") or "").strip()
+    if run_id:
+        res["run_id"] = run_id
     res["aggregate_status"] = item.get("aggregate_status", "legacy_aggregate")
     res["metrics"] = (
         item.get("metrics") if isinstance(item.get("metrics"), dict) else {}
@@ -126,6 +129,7 @@ def build_history_run_entry(
     repair: Callable[[str], str],
     workflow_path: Optional[List[str]] = None,
     metrics: Optional[Dict[str, Any]] = None,
+    run_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """构造写入 history 文件的单条执行记录。"""
     entry = {
@@ -139,6 +143,9 @@ def build_history_run_entry(
         "last_target_message": str(last_target_message or "").strip(),
         "failure_category": str(failure_category or ""),
     }
+    normalized_run_id = str(run_id or "").strip()
+    if normalized_run_id:
+        entry["run_id"] = normalized_run_id
     if workflow_path is not None:
         entry["workflow_path"] = list(workflow_path)
     if metrics:
