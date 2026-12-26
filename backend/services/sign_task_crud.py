@@ -477,7 +477,13 @@ class SignTaskCrudMixin:
                     current_account, task_name, config
                 )
 
-        self._refresh_tasks_cache_after_write()
+        written_infos = [
+            info
+            for current_account in target_accounts
+            if (info := self._load_task_config(paths[current_account].parent))
+            is not None
+        ]
+        self._refresh_tasks_cache_after_write(updated_tasks=written_infos or None)
 
         warnings: list[str] = []
         try:
@@ -502,7 +508,11 @@ class SignTaskCrudMixin:
             _logger.warning(warning_msg)
             warnings.append(warning_msg)
 
-        related = self._find_related_task_infos(task_name, target_accounts[0])
+        related = (
+            written_infos
+            if written_infos and len(written_infos) == len(target_accounts)
+            else self._find_related_task_infos(task_name, target_accounts[0])
+        )
         result = pick_task_write_response(
             related,
             target_accounts=target_accounts,
@@ -908,7 +918,22 @@ class SignTaskCrudMixin:
                 except Exception as exc:
                     warnings.append(f"账号 {current_account} 调度移除失败: {exc}")
 
-        self._refresh_tasks_cache_after_write()
+        written_infos: List[Dict[str, Any]] = []
+        for current_account in target_accounts:
+            task_dir = self._resolve_task_dir(task_name, current_account)
+            if task_dir is not None:
+                info = self._load_task_config(task_dir)
+                if info is not None:
+                    written_infos.append(info)
+        removed_keys = [
+            (acc, task_name)
+            for acc in (existing_accounts or [])
+            if acc not in target_accounts
+        ]
+        self._refresh_tasks_cache_after_write(
+            updated_tasks=written_infos or None,
+            removed_keys=removed_keys or None,
+        )
         if warnings:
             from backend.utils.time import utc_now_iso_z_seconds
 
@@ -918,7 +943,11 @@ class SignTaskCrudMixin:
                 + "; ".join(warnings),
             )
 
-        related = self._find_related_task_infos(task_name, target_accounts[0])
+        related = (
+            written_infos
+            if written_infos and len(written_infos) == len(target_accounts)
+            else self._find_related_task_infos(task_name, target_accounts[0])
+        )
         result = pick_task_write_response(
             related,
             target_accounts=target_accounts,
@@ -1448,7 +1477,9 @@ class SignTaskCrudMixin:
 
         if all_succeeded:
             self._clear_deletion_intent(task_name)
-            self._refresh_tasks_cache_after_write()
+            self._refresh_tasks_cache_after_write(
+                removed_keys=[(acc, task_name) for acc in target_accounts]
+            )
             return True
 
         if is_replay:

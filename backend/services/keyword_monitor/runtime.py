@@ -98,6 +98,8 @@ class KeywordMonitorService:
         self._lock = asyncio.Lock()
         self._task_logs: dict[tuple[str, str], list[str]] = {}
         self._task_status: dict[tuple[str, str], dict[str, Any]] = {}
+        self._last_rules_source_version: Optional[tuple[int, int]] = None
+        self._cached_loaded_rules: Optional[list[KeywordMonitorRule]] = None
         self._skip_log_times: dict[tuple[str, str, str], float] = {}
         self._ai_tools: Optional[Any] = None
         self._ai_cfg_signature: Optional[tuple[str, str, str, str]] = None
@@ -423,12 +425,23 @@ class KeywordMonitorService:
         }
         return expected_accounts.issubset(active_accounts)
 
-    def _load_rules(self) -> list[KeywordMonitorRule]:
+    def _load_rules(self, *, force_refresh: bool = False) -> list[KeywordMonitorRule]:
         from backend.services.keyword_monitor.sharding import account_in_monitor_scope
         from backend.services.sign_tasks import get_sign_task_service
 
+        svc = get_sign_task_service()
+        version_getter = getattr(svc, "get_task_list_version", None)
+        if not force_refresh and callable(version_getter):
+            current_version = version_getter()
+            if (
+                current_version is not None
+                and current_version == getattr(self, "_last_rules_source_version", None)
+                and getattr(self, "_cached_loaded_rules", None) is not None
+            ):
+                return list(self._cached_loaded_rules)
+
         rules: list[KeywordMonitorRule] = []
-        tasks = get_sign_task_service().list_tasks(force_refresh=True)
+        tasks = svc.list_tasks(force_refresh=force_refresh)
         for task in tasks:
             account_name = str(task.get("account_name") or "").strip()
             task_name = str(task.get("name") or "").strip()
@@ -497,6 +510,9 @@ class KeywordMonitorService:
                             ),
                         )
                     )
+        if callable(version_getter):
+            self._last_rules_source_version = version_getter()
+            self._cached_loaded_rules = list(rules)
         return rules
 
     def _message_thread_id(self, message: Message) -> Optional[int]:
@@ -1141,7 +1157,7 @@ class KeywordMonitorService:
                 get_client,
             )
 
-            rules = self._load_rules()
+            rules = await asyncio.to_thread(self._load_rules)
             # 先按目标规则集合清理滞留状态（早退与重建路径均覆盖）
             self._prune_inactive_rule_state(rules)
             key = self._rules_key(rules)

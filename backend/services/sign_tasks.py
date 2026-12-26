@@ -63,6 +63,7 @@ from backend.services.sign_task_run_status import (
     summarize_active_run,
 )
 from backend.services.sign_task_text import repair_mojibake
+from backend.services.task_list_cache import TaskListCache
 from backend.utils.atomic_io import (
     path_write_lock,
     read_json_safe,
@@ -177,7 +178,10 @@ class SignTaskService(SignTaskCrudMixin):
         )  # 保护计数器与脏位，兼容线程池路由并发
         # TTL 列表缓存（与 _tasks_cache 同步），避免长时间持有过期扫描结果
         list_ttl = float(os.getenv("SIGN_TASK_LIST_CACHE_TTL", "30") or "30")
-        self._tasks_list_ttl = TTLCache(maxsize=2, ttl=max(list_ttl, 1.0))
+        effective_ttl = max(list_ttl, 1.0)
+        self._tasks_list_ttl = TTLCache(maxsize=2, ttl=effective_ttl)
+        self._task_list_cache = TaskListCache(ttl=effective_ttl)
+        self._task_list_ttl_ref = self._tasks_list_ttl
         self._account_locks: MutableMapping[str, asyncio.Lock] = (
             weakref.WeakValueDictionary()
         )  # 账号锁（弱引用管理）
@@ -373,6 +377,41 @@ class SignTaskService(SignTaskCrudMixin):
     def _message_indicates_strong_failure(cls, text: str) -> bool:
         return message_indicates_strong_failure(text)
 
+    def _get_task_list_cache(self) -> TaskListCache:
+        """懒初始化并返回 TaskListCache（兼容 __new__ 构造的测试对象与外部替换 _tasks_list_ttl）。"""
+        ttl_obj = getattr(self, "_tasks_list_ttl", None)
+        cache = getattr(self, "_task_list_cache", None)
+        ttl_seconds = getattr(ttl_obj, "_ttl", 30.0) if ttl_obj is not None else 30.0
+        if cache is None:
+            cache = TaskListCache(ttl=ttl_seconds)
+            self._task_list_cache = cache
+            self._task_list_ttl_ref = ttl_obj
+        elif ttl_obj is not None and ttl_obj is not getattr(
+            self, "_task_list_ttl_ref", None
+        ):
+            cache.set_ttl(ttl_seconds)
+            cache.invalidate()
+            self._task_list_ttl_ref = ttl_obj
+        return cache
+
+    def _get_task_config_epoch(self) -> int:
+        return int(getattr(self, "_task_config_epoch", 0))
+
+    def get_task_list_version(self) -> Optional[tuple[int, int]]:
+        """返回当前未过期任务列表快照的版本令牌 `(epoch, version)`；miss 或过期返回 None。"""
+        with self._cache_refresh_lock:
+            cache = self._get_task_list_cache()
+            ttl_obj = getattr(self, "_tasks_list_ttl", None)
+            if ttl_obj is not None and ttl_obj.get("all") is None:
+                if cache.get_fresh() is not None:
+                    cache.invalidate()
+                return None
+            return cache.get_version_token()
+
+    def get_task_list_cache_stats(self) -> Dict[str, Any]:
+        """返回任务列表缓存内部诊断指标（命中/未命中/扫描/single-flight 等待等）。"""
+        return self._get_task_list_cache().stats()
+
     def invalidate_tasks_cache(self, account_name: Optional[str] = None) -> None:
         """主动失效任务列表缓存（配置导入/批量变更后调用）。
 
@@ -385,31 +424,79 @@ class SignTaskService(SignTaskCrudMixin):
     def _invalidate_tasks_cache_locked(self) -> None:
         self._task_config_epoch = getattr(self, "_task_config_epoch", 0) + 1
         self._tasks_cache = None
-        try:
-            self._tasks_list_ttl.clear()
-        except Exception as exc:
-            _service_logger.debug("清除任务列表 TTL 缓存失败: %s", exc)
+        ttl_obj = getattr(self, "_tasks_list_ttl", None)
+        if ttl_obj is not None:
+            try:
+                ttl_obj.clear()
+            except Exception as exc:
+                _service_logger.debug("清除任务列表 TTL 缓存失败: %s", exc)
+        self._get_task_list_cache().invalidate()
 
     def _sync_tasks_list_ttl(self) -> None:
         """将当前 _tasks_cache 写回 TTL 槽，避免只清 list 却残留 TTL 旧值。"""
         with self._cache_refresh_lock:
+            ttl_obj = getattr(self, "_tasks_list_ttl", None)
+            cache = self._get_task_list_cache()
             try:
                 if self._tasks_cache is None:
-                    self._tasks_list_ttl.clear()
+                    if ttl_obj is not None:
+                        ttl_obj.clear()
+                    cache.invalidate()
                 else:
-                    self._tasks_list_ttl.set("all", self._tasks_cache)
+                    if ttl_obj is not None:
+                        ttl_obj.set("all", self._tasks_cache)
+                    if cache.get_fresh() is None:
+                        cache.publish(self._tasks_cache, self._get_task_config_epoch())
             except Exception as exc:
                 _service_logger.debug("同步任务列表 TTL 失败: %s", exc)
 
-    def _refresh_tasks_cache_after_write(self) -> None:
-        """CRUD 写盘后强制重扫一次并填充缓存（替代仅置 None）。"""
+    def _refresh_tasks_cache_after_write(
+        self,
+        *,
+        updated_tasks: Optional[Iterable[Dict[str, Any]]] = None,
+        removed_keys: Optional[Iterable[tuple[str, str]]] = None,
+    ) -> None:
+        """CRUD 写盘后收敛缓存刷新：
+
+        - defer 期间：失效缓存并标记脏位，由 defer_cache_refresh 退出时合并刷新一次；
+        - 非 defer 且热缓存有效且提供了增量条目/删除键：原地增量更新快照，避免全量扫盘；
+        - 其余场景：仅失效快照，由下一次读取执行 single-flight 扫描，不再强制立即全量扫盘。
+        """
         with self._cache_refresh_lock:
-            self._invalidate_tasks_cache_locked()
             if getattr(self, "_cache_refresh_deferred", 0):
+                self._invalidate_tasks_cache_locked()
                 # defer 期间仅标记脏位，由 defer_cache_refresh 退出时统一补刷
                 self._cache_refresh_dirty = True
                 return
-        self.list_tasks(force_refresh=True, aggregate=False)
+
+            has_incremental = updated_tasks is not None or removed_keys is not None
+            if has_incremental:
+                cache = self._get_task_list_cache()
+                ttl_obj = getattr(self, "_tasks_list_ttl", None)
+                ttl_valid = ttl_obj is None or ttl_obj.get("all") is not None
+                if ttl_valid and cache.get_fresh() is not None:
+                    self._task_config_epoch = getattr(self, "_task_config_epoch", 0) + 1
+                    snap = None
+                    if updated_tasks is not None:
+                        snap = cache.upsert_tasks(
+                            updated_tasks, epoch=self._task_config_epoch
+                        )
+                    if removed_keys is not None:
+                        snap = cache.remove_tasks(
+                            removed_keys, epoch=self._task_config_epoch
+                        )
+                    if snap is not None:
+                        self._tasks_cache = snap.tasks
+                        if ttl_obj is not None:
+                            try:
+                                ttl_obj.set("all", snap.tasks)
+                            except Exception as exc:
+                                _service_logger.debug(
+                                    "增量同步任务列表 TTL 失败: %s", exc
+                                )
+                        return
+
+            self._invalidate_tasks_cache_locked()
 
     @contextmanager
     def defer_cache_refresh(self):
@@ -1487,7 +1574,10 @@ class SignTaskService(SignTaskCrudMixin):
                 return False
             self._tasks_cache = scan.tasks
             self._sync_failures = list(scan.failures)
-            self._tasks_list_ttl.set("all", scan.tasks)
+            ttl_obj = getattr(self, "_tasks_list_ttl", None)
+            if ttl_obj is not None:
+                ttl_obj.set("all", scan.tasks)
+            self._get_task_list_cache().publish(scan.tasks, scan.epoch)
             return True
 
     def scan_one_task_config(
@@ -1506,27 +1596,32 @@ class SignTaskService(SignTaskCrudMixin):
         task = self._load_task_config(task_dir)
         return TaskConfigScan([task], self._task_config_epoch, stamps) if task else None
 
-    def list_tasks(
+    def _scan_and_accept_task_configs(self) -> Optional[List[Dict[str, Any]]]:
+        """执行最多 TASK_CONFIG_SCAN_ATTEMPTS 次扫描并在版本匹配时发布快照。"""
+        for _ in range(TASK_CONFIG_SCAN_ATTEMPTS):
+            scan = self.scan_task_configs()
+            if scan is not None and self.accept_task_config_scan(scan):
+                return scan.tasks
+        return None
+
+    def _prepare_task_list_cache(self, force_refresh: bool) -> TaskListCache:
+        with self._cache_refresh_lock:
+            cache = self._get_task_list_cache()
+            if not force_refresh:
+                ttl_obj = getattr(self, "_tasks_list_ttl", None)
+                if ttl_obj is not None and ttl_obj.get("all") is None:
+                    if cache.get_fresh() is not None:
+                        cache.invalidate()
+            return cache
+
+    def _filter_and_attach_tasks(
         self,
+        tasks: List[Dict[str, Any]],
+        *,
         account_name: Optional[str] = None,
-        force_refresh: bool = False,
         aggregate: bool = False,
         tag: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        """Return sign tasks, optionally grouped by shared task set."""
-        tasks = []
-        if not force_refresh:
-            with self._cache_refresh_lock:
-                cached = self._tasks_list_ttl.get("all")
-                tasks = cached if cached is not None else self._tasks_cache or []
-
-        if not tasks:
-            for _ in range(TASK_CONFIG_SCAN_ATTEMPTS):
-                scan = self.scan_task_configs()
-                if scan is not None and self.accept_task_config_scan(scan):
-                    tasks = scan.tasks
-                    break
-
         if account_name:
             tasks = [
                 task
@@ -1545,6 +1640,42 @@ class SignTaskService(SignTaskCrudMixin):
                 if any(str(item).lower() == t for item in (task.get("tags") or []))
             ]
         return self._attach_active_runs(tasks)
+
+    def list_tasks(
+        self,
+        account_name: Optional[str] = None,
+        force_refresh: bool = False,
+        aggregate: bool = False,
+        tag: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Return sign tasks, optionally grouped by shared task set."""
+        cache = self._prepare_task_list_cache(force_refresh)
+        tasks = cache.get_or_load(
+            self._scan_and_accept_task_configs,
+            force_refresh=force_refresh,
+            current_epoch_fn=self._get_task_config_epoch,
+        )
+        return self._filter_and_attach_tasks(
+            tasks, account_name=account_name, aggregate=aggregate, tag=tag
+        )
+
+    async def alist_tasks(
+        self,
+        account_name: Optional[str] = None,
+        force_refresh: bool = False,
+        aggregate: bool = False,
+        tag: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """异步返回任务列表：热命中直接返回，未命中/过期/强制刷新 off-loop single-flight 扫描。"""
+        cache = self._prepare_task_list_cache(force_refresh)
+        tasks = await cache.aget_or_load(
+            self._scan_and_accept_task_configs,
+            force_refresh=force_refresh,
+            current_epoch_fn=self._get_task_config_epoch,
+        )
+        return self._filter_and_attach_tasks(
+            tasks, account_name=account_name, aggregate=aggregate, tag=tag
+        )
 
     def _attach_active_runs(self, tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """为任务列表挂载轻量 active_run 摘要。"""

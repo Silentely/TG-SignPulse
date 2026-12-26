@@ -24,11 +24,15 @@ def _make_service_with_spy():
     return svc, calls
 
 
-def test_refresh_after_write_triggers_rescan_normally():
-    """未 defer 时，写后立即触发一次全量刷新。"""
+def test_refresh_after_write_invalidates_without_eager_rescan():
+    """未 defer 时，单任务写后仅失效快照，不立即触发全量重扫（PERF-5）。"""
     svc, calls = _make_service_with_spy()
+    svc._tasks_cache = [{"name": "old"}]
+    svc._task_config_epoch = 0
     svc._refresh_tasks_cache_after_write()
-    assert calls == [{"force_refresh": True, "aggregate": False}]
+    assert calls == []
+    assert svc._tasks_cache is None
+    assert svc._task_config_epoch == 1
 
 
 def test_defer_cache_refresh_suppresses_and_flushes_once():

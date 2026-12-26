@@ -661,11 +661,13 @@ class ExecutionWorker:
                 pass
 
     async def _execute_claimed(self, job: ClaimedJob) -> None:
-        if not self._queue.mark_running(
+        started = await asyncio.to_thread(
+            self._queue.mark_running,
             job_id=job.job_id,
             worker_id=self.worker_id,
             fencing_token=job.fencing_token,
-        ):
+        )
+        if not started:
             self._fenced_out_count += 1
             return
 
@@ -715,7 +717,8 @@ class ExecutionWorker:
                 if isinstance(result, BusinessResult)
                 else BusinessResult.CONFIRMED
             )
-            completed = self._queue.complete(
+            completed = await asyncio.to_thread(
+                self._queue.complete,
                 job_id=job.job_id,
                 worker_id=self.worker_id,
                 fencing_token=job.fencing_token,
@@ -741,7 +744,8 @@ class ExecutionWorker:
             if not fenced_out:
                 if self._stop_event.is_set():
                     # 停机/重领：作业尚未完成，放回队列供下次启动继续执行。
-                    self._queue.fail(
+                    await asyncio.to_thread(
+                        self._queue.fail,
                         job_id=job.job_id,
                         worker_id=self.worker_id,
                         fencing_token=job.fencing_token,
@@ -752,7 +756,8 @@ class ExecutionWorker:
                 else:
                     # 用户/服务主动取消：置为 cancelled，不自动重试，
                     # 避免取消后再次触发外部 Telegram 操作。
-                    self._queue.cancel_owned(
+                    await asyncio.to_thread(
+                        self._queue.cancel_owned,
                         job_id=job.job_id,
                         worker_id=self.worker_id,
                         fencing_token=job.fencing_token,
@@ -762,7 +767,8 @@ class ExecutionWorker:
         except Exception as exc:
             cls_info = self._classifier.classify(exc)
             retry_delay = cls_info.retry_after_seconds or 1.0
-            self._queue.fail(
+            await asyncio.to_thread(
+                self._queue.fail,
                 job_id=job.job_id,
                 worker_id=self.worker_id,
                 fencing_token=job.fencing_token,
