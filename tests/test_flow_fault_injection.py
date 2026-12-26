@@ -217,17 +217,26 @@ async def test_worker_sigkill_recovers_from_sqlite_without_repeating_external_op
             sink=checkpoint_sink,
             intent_sink=intent_sink,
         )
-        if kill_point == "after_operation":
+        if kill_point in {"before_operation", "after_operation"}:
+            # PERF-1 将 planned+attempted 合并为进入节点执行器前的单次 ATTEMPTED 落库，
+            # 进程在进入 claim_reward 执行器后被 SIGKILL（即使尚未触发外部 RPC）会更保守地
+            # 进入 UNCERTAIN 阻断，避免在崩溃边界发生重复发送。
             with pytest.raises(UncertainSideEffectError):
                 await resume
+            expected_ops = (
+                ["send_confirmation", "claim_reward"]
+                if kill_point == "after_operation"
+                else ["send_confirmation"]
+            )
+            assert log_path.read_text(encoding="utf-8").splitlines() == expected_ops
         else:
             result = await resume
             assert result["status"] == "success"
             assert result["path"] == ["claim_reward"]
-        assert log_path.read_text(encoding="utf-8").splitlines() == [
-            "send_confirmation",
-            "claim_reward",
-        ]
+            assert log_path.read_text(encoding="utf-8").splitlines() == [
+                "send_confirmation",
+                "claim_reward",
+            ]
     finally:
         factory.kw["bind"].dispose()
 

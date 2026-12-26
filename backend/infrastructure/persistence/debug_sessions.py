@@ -77,6 +77,29 @@ class DebugIntentSink(DbOperationIntentSink):
     def bind_telegram_user(self, user_id: int):
         self._run_write(lambda uow: self._fence(uow.session, user_id))
 
+    def record_attempted(
+        self,
+        *,
+        operation_id: str,
+        run_id: str,
+        node_id: str,
+        attempt: int,
+        kind: str,
+        evidence=None,
+    ):
+        def _record(uow: UnitOfWork):
+            self._fence(uow.session)
+            uow.operation_intents.record_attempted(
+                operation_id=operation_id,
+                run_id=run_id,
+                node_id=node_id,
+                attempt=attempt,
+                kind=kind,
+                evidence=evidence,
+            )
+
+        self._run_write(_record)
+
     def mark_attempted(self, operation_id, *, evidence=None):
         def mark(uow: UnitOfWork):
             self._fence(uow.session)

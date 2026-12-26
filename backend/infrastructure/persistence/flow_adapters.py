@@ -76,6 +76,39 @@ class DbOperationIntentSink:
             )
         )
 
+    def record_attempted(
+        self,
+        *,
+        operation_id: str,
+        run_id: str,
+        node_id: str,
+        attempt: int,
+        kind: str,
+        evidence: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        self._run_write(
+            lambda uow: uow.operation_intents.record_attempted(
+                operation_id=operation_id,
+                run_id=run_id,
+                node_id=node_id,
+                attempt=attempt,
+                kind=kind,
+                evidence=evidence,
+            )
+        )
+
+    def mark_not_started(
+        self,
+        operation_id: str,
+        *,
+        evidence: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        self._run_write(
+            lambda uow: uow.operation_intents.mark_not_started(
+                operation_id, evidence=evidence
+            )
+        )
+
     def mark_attempted(
         self,
         operation_id: str,

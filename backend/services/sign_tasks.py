@@ -941,7 +941,7 @@ class SignTaskService(SignTaskCrudMixin):
     # 历史记录管理（委托至 SignTaskHistoryStore，由 Service 层协调元数据更新与缓存）
     # =========================================================================
 
-    def _save_run_info(
+    def persist_run_info(
         self,
         task_name: str,
         success: bool,
@@ -952,7 +952,7 @@ class SignTaskService(SignTaskCrudMixin):
         run_id: Optional[str] = None,
         **result_details: Any,
     ) -> Dict[str, Any]:
-        """保存任务执行历史并同步任务配置与内存缓存。"""
+        """仅执行磁盘与数据库持久化（线程安全，可整体卸载到线程池），返回历史条目。"""
         entry_payload = {
             "success": success,
             "message": message,
@@ -968,12 +968,66 @@ class SignTaskService(SignTaskCrudMixin):
             entry=entry_payload,
             publish_event=True,
         )
-
-        self._set_task_last_run_metadata(task_name, account_name, run_entry)
-        self._sync_tasks_list_ttl()
+        self._persist_task_last_run_metadata(task_name, account_name, run_entry)
         return run_entry
 
-    def _set_task_last_run_metadata(
+    def apply_run_info_cache(
+        self,
+        task_name: str,
+        account_name: str = "",
+        last_run: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """在事件循环线程加锁更新内存任务列表缓存与 TTL。"""
+        with self._cache_refresh_lock:
+            cached_tasks = self._tasks_cache
+            if cached_tasks is not None:
+                for task in cached_tasks:
+                    if not isinstance(task, dict):
+                        continue
+                    if (
+                        task.get("name") != task_name
+                        or task.get("account_name") != account_name
+                    ):
+                        continue
+                    if last_run:
+                        task["last_run"] = last_run
+                    else:
+                        task.pop("last_run", None)
+                    break
+            try:
+                if self._tasks_cache is None:
+                    self._tasks_list_ttl.clear()
+                else:
+                    self._tasks_list_ttl.set("all", self._tasks_cache)
+            except Exception as exc:
+                _service_logger.debug("同步任务列表 TTL 失败: %s", exc)
+
+    def _save_run_info(
+        self,
+        task_name: str,
+        success: bool,
+        message: str = "",
+        account_name: str = "",
+        flow_logs: Optional[List[str]] = None,
+        workflow_path: Optional[List[str]] = None,
+        run_id: Optional[str] = None,
+        **result_details: Any,
+    ) -> Dict[str, Any]:
+        """保存任务执行历史并同步任务配置与内存缓存。"""
+        run_entry = self.persist_run_info(
+            task_name,
+            success,
+            message,
+            account_name,
+            flow_logs=flow_logs,
+            workflow_path=workflow_path,
+            run_id=run_id,
+            **result_details,
+        )
+        self.apply_run_info_cache(task_name, account_name, run_entry)
+        return run_entry
+
+    def _persist_task_last_run_metadata(
         self,
         task_name: str,
         account_name: str = "",
@@ -1026,21 +1080,29 @@ class SignTaskService(SignTaskCrudMixin):
                             effective_account, task_name, written_config
                         )
 
-        cached_tasks = self._tasks_cache
-        if cached_tasks is not None:
-            for task in cached_tasks:
-                if not isinstance(task, dict):
-                    continue
-                if (
-                    task.get("name") != task_name
-                    or task.get("account_name") != account_name
-                ):
-                    continue
-                if last_run:
-                    task["last_run"] = last_run
-                else:
-                    task.pop("last_run", None)
-                break
+    def _set_task_last_run_metadata(
+        self,
+        task_name: str,
+        account_name: str = "",
+        last_run: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        self._persist_task_last_run_metadata(task_name, account_name, last_run)
+        with self._cache_refresh_lock:
+            cached_tasks = self._tasks_cache
+            if cached_tasks is not None:
+                for task in cached_tasks:
+                    if not isinstance(task, dict):
+                        continue
+                    if (
+                        task.get("name") != task_name
+                        or task.get("account_name") != account_name
+                    ):
+                        continue
+                    if last_run:
+                        task["last_run"] = last_run
+                    else:
+                        task.pop("last_run", None)
+                    break
 
     def _clear_task_last_run_metadata(
         self, task_name: str, account_name: str = ""

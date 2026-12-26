@@ -743,6 +743,18 @@ async def _job_maintenance() -> None:
             logging.getLogger("backend.scheduler").info(
                 "Maintenance: 已清理 %s 条过期执行队列记录", pruned
             )
+        try:
+            from backend.services.run_artifacts import prune_run_artifacts
+
+            pruned_artifacts = await asyncio.to_thread(prune_run_artifacts)
+            if pruned_artifacts:
+                logging.getLogger("backend.scheduler").info(
+                    "Maintenance: 已清理 %s 个过期运行工件", pruned_artifacts
+                )
+        except Exception as artifact_exc:
+            logging.getLogger("backend.scheduler").warning(
+                "Maintenance: 清理运行工件失败（忽略）: %s", artifact_exc
+            )
     except Exception as exc:
         logging.getLogger("backend.scheduler").warning(
             "Maintenance job failed: %s", exc, exc_info=True

@@ -873,8 +873,13 @@ async def _runner_save_run_info(state: TaskExecutionContext | Dict[str, Any]) ->
             details["metrics"] = metrics
     except Exception as metric_exc:
         _service_logger.warning("数值抽取失败(忽略): %s", metric_exc)
-    try:
-        svc._save_run_info(
+    has_split_api = callable(getattr(svc, "persist_run_info", None)) and callable(
+        getattr(svc, "apply_run_info_cache", None)
+    )
+    save_overridden = "_save_run_info" in getattr(svc, "__dict__", {})
+    if has_split_api and not save_overridden:
+        run_entry = await asyncio.to_thread(
+            svc.persist_run_info,
             state["task_name"],
             state.get("success", False),
             msg,
@@ -884,18 +889,39 @@ async def _runner_save_run_info(state: TaskExecutionContext | Dict[str, Any]) ->
             run_id=state.get("run_id"),
             **details,
         )
-    except TypeError as te:
-        if "unexpected keyword argument" in str(te):
-            svc._save_run_info(
-                state["task_name"],
-                state.get("success", False),
-                msg,
-                state["account_name"],
-                flow_logs=state.get("final_logs", []),
-                workflow_path=workflow_path,
-            )
-        else:
-            raise
+        svc.apply_run_info_cache(
+            state["task_name"],
+            state["account_name"],
+            run_entry,
+        )
+    else:
+
+        def _call_legacy_save() -> None:
+            try:
+                svc._save_run_info(
+                    state["task_name"],
+                    state.get("success", False),
+                    msg,
+                    state["account_name"],
+                    flow_logs=state.get("final_logs", []),
+                    workflow_path=workflow_path,
+                    run_id=state.get("run_id"),
+                    **details,
+                )
+            except TypeError as te:
+                if "unexpected keyword argument" in str(te):
+                    svc._save_run_info(
+                        state["task_name"],
+                        state.get("success", False),
+                        msg,
+                        state["account_name"],
+                        flow_logs=state.get("final_logs", []),
+                        workflow_path=workflow_path,
+                    )
+                else:
+                    raise
+
+        await asyncio.to_thread(_call_legacy_save)
 
 
 async def _runner_send_notifications(
@@ -1188,7 +1214,8 @@ async def _runner_record_artifact(state: TaskExecutionContext | Dict[str, Any]) 
 
     signer_context = getattr(state.get("signer"), "context", None)
     raw_config = state.get("raw_task_cfg") or {}
-    artifact_id = record_run_artifact(
+    artifact_id = await asyncio.to_thread(
+        record_run_artifact,
         run_id=str(
             state.get("run_id")
             or f"{state.get('account_name', '')}-{state.get('task_name', '')}-{int(time.time() * 1000)}"

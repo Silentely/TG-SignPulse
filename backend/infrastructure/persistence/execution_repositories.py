@@ -385,6 +385,72 @@ class OperationIntentRepository:
         self._session.flush()
         return row
 
+    def record_attempted(
+        self,
+        *,
+        operation_id: str,
+        run_id: str,
+        node_id: str,
+        attempt: int = 1,
+        kind: str = "telegram",
+        evidence: Optional[Dict[str, Any]] = None,
+        now: Optional[datetime] = None,
+    ) -> FlowOperationIntentModel:
+        """Single-transaction upsert recording an operation intent directly as ATTEMPTED."""
+        ts = now or _utc_now()
+        existing = self.get_by_operation_id(operation_id)
+        if existing is not None:
+            existing.state = OperationAttemptState.ATTEMPTED.value
+            if evidence is not None:
+                merged: Dict[str, Any] = {}
+                if existing.evidence_json:
+                    try:
+                        merged.update(json.loads(existing.evidence_json))
+                    except Exception:
+                        pass
+                merged.update(evidence)
+                existing.evidence_json = json.dumps(
+                    merged, ensure_ascii=False, sort_keys=True
+                )
+            existing.updated_at = ts
+            self._session.flush()
+            return existing
+
+        serialized = (
+            json.dumps(evidence, ensure_ascii=False, sort_keys=True)
+            if evidence is not None
+            else None
+        )
+        row = FlowOperationIntentModel(
+            operation_id=operation_id,
+            run_id=run_id,
+            node_id=node_id,
+            attempt=int(attempt),
+            kind=kind,
+            state=OperationAttemptState.ATTEMPTED.value,
+            remote_id=None,
+            evidence_json=serialized,
+            created_at=ts,
+            updated_at=ts,
+        )
+        self._session.add(row)
+        self._session.flush()
+        return row
+
+    def mark_not_started(
+        self,
+        operation_id: str,
+        *,
+        evidence: Optional[Dict[str, Any]] = None,
+        now: Optional[datetime] = None,
+    ) -> Optional[FlowOperationIntentModel]:
+        return self.update_state(
+            operation_id,
+            state=OperationAttemptState.NOT_STARTED,
+            evidence=evidence,
+            now=now,
+        )
+
     def update_state(
         self,
         operation_id: str,

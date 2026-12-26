@@ -64,14 +64,42 @@ def record_run_artifact(
     if len(json.dumps(payload).encode()) > MAX_ARTIFACT_BYTES:
         raise ValueError("Run artifact exceeds size limit")
     target.parent.mkdir(parents=True, exist_ok=True)
-    with path_write_lock(target.parent / ".retention"):
-        write_json_atomic(target, payload)
-        candidates = sorted(
-            target.parent.glob("*.json"), key=lambda p: p.stat().st_mtime_ns
-        )
-        for old in candidates[: max(0, len(candidates) - MAX_ARTIFACTS)]:
-            old.unlink()
+    write_json_atomic(target, payload)
     return run_id
+
+
+def prune_run_artifacts(
+    max_artifacts: int | None = None,
+    *,
+    root: Path | None = None,
+) -> int:
+    """Prune oldest run artifact JSON files down to ``max_artifacts``.
+
+    Intended to run during startup / periodic maintenance rather than on every
+    task run, eliminating per-run O(N) directory glob + stat overhead.
+    """
+    limit = MAX_ARTIFACTS if max_artifacts is None else max(0, int(max_artifacts))
+    target_dir = root if root is not None else artifact_root()
+    if not target_dir.exists():
+        return 0
+    removed = 0
+    with path_write_lock(target_dir / ".retention"):
+        stamped: list[tuple[int, Path]] = []
+        for candidate in target_dir.glob("*.json"):
+            try:
+                mtime_ns = candidate.stat().st_mtime_ns
+            except FileNotFoundError:
+                continue
+            stamped.append((mtime_ns, candidate))
+        stamped.sort(key=lambda item: item[0])
+        excess = max(0, len(stamped) - limit)
+        for _, old in stamped[:excess]:
+            try:
+                old.unlink()
+                removed += 1
+            except FileNotFoundError:
+                continue
+    return removed
 
 
 def load_run_artifact(run_id: str) -> dict[str, Any] | None:

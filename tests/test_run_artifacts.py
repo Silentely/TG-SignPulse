@@ -27,10 +27,23 @@ def test_artifact_redacts_sensitive_fields_and_is_retained_for_all_terminal_stat
 
 
 def test_artifact_retention_removes_oldest_record(tmp_path, monkeypatch):
+    from pathlib import Path
+
     from backend.services import run_artifacts as store
 
     monkeypatch.setattr(store, "artifact_root", lambda: tmp_path)
     monkeypatch.setattr(store, "MAX_ARTIFACTS", 2)
+
+    glob_calls = 0
+    orig_glob = Path.glob
+
+    def _counting_glob(self, pattern, *args, **kwargs):
+        nonlocal glob_calls
+        if self == tmp_path and pattern == "*.json":
+            glob_calls += 1
+        return orig_glob(self, pattern, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "glob", _counting_glob)
     for i in range(3):
         store.record_run_artifact(
             run_id=f"run{i}",
@@ -41,5 +54,11 @@ def test_artifact_retention_removes_oldest_record(tmp_path, monkeypatch):
             events=[],
             receipts=[],
         )
-    assert len(list(tmp_path.glob("*.json"))) == 2
+    # PERF-2: per-run artifact writes must never scan the artifact directory
+    assert glob_calls == 0
+    assert len(list(orig_glob(tmp_path, "*.json"))) == 3
+
+    removed = store.prune_run_artifacts()
+    assert removed == 1
+    assert len(list(orig_glob(tmp_path, "*.json"))) == 2
     assert store.load_run_artifact("run0") is None

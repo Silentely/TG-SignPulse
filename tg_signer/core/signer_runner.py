@@ -1607,7 +1607,7 @@ class SignerRunnerMixin:
         from tg_signer.core.flow_checkpoint_adapter import (
             CheckpointRevisionMismatchError,
             NonRecoverableCheckpointError,
-            assess_run_start_safety,
+            assess_run_start_safety_async,
             graph_hash,
             resume_pulseflow_from_checkpoint,
             retry_pulseflow_from_failed_node,
@@ -1617,7 +1617,10 @@ class SignerRunnerMixin:
             TERMINAL_COMPLETE_ID,
             TERMINAL_FAIL_ID,
         )
-        from tg_signer.core.flow_side_effects import UncertainSideEffectError
+        from tg_signer.core.flow_side_effects import (
+            SideEffectSafetyReport,
+            UncertainSideEffectError,
+        )
         from tg_signer.semantic.models import normalize_config_revision
 
         scope_run_id = binding.scope_run_id(chat.chat_id, chat.message_thread_id)
@@ -1631,7 +1634,7 @@ class SignerRunnerMixin:
         expected_config_revision = raw_ctx_rev or raw_signer_rev or raw_binding_rev
         expected_graph_hash = graph_hash(graph)
         try:
-            latest = assess_run_start_safety(
+            latest = await assess_run_start_safety_async(
                 scope_run_id,
                 intent_sink=binding.intent_sink,
                 checkpoint_sink=binding.checkpoint_sink,
@@ -1715,6 +1718,13 @@ class SignerRunnerMixin:
                 event_bus=bus,
                 intent_sink=binding.intent_sink,
                 uncertain_policy=binding.uncertain_policy,
+                initial_safety=(
+                    SideEffectSafetyReport(
+                        safe_to_resume=True, reason="assessed_at_run_start"
+                    )
+                    if binding.intent_sink is not None
+                    else None
+                ),
             )
         except CheckpointRevisionMismatchError as exc:
             if hasattr(binding, "note_revision_mismatch"):

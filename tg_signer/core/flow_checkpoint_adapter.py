@@ -12,6 +12,7 @@ import inspect
 from dataclasses import replace
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Protocol
 
+from tg_signer.core.durable_executor import run_durable_io
 from tg_signer.core.flow_context import ScopedFlowContext
 from tg_signer.core.flow_durable import (
     DurableCheckpoint,
@@ -36,6 +37,7 @@ from tg_signer.core.flow_models import (
 from tg_signer.core.flow_side_effects import (
     OperationIntentRecord,
     OperationIntentSink,
+    SideEffectSafetyReport,
     UncertainSideEffectError,
     UncertainSideEffectPolicy,
     inspect_run_side_effect_safety,
@@ -244,6 +246,7 @@ async def run_pulseflow_with_checkpoints(
     initial_previous_node_id: Optional[str] = None,
     intent_sink: Optional[OperationIntentSink] = None,
     uncertain_policy: UncertainSideEffectPolicy = UncertainSideEffectPolicy.TERMINATE_UNCERTAIN,
+    initial_safety: Optional[SideEffectSafetyReport] = None,
 ) -> Dict[str, Any]:
     """Run existing PulseFlowEngine while persisting a DurableCheckpoint per step."""
     effective_graph_hash = graph_hash or _compute_graph_hash(graph)
@@ -278,6 +281,7 @@ async def run_pulseflow_with_checkpoints(
             run_id=run_id,
             intent_sink=intent_sink,
             policy=uncertain_policy,
+            initial_safety=initial_safety,
         )
         if intent_sink is not None
         else executor
@@ -363,7 +367,7 @@ async def run_pulseflow_with_checkpoints(
             recoverable=rec.recoverable,
             non_recoverable_reason="" if rec.recoverable else rec.reason,
         )
-        sink.save(cp)
+        await run_durable_io(sink.save, cp)
 
         await _notify_finish(node, outcome, context)
 
@@ -512,6 +516,27 @@ def assess_run_start_safety(
     return latest
 
 
+async def assess_run_start_safety_async(
+    run_id: str,
+    *,
+    intent_sink: Optional[OperationIntentSink],
+    checkpoint_sink: CheckpointSink,
+    policy: UncertainSideEffectPolicy = UncertainSideEffectPolicy.TERMINATE_UNCERTAIN,
+    expected_config_revision: Optional[str] = None,
+    expected_graph_hash: Optional[str] = None,
+) -> Optional[DurableCheckpoint]:
+    """Off-loop async wrapper for :func:`assess_run_start_safety`."""
+    return await run_durable_io(
+        assess_run_start_safety,
+        run_id,
+        intent_sink=intent_sink,
+        checkpoint_sink=checkpoint_sink,
+        policy=policy,
+        expected_config_revision=expected_config_revision,
+        expected_graph_hash=expected_graph_hash,
+    )
+
+
 async def resume_pulseflow_from_checkpoint(
     engine: PulseFlowEngine,
     graph: ExecutionGraph,
@@ -527,7 +552,7 @@ async def resume_pulseflow_from_checkpoint(
     expected_graph_hash: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Safely resume an interrupted PulseFlow run from its latest durable checkpoint."""
-    latest = assess_run_start_safety(
+    latest = await assess_run_start_safety_async(
         run_id,
         intent_sink=intent_sink,
         checkpoint_sink=sink,
@@ -575,6 +600,11 @@ async def resume_pulseflow_from_checkpoint(
         initial_previous_node_id=latest.current_node_id,
         intent_sink=intent_sink,
         uncertain_policy=uncertain_policy,
+        initial_safety=(
+            SideEffectSafetyReport(safe_to_resume=True, reason="assessed_at_run_start")
+            if intent_sink is not None
+            else None
+        ),
     )
 
 
@@ -599,7 +629,7 @@ async def retry_pulseflow_from_failed_node(
     ``UncertainSideEffectError`` 交给上层标记 UNCERTAIN。
     """
 
-    latest = assess_run_start_safety(
+    latest = await assess_run_start_safety_async(
         run_id,
         intent_sink=intent_sink,
         checkpoint_sink=sink,
@@ -646,9 +676,10 @@ async def retry_pulseflow_from_failed_node(
         }
 
     if intent_sink is not None:
+        all_intents = await run_durable_io(intent_sink.list_for_run, run_id)
         side_effect_records = [
             record.operation_id
-            for record in intent_sink.list_for_run(run_id)
+            for record in all_intents
             if record.node_id == latest.current_node_id
             and record.state != OperationAttemptState.NOT_STARTED
         ]
@@ -703,4 +734,9 @@ async def retry_pulseflow_from_failed_node(
         initial_previous_node_id=previous_reply_id,
         intent_sink=intent_sink,
         uncertain_policy=uncertain_policy,
+        initial_safety=(
+            SideEffectSafetyReport(safe_to_resume=True, reason="assessed_at_run_start")
+            if intent_sink is not None
+            else None
+        ),
     )

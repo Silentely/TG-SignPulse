@@ -764,6 +764,16 @@ async def _post_startup() -> None:
             errors["scheduler_sync"] = f"{type(exc).__name__}: {exc}"
             startup_logger.exception("Delayed scheduler sync failed: %s", exc)
 
+        # 启动后 best-effort 清理过期运行工件（retention 移出每 run 热路径）
+        try:
+            from backend.services.run_artifacts import prune_run_artifacts
+
+            pruned_artifacts = await asyncio.to_thread(prune_run_artifacts)
+            if pruned_artifacts:
+                startup_logger.info("启动清理过期运行工件 %d 个", pruned_artifacts)
+        except Exception as exc:
+            startup_logger.warning("启动清理运行工件失败（忽略）: %s", exc)
+
         # 启动后 best-effort 重放未收敛的任务删除意图：后台执行，不阻塞就绪，不影响组件状态
         if _is_startup_task_deletion_replay_enabled():
             try:
@@ -1086,6 +1096,16 @@ async def on_shutdown() -> None:
             await close_cached_clients()
         except Exception as exc:
             log.warning("Close cached Telegram clients on shutdown failed: %s", exc)
+
+        # 排空并关闭 durable 持久化专用线程池，避免停机遗留写库线程
+        try:
+            from tg_signer.core.durable_executor import aclose_durable_executor
+
+            await aclose_durable_executor(wait=True)
+        except Exception as exc:
+            log.warning(
+                "Close durable persistence executor on shutdown failed: %s", exc
+            )
     finally:
         # 必须在所有后台生产者停止且在途任务排空后再释放调度锁，防止新旧主节点所有权重叠
         try:
