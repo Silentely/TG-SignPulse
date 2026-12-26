@@ -159,3 +159,44 @@ def test_migration_supports_workflow_steps_configuration():
             )
             assert len(chat_obj.steps) == 1
             assert chat_obj.steps[0].step_id == "s1"
+
+
+@pytest.mark.parametrize("flag", ["--verify", "--shadow-read"])
+def test_reconciliation_cli_is_read_only(flag, monkeypatch):
+    from tools import migrate_json_to_orm as cli
+
+    signs = get_settings().resolve_workdir() / "signs"
+    task = signs / "acc" / "daily"
+    task.mkdir(parents=True, exist_ok=True)
+    config = task / "config.json"
+    config.write_text("{}")
+    monkeypatch.setattr("sys.argv", ["migrate_json_to_orm", flag])
+    assert cli.main() == 1
+    run_migration(signs, dry_run=False)
+    state = signs.parent / ".storage_migration_state.json"
+    state.write_text('{"storage_mode":"orm"}')
+    assert cli.main() == 0
+    assert state.read_text() == '{"storage_mode":"orm"}'
+    assert config.read_text() == "{}"
+    with get_session_local()() as db:
+        assert db.query(StorageMigrationRunModel).count() == 1
+    monkeypatch.setattr("sys.argv", ["migrate_json_to_orm", flag, "--execute"])
+    with pytest.raises(SystemExit, match="2"):
+        cli.main()
+
+
+def test_verify_missing_database_does_not_create_it(tmp_path, monkeypatch):
+    from tools import migrate_json_to_orm as cli
+
+    settings = get_settings()
+    path = tmp_path / "missing.sqlite"
+    monkeypatch.setattr(settings, "database_url_override", f"sqlite:///{path}")
+    (settings.resolve_workdir() / "signs").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr("sys.argv", ["migrate_json_to_orm", "--verify"])
+    with pytest.raises(SystemExit, match="2"):
+        cli.main()
+    assert not path.exists()
+    path.touch()
+    with pytest.raises(SystemExit, match="2"):
+        cli.main()
+    assert path.stat().st_size == 0

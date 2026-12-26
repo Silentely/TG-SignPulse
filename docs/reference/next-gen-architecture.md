@@ -250,10 +250,10 @@ flowchart LR
 
 - **原有问题**：(1) `export_all_configs()` 遗漏 `api_hash`/`configured_api_hash` 脱敏；(2) `backend/core/database.py` 放行 `+asyncpg` 却交给同步 `create_engine` 导致运行时崩溃；(3) `SemanticStore` 5 个纯读接口误走 `_mutate()` 触发全量 `fsync` 写盘；(4) `tools/migrate_json_to_orm.py` 字段映射与生产 `config.json` 错配；(5) 缺乏统一 `UnitOfWork` / Repository 边界与可校验、可回滚的多阶段迁移框架。
 - **最终方案**：
-  - 在 `backend/infrastructure/persistence/` 落地 `UnitOfWork`（支持 SQLite `BEGIN IMMEDIATE` 与 `SQLITE_BUSY` 有限重试）、`TaskRepository`、`TaskHistoryRepository`、`MigrationLedgerRepository` 及九阶段可重入编排器 `StorageMigrationOrchestrator`（`Preflight→Backup→Inventory→Backfill→Validation→Shadow Read→Controlled Cutover→Verification→Rollback`），覆盖率 `91.59%`。
+  - 在 `backend/infrastructure/persistence/` 落地 `UnitOfWork`（支持 SQLite `BEGIN IMMEDIATE` 与 `SQLITE_BUSY` 有限重试）、`TaskRepository`、`TaskHistoryRepository`、`MigrationLedgerRepository` 及九阶段可重入编排器 `StorageMigrationOrchestrator`（`Preflight→Backup→Inventory→Backfill→Validation→Shadow Read→Cutover Preview→Verification→Rollback`），覆盖率 `91.59%`。
   - 明确同步引擎只接受同步 PostgreSQL 驱动（`postgresql+psycopg2://` / `postgresql+psycopg://`），显式拒绝 `+asyncpg`；在 `pyproject.toml` 新增可选依赖组 `postgres = ["psycopg2-binary>=2.9.9"]`，保持默认单容器 SQLite WAL 零新增强制依赖。
   - **严格拆分 Batch 2a / Batch 2b**：Batch 2a 完成缺陷收口、Repository/UnitOfWork、九阶段迁移框架与 PG 驱动契约，**不删除任何 `/data` 旧 JSON 文件、不强制切换现有业务读路径**；Batch 2b 承接生产业务读/写全面切流至 ORM（含 `AccountRepository`/凭据加密表迁入与旧 JSON 退场策略，删旧文件需主人拍板）。
-- **兼容性与回滚**：`tools/migrate_json_to_orm.py` 保留原有 `run_migration` / `rollback_migration` 签名与 `dry_run=True` 零数据库触碰契约；`rollback()` 仅按批次撤销 `revision=1` 的未改动记录并自动切回 `storage_mode=json`，绝不破坏切换后新增/修改的业务数据或原始 JSON 文件。
+- **兼容性与回滚**：`tools/migrate_json_to_orm.py` 保留原有 `run_migration` / `rollback_migration` 签名与 `dry_run=True` 零数据库触碰契约；`rollback()` 仅按批次撤销 `revision=1` 的未改动记录并记录 `storage_mode=json`，绝不破坏回填后新增/修改的业务数据或原始 JSON 文件。
 
 ### ADR-008（Batch 2b 落地）：业务服务渐进接入 Repository/UnitOfWork 与权威来源治理
 
@@ -450,3 +450,14 @@ Standalone 持续使用单容器与 SQLite。镜像在降权后以同 UID 的 Ti
 | **PersistentSchedulePlanner** | `backend/scheduler/schedule_planner.py` | **组件级** | 仅由单测覆盖，生产调度仍由 APScheduler + Trigger Idempotency Key 驱动，保留作后续调度计划持久化扩展点 |
 | **UpdateDispatcher 监听接入（`set_update_dispatcher`）** | `backend/services/keyword_monitor/runtime.py`、`backend/infrastructure/events/bridges.py` | **组件级** | `set_update_dispatcher` 暂无生产调用方；关键词监听与签到仍维持各自既有更新接收入口 |
 | **RuntimeSettingsProvider** | `tg_signer/runtime/settings.py`、`tg_signer/runtime/lifecycle.py` | **预留** | 仅由 `RuntimeContext` 构造保存，全仓暂无 `.settings.get*` 读取方；生产运行时设置当前统一由 `backend/services/runtime_settings.py` 与 `tg_signer/reply_settings.py` 提供 |
+
+### PERS-4 任务存储只读对账
+
+任务读写以 JSON 为准。运行时的 `migration_mode` 和 `task_storage` 均报告 `json`，忽略旧状态文件中的 ORM 标记。`cutover(run_id)` 只预览，始终返回 `ok=false` 和 `preview_only=true`，不写状态文件。校验通过时原因是 `orm_not_wired`，失败时为 `validation_failed`。
+
+在项目根目录使用现有任务目录和已初始化的数据库，任选一条命令。
+
+- `python -m tools.migrate_json_to_orm --verify` 汇总 JSON 任务数及匹配数。
+- `python -m tools.migrate_json_to_orm --shadow-read` 列出缺失、配置哈希及索引字段差异。
+
+两者均从 JSON 向 ORM 单向核对，忽略 ORM 独有记录。退出码 0 表示一致，1 表示存在差异或源文件解析失败，2 表示参数或环境错误。对账与回填、回滚、dry-run 互斥，不执行建表、回填或状态切换。

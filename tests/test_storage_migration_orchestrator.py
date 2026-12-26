@@ -108,15 +108,21 @@ def test_full_nine_stage_migration_idempotent_and_rollback(migration_env):
     assert shadow["ok"] is True
     assert shadow["compared_count"] == 2
 
-    # 7. Controlled Cutover + 8. Verify
+    # 7. Cutover preview + 8. Verify
     cut = orch.cutover("run_test01", inv)
-    assert cut["ok"] is True
-    assert orch.get_storage_mode() == "orm"
+    assert cut["ok"] is False
+    assert cut["preview_only"] is True
+    assert cut["reason"] == "orm_not_wired"
+    assert cut["validation"]["ok"] is True
+    assert not orch.state_file.exists()
+    assert orch.get_storage_mode() == "json"
 
     ver = orch.verify(inv)
     assert ver["ok"] is True
+    assert ver["storage_mode"] == "json"
+    assert not orch.state_file.exists()
 
-    # Simulate post-cutover modification to daily_b (revision 1 -> 2)
+    # Simulate post-backfill modification to daily_b (revision 1 -> 2)
     with UnitOfWork(factory) as uow:
         row_b = uow.tasks.get_by_key("acc2", "daily_b")
         assert row_b is not None

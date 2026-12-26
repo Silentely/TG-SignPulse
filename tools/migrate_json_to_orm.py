@@ -5,12 +5,18 @@ import logging
 from pathlib import Path
 from typing import Any, Dict
 
+from sqlalchemy import create_engine, select
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import sessionmaker
+
 from backend.core.config import get_settings
 from backend.core.database import get_session_local
 from backend.infrastructure.persistence.migration import (
     StorageMigrationOrchestrator,
     extract_task_orm_fields,
 )
+from backend.models.sign_task import SignTaskModel
 
 logger = logging.getLogger("tools.migrate_json_to_orm")
 
@@ -50,13 +56,47 @@ def rollback_migration(run_id: str) -> Dict[str, Any]:
     return orchestrator.rollback(run_id)
 
 
-if __name__ == "__main__":
+def reconcile(signs_dir: Path, stage: str) -> Dict[str, Any]:
+    """避免常规 SQLite 初始化创建数据库或修改日志模式。"""
+    if not signs_dir.is_dir():
+        raise FileNotFoundError(f"源目录不存在: {signs_dir}")
+    settings = get_settings()
+    if settings.is_sqlite:
+        path = Path(make_url(settings.database_url).database).resolve()
+        engine = create_engine(f"sqlite:///{path.as_uri()}?mode=ro&uri=true")
+        factory = sessionmaker(bind=engine)
+    else:
+        engine = None
+        factory = get_session_local()
+    try:
+        # 空清单也要确认目标表可读。
+        with factory() as session:
+            session.execute(select(SignTaskModel).limit(0))
+        orch = StorageMigrationOrchestrator(
+            signs_dir, session_factory_provider=lambda: factory
+        )
+        if stage == "verify":
+            return orch.verify()
+        return orch.shadow_read()
+    finally:
+        if engine is not None:
+            engine.dispose()
+
+
+def main() -> int:
     parser = argparse.ArgumentParser(
         description="TG-SignPulse JSON to ORM Migration Tool"
     )
-    parser.add_argument("--dry-run", action="store_true", help="只读预检，不写入数据库")
-    parser.add_argument("--execute", action="store_true", help="正式执行数据迁移")
-    parser.add_argument("--rollback", type=str, help="指定 run_id 撤销指定批次迁移")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument(
+        "--verify", action="store_true", help="只读核对 JSON 与 ORM 内容"
+    )
+    actions.add_argument("--shadow-read", action="store_true", help="只读列出任务差异")
+    actions.add_argument(
+        "--dry-run", action="store_true", help="只读预检，不写入数据库"
+    )
+    actions.add_argument("--execute", action="store_true", help="正式执行数据迁移")
+    actions.add_argument("--rollback", type=str, help="指定 run_id 撤销指定批次迁移")
     args = parser.parse_args()
 
     if args.rollback:
@@ -65,6 +105,21 @@ if __name__ == "__main__":
     else:
         settings = get_settings()
         signs_path = settings.resolve_workdir() / "signs"
+        if args.verify or args.shadow_read:
+            stage = "verify" if args.verify else "shadow_read"
+            try:
+                report = reconcile(signs_path, stage)
+            except (OSError, SQLAlchemyError) as exc:
+                parser.error(
+                    f"只读对账失败，请检查源目录及数据库结构 ({type(exc).__name__})"
+                )
+            print(report)
+            return 0 if report["ok"] else 1
         print(f"正在定位源任务存储目录: {signs_path}")
         res = run_migration(signs_dir=signs_path, dry_run=not args.execute)
         print(f"迁移执行完毕: {res}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

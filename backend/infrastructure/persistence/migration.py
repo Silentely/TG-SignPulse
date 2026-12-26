@@ -20,7 +20,7 @@ from backend.core.database import (
     run_migrations,
 )
 from backend.infrastructure.persistence.uow import UnitOfWork, run_with_sqlite_retry
-from tg_signer.atomic_io import read_json_safe, write_json_atomic
+from tg_signer.atomic_io import write_json_atomic
 
 logger = logging.getLogger("backend.persistence.migration")
 
@@ -92,7 +92,7 @@ class StorageMigrationOrchestrator:
 
     阶段：
     Preflight -> Backup -> Inventory -> Backfill -> Validation
-    -> Shadow Read -> Controlled Cutover -> Verification -> Rollback Support
+    -> Shadow Read -> Cutover Preview -> Verification -> Rollback Support
 
     铁律：
     - 绝不删除或修改原始 JSON 文件；
@@ -119,9 +119,7 @@ class StorageMigrationOrchestrator:
         return self._session_factory_provider()
 
     def get_storage_mode(self) -> str:
-        state = read_json_safe(self.state_file, default={})
-        if isinstance(state, dict) and state.get("storage_mode") in {"json", "orm"}:
-            return str(state["storage_mode"])
+        # 旧标记无法改变实际任务读写路径。
         return "json"
 
     # ---- Stage 1: Preflight ----
@@ -390,34 +388,21 @@ class StorageMigrationOrchestrator:
             },
         }
 
-    # ---- Stage 7: Controlled Cutover ----
+    # ---- Stage 7: Cutover Preview ----
     def cutover(
         self,
         run_id: str,
         inventory: Optional[InventoryReport] = None,
     ) -> Dict[str, Any]:
         val = self.validate(inventory)
-        if not val.ok:
-            return {
-                "stage": "cutover",
-                "ok": False,
-                "storage_mode": self.get_storage_mode(),
-                "reason": "validation_failed",
-                "validation": val.__dict__,
-            }
-        state_payload = {
-            "storage_mode": "orm",
-            "active_run_id": run_id,
-            "cutover_at": datetime.now(timezone.utc).isoformat(),
-            "validated_count": val.matched_count,
-        }
-        write_json_atomic(self.state_file, state_payload)
         return {
             "stage": "cutover",
-            "ok": True,
-            "storage_mode": "orm",
-            "active_run_id": run_id,
-            "validated_count": val.matched_count,
+            "ok": False,
+            "preview_only": True,
+            "run_id": run_id,
+            "storage_mode": self.get_storage_mode(),
+            "reason": "orm_not_wired" if val.ok else "validation_failed",
+            "validation": val.__dict__,
         }
 
     # ---- Stage 8: Verification ----
@@ -426,7 +411,7 @@ class StorageMigrationOrchestrator:
         mode = self.get_storage_mode()
         return {
             "stage": "verify",
-            "ok": val.ok and mode == "orm",
+            "ok": val.ok,
             "storage_mode": mode,
             "matched_count": val.matched_count,
             "expected_count": val.expected_count,

@@ -270,7 +270,7 @@ def test_storage_status_separates_migration_marker_from_production_authority(
     response = client.get(f"{PREFIX}/storage")
     assert response.status_code == 200
     assert response.json() == {
-        "migration_mode": "orm",
+        "migration_mode": "json",
         "task_storage": "json",
         "latest_migration": {
             "run_id": "migrated",
