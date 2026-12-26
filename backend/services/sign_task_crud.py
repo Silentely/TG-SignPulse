@@ -13,6 +13,11 @@ import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from backend.services.persistence_diagnostics import (
+    record_task_deletion_replay_result,
+    record_task_deletion_sibling_strip_failure,
+    record_task_deletion_verify_failure,
+)
 from backend.services.sign_task_config_inspect import (
     validate_chats_regex_safety as _validate_chats_regex_safety,
 )
@@ -24,6 +29,8 @@ from backend.utils.atomic_io import (
     write_json_atomic,
 )
 from backend.utils.names import validate_storage_name
+from backend.utils.time import utc_now_iso
+from tg_signer.atomic_io import ensure_private_dir
 
 
 def rebuild_index_from_history_files(run_history_dir: Path) -> int:
@@ -1163,6 +1170,97 @@ class SignTaskCrudMixin:
         with task_group_write_lock(self.signs_dir, task_name):
             return self._delete_task_group(task_name, account_name)
 
+    def _deletion_intents_dir(self) -> Path:
+        return self.signs_dir / ".task-deletions"
+
+    def _deletion_intent_path(self, task_name: str) -> Path:
+        safe_name = validate_storage_name(task_name, field_name="task_name")
+        return self._deletion_intents_dir() / f"{safe_name}.json"
+
+    def _has_pending_deletion_intents(self) -> bool:
+        intent_dir = self._deletion_intents_dir()
+        if not intent_dir.is_dir():
+            return False
+        try:
+            return any(intent_dir.glob("*.json"))
+        except OSError:
+            return False
+
+    def _persist_deletion_intent(
+        self,
+        task_name: str,
+        targets: list[dict[str, Any]],
+        keep_accounts: set[str],
+    ) -> tuple[Path, dict[str, Any]]:
+        """在破坏性删除前原子落盘删除意图（支持与未收敛旧意图合并，0700/0600 私有权限）。"""
+        intent_dir = ensure_private_dir(self._deletion_intents_dir(), 0o700)
+        intent_path = intent_dir / f"{task_name}.json"
+
+        merged_targets: dict[tuple[str, bool], dict[str, Any]] = {}
+        merged_keep: set[str] = {
+            str(a).strip() for a in keep_accounts if str(a).strip()
+        }
+        created_at = utc_now_iso()
+
+        if intent_path.exists():
+            existing = read_json_safe(intent_path, default=None)
+            if isinstance(existing, dict):
+                if (
+                    isinstance(existing.get("created_at"), str)
+                    and existing["created_at"]
+                ):
+                    created_at = existing["created_at"]
+                for acc in existing.get("keep_accounts") or []:
+                    acc_str = str(acc or "").strip()
+                    if acc_str:
+                        merged_keep.add(acc_str)
+                for item in existing.get("targets") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    acc_str = str(item.get("account_name") or "").strip()
+                    is_legacy = bool(item.get("is_legacy", False))
+                    merged_targets[(acc_str, is_legacy)] = {
+                        "account_name": acc_str,
+                        "is_legacy": is_legacy,
+                        "parent_task_id": str(item.get("parent_task_id") or ""),
+                        "parent_revision": int(item.get("parent_revision") or 1),
+                    }
+
+        for item in targets:
+            acc_str = str(item.get("account_name") or "").strip()
+            is_legacy = bool(item.get("is_legacy", False))
+            prev = merged_targets.get((acc_str, is_legacy))
+            parent_task_id = str(item.get("parent_task_id") or "")
+            parent_revision = int(item.get("parent_revision") or 1)
+            if prev is not None and not parent_task_id:
+                parent_task_id = prev.get("parent_task_id", "")
+                parent_revision = int(prev.get("parent_revision") or parent_revision)
+            merged_targets[(acc_str, is_legacy)] = {
+                "account_name": acc_str,
+                "is_legacy": is_legacy,
+                "parent_task_id": parent_task_id,
+                "parent_revision": parent_revision,
+            }
+            if acc_str:
+                merged_keep.add(acc_str)
+
+        intent: dict[str, Any] = {
+            "version": 1,
+            "task_name": task_name,
+            "targets": list(merged_targets.values()),
+            "keep_accounts": sorted(merged_keep),
+            "created_at": created_at,
+        }
+        write_json_atomic(intent_path, intent)
+        return intent_path, intent
+
+    def _clear_deletion_intent(self, task_name: str) -> None:
+        intent_path = self._deletion_intent_path(task_name)
+        try:
+            intent_path.unlink(missing_ok=True)
+        except OSError as exc:
+            _logger.warning("清理任务删除意图文件失败 %s: %s", task_name, exc)
+
     def _delete_task_group(self, task_name: str, account_name: Optional[str]) -> bool:
         related_tasks = self._find_related_task_infos(task_name, account_name)
         if not related_tasks:
@@ -1179,64 +1277,253 @@ class SignTaskCrudMixin:
             str(current_account or "") for current_account, _ in task_dirs
         }
 
+        targets: list[dict[str, Any]] = []
+        seen_keys: set[tuple[str, bool]] = set()
+        for current_account, task_dir in task_dirs:
+            acc_str = str(current_account or "").strip()
+            is_legacy = task_dir.parent == self.signs_dir
+            key = (acc_str, is_legacy)
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            parent_task_id = ""
+            parent_rev = 1
+            for r_task in related_tasks:
+                if str(r_task.get("account_name") or "") == acc_str:
+                    parent_task_id = str(
+                        r_task.get("parent_task_id")
+                        or r_task.get("task_group_id")
+                        or ""
+                    )
+                    parent_rev = int(r_task.get("parent_revision") or 1)
+                    break
+            targets.append(
+                {
+                    "account_name": acc_str,
+                    "is_legacy": is_legacy,
+                    "parent_task_id": parent_task_id,
+                    "parent_revision": parent_rev,
+                }
+            )
+
+        # 任何破坏性操作前先原子持久化删除意图，保证崩溃后可重放收敛
+        _, intent = self._persist_deletion_intent(task_name, targets, target_accounts)
+        return self._apply_deletion_intent(intent, is_replay=False)
+
+    def _apply_deletion_intent(
+        self, intent: dict[str, Any], *, is_replay: bool = False
+    ) -> bool:
+        """可重入地执行删除意图：墓碑先于 rmtree → 调度/运行态 → 镜像 → 兄弟剥离 → 后置校验。
+
+        仅全部步骤成功且后置校验通过后才清除意图文件；任意失败保留意图供重放收敛。
+        """
+        task_name = validate_storage_name(
+            str(intent.get("task_name") or ""), field_name="task_name"
+        )
+        raw_targets = intent.get("targets")
+        targets = raw_targets if isinstance(raw_targets, list) else []
+
+        target_accounts: set[str] = {
+            str(acc or "").strip()
+            for acc in (intent.get("keep_accounts") or [])
+            if str(acc or "").strip()
+        }
+        for item in targets:
+            if isinstance(item, dict):
+                acc_str = str(item.get("account_name") or "").strip()
+                if acc_str:
+                    target_accounts.add(acc_str)
+
+        from backend.infrastructure.persistence import get_persistence_bridge
         from backend.scheduler import remove_sign_task_job
 
+        all_succeeded = True
         removed_paths: set[str] = set()
-        for current_account, task_dir in task_dirs:
-            resolved = str(task_dir.resolve())
-            if resolved in removed_paths:
-                continue
-            with path_write_lock(task_dir / "config.json"):
-                if task_dir.exists():
-                    shutil.rmtree(task_dir)
-                removed_paths.add(resolved)
-            if current_account:
-                remove_sign_task_job(current_account, task_name)
-                self._cancel_and_clean_runtime_state(current_account, task_name)
-                # 记住该账号副本已删，抑制通配重扩展
-                parent_task_id = ""
-                parent_rev = 1
-                for r_task in related_tasks:
-                    if str(r_task.get("account_name") or "") == current_account:
-                        parent_task_id = str(
-                            r_task.get("parent_task_id")
-                            or r_task.get("task_group_id")
-                            or ""
-                        )
-                        parent_rev = int(r_task.get("parent_revision") or 1)
-                        break
-                self.record_wildcard_removed(
-                    current_account,
-                    task_name,
-                    parent_task_id=parent_task_id,
-                    parent_revision=parent_rev,
-                )
-                from backend.infrastructure.persistence import get_persistence_bridge
 
-                get_persistence_bridge().delete_task_config(current_account, task_name)
+        for item in targets:
+            if not isinstance(item, dict):
+                continue
+            current_account = str(item.get("account_name") or "").strip()
+            is_legacy = bool(item.get("is_legacy", False))
+            parent_task_id = str(item.get("parent_task_id") or "")
+            parent_rev = int(item.get("parent_revision") or 1)
+
+            if current_account:
+                try:
+                    validate_storage_name(current_account, field_name="account_name")
+                except ValueError as exc:
+                    _logger.warning(
+                        "删除意图包含非法账号名 %s/%s: %s",
+                        current_account,
+                        task_name,
+                        exc,
+                    )
+                    all_succeeded = False
+                    continue
+
+            task_dir = (
+                self.signs_dir / task_name
+                if (is_legacy or not current_account)
+                else self.signs_dir / current_account / task_name
+            )
+
+            # 单向不变式：必须先落通配墓碑，再删除任务目录，彻底消除“删目录后未落墓碑”的复活窗口
+            if current_account:
+                try:
+                    self.record_wildcard_removed(
+                        current_account,
+                        task_name,
+                        parent_task_id=parent_task_id,
+                        parent_revision=parent_rev,
+                    )
+                except Exception as exc:
+                    _logger.warning(
+                        "删除任务写入通配墓碑失败，跳过目录删除 %s/%s: %s",
+                        current_account,
+                        task_name,
+                        exc,
+                    )
+                    all_succeeded = False
+                    continue
+
+            resolved = str(task_dir.resolve())
+            if resolved not in removed_paths:
+                try:
+                    with path_write_lock(task_dir / "config.json"):
+                        if task_dir.exists():
+                            shutil.rmtree(task_dir)
+                    removed_paths.add(resolved)
+                except Exception as exc:
+                    _logger.warning(
+                        "删除任务目录失败 %s/%s: %s",
+                        current_account or "<legacy>",
+                        task_name,
+                        exc,
+                    )
+                    all_succeeded = False
+
+            if current_account:
+                try:
+                    remove_sign_task_job(current_account, task_name)
+                except Exception as exc:
+                    _logger.warning(
+                        "移除任务调度失败 %s/%s: %s",
+                        current_account,
+                        task_name,
+                        exc,
+                    )
+                    all_succeeded = False
+
+                try:
+                    self._cancel_and_clean_runtime_state(current_account, task_name)
+                except Exception as exc:
+                    _logger.warning(
+                        "清理任务运行态失败 %s/%s: %s",
+                        current_account,
+                        task_name,
+                        exc,
+                    )
+                    all_succeeded = False
+
+                try:
+                    get_persistence_bridge().delete_task_config(
+                        current_account, task_name
+                    )
+                except Exception as exc:
+                    _logger.warning(
+                        "删除任务 ORM 镜像失败 %s/%s: %s",
+                        current_account,
+                        task_name,
+                        exc,
+                    )
+                    all_succeeded = False
 
         # 剥离存活兄弟配置里的通配标记：没有 "*" 就不会再触发整体重扩展
-        self._strip_wildcard_marker(task_name, keep_accounts=target_accounts)
+        if not self._strip_wildcard_marker(task_name, keep_accounts=target_accounts):
+            all_succeeded = False
 
         # 后置条件复验：配置与调度任务都必须已消失，否则删除未真正生效
         if not self._wildcard_delete_verified(task_name, target_accounts):
-            return False
+            all_succeeded = False
 
+        if all_succeeded:
+            self._clear_deletion_intent(task_name)
+            self._refresh_tasks_cache_after_write()
+            return True
+
+        if is_replay:
+            _logger.warning("重放任务删除意图未完全收敛，保留意图待下次重试")
         self._refresh_tasks_cache_after_write()
-        return True
+        return False
+
+    def replay_pending_task_deletions(self) -> dict[str, int]:
+        """扫描并重放 signs_dir/.task-deletions/*.json 中未收敛的删除意图（幂等、可重入）。"""
+        summary = {"found": 0, "replayed": 0, "succeeded": 0, "failed": 0}
+        intent_dir = self._deletion_intents_dir()
+        if not intent_dir.is_dir():
+            return summary
+
+        try:
+            intent_files = sorted(intent_dir.glob("*.json"))
+        except OSError as exc:
+            _logger.warning("扫描待重放任务删除意图目录失败: %s", exc)
+            return summary
+
+        summary["found"] = len(intent_files)
+        for intent_file in intent_files:
+            raw = read_json_safe(intent_file, default=None)
+            if not isinstance(raw, dict):
+                _logger.warning("跳过损坏的任务删除意图文件: %s", intent_file.name)
+                summary["failed"] += 1
+                record_task_deletion_replay_result(succeeded=False)
+                continue
+
+            raw_task_name = str(raw.get("task_name") or "").strip()
+            try:
+                task_name = validate_storage_name(raw_task_name, field_name="task_name")
+            except ValueError as exc:
+                _logger.warning("跳过非法任务名的删除意图文件: %s", exc)
+                summary["failed"] += 1
+                record_task_deletion_replay_result(succeeded=False)
+                continue
+
+            with task_group_write_lock(self.signs_dir, task_name):
+                if not intent_file.exists():
+                    continue
+                current_intent = read_json_safe(intent_file, default=None)
+                if not isinstance(current_intent, dict):
+                    _logger.warning("重放前读取任务删除意图失败: %s", intent_file.name)
+                    summary["failed"] += 1
+                    record_task_deletion_replay_result(succeeded=False)
+                    continue
+                summary["replayed"] += 1
+                try:
+                    ok = self._apply_deletion_intent(current_intent, is_replay=True)
+                except Exception as exc:
+                    _logger.warning("重放任务删除意图发生异常: %s", exc)
+                    ok = False
+                if ok:
+                    summary["succeeded"] += 1
+                    record_task_deletion_replay_result(succeeded=True)
+                else:
+                    summary["failed"] += 1
+                    record_task_deletion_replay_result(succeeded=False)
+
+        return summary
 
     def _strip_wildcard_marker(
         self, task_name: str, *, keep_accounts: set[str]
-    ) -> None:
+    ) -> bool:
         """把存活兄弟任务配置中的 "*" 从 account_names 中剥离。
 
         仅处理本次删除未覆盖到的账号；若剥离后账号集为空则直接删除该副本，
-        避免留下一个既无通配标记又无账号的孤儿配置。
+        避免留下一个既无通配标记又无账号的孤儿配置。全部成功返回 True，任一失败返回 False。
         """
         if not self.signs_dir.exists():
-            return
+            return True
+        ok = True
         for account_dir in self.signs_dir.iterdir():
-            if not account_dir.is_dir():
+            if not account_dir.is_dir() or account_dir.name.startswith("."):
                 continue
             account_name = account_dir.name
             if not account_name or account_name in keep_accounts:
@@ -1267,6 +1554,8 @@ class SignTaskCrudMixin:
                             account_name,
                             exc,
                         )
+                        record_task_deletion_sibling_strip_failure()
+                        ok = False
                     else:
                         from backend.infrastructure.persistence import (
                             get_persistence_bridge,
@@ -1286,6 +1575,8 @@ class SignTaskCrudMixin:
                             task_name,
                             exc,
                         )
+                        record_task_deletion_sibling_strip_failure()
+                        ok = False
                     else:
                         from backend.infrastructure.persistence import (
                             get_persistence_bridge,
@@ -1294,6 +1585,7 @@ class SignTaskCrudMixin:
                         get_persistence_bridge().delete_task_config(
                             account_name, task_name
                         )
+        return ok
 
     def _wildcard_delete_verified(
         self, task_name: str, target_accounts: set[str]
@@ -1306,13 +1598,15 @@ class SignTaskCrudMixin:
                 continue
             task_dir = self.signs_dir / account_name / task_name
             if (task_dir / "config.json").exists():
-                _logger.error(
+                _logger.warning(
                     "删除后置条件失败：任务配置仍存在 %s/%s", account_name, task_name
                 )
+                record_task_deletion_verify_failure()
                 return False
             if has_sign_task_job(account_name, task_name):
-                _logger.error(
+                _logger.warning(
                     "删除后置条件失败：调度任务仍存在 %s/%s", account_name, task_name
                 )
+                record_task_deletion_verify_failure()
                 return False
         return True

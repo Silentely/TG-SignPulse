@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 from functools import wraps
 from pathlib import Path
 from threading import RLock
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 from backend.core.config import get_settings
 from backend.utils.atomic_io import write_text_atomic
@@ -87,23 +89,121 @@ def _account_store_path() -> Path:
 
 # accounts.json 进程内缓存：账号列表/状态/会话读取散落在登录、签到、
 # 监听与状态检查等热路径，短窗口内复用避免每次请求全量读盘；
-# 写入路径 _save_account_store 显式失效，保证读写一致
+# 缓存同时记录文件签名 (st_ino, st_mtime_ns, st_size)，跨进程写入变更后立即失效，
+# TTL 仅作兜底；写入路径 _save_account_store 与更新临界区也会显式失效缓存。
 _ACCOUNT_STORE_CACHE_TTL = 2.0
+_ACCOUNT_STORE_LOCK_TIMEOUT = 10.0
 _account_store_lock = RLock()
-_account_store_cache: dict[str, tuple[float, dict]] = {}
+_account_store_thread_state = threading.local()
+_account_store_cache: dict[str, tuple[float, Optional[tuple[int, int, int]], dict]] = {}
+
+
+class AccountStoreLockTimeoutError(TimeoutError):
+    """获取 accounts.json 跨进程文件锁超时。"""
+
+
+def _account_store_lock_path(store_path: Path) -> Path:
+    return store_path.with_name(f"{store_path.name}.lock")
+
+
+def _resolve_account_store_lock_timeout() -> float:
+    raw = (os.getenv("ACCOUNT_STORE_LOCK_TIMEOUT") or "").strip()
+    if raw:
+        try:
+            value = float(raw)
+            if value > 0:
+                return value
+        except ValueError:
+            pass
+    return max(float(_ACCOUNT_STORE_LOCK_TIMEOUT), 0.05)
+
+
+def _account_store_file_signature(path: Path) -> Optional[tuple[int, int, int]]:
+    """返回文件签名 (inode, mtime_ns, size)；文件不存在或不可访问返回 None。"""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+@contextlib.contextmanager
+def _account_store_file_lock(store_path: Path) -> Iterator[None]:
+    """为 accounts.json 读-改-写提供短临界区跨进程文件锁（支持同线程嵌套重入）。"""
+    from filelock import FileLock, Timeout
+
+    from tg_signer.atomic_io import ensure_private_dir, ensure_private_file
+
+    ensure_private_dir(store_path.parent, 0o700)
+    lock_path = _account_store_lock_path(store_path)
+    lock_key = str(lock_path.resolve())
+
+    held_locks: dict[str, int] | None = getattr(
+        _account_store_thread_state, "held_locks", None
+    )
+    if held_locks is None:
+        held_locks = {}
+        _account_store_thread_state.held_locks = held_locks
+
+    depth = held_locks.get(lock_key, 0)
+    if depth > 0:
+        held_locks[lock_key] = depth + 1
+        try:
+            yield
+        finally:
+            remaining = held_locks.get(lock_key, 1) - 1
+            if remaining <= 0:
+                held_locks.pop(lock_key, None)
+            else:
+                held_locks[lock_key] = remaining
+        return
+
+    timeout = _resolve_account_store_lock_timeout()
+    file_lock = FileLock(str(lock_path), timeout=timeout, mode=0o600)
+    try:
+        file_lock.acquire(timeout=timeout)
+    except Timeout as exc:
+        _logger.warning(
+            "获取 accounts.json 跨进程文件锁超时 (timeout=%.2fs): %s",
+            timeout,
+            lock_path,
+        )
+        raise AccountStoreLockTimeoutError(
+            f"Timed out after {timeout:.2f}s waiting for account store lock: {lock_path}"
+        ) from exc
+
+    ensure_private_file(lock_path, 0o600)
+    held_locks[lock_key] = 1
+    try:
+        yield
+    finally:
+        held_locks.pop(lock_key, None)
+        try:
+            file_lock.release()
+        except (OSError, RuntimeError) as exc:
+            _logger.debug("释放 accounts.json 跨进程文件锁失败: %s", exc)
 
 
 def _cached_account_store() -> dict:
-    """带 2s TTL 的账户存储读取；TTL 与全局设置缓存策略一致。"""
+    """带文件签名校验与 2s TTL 兜底的账户存储读取。"""
     path = _account_store_path()
     key = str(path)
     with _account_store_lock:
         now = time.monotonic()
+        sig_before = _account_store_file_signature(path)
         hit = _account_store_cache.get(key)
-        if hit is not None and now - hit[0] < _ACCOUNT_STORE_CACHE_TTL:
-            return hit[1]
+        if (
+            hit is not None
+            and hit[1] == sig_before
+            and now - hit[0] < _ACCOUNT_STORE_CACHE_TTL
+        ):
+            return hit[2]
         data = _read_account_store_file(path)
-        _account_store_cache[key] = (now, data)
+        sig_after = _account_store_file_signature(path)
+        if sig_after == sig_before:
+            _account_store_cache[key] = (now, sig_after, data)
+        else:
+            _account_store_cache.pop(key, None)
         return data
 
 
@@ -151,7 +251,16 @@ def _serialize_account_store_update(function):
     @wraps(function)
     def update(*args, **kwargs):
         with _account_store_lock:
-            return function(*args, **kwargs)
+            path = _account_store_path()
+            key = str(path)
+            with _account_store_file_lock(path):
+                # 进入临界区后强制失效本进程缓存，确保更新前从磁盘重读最新 accounts.json
+                _account_store_cache.pop(key, None)
+                try:
+                    return function(*args, **kwargs)
+                except Exception:
+                    _account_store_cache.pop(key, None)
+                    raise
 
     return update
 

@@ -345,10 +345,25 @@ class TestAccountStoreCache:
         path.write_text(json.dumps({"accounts": {"a": {}}}), encoding="utf-8")
         tg_session._account_store_cache.clear()
 
+        read_calls = 0
+        original_read = tg_session._read_account_store_file
+
+        def counting_read(p, *, strict=False):
+            nonlocal read_calls
+            read_calls += 1
+            return original_read(p, strict=strict)
+
+        monkeypatch.setattr(tg_session, "_read_account_store_file", counting_read)
+
+        # 文件未变化时，TTL 内重复读命中缓存，不再读盘
         assert tg_session.list_account_names() == ["a"]
-        # 直接改盘上文件（绕过写路径），TTL 内读取仍返回缓存旧值
+        assert tg_session.list_account_names() == ["a"]
+        assert read_calls == 1
+
+        # 外部直接改盘上文件（签名变化），TTL 内也立即重读最新值
         path.write_text(json.dumps({"accounts": {"a": {}, "b": {}}}), encoding="utf-8")
-        assert tg_session.list_account_names() == ["a"]
+        assert tg_session.list_account_names() == ["a", "b"]
+        assert read_calls == 2
 
     def test_save_invalidates_cache(self, tmp_path, monkeypatch):
         path = _monkeypatch_store(tmp_path, monkeypatch)

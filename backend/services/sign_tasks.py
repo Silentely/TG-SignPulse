@@ -675,6 +675,12 @@ class SignTaskService(SignTaskCrudMixin):
 
         if not self.signs_dir.exists():
             return
+        # 若存在未收敛的删除意图，通配展开前先重放收敛，防止已删账号被兄弟 "*" 复活
+        if self._has_pending_deletion_intents():
+            try:
+                self.replay_pending_task_deletions()
+            except Exception as exc:
+                _service_logger.warning("通配展开前重放待删除任务意图失败: %s", exc)
         all_accounts = list_account_names()
         if not all_accounts:
             return
@@ -682,7 +688,7 @@ class SignTaskService(SignTaskCrudMixin):
         # Scan all existing task configs looking for wildcard
         wildcard_sources: list[tuple[str, Path]] = []
         for account_dir in self.signs_dir.iterdir():
-            if not account_dir.is_dir():
+            if not account_dir.is_dir() or account_dir.name.startswith("."):
                 continue
             for task_dir in account_dir.iterdir():
                 if not task_dir.is_dir():

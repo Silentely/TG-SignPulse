@@ -240,6 +240,7 @@ def get_runtime_diagnostics(
     from backend.services.flood_backoff import get_flood_backoff_manager
     from backend.services.persistence_diagnostics import (
         persistence_diagnostics_snapshot,
+        task_deletion_diagnostics_snapshot,
     )
     from backend.services.sign_history_events import delivery_snapshot
     from backend.services.sign_task_history_diagnostics import (
@@ -307,6 +308,7 @@ def get_runtime_diagnostics(
         },
         "history": history_diagnostics_snapshot(),
         "task_mirror": persistence_diagnostics_snapshot(),
+        "task_deletions": task_deletion_diagnostics_snapshot(),
         "plugins": {
             "registered": len(plugins),
             "disabled": sum(not meta.enabled for meta in plugins.values()),

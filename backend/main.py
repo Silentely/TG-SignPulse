@@ -698,6 +698,27 @@ async def _run_startup_task_mirror_reconcile() -> None:
         reconcile_logger.warning("启动任务镜像只读对账失败（忽略）: %s", exc)
 
 
+def _is_startup_task_deletion_replay_enabled() -> bool:
+    """读取启动任务删除意图重放开关（默认开启，显式设为 false/0/no/off 关闭）。"""
+    raw = (
+        str(os.getenv("APP_TASK_DELETION_STARTUP_REPLAY", "true") or "").strip().lower()
+    )
+    if not raw:
+        return True
+    return raw not in {"0", "false", "no", "off"}
+
+
+async def _run_startup_task_deletion_replay() -> None:
+    """启动后 best-effort 重放未收敛的任务删除意图，失败仅 warning 不影响就绪状态。"""
+    replay_logger = logging.getLogger("backend.persistence.deletion_replay")
+    try:
+        from backend.services.sign_tasks import get_sign_task_service
+
+        await asyncio.to_thread(get_sign_task_service().replay_pending_task_deletions)
+    except Exception as exc:
+        replay_logger.warning("启动重放待删除任务意图失败（忽略）: %s", exc)
+
+
 async def _post_startup() -> None:
     startup_logger = logging.getLogger("backend.startup")
     app.state.ready = False
@@ -738,6 +759,19 @@ async def _post_startup() -> None:
             components["scheduler_sync"] = "failed"
             errors["scheduler_sync"] = f"{type(exc).__name__}: {exc}"
             startup_logger.exception("Delayed scheduler sync failed: %s", exc)
+
+        # 启动后 best-effort 重放未收敛的任务删除意图：后台执行，不阻塞就绪，不影响组件状态
+        if _is_startup_task_deletion_replay_enabled():
+            try:
+                app.state.deletion_replay_task = create_logged_task(
+                    _run_startup_task_deletion_replay(),
+                    logger=logging.getLogger("backend.persistence.deletion_replay"),
+                    description="startup task deletion replay",
+                )
+            except Exception as exc:
+                startup_logger.warning("调度启动任务删除意图重放失败（忽略）: %s", exc)
+        else:
+            app.state.deletion_replay_task = None
 
         # 启动后 best-effort 只读对账任务配置镜像：后台执行，不阻塞就绪，不影响组件状态
         if _is_startup_task_mirror_reconcile_enabled():
@@ -910,6 +944,7 @@ async def on_shutdown() -> None:
         for task_attr in (
             "startup_task",
             "catch_up_task",
+            "deletion_replay_task",
             "mirror_reconcile_task",
             "memory_monitor_task",
         ):

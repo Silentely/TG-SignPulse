@@ -305,6 +305,7 @@ def isolated_env(
     # 访问同一 StaticPool 连接会干扰鉴权/写入用例。相关路径由专门单测显式开启验证。
     monkeypatch.setenv("APP_EXECUTION_QUEUE_ENABLED", "false")
     monkeypatch.setenv("APP_TASK_MIRROR_STARTUP_RECONCILE", "false")
+    monkeypatch.setenv("APP_TASK_DELETION_STARTUP_REPLAY", "false")
     try:
         yield temp_data_dir
     finally:
@@ -326,6 +327,7 @@ def no_external_telegram(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MEMORY_CHECK_INTERVAL_S", "3600")
     monkeypatch.setenv("MEMORY_THRESHOLD_MB", "8192")
     monkeypatch.setenv("APP_TASK_MIRROR_STARTUP_RECONCILE", "false")
+    monkeypatch.setenv("APP_TASK_DELETION_STARTUP_REPLAY", "false")
     os.environ.setdefault("OPENAI_API_KEY", "test-openai-key")
     os.environ.setdefault("APP_SECRET_KEY", "test-secret-key-0123456789abcdef")
 
