@@ -63,7 +63,9 @@ def import_sign_task(
         raise ConfigDirectoryNotWritableError
     if not config_json or not config_json.strip():
         raise ValueError("CONFIG_JSON_EMPTY")
-    imported_name = service.import_named_sign_task(config_json, task_name, account_name)
+    imported_name = service.import_named_sign_task(
+        config_json, task_name, account_name, _invalidate_cache=False
+    )
     if imported_name is None:
         raise ValueError("TASK_CONFIG_INVALID")
     _invalidate_sign_task_cache()
@@ -77,7 +79,9 @@ async def sync_after_sign_import() -> None:
 async def import_all_configs(config_json: str, overwrite: bool) -> dict[str, Any]:
     from backend.scheduler import sync_jobs
 
-    result = get_config_service().import_all_configs(config_json, overwrite)
+    result = get_config_service().import_all_configs(
+        config_json, overwrite, _invalidate_cache=False
+    )
     _invalidate_sign_task_cache()
     await sync_jobs()
     await sync_helpers.restart_keyword_monitors(context="导入")
@@ -107,7 +111,7 @@ async def delete_sign_config(task_name: str, account_name: Optional[str]) -> boo
     from backend.scheduler import sync_jobs
 
     if not get_config_service().delete_sign_config(
-        task_name, account_name=account_name
+        task_name, account_name=account_name, _invalidate_cache=False
     ):
         return False
     _invalidate_sign_task_cache()

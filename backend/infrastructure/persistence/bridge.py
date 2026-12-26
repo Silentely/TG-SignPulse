@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from datetime import datetime, timezone
@@ -11,8 +12,53 @@ from sqlalchemy.orm import sessionmaker
 from backend.core.database import Base, get_session_local
 from backend.infrastructure.persistence.migration import extract_task_orm_fields
 from backend.infrastructure.persistence.uow import UnitOfWork, run_with_sqlite_retry
+from backend.services.persistence_diagnostics import (
+    record_task_mirror_delete_failure,
+    record_task_mirror_history_clear_failure,
+    record_task_mirror_write_failure,
+)
 
 logger = logging.getLogger("backend.persistence.bridge")
+
+
+def _canonical_config_hash(config: Dict[str, Any]) -> str:
+    canonical = json.dumps(
+        config, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _parse_stored_config(raw_json: Optional[str]) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw_json, str) or not raw_json.strip():
+        return None
+    try:
+        parsed = json.loads(raw_json)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    return parsed
+
+
+def _canonical_task_view_hash(
+    config: Dict[str, Any], *, include_last_run: bool = True
+) -> str:
+    """将原始 config.json 或 SignTaskService.get_task() 视图归一化后计算哈希。"""
+    from backend.services.sign_task_config_build import normalize_stored_task_fields
+
+    normalized = dict(normalize_stored_task_fields(config))
+    # revision 是基于输入字典实时派生的哈希，对视图再次归一化会因派生键不同而变化
+    normalized.pop("revision", None)
+    payload: Dict[str, Any] = {
+        **normalized,
+        "account_name": str(config.get("account_name") or ""),
+        "account_names": list(config.get("account_names") or []),
+    }
+    if include_last_run:
+        last_run = config.get("last_run")
+        if last_run:
+            payload["last_run"] = last_run
+    return _canonical_config_hash(payload)
 
 
 def _parse_iso_datetime(raw: Any) -> datetime:
@@ -102,8 +148,9 @@ class PersistenceBridge:
 
             return bool(self._run_with_table_ensure(_do))
         except Exception as exc:
-            logger.debug(
-                "镜像同步任务配置到 ORM 跳过 (%s/%s): %s",
+            record_task_mirror_write_failure()
+            logger.warning(
+                "镜像同步任务配置到 ORM 失败 (%s/%s): %s",
                 account_name,
                 task_name,
                 exc,
@@ -124,8 +171,9 @@ class PersistenceBridge:
 
             return int(self._run_with_table_ensure(_do))
         except Exception as exc:
-            logger.debug(
-                "镜像删除任务 ORM 记录跳过 (%s/%s): %s",
+            record_task_mirror_delete_failure()
+            logger.warning(
+                "镜像删除任务 ORM 记录失败 (%s/%s): %s",
                 account_name,
                 task_name,
                 exc,
@@ -198,8 +246,9 @@ class PersistenceBridge:
 
             return int(self._run_with_table_ensure(_do))
         except Exception as exc:
-            logger.debug(
-                "镜像清理任务历史 ORM 记录跳过 (%s/%s): %s",
+            record_task_mirror_history_clear_failure()
+            logger.warning(
+                "镜像清理任务历史 ORM 记录失败 (%s/%s): %s",
                 account_name,
                 task_name,
                 exc,
@@ -333,22 +382,62 @@ class PersistenceBridge:
         task_name: str,
         json_config: Dict[str, Any],
     ) -> Dict[str, Any]:
-        """零副作用影子比对 JSON 配置与 TaskRepository 记录的关键索引字段。"""
+        """零副作用影子比对 JSON 配置与 TaskRepository 记录的索引字段及 config_json 哈希。"""
         expected = extract_task_orm_fields(json_config)
-        factory = self._get_session_factory()
-        with UnitOfWork(factory) as uow:
-            row = uow.tasks.get_by_key(account_name, task_name)
-            if row is None:
-                return {"matched": False, "reason": "missing_in_orm"}
-            diffs: Dict[str, Any] = {}
-            for key in ("is_wildcard", "cron_expr", "random_window", "enabled"):
-                actual_val = getattr(row, key)
-                if actual_val != expected[key]:
-                    diffs[key] = {"json": expected[key], "orm": actual_val}
+        expected_hash = _canonical_config_hash(json_config)
+        try:
+            factory = self._get_session_factory()
+            with UnitOfWork(factory) as uow:
+                row = uow.tasks.get_by_key(account_name, task_name)
+                if row is None:
+                    return {"matched": False, "reason": "missing_in_orm"}
+                diffs: Dict[str, Any] = {}
+                for key in ("is_wildcard", "cron_expr", "random_window", "enabled"):
+                    actual_val = getattr(row, key)
+                    if actual_val != expected[key]:
+                        diffs[key] = {"json": expected[key], "orm": actual_val}
+                orm_dict = _parse_stored_config(getattr(row, "config_json", None))
+                orm_hash = (
+                    _canonical_config_hash(orm_dict) if orm_dict is not None else None
+                )
+                if orm_hash != expected_hash:
+                    # 兼容传入 SignTaskService.get_task() 归一化视图的调用方
+                    is_task_view = (
+                        orm_dict is not None
+                        and "name" in json_config
+                        and "last_run_account_name" in json_config
+                        and "name" not in orm_dict
+                    )
+                    # get_task() 在 config.json 无 last_run 时会从历史文件动态补全视图字段
+                    include_last_run = bool(
+                        orm_dict is not None and "last_run" in orm_dict
+                    )
+                    if not (
+                        is_task_view
+                        and _canonical_task_view_hash(
+                            json_config, include_last_run=include_last_run
+                        )
+                        == _canonical_task_view_hash(
+                            orm_dict, include_last_run=include_last_run
+                        )
+                    ):
+                        diffs["config_hash"] = {"json": expected_hash, "orm": orm_hash}
+                return {
+                    "matched": len(diffs) == 0,
+                    "revision": row.revision,
+                    "diffs": diffs,
+                }
+        except Exception as exc:
+            logger.warning(
+                "影子比对任务配置失败 (%s/%s): %s",
+                account_name,
+                task_name,
+                type(exc).__name__,
+            )
             return {
-                "matched": len(diffs) == 0,
-                "revision": row.revision,
-                "diffs": diffs,
+                "matched": False,
+                "reason": "orm_unavailable",
+                "error_type": type(exc).__name__,
             }
 
 

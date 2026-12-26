@@ -1267,6 +1267,14 @@ class SignTaskCrudMixin:
                             account_name,
                             exc,
                         )
+                    else:
+                        from backend.infrastructure.persistence import (
+                            get_persistence_bridge,
+                        )
+
+                        get_persistence_bridge().sync_task_config(
+                            account_name, task_name, config
+                        )
                 else:
                     # 剥离后无真实账号：该副本已失去存在意义，直接删除
                     try:
@@ -1277,6 +1285,14 @@ class SignTaskCrudMixin:
                             account_name,
                             task_name,
                             exc,
+                        )
+                    else:
+                        from backend.infrastructure.persistence import (
+                            get_persistence_bridge,
+                        )
+
+                        get_persistence_bridge().delete_task_config(
+                            account_name, task_name
                         )
 
     def _wildcard_delete_verified(

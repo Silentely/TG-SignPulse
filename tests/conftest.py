@@ -301,9 +301,10 @@ def isolated_env(
     monkeypatch.setenv("APP_SECRET_KEY", "test-secret-key-0123456789abcdef")
     monkeypatch.setenv("TG_API_ID", "12345")
     monkeypatch.setenv("TG_API_HASH", "test-api-hash")
-    # TestClient lifespan 会启动队列 Worker；内存测试库上持续轮询会干扰鉴权/写入用例。
-    # 队列接线由 test_execution_queue_runtime.py 显式启动验证。
+    # TestClient lifespan 会启动队列 Worker 与启动对账线程；内存测试库上后台并发
+    # 访问同一 StaticPool 连接会干扰鉴权/写入用例。相关路径由专门单测显式开启验证。
     monkeypatch.setenv("APP_EXECUTION_QUEUE_ENABLED", "false")
+    monkeypatch.setenv("APP_TASK_MIRROR_STARTUP_RECONCILE", "false")
     try:
         yield temp_data_dir
     finally:
@@ -321,9 +322,10 @@ def no_external_telegram(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SIGN_TASK_FORCE_IN_MEMORY", "1")
     monkeypatch.setenv("SIGN_TASK_EXECUTION_TIMEOUT", "5")
     monkeypatch.setenv("AI_REQUEST_TIMEOUT", "5")
-    # 测试中拉长内存检查间隔，避免干扰 lifespan 相关用例
+    # 测试中拉长内存检查间隔、默认关闭启动镜像对账，避免干扰 lifespan 与内存库用例
     monkeypatch.setenv("MEMORY_CHECK_INTERVAL_S", "3600")
     monkeypatch.setenv("MEMORY_THRESHOLD_MB", "8192")
+    monkeypatch.setenv("APP_TASK_MIRROR_STARTUP_RECONCILE", "false")
     os.environ.setdefault("OPENAI_API_KEY", "test-openai-key")
     os.environ.setdefault("APP_SECRET_KEY", "test-secret-key-0123456789abcdef")
 

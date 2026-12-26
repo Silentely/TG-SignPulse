@@ -316,6 +316,14 @@ def sync_template_to_tasks(
                     continue
                 write_json_atomic(config_file, merged)
 
+            effective_account = account_name or str(merged.get("account_name") or "")
+            if effective_account:
+                from backend.infrastructure.persistence import get_persistence_bridge
+
+                get_persistence_bridge().sync_task_config(
+                    effective_account, task_name, merged
+                )
+
             synced.append({"name": task_name, "account_name": account_name})
             if any(config.get(k) != merged.get(k) for k in schedule_keys):
                 if (

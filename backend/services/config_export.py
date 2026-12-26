@@ -128,7 +128,11 @@ class ConfigExportMixin:
         )
 
     def import_all_configs(
-        self, json_str: str, overwrite: bool = False
+        self,
+        json_str: str,
+        overwrite: bool = False,
+        *,
+        _invalidate_cache: bool = True,
     ) -> Dict[str, Any]:
         """
         导入所有配置。
@@ -191,7 +195,9 @@ class ConfigExportMixin:
                 config = _drop_masked_secret_fields(config)
 
                 try:
-                    if self.save_sign_config(task_name, config):
+                    if self.save_sign_config(
+                        task_name, config, _invalidate_cache=False
+                    ):
                         result["signs_imported"] += 1
                     else:
                         result["errors"].append(
@@ -202,6 +208,9 @@ class ConfigExportMixin:
                     result["errors"].append(
                         f"Failed to import sign task {task_name}: {exc}"
                     )
+
+            if _invalidate_cache and result["signs_imported"] > 0:
+                self._invalidate_sign_task_cache_best_effort()
 
             # 导入监控任务
             for task_name, config in monitors.items():

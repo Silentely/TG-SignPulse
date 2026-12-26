@@ -238,6 +238,9 @@ def get_runtime_diagnostics(
     from backend.core.database import get_session_local
     from backend.infrastructure.persistence.uow import UnitOfWork
     from backend.services.flood_backoff import get_flood_backoff_manager
+    from backend.services.persistence_diagnostics import (
+        persistence_diagnostics_snapshot,
+    )
     from backend.services.sign_history_events import delivery_snapshot
     from backend.services.sign_task_history_diagnostics import (
         history_diagnostics_snapshot,
@@ -303,6 +306,7 @@ def get_runtime_diagnostics(
             "sign_history": delivery_snapshot(),
         },
         "history": history_diagnostics_snapshot(),
+        "task_mirror": persistence_diagnostics_snapshot(),
         "plugins": {
             "registered": len(plugins),
             "disabled": sum(not meta.enabled for meta in plugins.values()),

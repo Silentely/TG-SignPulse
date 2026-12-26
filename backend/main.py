@@ -675,6 +675,29 @@ async def on_startup() -> None:
     )
 
 
+def _is_startup_task_mirror_reconcile_enabled() -> bool:
+    """读取启动任务镜像只读对账开关（默认开启，显式设为 false/0/no/off 关闭）。"""
+    raw = (
+        str(os.getenv("APP_TASK_MIRROR_STARTUP_RECONCILE", "true") or "")
+        .strip()
+        .lower()
+    )
+    if not raw:
+        return True
+    return raw not in {"0", "false", "no", "off"}
+
+
+async def _run_startup_task_mirror_reconcile() -> None:
+    """启动后 best-effort 只读对账任务配置镜像，失败仅 warning 不影响就绪状态。"""
+    reconcile_logger = logging.getLogger("backend.persistence.reconcile")
+    try:
+        from backend.services.task_mirror_reconcile import reconcile_task_mirror
+
+        await asyncio.to_thread(reconcile_task_mirror, apply=False)
+    except Exception as exc:
+        reconcile_logger.warning("启动任务镜像只读对账失败（忽略）: %s", exc)
+
+
 async def _post_startup() -> None:
     startup_logger = logging.getLogger("backend.startup")
     app.state.ready = False
@@ -715,6 +738,19 @@ async def _post_startup() -> None:
             components["scheduler_sync"] = "failed"
             errors["scheduler_sync"] = f"{type(exc).__name__}: {exc}"
             startup_logger.exception("Delayed scheduler sync failed: %s", exc)
+
+        # 启动后 best-effort 只读对账任务配置镜像：后台执行，不阻塞就绪，不影响组件状态
+        if _is_startup_task_mirror_reconcile_enabled():
+            try:
+                app.state.mirror_reconcile_task = create_logged_task(
+                    _run_startup_task_mirror_reconcile(),
+                    logger=logging.getLogger("backend.persistence.reconcile"),
+                    description="startup task mirror reconcile",
+                )
+            except Exception as exc:
+                startup_logger.warning("调度启动任务镜像对账失败（忽略）: %s", exc)
+        else:
+            app.state.mirror_reconcile_task = None
 
         try:
             from backend.services.keyword_monitor import get_keyword_monitor_service
@@ -871,12 +907,18 @@ async def _memory_monitor_loop() -> None:
 async def on_shutdown() -> None:
     log = logging.getLogger("backend.shutdown")
     try:
-        for task_attr in ("startup_task", "catch_up_task", "memory_monitor_task"):
+        for task_attr in (
+            "startup_task",
+            "catch_up_task",
+            "mirror_reconcile_task",
+            "memory_monitor_task",
+        ):
             bg_task = getattr(app.state, task_attr, None)
             if bg_task is not None and not bg_task.done():
                 bg_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await bg_task
+            setattr(app.state, task_attr, None)
 
         # 先静默所有签到任务生产者，再排空进行中的任务，避免 drain 快照后又出现新任务。
         sign_task_service = None

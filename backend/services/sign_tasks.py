@@ -719,16 +719,23 @@ class SignTaskService(SignTaskCrudMixin):
                         )
                         if not isinstance(names, list) or "*" not in names:
                             break
+                        expanded_config = {**source, "account_name": acc}
                         try:
-                            write_json_atomic(
-                                config_path, {**source, "account_name": acc}
-                            )
+                            write_json_atomic(config_path, expanded_config)
                         except Exception as exc:
                             _service_logger.warning(
                                 "为账号 %s 写入通配任务配置失败: %s (%s)",
                                 acc,
                                 config_path.parent,
                                 exc,
+                            )
+                        else:
+                            from backend.infrastructure.persistence import (
+                                get_persistence_bridge,
+                            )
+
+                            get_persistence_bridge().sync_task_config(
+                                acc, task_name, expanded_config
                             )
 
         self._refresh_tasks_cache_after_write()
@@ -974,6 +981,7 @@ class SignTaskService(SignTaskCrudMixin):
         if task_dir is not None:
             config_file = task_dir / "config.json"
             if config_file.exists():
+                written_config: Optional[Dict[str, Any]] = None
                 try:
                     with path_write_lock(config_file):
                         config = read_json_safe(config_file, default=None)
@@ -983,6 +991,7 @@ class SignTaskService(SignTaskCrudMixin):
                             else:
                                 config.pop("last_run", None)
                             write_json_atomic(config_file, config)
+                            written_config = config
                 except Exception as exc:
                     from backend.services.sign_task_history_diagnostics import (
                         record_last_run_write_failure,
@@ -992,6 +1001,24 @@ class SignTaskService(SignTaskCrudMixin):
                     _service_logger.warning(
                         "回写任务元数据 last_run 失败: %s (%s)", config_file, exc
                     )
+                if written_config is not None:
+                    effective_account = (
+                        account_name
+                        or str(written_config.get("account_name") or "")
+                        or (
+                            task_dir.parent.name
+                            if task_dir.parent != self.signs_dir
+                            else ""
+                        )
+                    )
+                    if effective_account:
+                        from backend.infrastructure.persistence import (
+                            get_persistence_bridge,
+                        )
+
+                        get_persistence_bridge().sync_task_config(
+                            effective_account, task_name, written_config
+                        )
 
         cached_tasks = self._tasks_cache
         if cached_tasks is not None:
@@ -1024,12 +1051,31 @@ class SignTaskService(SignTaskCrudMixin):
         if not config_file.exists():
             return
 
+        updated_config: Optional[Dict[str, Any]] = None
         try:
             from backend.services.sign_task_history_io import clear_last_run_metadata
 
-            clear_last_run_metadata(config_file)
+            with path_write_lock(config_file):
+                if clear_last_run_metadata(config_file):
+                    updated_config = read_json_safe(config_file, default=None)
         except Exception as exc:
             _service_logger.debug("清理 last_run 元数据失败: %s (%s)", config_file, exc)
+            return
+
+        if isinstance(updated_config, dict):
+            effective_account = (
+                account_name
+                or str(updated_config.get("account_name") or "")
+                or (task_dir.parent.name if task_dir.parent != self.signs_dir else "")
+            )
+            if effective_account:
+                from backend.infrastructure.persistence import (
+                    get_persistence_bridge,
+                )
+
+                get_persistence_bridge().sync_task_config(
+                    effective_account, task_name, updated_config
+                )
 
     def _get_last_run_info(
         self, task_dir: Path, account_name: str = ""

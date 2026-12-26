@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import logging
+import shutil
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from backend.services.config_common import (
     _EXPORT_MASK,
@@ -13,6 +15,8 @@ from backend.services.config_common import (
 )
 from backend.services.sign_task_config_inspect import validate_chats_regex_safety
 from backend.utils.names import validate_storage_name
+
+_logger = logging.getLogger("backend.services.config_sign_task")
 
 
 class SignTaskConfigMixin:
@@ -85,7 +89,94 @@ class SignTaskConfigMixin:
 
         return self._read_json_file(config_file)
 
-    def save_sign_config(self, task_name: str, config: Dict) -> bool:
+    @staticmethod
+    def _clear_wildcard_tombstone_best_effort(
+        account_name: str, task_name: str
+    ) -> None:
+        if not account_name or not task_name:
+            return
+        try:
+            from backend.services.sign_tasks import get_sign_task_service
+
+            get_sign_task_service().clear_wildcard_removed(account_name, task_name)
+        except Exception as exc:
+            _logger.warning(
+                "保存配置后清除通配墓碑失败 (%s/%s): %s",
+                account_name,
+                task_name,
+                exc,
+            )
+
+    @staticmethod
+    def _record_wildcard_tombstone_best_effort(
+        account_name: str, task_name: str
+    ) -> None:
+        if not account_name or not task_name:
+            return
+        try:
+            from backend.services.sign_tasks import get_sign_task_service
+
+            get_sign_task_service().record_wildcard_removed(account_name, task_name)
+        except Exception as exc:
+            _logger.warning(
+                "删除配置前写入通配墓碑失败 (%s/%s): %s",
+                account_name,
+                task_name,
+                exc,
+            )
+
+    @staticmethod
+    def _sync_task_mirror_best_effort(
+        account_name: str, task_name: str, config: Dict[str, Any]
+    ) -> None:
+        if not account_name or not task_name:
+            return
+        try:
+            from backend.infrastructure.persistence import get_persistence_bridge
+
+            get_persistence_bridge().sync_task_config(account_name, task_name, config)
+        except Exception as exc:
+            _logger.warning(
+                "保存配置后同步任务镜像失败 (%s/%s): %s",
+                account_name,
+                task_name,
+                exc,
+            )
+
+    @staticmethod
+    def _delete_task_mirror_best_effort(account_name: str, task_name: str) -> None:
+        if not account_name or not task_name:
+            return
+        try:
+            from backend.infrastructure.persistence import get_persistence_bridge
+
+            get_persistence_bridge().delete_task_config(account_name, task_name)
+        except Exception as exc:
+            _logger.warning(
+                "删除配置后移除任务镜像失败 (%s/%s): %s",
+                account_name,
+                task_name,
+                exc,
+            )
+
+    @staticmethod
+    def _invalidate_sign_task_cache_best_effort(
+        account_name: Optional[str] = None,
+    ) -> None:
+        try:
+            from backend.services.sign_tasks import get_sign_task_service
+
+            svc = get_sign_task_service()
+            if account_name:
+                svc.invalidate_tasks_cache(account_name=account_name)
+            else:
+                svc.invalidate_tasks_cache()
+        except Exception as exc:
+            _logger.debug("失效签到任务缓存失败: %s", exc)
+
+    def save_sign_config(
+        self, task_name: str, config: Dict, *, _invalidate_cache: bool = True
+    ) -> bool:
         """
         保存签到任务配置
 
@@ -96,8 +187,13 @@ class SignTaskConfigMixin:
         Returns:
             是否成功保存
         """
+        from backend.services.task_config_io import (
+            locked_task_paths,
+            task_group_write_lock,
+        )
+
         task_name = validate_storage_name(task_name, field_name="task_name")
-        account_name = config.get("account_name", "")
+        account_name = str(config.get("account_name") or "").strip()
 
         if account_name:
             account_name = validate_storage_name(
@@ -109,13 +205,27 @@ class SignTaskConfigMixin:
             # 兼容旧版或无账号: signs/task
             task_dir = self.signs_dir / task_name
 
-        task_dir.mkdir(parents=True, exist_ok=True)
         config_file = task_dir / "config.json"
 
-        return self._write_json_file(config_file, config)
+        with task_group_write_lock(self.signs_dir, task_name):
+            with locked_task_paths([config_file]):
+                task_dir.mkdir(parents=True, exist_ok=True)
+                if not self._write_json_file(config_file, config):
+                    return False
+                if account_name:
+                    self._clear_wildcard_tombstone_best_effort(account_name, task_name)
+                    self._sync_task_mirror_best_effort(account_name, task_name, config)
+
+        if _invalidate_cache:
+            self._invalidate_sign_task_cache_best_effort(account_name or None)
+        return True
 
     def delete_sign_config(
-        self, task_name: str, account_name: Optional[str] = None
+        self,
+        task_name: str,
+        account_name: Optional[str] = None,
+        *,
+        _invalidate_cache: bool = True,
     ) -> bool:
         """
         删除签到任务配置
@@ -127,45 +237,71 @@ class SignTaskConfigMixin:
         Returns:
             是否成功删除
         """
+        from backend.services.task_config_io import (
+            locked_task_paths,
+            task_group_write_lock,
+        )
+
         task_name = validate_storage_name(task_name, field_name="task_name")
         if account_name:
             account_name = validate_storage_name(
                 account_name, field_name="account_name"
             )
-            task_dir = self.signs_dir / account_name / task_name
-            if not task_dir.exists():
-                return False
-        else:
-            matches = self._find_sign_task_dirs(task_name)
-            if not matches:
-                return False
-            if len(matches) > 1:
-                raise ValueError(
-                    f"任务 {task_name} 存在于多个账号中，请指定 account_name"
-                )
-            task_dir = matches[0]
 
-        try:
-            # 删除配置文件
+        resolved_account = account_name or ""
+        with task_group_write_lock(self.signs_dir, task_name):
+            if account_name:
+                task_dir = self.signs_dir / account_name / task_name
+                if not task_dir.exists():
+                    return False
+            else:
+                matches = self._find_sign_task_dirs(task_name)
+                if not matches:
+                    return False
+                if len(matches) > 1:
+                    raise ValueError(
+                        f"任务 {task_name} 存在于多个账号中，请指定 account_name"
+                    )
+                task_dir = matches[0]
+                if task_dir.parent != self.signs_dir:
+                    resolved_account = task_dir.parent.name
+
             config_file = task_dir / "config.json"
-            if config_file.exists():
-                config_file.unlink()
+            with locked_task_paths([config_file]):
+                if not resolved_account and config_file.exists():
+                    existing_cfg = self._read_json_file(config_file)
+                    if isinstance(existing_cfg, dict):
+                        resolved_account = str(
+                            existing_cfg.get("account_name") or ""
+                        ).strip()
 
-            # 删除签到记录文件
-            record_file = task_dir / "sign_record.json"
-            if record_file.exists():
-                record_file.unlink()
+                if resolved_account:
+                    # 墓碑先于目录删除写入，防止通配刷新复活已删任务
+                    self._record_wildcard_tombstone_best_effort(
+                        resolved_account, task_name
+                    )
 
-            # 删除目录
-            # 注意：如果是嵌套结构，这里只删除了任务目录，没有删除可能变空的账号目录
-            # 这通常是可以接受的，或者我们可以检查父目录是否为空并删除
-            import shutil
+                try:
+                    # 删除配置文件
+                    if config_file.exists():
+                        config_file.unlink()
 
-            shutil.rmtree(task_dir)
+                    # 删除签到记录文件
+                    record_file = task_dir / "sign_record.json"
+                    if record_file.exists():
+                        record_file.unlink()
 
-            return True
-        except OSError:
-            return False
+                    # 删除目录
+                    shutil.rmtree(task_dir)
+                except OSError:
+                    return False
+
+                if resolved_account:
+                    self._delete_task_mirror_best_effort(resolved_account, task_name)
+
+        if _invalidate_cache:
+            self._invalidate_sign_task_cache_best_effort(resolved_account or None)
+        return True
 
     def export_sign_task(
         self, task_name: str, account_name: Optional[str] = None
@@ -229,6 +365,8 @@ class SignTaskConfigMixin:
         json_str: str,
         task_name: Optional[str] = None,
         account_name: Optional[str] = None,
+        *,
+        _invalidate_cache: bool = True,
     ) -> Optional[str]:
         """导入签到任务，返回规范化后的落盘名称或 None。"""
         try:
@@ -259,7 +397,9 @@ class SignTaskConfigMixin:
             if isinstance(chats, list):
                 validate_chats_regex_safety(chats)
 
-            saved = self.save_sign_config(final_task_name, config)
+            saved = self.save_sign_config(
+                final_task_name, config, _invalidate_cache=_invalidate_cache
+            )
             return final_task_name if saved else None
 
         # ValueError（非法任务名 / 账号名 / 高风险正则）不在此处吞掉，
