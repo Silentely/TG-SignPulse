@@ -106,6 +106,7 @@ class TelegramGateway:
     async def invalidate_account(self, account_name: str) -> int:
         self.peer_resolver.invalidate(account_name)
         count = await self.sessions.invalidate_account(account_name)
+        self.rate_limiter.invalidate_account(account_name)
         await self.dispatcher.dispatch_session_invalidated(
             account_name, reason="account_invalidated"
         )

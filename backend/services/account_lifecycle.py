@@ -338,6 +338,17 @@ async def apply_account_change_plan(
                         scheduler.remove_job(job_id)
             await monitor.stop()
             await close_client_by_name(plan.old_name, workdir=telegram.session_dir)
+            try:
+                from tg_signer.core.gateway.runtime import invalidate_gateway_account
+
+                await invalidate_gateway_account(plan.old_name)
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "Gateway 账号运行态回收失败（忽略不阻断 %s）: account=%s error=%s",
+                    plan.operation,
+                    plan.old_name,
+                    exc,
+                )
             assert_account_idle(tasks, plan.old_name)
             # Closing a WAL-backed Telegram session can remove -wal/-shm
             # sidecars. Re-inventory after closing the client before moving or

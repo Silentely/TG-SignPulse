@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import time
 from dataclasses import dataclass, field
@@ -165,11 +164,9 @@ class TaskSupervisor:
         for task in pending:
             task.cancel()
 
-        with contextlib.suppress(asyncio.TimeoutError):
-            await asyncio.wait_for(
-                asyncio.gather(*pending, return_exceptions=True),
-                timeout=timeout,
-            )
+        # 使用 asyncio.wait 而非 wait_for(gather)：即使个别任务延迟或屏蔽取消，
+        # 也在 timeout 到期后立即返回，避免停机被无限阻塞。
+        await asyncio.wait(pending, timeout=timeout)
 
         still_running = sum(1 for task in pending if not task.done())
         return {"cancelled": len(pending), "remaining": still_running}

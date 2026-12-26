@@ -1076,6 +1076,16 @@ class TelegramAccountsMixin:
             await close_client_by_name(account_name, workdir=self.session_dir)
         except Exception as exc:
             logger.debug("关闭 Account Client 失败: %s", exc)
+        try:
+            from tg_signer.core.gateway.runtime import invalidate_gateway_account
+
+            await invalidate_gateway_account(account_name)
+        except Exception as exc:
+            logger.warning(
+                "Gateway 账号运行态回收失败（忽略不阻断删除）: account=%s error=%s",
+                account_name,
+                exc,
+            )
 
         session_files = [
             self.session_dir / f"{account_name}{suffix}"

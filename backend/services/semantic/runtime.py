@@ -45,9 +45,25 @@ class SemanticRuntime:
         self._running = False
 
     def _track_close_service(self, service: SemanticService) -> None:
-        task = asyncio.create_task(service.close())
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(service.close(), name="semantic-service-close")
         self._closing_tasks.add(task)
-        task.add_done_callback(self._closing_tasks.discard)
+
+        def _on_close_done(done: asyncio.Task[Any]) -> None:
+            self._closing_tasks.discard(done)
+            if done.cancelled():
+                return
+            try:
+                exc = done.exception()
+            except asyncio.CancelledError:
+                return
+            if exc is not None:
+                logger.debug("SemanticService 后台关闭失败: %s", exc)
+
+        task.add_done_callback(_on_close_done)
 
     def _ensure_service(self) -> SemanticService | None:
         cfg = self.config_store.load()
@@ -236,22 +252,28 @@ class SemanticRuntime:
         if self._running:
             return
         self._running = True
-        for _ in range(num_workers):
-            self._workers.append(asyncio.create_task(self._worker_loop()))
+        for idx in range(num_workers):
+            self._workers.append(
+                asyncio.create_task(self._worker_loop(), name=f"semantic-worker-{idx}")
+            )
 
     async def close(self) -> None:
         self._running = False
-        for w in self._workers:
-            w.cancel()
-        if self._workers:
-            await asyncio.gather(*self._workers, return_exceptions=True)
+        workers = list(self._workers)
         self._workers.clear()
-        if self._closing_tasks:
-            await asyncio.gather(*list(self._closing_tasks), return_exceptions=True)
+        for w in workers:
+            if not w.done():
+                w.cancel()
+        if workers:
+            await asyncio.gather(*workers, return_exceptions=True)
+        while self._closing_tasks:
+            pending_closes = list(self._closing_tasks)
             self._closing_tasks.clear()
+            await asyncio.gather(*pending_closes, return_exceptions=True)
         if self._service:
-            await self._service.close()
+            svc = self._service
             self._service = None
+            await svc.close()
 
 
 _GLOBAL_RUNTIME: SemanticRuntime | None = None
@@ -278,6 +300,19 @@ def get_semantic_runtime(workdir: Path | None = None) -> SemanticRuntime:
 
 def get_active_semantic_runtime() -> SemanticRuntime | None:
     return _GLOBAL_RUNTIME
+
+
+async def close_all_semantic_runtimes() -> None:
+    """停机时排空并关闭所有已创建的 SemanticRuntime 实例。"""
+    with _RUNTIME_REGISTRY_LOCK:
+        runtimes = list(_RUNTIMES_BY_WORKDIR.values())
+        if _GLOBAL_RUNTIME is not None and _GLOBAL_RUNTIME not in runtimes:
+            runtimes.append(_GLOBAL_RUNTIME)
+    for runtime in runtimes:
+        try:
+            await runtime.close()
+        except Exception:
+            logger.debug("关闭 SemanticRuntime 失败", exc_info=True)
 
 
 # 自动向 tg_signer 核心层注册当前适配器实现，保障单向依赖

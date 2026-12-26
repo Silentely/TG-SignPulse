@@ -209,6 +209,7 @@ def test_sqlite_lock_is_measured_without_swallowing_error(isolated_env, monkeypa
 @pytest.mark.asyncio
 async def test_history_backpressure_is_visible_in_aggregate():
     from backend.services.sign_history_events import (
+        HISTORY_SUBSCRIBER_MAX,
         delivery_snapshot,
         publish_sign_history,
         reset_for_tests,
@@ -224,6 +225,7 @@ async def test_history_backpressure_is_visible_in_aggregate():
         await asyncio.sleep(0)
         assert delivery_snapshot() == {
             "subscribers": 1,
+            "max_subscribers": HISTORY_SUBSCRIBER_MAX,
             "backlog": queue.maxsize,
             "dropped_events": 3,
         }

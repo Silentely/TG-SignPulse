@@ -116,6 +116,29 @@ def create_logged_task(
     return task
 
 
+def spawn_logged_task(
+    awaitable: Awaitable[Any],
+    *,
+    name: str | None = None,
+    group: str = "default",
+    replace_existing: bool = False,
+    logger: logging.Logger | None = None,
+    on_done: Callable[[asyncio.Task[Any]], None] | None = None,
+) -> asyncio.Task[Any]:
+    """通过 Runtime TaskSupervisor 启动受监督后台任务（停机阶段显式拒绝）。"""
+    from tg_signer.runtime import get_runtime_context
+
+    supervisor = get_runtime_context().supervisor
+    return supervisor.spawn(
+        awaitable,
+        name=name,
+        group=group,
+        replace_existing=replace_existing,
+        on_done=on_done,
+        task_logger=logger,
+    )
+
+
 async def run_in_thread(
     func: Callable[..., Any],
     *args: Any,

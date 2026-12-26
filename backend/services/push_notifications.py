@@ -81,6 +81,31 @@ _shared_http_client_loop: Optional[asyncio.AbstractEventLoop] = None
 _shared_tg_client: Optional[httpx.AsyncClient] = None
 _shared_tg_client_proxy: Optional[str] = None
 _shared_tg_client_loop: Optional[asyncio.AbstractEventLoop] = None
+_pending_close_tasks: set[asyncio.Task[Any]] = set()
+
+
+def _schedule_client_aclose(
+    client: httpx.AsyncClient, loop: asyncio.AbstractEventLoop
+) -> None:
+    """在同一事件循环内受跟踪地关闭被替换的共享 HTTP 客户端。"""
+    try:
+        task = loop.create_task(client.aclose(), name="push-http-aclose")
+    except Exception:
+        return
+    _pending_close_tasks.add(task)
+
+    def _on_done(done: asyncio.Task[Any]) -> None:
+        _pending_close_tasks.discard(done)
+        if done.cancelled():
+            return
+        try:
+            exc = done.exception()
+        except asyncio.CancelledError:
+            return
+        if exc is not None:
+            logger.debug("后台关闭推送共享 HTTP 客户端失败: %s", exc)
+
+    task.add_done_callback(_on_done)
 
 
 def _get_shared_http_client() -> httpx.AsyncClient:
@@ -113,11 +138,13 @@ def _get_shared_telegram_client(proxy_url: Optional[str] = None) -> httpx.AsyncC
         or _shared_tg_client_loop is not loop
         or _shared_tg_client_proxy != proxy_url
     ):
-        if client is not None and not getattr(client, "is_closed", True):
-            try:
-                loop.create_task(client.aclose())
-            except Exception:
-                pass
+        # 仅在同事件循环代理变更时调度受跟踪关闭；跨 loop 替换不操作旧 loop transport
+        if (
+            client is not None
+            and not getattr(client, "is_closed", True)
+            and _shared_tg_client_loop is loop
+        ):
+            _schedule_client_aclose(client, loop)
         client = httpx.AsyncClient(
             proxy=proxy_url,
             timeout=_PUSH_HTTP_TIMEOUT,
@@ -129,8 +156,8 @@ def _get_shared_telegram_client(proxy_url: Optional[str] = None) -> httpx.AsyncC
     return client
 
 
-async def close_shared_http_client() -> None:
-    """进程关闭时释放共享连接池（backend.main.on_shutdown 调用）。"""
+async def close_shared_http_client(timeout: float = 3.0) -> None:
+    """进程关闭时释放共享连接池并排空挂起的 aclose 任务（backend.main.on_shutdown 调用）。"""
     global _shared_http_client, _shared_http_client_loop
     global _shared_tg_client, _shared_tg_client_proxy, _shared_tg_client_loop
 
@@ -145,6 +172,31 @@ async def close_shared_http_client() -> None:
     _shared_tg_client = None
     _shared_tg_client_proxy = None
     _shared_tg_client_loop = None
+
+    try:
+        current_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        current_loop = None
+
+    pending = [
+        t
+        for t in list(_pending_close_tasks)
+        if not t.done() and (current_loop is None or t.get_loop() is current_loop)
+    ]
+    if pending:
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(*pending, return_exceptions=True),
+                timeout=max(0.1, float(timeout)),
+            )
+        except asyncio.TimeoutError:
+            for t in pending:
+                if not t.done():
+                    t.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+    for t in list(_pending_close_tasks):
+        if t.done():
+            _pending_close_tasks.discard(t)
 
 
 def _html_escape(value: Any) -> str:

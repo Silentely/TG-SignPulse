@@ -430,6 +430,30 @@ class GatewayRuntime:
             return await callback()
         return await binding.execute_write_raw(callback)
 
+    async def invalidate_account(self, account_name: str) -> int:
+        """回收指定账号在 Gateway 中的绑定、Actor、Peer 缓存与限频状态。
+
+        仅在临界区内摘除绑定表，释放锁后再执行 binding.release 与 gateway.invalidate_account，
+        避免在持有 Runtime._lock 时等待 Actor/_connect_lock 造成锁序冲突。
+        """
+        released_bindings: list[GatewayBinding] = []
+        async with self._critical_section():
+            for client_key, binding in list(self._bindings.items()):
+                if binding.actor.account_name == account_name:
+                    self._bindings.pop(client_key, None)
+                    released_bindings.append(binding)
+            for actor_key, binding in list(self._by_actor.items()):
+                if binding.actor.account_name == account_name:
+                    self._by_actor.pop(actor_key, None)
+
+        for binding in released_bindings:
+            try:
+                await binding.release()
+            except Exception:  # noqa: BLE001 - best-effort 清理不阻断回收
+                logger.debug("Gateway 账号回收释放绑定失败", exc_info=True)
+
+        return await self.gateway.invalidate_account(account_name)
+
     def health_snapshot(self):
         return self.gateway.health_snapshot()
 
@@ -471,6 +495,20 @@ async def release_gateway_client(client: Any) -> None:
     runtime = _RUNTIMES.get(loop)
     if runtime is not None:
         await runtime.release_client(client)
+
+
+async def invalidate_gateway_account(account_name: str) -> int:
+    """账号删除/改名时回收当前事件循环 Gateway 运行时中的账号状态；未初始化时静默返回 0。"""
+    if not account_name or not _RUNTIMES:
+        return 0
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return 0
+    runtime = _RUNTIMES.get(loop)
+    if runtime is None:
+        return 0
+    return await runtime.invalidate_account(account_name)
 
 
 async def shutdown_gateway_runtime() -> None:

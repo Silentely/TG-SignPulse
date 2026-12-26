@@ -244,16 +244,22 @@ class TelegramChatOpsWorker:
             from tg_signer.runtime import get_runtime_context
 
             supervisor = get_runtime_context().supervisor
-            if not supervisor.is_closing:
-                bg_task = supervisor.spawn(
-                    svc.run_task_with_logs(acc_name, target_task),
-                    group="chatops_runs",
-                    task_logger=logger,
+            if supervisor.is_closing:
+                logger.warning(
+                    "拒绝在停机阶段通过 ChatOps 触发任务: task=%s account=%s",
+                    target_task,
+                    acc_name,
                 )
-            else:
-                bg_task = asyncio.create_task(
-                    svc.run_task_with_logs(acc_name, target_task)
+                reply = "⚠️ 服务正在关闭，暂不接受新的任务执行请求。"
+                await send_telegram_bot_message(
+                    bot_token=bot_token, chat_id=chat_id, text=reply, parse_mode="HTML"
                 )
+                return
+            bg_task = supervisor.spawn(
+                svc.run_task_with_logs(acc_name, target_task),
+                group="chatops_runs",
+                task_logger=logger,
+            )
             self._background_tasks.add(bg_task)
             bg_task.add_done_callback(self._on_background_task_done)
 
@@ -473,20 +479,21 @@ class TelegramChatOpsWorker:
     def start(self) -> None:
         if self._running:
             return
-        self._running = True
         from tg_signer.runtime import get_runtime_context
 
         supervisor = get_runtime_context().supervisor
-        if not supervisor.is_closing:
-            self._task = supervisor.spawn(
-                self._poll_loop(),
-                name="chatops-poll-loop",
-                group="chatops",
-                replace_existing=True,
-                task_logger=logger,
-            )
-        else:
-            self._task = asyncio.create_task(self._poll_loop())
+        if supervisor.is_closing:
+            msg = "TaskSupervisor is shutting down; cannot start ChatOps worker"
+            logger.warning(msg)
+            raise RuntimeError(msg)
+        self._running = True
+        self._task = supervisor.spawn(
+            self._poll_loop(),
+            name="chatops-poll-loop",
+            group="chatops",
+            replace_existing=True,
+            task_logger=logger,
+        )
         logger.info("Telegram ChatOps 服务已启动")
 
     async def stop(self, timeout: float = 15.0) -> None:

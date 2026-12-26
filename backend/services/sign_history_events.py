@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import threading
 from typing import Any, Dict, Optional, Set
 
@@ -21,6 +22,27 @@ logger = logging.getLogger("backend.sign_history_events")
 
 # 每个订阅者队列容量；满则丢最旧
 _QUEUE_MAXSIZE = 64
+
+# 进程内 SSE 订阅者全局上限（现网为单人/小团队面板，常驻标签页通常个位数，
+# 默认 64 留足余量并防止异常重连风暴无限增长）；可通过 SIGN_HISTORY_MAX_SUBSCRIBERS 覆盖。
+HISTORY_SUBSCRIBER_MAX = 64
+
+
+class HistorySubscriberCapacityError(RuntimeError):
+    """Raised when the in-process sign history subscriber registry reaches capacity."""
+
+
+def get_max_subscribers() -> int:
+    raw = os.getenv("SIGN_HISTORY_MAX_SUBSCRIBERS")
+    if raw is not None and raw.strip():
+        try:
+            parsed = int(raw.strip())
+            if parsed >= 1:
+                return parsed
+        except ValueError:
+            pass
+    return HISTORY_SUBSCRIBER_MAX
+
 
 _lock = threading.Lock()
 _subscribers: Set[asyncio.Queue] = set()
@@ -39,14 +61,19 @@ def _get_loop() -> Optional[asyncio.AbstractEventLoop]:
 
 
 def subscribe() -> asyncio.Queue:
-    """注册订阅队列（须在事件循环内调用）。"""
+    """注册订阅队列（须在事件循环内调用）；超上限时抛出 HistorySubscriberCapacityError。"""
     global _loop
     try:
         _loop = asyncio.get_running_loop()
     except RuntimeError:
         pass
+    max_subs = get_max_subscribers()
     q: asyncio.Queue = asyncio.Queue(maxsize=_QUEUE_MAXSIZE)
     with _lock:
+        if len(_subscribers) >= max_subs:
+            raise HistorySubscriberCapacityError(
+                f"history sub capacity exceeded ({max_subs})"
+            )
         _subscribers.add(q)
     return q
 
@@ -130,9 +157,11 @@ def subscriber_count() -> int:
 
 
 def delivery_snapshot() -> dict[str, int]:
+    max_subs = get_max_subscribers()
     with _lock:
         return {
             "subscribers": len(_subscribers),
+            "max_subscribers": max_subs,
             "backlog": sum(q.qsize() for q in _subscribers),
             "dropped_events": _dropped_events,
         }
