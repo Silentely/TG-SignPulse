@@ -1,7 +1,8 @@
 import time
+from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.schema import CreateTable
@@ -14,6 +15,7 @@ from backend.models.execution import (
     FlowOperationIntentModel,
     FlowRunModel,
 )
+from backend.services import durable_execution
 from tg_signer.core.flow_durable import (
     BusinessResult,
     DurableCheckpoint,
@@ -40,6 +42,130 @@ def test_execution_models_compile_for_postgresql():
     for model in (FlowRunModel, FlowCheckpointModel, FlowOperationIntentModel):
         ddl = str(CreateTable(model.__table__).compile(dialect=pg))
         assert model.__tablename__ in ddl
+
+
+_RETENTION_NOW = datetime(2026, 1, 31, tzinfo=timezone.utc)
+_RETENTION_OLD = _RETENTION_NOW - timedelta(days=31)
+_DURABLE_TABLES = (FlowRunModel, FlowCheckpointModel, FlowOperationIntentModel)
+
+
+@pytest.fixture
+def retention_session_factory(exec_session_factory, isolated_env, monkeypatch):
+    monkeypatch.chdir(isolated_env)
+    monkeypatch.delenv("APP_DURABLE_RUN_RETENTION_DAYS", raising=False)
+    monkeypatch.setattr(durable_execution, "utc_now", lambda: _RETENTION_NOW)
+    monkeypatch.setattr(
+        "backend.infrastructure.persistence.uow.get_session_local",
+        lambda: exec_session_factory,
+    )
+    return exec_session_factory
+
+
+def _add_retention_run(session, run_id, status, finished_at):
+    session.add_all(
+        [
+            FlowRunModel(
+                run_id=run_id,
+                account_name="acc",
+                task_name="daily",
+                execution_status=status,
+                snapshot_sha256="snapshot",
+                snapshot_json="{}",
+                created_at=_RETENTION_OLD,
+                updated_at=finished_at or _RETENTION_OLD,
+                finished_at=finished_at,
+            ),
+            FlowCheckpointModel(
+                run_id=run_id,
+                step_index=1,
+                current_node_id="n1",
+                checkpoint_json="{}",
+                created_at=_RETENTION_OLD,
+            ),
+            FlowOperationIntentModel(
+                operation_id=f"{run_id}:n1",
+                run_id=run_id,
+                node_id="n1",
+                kind="send",
+                state="confirmed",
+                created_at=_RETENTION_OLD,
+                updated_at=_RETENTION_OLD,
+            ),
+        ]
+    )
+
+
+def test_durable_retention_only_removes_expired_allowlisted_runs(
+    retention_session_factory,
+):
+    expired_statuses = {"SUCCEEDED", "FAILED", "CANCELLED", "TIMED_OUT"}
+    preserved_ids = {status.value for status in ExecutionStatus} - expired_statuses
+    preserved_ids.update({"FUTURE_STATUS", "cutoff", "recent", "unfinished"})
+    with retention_session_factory.begin() as session:
+        for status in ExecutionStatus:
+            _add_retention_run(session, status.value, status.value, _RETENTION_OLD)
+        _add_retention_run(session, "FUTURE_STATUS", "FUTURE_STATUS", _RETENTION_OLD)
+        _add_retention_run(
+            session, "cutoff", "FAILED", _RETENTION_NOW - timedelta(days=30)
+        )
+        _add_retention_run(session, "recent", "SUCCEEDED", _RETENTION_NOW)
+        _add_retention_run(session, "unfinished", "CANCELLED", None)
+
+    assert durable_execution.prune_durable_run_history() == 4
+    assert durable_execution.prune_durable_run_history() == 0
+    with retention_session_factory() as session:
+        for model in _DURABLE_TABLES:
+            assert {
+                run_id for (run_id,) in session.query(model.run_id)
+            } == preserved_ids
+
+
+@pytest.mark.parametrize(
+    ("value", "deleted"), [("7", 1), ("31", 0), ("0", 0), ("-1", 0), ("bad", 0)]
+)
+def test_durable_retention_env_override(
+    retention_session_factory, monkeypatch, value, deleted
+):
+    monkeypatch.setenv("APP_DURABLE_RUN_RETENTION_DAYS", value)
+    with retention_session_factory.begin() as session:
+        _add_retention_run(session, "run", "FAILED", _RETENTION_NOW - timedelta(days=8))
+
+    assert durable_execution.prune_durable_run_history() == deleted
+
+
+def test_durable_retention_batch_limit(retention_session_factory):
+    with retention_session_factory.begin() as session:
+        for index in range(501):
+            _add_retention_run(session, f"run-{index}", "SUCCEEDED", _RETENTION_OLD)
+
+    assert durable_execution.prune_durable_run_history() == 500
+    with retention_session_factory() as session:
+        for model in _DURABLE_TABLES:
+            assert session.query(model.run_id).all() == [("run-500",)]
+    assert durable_execution.prune_durable_run_history() == 1
+    assert durable_execution.prune_durable_run_history() == 0
+
+
+def test_durable_retention_rolls_back_dependent_deletes(retention_session_factory):
+    with retention_session_factory.begin() as session:
+        _add_retention_run(session, "run", "SUCCEEDED", _RETENTION_OLD)
+
+    def fail_run_delete(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("DELETE FROM flow_runs "):
+            raise RuntimeError("run delete failed")
+
+    engine = retention_session_factory.kw["bind"]
+    event.listen(engine, "before_cursor_execute", fail_run_delete)
+    try:
+        with pytest.raises(RuntimeError, match="run delete failed"):
+            durable_execution.prune_durable_run_history()
+    finally:
+        event.remove(engine, "before_cursor_execute", fail_run_delete)
+
+    with retention_session_factory() as session:
+        for model in _DURABLE_TABLES:
+            assert session.query(model.run_id).all() == [("run",)]
+    assert durable_execution.prune_durable_run_history() == 1
 
 
 def test_execution_repository_cas_and_terminal_protection(exec_session_factory):

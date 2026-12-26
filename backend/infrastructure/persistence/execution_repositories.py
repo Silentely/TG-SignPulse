@@ -23,6 +23,13 @@ from tg_signer.core.flow_durable import (
 )
 from tg_signer.core.operation_receipts import OperationAttemptState
 
+_PRUNABLE_RUN_STATUSES = (
+    ExecutionStatus.SUCCEEDED.value,
+    ExecutionStatus.FAILED.value,
+    ExecutionStatus.CANCELLED.value,
+    ExecutionStatus.TIMED_OUT.value,
+)
+
 
 class ExecutionRepository:
     """Repository for FlowRunModel with strict state-machine and CAS protection."""
@@ -187,6 +194,30 @@ class ExecutionRepository:
             .limit(limit)
             .all()
         )
+
+    def prune_expired_runs(self, before: datetime) -> int:
+        """Delete one batch and its dependent rows. SQLite callers use BEGIN IMMEDIATE."""
+        query = self._session.query(FlowRunModel.run_id).filter(
+            FlowRunModel.execution_status.in_(_PRUNABLE_RUN_STATUSES),
+            FlowRunModel.finished_at < before,
+        )
+        if self._session.get_bind().dialect.name == "postgresql":
+            query = query.with_for_update(skip_locked=True)
+        run_ids = [
+            run_id
+            for (run_id,) in query.order_by(FlowRunModel.finished_at, FlowRunModel.id)
+            .limit(500)
+            .all()
+        ]
+        if not run_ids:
+            return 0
+
+        # These tables share run_id without a foreign key or a database cascade.
+        for model in (FlowCheckpointModel, FlowOperationIntentModel, FlowRunModel):
+            self._session.query(model).filter(model.run_id.in_(run_ids)).delete(
+                synchronize_session=False
+            )
+        return len(run_ids)
 
 
 class CheckpointRepository:

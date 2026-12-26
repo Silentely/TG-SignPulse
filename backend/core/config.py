@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field
 from backend.core.passkey_config import PasskeySettings
 from backend.utils.storage import get_initial_data_dir, get_writable_base_dir
 
+DEFAULT_DURABLE_RUN_RETENTION_DAYS = 30
+
 
 def _load_env_file(path: Path) -> dict[str, str]:
     if not path.exists():
@@ -99,11 +101,17 @@ class Settings(BaseModel):
     logs_dir: Optional[Path] = None
     log_level: str = "INFO"
     enable_api_docs: bool = False
+    durable_run_retention_days: int = DEFAULT_DURABLE_RUN_RETENTION_DAYS
     passkey: PasskeySettings = Field(default_factory=PasskeySettings)
 
     @classmethod
     def from_environment(cls) -> "Settings":
         env = _merged_env()
+        retention_days = _read_int_env(
+            env,
+            "APP_DURABLE_RUN_RETENTION_DAYS",
+            default=DEFAULT_DURABLE_RUN_RETENTION_DAYS,
+        )
         return cls(
             passkey=PasskeySettings.from_environment(env),
             app_name=_read_env(env, "APP_APP_NAME", "APP_NAME", default="TG-SignPulse"),
@@ -138,6 +146,9 @@ class Settings(BaseModel):
             log_level=_read_env(env, "LOG_LEVEL", "APP_LOG_LEVEL", default="INFO"),
             enable_api_docs=_read_env(env, "ENABLE_API_DOCS", default="").lower()
             in ("1", "true", "yes", "on"),
+            durable_run_retention_days=retention_days
+            if retention_days > 0
+            else DEFAULT_DURABLE_RUN_RETENTION_DAYS,
         )
 
     @property

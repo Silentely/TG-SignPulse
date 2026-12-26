@@ -726,7 +726,8 @@ async def _job_run_sign_task(
 
 
 async def _job_maintenance() -> None:
-    """每日维护任务：清理签到历史与内存状态。"""
+    """每日维护任务：清理执行历史、运行工件与内存状态。"""
+    logger = logging.getLogger("backend.scheduler")
     try:
         from backend.services.sign_tasks import get_sign_task_service
 
@@ -740,25 +741,26 @@ async def _job_maintenance() -> None:
             execution_queue_runtime.prune_execution_history
         )
         if pruned:
-            logging.getLogger("backend.scheduler").info(
-                "Maintenance: 已清理 %s 条过期执行队列记录", pruned
-            )
+            logger.info("Maintenance: 已清理 %s 条过期执行队列记录", pruned)
         try:
             from backend.services.run_artifacts import prune_run_artifacts
 
             pruned_artifacts = await asyncio.to_thread(prune_run_artifacts)
             if pruned_artifacts:
-                logging.getLogger("backend.scheduler").info(
-                    "Maintenance: 已清理 %s 个过期运行工件", pruned_artifacts
-                )
+                logger.info("Maintenance: 已清理 %s 个过期运行工件", pruned_artifacts)
         except Exception as artifact_exc:
-            logging.getLogger("backend.scheduler").warning(
-                "Maintenance: 清理运行工件失败（忽略）: %s", artifact_exc
-            )
+            logger.warning("Maintenance: 清理运行工件失败（忽略）: %s", artifact_exc)
     except Exception as exc:
-        logging.getLogger("backend.scheduler").warning(
-            "Maintenance job failed: %s", exc, exc_info=True
-        )
+        logger.warning("Maintenance job failed: %s", exc, exc_info=True)
+
+    try:
+        from backend.services.durable_execution import prune_durable_run_history
+
+        pruned_runs = await asyncio.to_thread(prune_durable_run_history)
+        if pruned_runs:
+            logger.info("Maintenance: 已清理 %s 条过期持久运行记录", pruned_runs)
+    except Exception as exc:
+        logger.warning("Maintenance: 清理持久运行记录失败: %s", exc, exc_info=True)
 
 
 async def _job_device_keepalive() -> None:

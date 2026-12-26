@@ -10,6 +10,7 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List
 
 import pytest
@@ -549,6 +550,7 @@ async def test_perf2_startup_and_maintenance_prune_artifacts_warning_only_on_fai
 ):
     """Startup/maintenance prune enforces MAX_ARTIFACTS and logs warning only on error."""
     from backend.scheduler import _job_maintenance
+    from backend.services import durable_execution
     from backend.services import run_artifacts as artifact_store
 
     monkeypatch.setattr(artifact_store, "artifact_root", lambda: tmp_path)
@@ -578,6 +580,7 @@ async def test_perf2_startup_and_maintenance_prune_artifacts_warning_only_on_fai
     monkeypatch.setattr(
         "backend.services.execution_queue_runtime.prune_execution_history", lambda: 0
     )
+    monkeypatch.setattr(durable_execution, "prune_durable_run_history", lambda: 0)
     await _job_maintenance()
     assert len(list(tmp_path.glob("*.json"))) == 2
 
@@ -589,3 +592,36 @@ async def test_perf2_startup_and_maintenance_prune_artifacts_warning_only_on_fai
     with caplog.at_level("WARNING", logger="backend.scheduler"):
         await _job_maintenance()
     assert any("清理运行工件失败" in rec.message for rec in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_maintenance_prunes_durable_runs_off_loop_after_other_maintenance_failure(
+    monkeypatch, caplog
+):
+    from backend.scheduler import _job_maintenance
+    from backend.services import durable_execution
+
+    maintenance_threads = []
+
+    def fail_log_cleanup():
+        raise OSError("log cleanup failed")
+
+    def fail_durable_prune():
+        maintenance_threads.append(threading.get_ident())
+        raise OSError("durable prune failed")
+
+    monkeypatch.setattr(
+        "backend.services.sign_tasks.get_sign_task_service",
+        lambda: SimpleNamespace(_cleanup_old_logs=fail_log_cleanup),
+    )
+    monkeypatch.setattr(
+        durable_execution, "prune_durable_run_history", fail_durable_prune
+    )
+
+    with caplog.at_level("WARNING", logger="backend.scheduler"):
+        await _job_maintenance()
+
+    assert len(maintenance_threads) == 1
+    assert maintenance_threads[0] != threading.get_ident()
+    assert "log cleanup failed" in caplog.text
+    assert "清理持久运行记录失败" in caplog.text

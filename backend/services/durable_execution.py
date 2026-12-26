@@ -16,14 +16,17 @@ Operation Intent/Receipt + ``UNCERTAIN``）接入持久执行队列 Worker 默�
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from typing import Any, Dict, List, Optional
 
+from backend.core.config import get_settings
 from backend.core.database import get_session_local
 from backend.infrastructure.persistence import (
     DbCheckpointSink,
     DbOperationIntentSink,
     UnitOfWork,
 )
+from backend.infrastructure.persistence.time_utils import utc_now
 from backend.infrastructure.queue import ClaimedJob
 from tg_signer.core.flow_checkpoint_adapter import (
     CheckpointRevisionMismatchError,
@@ -44,6 +47,19 @@ from tg_signer.core.flow_side_effects import (
 from tg_signer.semantic.models import normalize_config_revision
 
 logger = logging.getLogger("backend.services.durable_execution")
+
+
+def prune_durable_run_history() -> int:
+    """清理一批超过保留期的持久运行记录及其检查点和操作意图。"""
+    try:
+        cutoff = utc_now() - timedelta(days=get_settings().durable_run_retention_days)
+    except OverflowError:
+        # 保留期超出日期范围时，没有可清理的记录。
+        return 0
+    with UnitOfWork(immediate_write=True) as uow:
+        pruned = uow.executions.prune_expired_runs(cutoff)
+        uow.commit()
+        return pruned
 
 
 def _normalize_config_revision(raw: Any) -> str:
