@@ -17,6 +17,12 @@ from backend.core.database import Base
 
 
 class SignTaskModel(Base):
+    """签到任务 ORM 镜像表。
+
+    注意：``revision`` 整型列仅用于 ORM 镜像行并发乐观锁（CAS），并非业务修订；
+    任务配置的业务权威修订为 ``tg_signer.semantic.models.config_revision`` 计算的 SHA-256 哈希。
+    """
+
     __tablename__ = "sign_tasks"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -26,7 +32,8 @@ class SignTaskModel(Base):
     cron_expr = Column(String(64), nullable=True)
     random_window = Column(String(64), nullable=True)
     enabled = Column(Boolean, default=True, nullable=False)
-    revision = Column(Integer, default=1, nullable=False)  # 乐观锁
+    # 整型 revision 仅用于 ORM 镜像行并发 CAS，不是业务修订（业务权威为 config_revision SHA-256）
+    revision = Column(Integer, default=1, nullable=False)
     config_json = Column(Text, nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False)
     updated_at = Column(DateTime(timezone=True), nullable=False)
@@ -87,7 +94,10 @@ def cas_update_sign_task(
     expected_revision: int,
     **fields: Any,
 ) -> bool:
-    """对单个签到任务执行乐观锁条件更新（CAS）。
+    """对单个签到任务 ORM 镜像行执行乐观锁条件更新（CAS）。
+
+    整型 ``revision`` 仅用于镜像行并发控制（CAS），不是业务修订；任务配置的业务权威修订
+    为 ``tg_signer.semantic.models.config_revision`` 计算的 SHA-256 哈希。
 
     仅当数据库中的 ``revision`` 与 ``expected_revision`` 一致时，才写入字段并在同一条
     UPDATE 中把 ``revision`` 自增 1。返回 True 表示本次更新生效；返回 False 表示版本

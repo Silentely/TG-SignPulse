@@ -401,6 +401,13 @@ async def _runner_instantiate_signer(
         no_updates=state["signer_no_updates"],
         storage_account_id=get_account_storage_id(state["account_name"]),
     )
+    try:
+        signer.task_config = state.get("task_cfg")
+        signer.raw_task_config = state.get("raw_task_cfg")
+    except Exception:  # noqa: BLE001
+        _service_logger.debug(
+            "为 signer 绑定 task_config/raw_task_config 失败", exc_info=True
+        )
     from backend.services.sign_task_notify import mark_account_invalid
 
     async def _on_account_unavailable(

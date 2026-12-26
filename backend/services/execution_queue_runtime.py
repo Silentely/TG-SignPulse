@@ -33,6 +33,10 @@ from backend.services.runtime_settings import (
     get_execution_queue_enabled,
 )
 from tg_signer.core.flow_durable import BusinessResult, build_execution_snapshot
+from tg_signer.semantic.models import (
+    CONFIG_REVISION_UNKNOWN,
+    normalize_config_revision,
+)
 
 logger = logging.getLogger("backend.services.execution_queue")
 
@@ -318,15 +322,13 @@ def enqueue_task_run(
     force: bool = False,
     payload: Optional[Dict[str, Any]] = None,
     run_id: Optional[str] = None,
-    config_revision: str = "",
+    config_revision: str = CONFIG_REVISION_UNKNOWN,
     graph_definition: Optional[Dict[str, Any]] = None,
     policy: Optional[Dict[str, Any]] = None,
     create_snapshot: bool = True,
 ) -> AdmittedJob:
     """准入一次运行：写入持久队列（同一幂等键只保留一个活动作业）。"""
-    normalized_revision = str(config_revision or "").strip()
-    if normalized_revision == "v0":
-        normalized_revision = ""
+    normalized_revision = normalize_config_revision(config_revision)
     snapshot = None
     if create_snapshot:
         snapshot = build_execution_snapshot(
@@ -367,18 +369,19 @@ def enqueue_scheduled_run(
     *,
     trigger_source: TriggerSource,
     local_date: str,
-    config_revision: str = "",
+    config_revision: str = CONFIG_REVISION_UNKNOWN,
     delay_seconds: float = 0.0,
     ttl_seconds: Optional[float] = None,
     force: bool = False,
 ) -> AdmittedJob:
     """调度触发专用准入：复用既有 Trigger Idempotency Key 语义。"""
+    normalized_revision = normalize_config_revision(config_revision)
     idempotency_key = build_trigger_idempotency_key(
         trigger_source=trigger_source,
         account_name=account_name,
         task_name=task_name,
         local_date=local_date,
-        config_revision=config_revision,
+        config_revision=normalized_revision,
     )
     return enqueue_task_run(
         account_name=account_name,
@@ -389,7 +392,7 @@ def enqueue_scheduled_run(
         ttl_seconds=ttl_seconds,
         force=force,
         payload={"local_date": local_date, "force": force},
-        config_revision=config_revision,
+        config_revision=normalized_revision,
     )
 
 

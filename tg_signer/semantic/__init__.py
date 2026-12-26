@@ -5,6 +5,8 @@ from tg_signer.semantic.cache import JevDecisionCache
 from tg_signer.semantic.client import JevClient, normalize_base_url
 from tg_signer.semantic.decisions import button_request, result_request, triage_request
 from tg_signer.semantic.models import (
+    CONFIG_REVISION_UNKNOWN,
+    VOLATILE_CONFIG_KEYS,
     ButtonPolicy,
     Decision,
     DecisionRequest,
@@ -17,6 +19,7 @@ from tg_signer.semantic.models import (
     SemanticTriagePolicy,
     TriagePolicy,
     config_revision,
+    normalize_config_revision,
 )
 from tg_signer.semantic.policy import (
     accept_decision,
@@ -54,7 +57,10 @@ __all__ = [
     "button_request",
     "triage_request",
     "result_request",
+    "CONFIG_REVISION_UNKNOWN",
+    "VOLATILE_CONFIG_KEYS",
     "config_revision",
+    "normalize_config_revision",
     "get_registered_semantic_runtime",
     "register_semantic_runtime_provider",
 ]

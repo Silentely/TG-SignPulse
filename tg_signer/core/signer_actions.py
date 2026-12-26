@@ -144,8 +144,12 @@ class SignerActionsMixin:
         )
         if policy.get("mode") != "assist":
             return None
+        from tg_signer.core.signer_runner import (
+            _resolve_task_name,
+            resolve_current_config_revision,
+        )
         from tg_signer.semantic.buttons import build_button_snapshot, resolve_button
-        from tg_signer.semantic.models import DecisionRequest, config_revision
+        from tg_signer.semantic.models import DecisionRequest
         from tg_signer.semantic.policy import accept_decision
         from tg_signer.semantic.runtime_port import get_registered_semantic_runtime
 
@@ -165,15 +169,10 @@ class SignerActionsMixin:
                 return None
             goal = policy.get("goal") or action.text
             input_text = _get_message_text(message)
-            task_cfg = getattr(self, "task_config", None)
-            cfg_dict = (
-                task_cfg.to_dict()
-                if hasattr(task_cfg, "to_dict")
-                else task_cfg.dict()
-                if hasattr(task_cfg, "dict")
-                else {}
-            )
-            cfg_revision = config_revision(cfg_dict) if cfg_dict else ""
+            cfg_revision = resolve_current_config_revision(self)
+            task_name = _resolve_task_name(
+                getattr(self, "task_config", None)
+            ) or _resolve_task_name(getattr(self, "raw_task_config", None))
             cache_key = (
                 id(service),
                 snapshot.revision,
@@ -195,7 +194,7 @@ class SignerActionsMixin:
                 cache.clear()
             req = DecisionRequest(
                 kind="button",
-                scope=f"{getattr(self, '_account', '')}:{getattr(task_cfg, 'name', '')}:{snapshot.chat_id}:{snapshot.thread_id}:{snapshot.message_id}",
+                scope=f"{getattr(self, '_account', '')}:{task_name}:{snapshot.chat_id}:{snapshot.thread_id}:{snapshot.message_id}",
                 state={
                     "goal": goal,
                     "target": action.text,

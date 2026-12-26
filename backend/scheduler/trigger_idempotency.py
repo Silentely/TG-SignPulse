@@ -14,6 +14,10 @@ import uuid
 from typing import Optional
 
 from backend.infrastructure.queue.execution_queue import TriggerSource
+from tg_signer.semantic.models import (
+    CONFIG_REVISION_UNKNOWN,
+    normalize_config_revision,
+)
 
 
 def build_trigger_idempotency_key(
@@ -23,7 +27,7 @@ def build_trigger_idempotency_key(
     task_name: str,
     local_date: Optional[str] = None,
     slot_id: str = "default",
-    config_revision: str = "",
+    config_revision: str = CONFIG_REVISION_UNKNOWN,
     request_id: Optional[str] = None,
     origin_run_id: Optional[str] = None,
     retry_attempt: Optional[int] = None,
@@ -45,7 +49,7 @@ def build_trigger_idempotency_key(
 
     if trigger_source in {TriggerSource.SCHEDULED, TriggerSource.RANDOM_WINDOW}:
         day = local_date or "unknown_day"
-        rev = config_revision or "v0"
+        rev = normalize_config_revision(config_revision)
         return f"sched:{account_name}:{task_name}:{day}:{slot_id}:{rev}"
 
     if trigger_source == TriggerSource.COMPENSATION:

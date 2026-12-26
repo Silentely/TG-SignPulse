@@ -14,6 +14,7 @@ class PersistenceDiagnostics:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._task_mirror_write_failures = 0
+        self._task_mirror_conflicts = 0
         self._task_mirror_delete_failures = 0
         self._task_mirror_history_clear_failures = 0
         self._reconcile_runs = 0
@@ -41,6 +42,10 @@ class PersistenceDiagnostics:
     def record_task_mirror_write_failure(self) -> None:
         with self._lock:
             self._task_mirror_write_failures += 1
+
+    def record_task_mirror_conflict(self) -> None:
+        with self._lock:
+            self._task_mirror_conflicts += 1
 
     def record_task_mirror_delete_failure(self) -> None:
         with self._lock:
@@ -132,6 +137,7 @@ class PersistenceDiagnostics:
                 }
             return {
                 "task_mirror_write_failures": self._task_mirror_write_failures,
+                "task_mirror_conflicts": self._task_mirror_conflicts,
                 "task_mirror_delete_failures": self._task_mirror_delete_failures,
                 "task_mirror_history_clear_failures": (
                     self._task_mirror_history_clear_failures
@@ -149,6 +155,7 @@ class PersistenceDiagnostics:
     def reset(self) -> None:
         with self._lock:
             self._task_mirror_write_failures = 0
+            self._task_mirror_conflicts = 0
             self._task_mirror_delete_failures = 0
             self._task_mirror_history_clear_failures = 0
             self._reconcile_runs = 0
@@ -183,6 +190,10 @@ def get_persistence_diagnostics() -> PersistenceDiagnostics:
 
 def record_task_mirror_write_failure() -> None:
     _diagnostics.record_task_mirror_write_failure()
+
+
+def record_task_mirror_conflict() -> None:
+    _diagnostics.record_task_mirror_conflict()
 
 
 def record_task_mirror_delete_failure() -> None:

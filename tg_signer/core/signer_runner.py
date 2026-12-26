@@ -15,7 +15,7 @@ import random
 import re
 import time
 from datetime import datetime, timedelta
-from typing import Optional, Union
+from typing import Any, Optional, Union
 
 from croniter import croniter
 
@@ -49,6 +49,56 @@ from tg_signer.utils import read_positive_float_env, read_positive_int_env
 
 logger = logging.getLogger("tg_signer.runtime.runner")
 SIGN_REPLY_HANDLER_GROUP = -1
+
+
+def _coerce_task_config_dict(cfg: Any) -> dict[str, Any]:
+    """将 dict 或带 to_dict()/dict() 方法的配置对象规范化为字典。"""
+    if cfg is None:
+        return {}
+    if isinstance(cfg, dict):
+        return cfg
+    to_dict = getattr(cfg, "to_dict", None)
+    if callable(to_dict):
+        res = to_dict()
+        return res if isinstance(res, dict) else {}
+    as_dict = getattr(cfg, "dict", None)
+    if callable(as_dict):
+        res = as_dict()
+        return res if isinstance(res, dict) else {}
+    return {}
+
+
+def _resolve_task_name(cfg: Any, fallback: str = "") -> str:
+    """从 dict 或配置对象中安全提取任务名。"""
+    if isinstance(cfg, dict):
+        return str(cfg.get("name") or fallback or "")
+    return str(getattr(cfg, "name", "") or fallback or "")
+
+
+def resolve_current_config_revision(signer_or_cfg: Any) -> str:
+    """解析当前任务配置的业务权威 SHA-256 修订。
+
+    传入 signer 实例时优先使用磁盘原始配置 ``raw_task_config``，回退 ``task_config``；
+    也可直接传入配置 dict 或带 ``to_dict()/dict()`` 方法的配置对象。无配置时返回
+    ``CONFIG_REVISION_UNKNOWN``。
+    """
+    from tg_signer.semantic.models import CONFIG_REVISION_UNKNOWN, config_revision
+
+    if signer_or_cfg is None:
+        return CONFIG_REVISION_UNKNOWN
+    if isinstance(signer_or_cfg, dict):
+        return (
+            config_revision(signer_or_cfg) if signer_or_cfg else CONFIG_REVISION_UNKNOWN
+        )
+
+    cfg_dict = _coerce_task_config_dict(getattr(signer_or_cfg, "raw_task_config", None))
+    if not cfg_dict:
+        cfg_dict = _coerce_task_config_dict(getattr(signer_or_cfg, "task_config", None))
+    if not cfg_dict:
+        cfg_dict = _coerce_task_config_dict(signer_or_cfg)
+    if not cfg_dict:
+        return CONFIG_REVISION_UNKNOWN
+    return config_revision(cfg_dict)
 
 
 def _is_join_chat_kind(kind) -> bool:
@@ -1568,15 +1618,17 @@ class SignerRunnerMixin:
             TERMINAL_FAIL_ID,
         )
         from tg_signer.core.flow_side_effects import UncertainSideEffectError
+        from tg_signer.semantic.models import normalize_config_revision
 
         scope_run_id = binding.scope_run_id(chat.chat_id, chat.message_thread_id)
-        raw_ctx_rev = str(
-            (getattr(ctx, "system", None) or {}).get("config_revision") or ""
-        ).strip()
-        raw_binding_rev = str(getattr(binding, "config_revision", "") or "").strip()
-        expected_config_revision = raw_ctx_rev or raw_binding_rev
-        if expected_config_revision == "v0":
-            expected_config_revision = ""
+        raw_ctx_rev = normalize_config_revision(
+            (getattr(ctx, "system", None) or {}).get("config_revision")
+        )
+        raw_signer_rev = resolve_current_config_revision(self)
+        raw_binding_rev = normalize_config_revision(
+            getattr(binding, "config_revision", "")
+        )
+        expected_config_revision = raw_ctx_rev or raw_signer_rev or raw_binding_rev
         expected_graph_hash = graph_hash(graph)
         try:
             latest = assess_run_start_safety(
@@ -1738,22 +1790,12 @@ class SignerRunnerMixin:
                 ctx.system["chat_id"] = chat.chat_id
                 if chat.message_thread_id is not None:
                     ctx.system["message_thread_id"] = chat.message_thread_id
-                task_cfg = getattr(self, "task_config", None)
-                if task_cfg:
-                    from tg_signer.semantic.models import config_revision
-
-                    cfg_d = (
-                        task_cfg.to_dict()
-                        if hasattr(task_cfg, "to_dict")
-                        else (task_cfg.dict() if hasattr(task_cfg, "dict") else {})
-                    )
-                    ctx.system["config_revision"] = (
-                        config_revision(cfg_d) if cfg_d else ""
-                    )
-                    ctx.system["task_name"] = getattr(task_cfg, "name", "")
-                else:
-                    ctx.system["config_revision"] = ""
-                    ctx.system["task_name"] = getattr(chat, "name", "")
+                ctx.system["config_revision"] = resolve_current_config_revision(self)
+                ctx.system["task_name"] = (
+                    _resolve_task_name(getattr(self, "task_config", None))
+                    or _resolve_task_name(getattr(self, "raw_task_config", None))
+                    or str(getattr(chat, "name", "") or "")
+                )
                 ctx.system["run_id"] = (
                     getattr(self.context, "run_id", "")
                     or f"run_{int(time.time() * 1000)}"

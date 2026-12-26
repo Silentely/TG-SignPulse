@@ -84,6 +84,11 @@ class TaskRepository:
         )
 
     def cas_update(self, task_id: int, expected_revision: int, **fields: Any) -> bool:
+        """按整型 ``revision`` 对 ORM 镜像行执行 CAS 更新。
+
+        整型 ``revision`` 仅用于镜像行并发 CAS，不是业务修订；业务权威为
+        ``config_revision`` SHA-256。
+        """
         return cas_update_sign_task(self._session, task_id, expected_revision, **fields)
 
     def upsert(
@@ -98,6 +103,12 @@ class TaskRepository:
         enabled: bool = True,
         now: Optional[datetime] = None,
     ) -> Tuple[SignTaskModel, str]:
+        """插入或以整型 ``revision`` CAS 更新任务 ORM 镜像行。
+
+        整型 ``revision`` 仅用于镜像行并发 CAS，不是业务修订；业务权威为
+        ``config_revision`` SHA-256。返回 ``(row, status)``，其中 ``status``
+        为 ``"inserted"`` / ``"updated"`` / ``"unchanged"`` / ``"conflict"``。
+        """
         ts = now or _utc_now()
         existing = self.get_by_key(account_name, task_name)
         if existing is not None:

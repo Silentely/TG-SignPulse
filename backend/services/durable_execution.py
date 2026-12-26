@@ -41,16 +41,14 @@ from tg_signer.core.flow_side_effects import (
     UncertainSideEffectError,
     UncertainSideEffectPolicy,
 )
+from tg_signer.semantic.models import normalize_config_revision
 
 logger = logging.getLogger("backend.services.durable_execution")
 
 
 def _normalize_config_revision(raw: Any) -> str:
-    """归一化配置修订：缺失或历史占位符 'v0' 视为未知空串，不冒充真实 SHA。"""
-    value = str(raw or "").strip()
-    if not value or value == "v0":
-        return ""
-    return value
+    """归一化配置修订：委托给统一语义模型 helper（保留历史占位兼容）。"""
+    return normalize_config_revision(raw)
 
 
 class DurableUnavailable(RuntimeError):

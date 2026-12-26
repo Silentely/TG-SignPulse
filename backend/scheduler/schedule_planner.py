@@ -25,6 +25,10 @@ from backend.infrastructure.queue import (
     TriggerRequest,
     TriggerSource,
 )
+from tg_signer.semantic.models import (
+    CONFIG_REVISION_UNKNOWN,
+    normalize_config_revision,
+)
 
 
 @dataclass(frozen=True)
@@ -33,7 +37,7 @@ class ScheduleSpec:
     task_name: str
     schedule_kind: str  # "fixed" | "cron" | "random_window"
     timezone_name: str = "Asia/Hong_Kong"
-    config_revision: str = "rev1"
+    config_revision: str = CONFIG_REVISION_UNKNOWN
     fixed_hhmm: Optional[str] = None  # e.g. "08:30" or "08:30:15"
     window_start_hhmm: Optional[str] = None  # e.g. "23:50"
     window_end_hhmm: Optional[str] = None  # e.g. "00:30" (supports crossing midnight)
@@ -161,9 +165,11 @@ class PersistentSchedulePlanner:
                     uow.schedule_plans.mark_status(plan_key, "completed")
                 return None
 
+            normalized_rev = normalize_config_revision(spec.config_revision)
             if (
                 existing is not None
-                and existing.config_revision == spec.config_revision
+                and normalize_config_revision(existing.config_revision)
+                == normalized_rev
                 and existing.timezone_name == spec.timezone_name
                 and existing.schedule_kind == spec.schedule_kind
                 and existing.status in {"planned", "dispatched", "completed"}
@@ -214,7 +220,7 @@ class PersistentSchedulePlanner:
                 task_name=spec.task_name,
                 local_date=local_date,
                 timezone_name=spec.timezone_name,
-                config_revision=spec.config_revision,
+                config_revision=normalized_rev,
                 schedule_kind=spec.schedule_kind,
                 planned_run_at=planned_ts,
                 window_start_at=window_start,
@@ -314,7 +320,7 @@ class PersistentSchedulePlanner:
             )
             # 同一计划在“准时派发失败后转为补偿派发”时应使用同一个幂等键，
             # 否则 admit 与 mark_dispatched 之间的崩溃会让同一计划执行两次。
-            idem_key = f"plan:{plan_key}:{config_revision or 'v0'}"
+            idem_key = f"plan:{plan_key}:{normalize_config_revision(config_revision)}"
             admitted = queue.admit(
                 TriggerRequest(
                     account_name=account_name,

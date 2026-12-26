@@ -13,6 +13,7 @@ from backend.core.database import Base, get_session_local
 from backend.infrastructure.persistence.migration import extract_task_orm_fields
 from backend.infrastructure.persistence.uow import UnitOfWork, run_with_sqlite_retry
 from backend.services.persistence_diagnostics import (
+    record_task_mirror_conflict,
     record_task_mirror_delete_failure,
     record_task_mirror_history_clear_failure,
     record_task_mirror_write_failure,
@@ -134,7 +135,7 @@ class PersistenceBridge:
 
             def _do(factory: sessionmaker) -> bool:
                 with UnitOfWork(factory, immediate_write=True) as uow:
-                    uow.tasks.upsert(
+                    _, status = uow.tasks.upsert(
                         account_name,
                         task_name,
                         config_json=serialized,
@@ -143,6 +144,15 @@ class PersistenceBridge:
                         random_window=fields["random_window"],
                         enabled=fields["enabled"],
                     )
+                    if status == "conflict":
+                        record_task_mirror_conflict()
+                        logger.warning(
+                            "镜像同步任务配置到 ORM 发生行级 CAS 冲突 (%s/%s)，"
+                            "保留 JSON 主写并跳过本次镜像覆盖",
+                            account_name,
+                            task_name,
+                        )
+                        return False
                     uow.commit()
                 return True
 

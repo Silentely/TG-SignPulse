@@ -591,6 +591,7 @@ async def _job_run_sign_task(
         # 未运行时保持原有直接执行链路，便于一键回退。
         from backend.infrastructure.queue import TriggerSource
         from backend.services import execution_queue_runtime as queue_runtime
+        from tg_signer.semantic.models import normalize_config_revision
 
         if queue_runtime.is_queue_execution_active():
             if is_compensation:
@@ -621,7 +622,9 @@ async def _job_run_sign_task(
                     task_name,
                     trigger_source=trigger_source,
                     local_date=local_now.strftime("%Y-%m-%d"),
-                    config_revision=str(task_config.get("revision") or ""),
+                    config_revision=normalize_config_revision(
+                        task_config.get("revision")
+                    ),
                     delay_seconds=range_delay_seconds,
                     ttl_seconds=queue_ttl_seconds,
                     force=False,
