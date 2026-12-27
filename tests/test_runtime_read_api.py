@@ -241,7 +241,7 @@ def test_runtime_account_connections_and_cooldown_are_local(runtime_api, monkeyp
     assert SENTINEL not in response.text
 
 
-def test_storage_status_separates_migration_marker_from_production_authority(
+def test_storage_status_requires_explicit_cutover(
     runtime_api,
 ):
     client, sessions, _, tmp_path = runtime_api
@@ -281,6 +281,27 @@ def test_storage_status_separates_migration_marker_from_production_authority(
         },
     }
     assert SENTINEL not in response.text
+
+
+def test_storage_status_reports_orm_after_apply_and_json_after_revert(runtime_api):
+    from backend.infrastructure.persistence.migration import (
+        StorageMigrationOrchestrator,
+    )
+
+    client, sessions, _, tmp_path = runtime_api
+    signs_dir = tmp_path / ".signer" / "signs"
+    signs_dir.mkdir(parents=True)
+    orch = StorageMigrationOrchestrator(
+        signs_dir, session_factory_provider=lambda: sessions
+    )
+    assert orch.cutover("verified", apply=True)["ok"]
+    assert client.get(f"{PREFIX}/storage").json() == {
+        "migration_mode": "orm",
+        "task_storage": "orm",
+        "latest_migration": None,
+    }
+    orch.revert()
+    assert client.get(f"{PREFIX}/storage").json()["task_storage"] == "json"
 
 
 def test_runtime_read_validates_bounds_and_returns_sanitized_db_error(runtime_api):

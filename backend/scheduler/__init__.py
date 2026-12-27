@@ -314,8 +314,12 @@ def _compute_range_task_compensation(
             svc = get_sign_task_service()
             task_name = str(task_config.get("name") or "")
             account_name = str(task_config.get("account_name") or "")
-            task_dir = svc._resolve_task_dir(task_name, account_name or None)
-            last_run = svc._get_last_run_info(task_dir, account_name)
+            if svc.get_task_storage_mode() == "orm":
+                task = svc.get_task(task_name, account_name or None)
+                last_run = (task or {}).get("last_run")
+            else:
+                task_dir = svc._resolve_task_dir(task_name, account_name or None)
+                last_run = svc._get_last_run_info(task_dir, account_name)
         except Exception:
             last_run = None
 

@@ -138,7 +138,10 @@ class FakeSvc:
     def _resolve_task_dir(self, task_name: str, account_name: str):
         return "/fake/dir" if self.task_cfg is not None else None
 
-    def _load_task_config(self, task_dir, *, return_raw: bool = False):
+    def get_task_storage_mode(self):
+        return "json"
+
+    def _load_task_config(self, task_dir, *, return_raw: bool = False, use_orm=False):
         if return_raw:
             return self.task_cfg, self.task_cfg or {}
         return self.task_cfg

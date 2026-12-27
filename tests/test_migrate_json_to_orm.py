@@ -200,3 +200,31 @@ def test_verify_missing_database_does_not_create_it(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="2"):
         cli.main()
     assert path.stat().st_size == 0
+
+
+def test_cli_cutover_preview_apply_and_revert(monkeypatch):
+    from backend.infrastructure.persistence.migration import (
+        StorageMigrationOrchestrator,
+    )
+    from tools import migrate_json_to_orm as cli
+
+    signs_dir = get_settings().resolve_workdir() / "signs"
+    source = signs_dir / "acc" / "task" / "config.json"
+    source.parent.mkdir(parents=True)
+    source.write_text('{"sign_at":"08:00"}', encoding="utf-8")
+    run_id = run_migration(signs_dir, dry_run=False)["run_id"]
+    orch = StorageMigrationOrchestrator(signs_dir)
+
+    monkeypatch.setattr("sys.argv", ["migration", "--cutover", run_id])
+    assert cli.main() == 0
+    assert not orch.state_file.exists()
+
+    monkeypatch.setattr("sys.argv", ["migration", "--cutover", run_id, "--apply"])
+    assert cli.main() == 0
+    assert orch.get_storage_mode() == "orm"
+
+    monkeypatch.setattr("sys.argv", ["migration", "--revert"])
+    assert cli.main() == 0
+    assert orch.get_storage_mode() == "json"
+    assert source.read_text(encoding="utf-8") == '{"sign_at":"08:00"}'
+    assert orch.validate().matched_count == 1

@@ -10,6 +10,7 @@ from backend.core.config import get_settings
 from backend.services import sign_task_backend
 from backend.services.sign_task_backend import BackendUserSigner, TaskLogHandler
 from backend.services.sign_tasks import SignTaskService
+from backend.utils.atomic_io import write_json_atomic
 
 
 def _make_record(msg: str) -> logging.LogRecord:
@@ -68,6 +69,35 @@ def _bare_signer(tmp_path, account: str = "acct", task_name: str = "task1"):
     signer._account = account
     signer.task_name = task_name
     return signer
+
+
+def test_signer_reloads_json_if_runner_snapshot_is_invalid(tmp_path, caplog):
+    signer = _bare_signer(tmp_path)
+    signer.use_task_config_snapshot = True
+    signer.raw_task_config = {}
+    write_json_atomic(
+        signer.config_file,
+        {"sign_at": "07:00", "chats": [{"chat_id": 123, "sign_text": "hello"}]},
+    )
+
+    loaded = signer.load_config()
+    assert loaded.sign_at == "07:00"
+    assert loaded.chats[0].chat_id == 123
+    assert signer.config is loaded
+    assert "任务 task1 的配置快照无效，回读磁盘 JSON" in caplog.text
+
+
+@pytest.mark.parametrize("invalid_json", ["{}", "{", "[]"])
+def test_signer_reports_invalid_snapshot_and_disk_config(tmp_path, invalid_json):
+    signer = _bare_signer(tmp_path)
+    signer.use_task_config_snapshot = True
+    signer.raw_task_config = {}
+    path = signer.config_file
+    path.parent.mkdir(parents=True)
+    path.write_text(invalid_json, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="任务 task1 的磁盘 JSON 配置无效或无法读取"):
+        signer.load_config()
 
 
 class TestTaskDirResolution:

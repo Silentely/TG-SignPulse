@@ -6755,7 +6755,7 @@ export interface components {
              * Task Storage
              * @enum {string}
              */
-            task_storage: "json";
+            task_storage: "json" | "orm";
             latest_migration?: components["schemas"]["RuntimeMigration"];
         };
         /** SampleEntryResponse */

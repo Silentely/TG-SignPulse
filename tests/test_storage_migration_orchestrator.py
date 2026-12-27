@@ -112,7 +112,7 @@ def test_full_nine_stage_migration_idempotent_and_rollback(migration_env):
     cut = orch.cutover("run_test01", inv)
     assert cut["ok"] is False
     assert cut["preview_only"] is True
-    assert cut["reason"] == "orm_not_wired"
+    assert cut["reason"] == "apply_required"
     assert cut["validation"]["ok"] is True
     assert not orch.state_file.exists()
     assert orch.get_storage_mode() == "json"
@@ -121,6 +121,19 @@ def test_full_nine_stage_migration_idempotent_and_rollback(migration_env):
     assert ver["ok"] is True
     assert ver["storage_mode"] == "json"
     assert not orch.state_file.exists()
+
+    applied = orch.cutover("run_test01", inv, apply=True)
+    assert applied["ok"] is True
+    assert applied["preview_only"] is False
+    assert orch.get_storage_mode() == "orm"
+    active_marker = orch.state_file.read_bytes()
+    assert orch.cutover("run_test01", inv, apply=False)["preview_only"] is True
+    assert orch.state_file.read_bytes() == active_marker
+    assert orch.rollback("run_test01")["status"] == "error"
+    assert orch.revert()["storage_mode"] == "json"
+    assert orch.revert()["ok"] is True
+    assert orch.validate(inv).matched_count == 2
+    assert cfg1.exists() and cfg2.exists()
 
     # Simulate post-backfill modification to daily_b (revision 1 -> 2)
     with UnitOfWork(factory) as uow:
@@ -153,10 +166,15 @@ def test_cutover_blocked_when_validation_fails(migration_env):
     )
     inv = orch.inventory()
     # Do not backfill -> validation must fail and block cutover
-    cut = orch.cutover("run_missing", inv)
+    cut = orch.cutover("run_missing", inv, apply=True)
     assert cut["ok"] is False
     assert cut["reason"] == "validation_failed"
     assert orch.get_storage_mode() == "json"
+    assert not orch.state_file.exists()
+    orch.backfill(inv)
+    _write_task(signs_dir, "acc1", "t1", {"sign_at": "09:00", "enabled": True})
+    assert orch.cutover("run_stale", inv, apply=True)["ok"] is False
+    assert not orch.state_file.exists()
 
 
 def test_interrupted_backfill_rolls_back_data_and_ledger_then_retries_same_batch(

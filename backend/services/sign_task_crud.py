@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -257,7 +258,10 @@ class SignTaskCrudMixin:
             bridge = get_persistence_bridge()
             for account, config in originals.items():
                 bridge.sync_task_config(
-                    account, task_name, {**config, "enabled": enabled}
+                    account,
+                    task_name,
+                    {**config, "enabled": enabled},
+                    source_path=paths[account],
                 )
                 try:
                     plan = resolve_schedule_plan(
@@ -336,7 +340,9 @@ class SignTaskCrudMixin:
 
         from backend.infrastructure.persistence import get_persistence_bridge
 
-        get_persistence_bridge().sync_task_config(account_name, task_name, updated)
+        get_persistence_bridge().sync_task_config(
+            account_name, task_name, updated, source_path=config_path
+        )
 
         if hasattr(self, "get_task") and callable(self.get_task):
             task_info = self.get_task(task_name, account_name=account_name)
@@ -474,7 +480,10 @@ class SignTaskCrudMixin:
                 # 重新创建即视为用户显式恢复该账号副本，清除此前的删除记录
                 self.clear_wildcard_removed(current_account, task_name)
                 get_persistence_bridge().sync_task_config(
-                    current_account, task_name, config
+                    current_account,
+                    task_name,
+                    config,
+                    source_path=paths[current_account],
                 )
 
         written_infos = [
@@ -890,7 +899,10 @@ class SignTaskCrudMixin:
             from backend.infrastructure.persistence import get_persistence_bridge
 
             get_persistence_bridge().sync_task_config(
-                current_account, task_name, config
+                current_account,
+                task_name,
+                config,
+                source_path=desired_dir / "config.json",
             )
 
             previous_dir = existing_dirs.get(current_account)
@@ -996,6 +1008,7 @@ class SignTaskCrudMixin:
         )
 
         updated_mirror_tasks: list[tuple[str, str, Dict[str, Any]]] = []
+        source_read_times: dict[tuple[str, str], datetime] = {}
         for config_path in self.signs_dir.glob("*/*/config.json"):
             with path_write_lock(config_path):
                 try:
@@ -1027,9 +1040,12 @@ class SignTaskCrudMixin:
                     continue
 
                 write_json_atomic(config_path, config)
-                updated_mirror_tasks.append(
-                    (config_path.parent.parent.name, config_path.parent.name, config)
-                )
+                mirror_key = (config_path.parent.parent.name, config_path.parent.name)
+                observed_at = datetime.now(timezone.utc)
+                current = read_json_safe(config_path)
+                if isinstance(current, dict):
+                    source_read_times[mirror_key] = observed_at
+                    updated_mirror_tasks.append((*mirror_key, current))
 
         from backend.infrastructure.persistence import get_persistence_bridge
 
@@ -1037,6 +1053,7 @@ class SignTaskCrudMixin:
             old_account_name,
             new_account_name,
             updated_tasks=updated_mirror_tasks,
+            source_read_times=source_read_times,
         )
 
         # Delegate history file renaming and account rewriting to history_store primitives
@@ -1593,7 +1610,7 @@ class SignTaskCrudMixin:
                         )
 
                         get_persistence_bridge().sync_task_config(
-                            account_name, task_name, config
+                            account_name, task_name, config, source_path=config_file
                         )
                 else:
                     # 剥离后无真实账号：该副本已失去存在意义，直接删除

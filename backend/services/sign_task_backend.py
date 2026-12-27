@@ -8,8 +8,11 @@ import contextvars
 import logging
 from typing import Callable, List, Optional, Tuple
 
+from backend.utils.atomic_io import read_json_safe
 from backend.utils.task_logs import normalize_log_line
 from tg_signer.core import UserSigner
+
+_logger = logging.getLogger("backend.sign_task_backend")
 
 current_run_context: contextvars.ContextVar[Optional[Tuple[str, str, str]]] = (
     contextvars.ContextVar("current_run_context", default=None)
@@ -77,6 +80,26 @@ class BackendUserSigner(UserSigner):
     """
     后端专用 UserSigner：适配 signs_dir/account/task 目录结构，禁止交互式输入。
     """
+
+    use_task_config_snapshot = False
+
+    def load_config(self, cfg_cls=None):
+        if not self.use_task_config_snapshot:
+            return super().load_config(cfg_cls)
+        cfg_cls = cfg_cls or self.cfg_cls
+        raw_config = self.raw_task_config
+        loaded = cfg_cls.load(raw_config) if isinstance(raw_config, dict) else None
+        if loaded is None:
+            _logger.warning("任务 %s 的配置快照无效，回读磁盘 JSON", self.task_name)
+            raw_config = read_json_safe(self.config_file)
+            loaded = cfg_cls.load(raw_config) if isinstance(raw_config, dict) else None
+            if loaded is None:
+                raise ValueError(
+                    f"任务 {self.task_name} 的磁盘 JSON 配置无效或无法读取"
+                )
+        config, _ = loaded
+        self.config = config
+        return config
 
     @property
     def task_dir(self):

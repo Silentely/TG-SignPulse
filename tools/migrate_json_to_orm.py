@@ -50,13 +50,15 @@ def run_migration(signs_dir: Path, dry_run: bool = True) -> Dict[str, Any]:
 def rollback_migration(run_id: str) -> Dict[str, Any]:
     """向后兼容入口：按批次 run_id 精确回滚未被修改过的导入记录。"""
     orchestrator = StorageMigrationOrchestrator(
-        Path("."),
+        get_settings().resolve_workdir() / "signs",
         session_factory_provider=lambda: get_session_local(),
     )
     return orchestrator.rollback(run_id)
 
 
-def reconcile(signs_dir: Path, stage: str) -> Dict[str, Any]:
+def reconcile(
+    signs_dir: Path, stage: str, *, run_id: str = "", apply: bool = False
+) -> Dict[str, Any]:
     """避免常规 SQLite 初始化创建数据库或修改日志模式。"""
     if not signs_dir.is_dir():
         raise FileNotFoundError(f"源目录不存在: {signs_dir}")
@@ -77,6 +79,8 @@ def reconcile(signs_dir: Path, stage: str) -> Dict[str, Any]:
         )
         if stage == "verify":
             return orch.verify()
+        if stage == "cutover":
+            return orch.cutover(run_id, apply=apply)
         return orch.shadow_read()
     finally:
         if engine is not None:
@@ -97,7 +101,14 @@ def main() -> int:
     )
     actions.add_argument("--execute", action="store_true", help="正式执行数据迁移")
     actions.add_argument("--rollback", type=str, help="指定 run_id 撤销指定批次迁移")
+    actions.add_argument("--cutover", metavar="RUN_ID", help="预览任务配置读取切流")
+    actions.add_argument("--revert", action="store_true", help="恢复任务配置 JSON 读取")
+    parser.add_argument(
+        "--apply", action="store_true", help="正式切流，与 --cutover 合用"
+    )
     args = parser.parse_args()
+    if args.apply and not args.cutover:
+        parser.error("--apply 只能与 --cutover 合用")
 
     if args.rollback:
         res = rollback_migration(run_id=args.rollback)
@@ -105,15 +116,32 @@ def main() -> int:
     else:
         settings = get_settings()
         signs_path = settings.resolve_workdir() / "signs"
-        if args.verify or args.shadow_read:
-            stage = "verify" if args.verify else "shadow_read"
+        if args.revert:
+            print(StorageMigrationOrchestrator(signs_path).revert())
+            return 0
+        if args.verify or args.shadow_read or args.cutover:
+            stage = (
+                "cutover"
+                if args.cutover
+                else "verify"
+                if args.verify
+                else "shadow_read"
+            )
             try:
-                report = reconcile(signs_path, stage)
+                if args.cutover:
+                    report = reconcile(
+                        signs_path, stage, run_id=args.cutover, apply=args.apply
+                    )
+                else:
+                    report = reconcile(signs_path, stage)
             except (OSError, SQLAlchemyError) as exc:
+                operation = "任务配置切流" if args.cutover else "只读对账"
                 parser.error(
-                    f"只读对账失败，请检查源目录及数据库结构 ({type(exc).__name__})"
+                    f"{operation}失败，请检查数据目录及数据库 ({type(exc).__name__})"
                 )
             print(report)
+            if args.cutover and not args.apply:
+                return 0 if report["validation"]["ok"] else 1
             return 0 if report["ok"] else 1
         print(f"正在定位源任务存储目录: {signs_path}")
         res = run_migration(signs_dir=signs_path, dry_run=not args.execute)

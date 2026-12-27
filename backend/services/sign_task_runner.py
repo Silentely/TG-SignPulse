@@ -127,17 +127,25 @@ async def _runner_skip_succeeded_today(
 async def _runner_load_config(state: TaskExecutionContext | Dict[str, Any]) -> None:
     """Phase 1: 加载任务配置，提取运行参数。"""
     svc: SignTaskService = state["svc"]
+    use_snapshot = svc.get_task_storage_mode() == "orm"
     task_dir = svc._resolve_task_dir(state["task_name"], state["account_name"])
-    # _load_task_config(return_raw=True) 恒返回二元组，唯一失败来源是 task_dir 为空或配置损坏
-    task_cfg, raw_task_cfg = (
-        svc._load_task_config(task_dir, return_raw=True) if task_dir else (None, None)
-    )
+    if task_dir is None:
+        task_cfg, raw_task_cfg = None, None
+    elif use_snapshot:
+        task_cfg, raw_task_cfg = await asyncio.to_thread(
+            svc._load_task_config, task_dir, return_raw=True, use_orm=True
+        )
+    else:
+        task_cfg, raw_task_cfg = svc._load_task_config(
+            task_dir, return_raw=True, use_orm=False
+        )
     if not task_cfg:
         raise ValueError(
             f"Task {state['task_name']} does not exist or cannot be loaded"
         )
     _set_ctx(state, "task_cfg", task_cfg)
     _set_ctx(state, "raw_task_cfg", raw_task_cfg)
+    _set_ctx(state, "use_task_config_snapshot", use_snapshot)
     _set_ctx(state, "requires_updates", svc._task_requires_updates(task_cfg))
     _set_ctx(state, "has_keyword_monitor", svc._task_has_keyword_monitor(task_cfg))
     _set_ctx(state, "signer_no_updates", not svc._task_requires_updates(task_cfg))
@@ -423,6 +431,7 @@ async def _runner_instantiate_signer(
     try:
         signer.task_config = state.get("task_cfg")
         signer.raw_task_config = state.get("raw_task_cfg")
+        signer.use_task_config_snapshot = state.get("use_task_config_snapshot", False)
     except Exception:  # noqa: BLE001
         _service_logger.debug(
             "为 signer 绑定 task_config/raw_task_config 失败", exc_info=True

@@ -127,14 +127,16 @@ class SignTaskConfigMixin:
 
     @staticmethod
     def _sync_task_mirror_best_effort(
-        account_name: str, task_name: str, config: Dict[str, Any]
+        account_name: str, task_name: str, config: Dict[str, Any], config_file: Path
     ) -> None:
         if not account_name or not task_name:
             return
         try:
             from backend.infrastructure.persistence import get_persistence_bridge
 
-            get_persistence_bridge().sync_task_config(account_name, task_name, config)
+            get_persistence_bridge().sync_task_config(
+                account_name, task_name, config, source_path=config_file
+            )
         except Exception as exc:
             _logger.warning(
                 "保存配置后同步任务镜像失败 (%s/%s): %s",
@@ -214,7 +216,9 @@ class SignTaskConfigMixin:
                     return False
                 if account_name:
                     self._clear_wildcard_tombstone_best_effort(account_name, task_name)
-                    self._sync_task_mirror_best_effort(account_name, task_name, config)
+                    self._sync_task_mirror_best_effort(
+                        account_name, task_name, config, config_file
+                    )
 
         if _invalidate_cache:
             self._invalidate_sign_task_cache_best_effort(account_name or None)

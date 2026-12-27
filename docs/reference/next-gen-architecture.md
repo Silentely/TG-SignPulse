@@ -451,13 +451,21 @@ Standalone 持续使用单容器与 SQLite。镜像在降权后以同 UID 的 Ti
 | **UpdateDispatcher 监听接入（`set_update_dispatcher`）** | `backend/services/keyword_monitor/runtime.py`、`backend/infrastructure/events/bridges.py` | **组件级** | `set_update_dispatcher` 暂无生产调用方；关键词监听与签到仍维持各自既有更新接收入口 |
 | **RuntimeSettingsProvider** | `tg_signer/runtime/settings.py`、`tg_signer/runtime/lifecycle.py` | **预留** | 仅由 `RuntimeContext` 构造保存，全仓暂无 `.settings.get*` 读取方；生产运行时设置当前统一由 `backend/services/runtime_settings.py` 与 `tg_signer/reply_settings.py` 提供 |
 
-### PERS-4 任务存储只读对账
+### PERS-4 任务配置读取切流
 
-任务读写以 JSON 为准。运行时的 `migration_mode` 和 `task_storage` 均报告 `json`，忽略旧状态文件中的 ORM 标记。`cutover(run_id)` 只预览，始终返回 `ok=false` 和 `preview_only=true`，不写状态文件。校验通过时原因是 `orm_not_wired`，失败时为 `validation_failed`。
+默认从 JSON 读取。回填完成后，先用 `cutover(run_id, apply=False)` 校验镜像。预览返回 `preview_only=true`，状态文件保持原样。显式调用 `cutover(run_id, apply=True)` 会重新扫描并核对当前任务配置，校验通过后原子写入切流标记。运行时的 `migration_mode` 和 `task_storage` 随已生效的标记报告 `json` 或 `orm`。旧版标记仍按 JSON 模式处理。
 
-在项目根目录使用现有任务目录和已初始化的数据库，任选一条命令。
+ORM 模式从 `SignTaskModel.config_json` 读取账号目录下的任务配置。任务目录继续决定成员和所有权，旧版单层任务目录沿用 JSON。镜像不可用、缺失、损坏或落后于文件时回读 JSON，并记录告警及进程累计次数。任务配置继续双写并长期保留 JSON。`revert()` 只切回 JSON 读取，任务文件、镜像行和迁移账本均保留。销毁性批次回滚需要先恢复 JSON 读取。
+
+在项目根目录使用当前配置指向的任务目录和数据库。以下命令可检查回填结果。
 
 - `python -m tools.migrate_json_to_orm --verify` 汇总 JSON 任务数及匹配数。
 - `python -m tools.migrate_json_to_orm --shadow-read` 列出缺失、配置哈希及索引字段差异。
 
-两者均从 JSON 向 ORM 单向核对，忽略 ORM 独有记录。退出码 0 表示一致，1 表示存在差异或源文件解析失败，2 表示参数或环境错误。对账与回填、回滚、dry-run 互斥，不执行建表、回填或状态切换。
+两者均从 JSON 向 ORM 单向核对配置内容及索引字段，兼容 JSON 排版差异。退出码 0 表示一致，1 表示存在差异或源文件解析失败，2 表示参数或环境错误。
+
+- `python -m tools.migrate_json_to_orm --cutover RUN_ID` 预览切流。
+- `python -m tools.migrate_json_to_orm --cutover RUN_ID --apply` 校验并切流。
+- `python -m tools.migrate_json_to_orm --revert` 恢复 JSON 读取。
+
+在同一工作目录串行执行迁移命令。切流标记与任务目录共享工作目录，各进程在后续配置读取时重新检查标记。

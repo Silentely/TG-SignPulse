@@ -109,5 +109,5 @@ class RuntimeMigration(RuntimeRecord):
 
 class RuntimeStorage(BaseModel):
     migration_mode: Literal["json", "orm"]
-    task_storage: Literal["json"]
+    task_storage: Literal["json", "orm"]
     latest_migration: Optional[RuntimeMigration] = Field(default=None)

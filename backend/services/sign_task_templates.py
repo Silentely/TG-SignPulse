@@ -321,7 +321,7 @@ def sync_template_to_tasks(
                 from backend.infrastructure.persistence import get_persistence_bridge
 
                 get_persistence_bridge().sync_task_config(
-                    effective_account, task_name, merged
+                    effective_account, task_name, merged, source_path=config_file
                 )
 
             synced.append({"name": task_name, "account_name": account_name})

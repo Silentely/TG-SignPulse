@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import threading
@@ -15,6 +16,7 @@ import uuid
 import weakref
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, MutableMapping, Optional
 
@@ -22,7 +24,14 @@ from sqlalchemy.exc import OperationalError
 
 from backend.core.config import get_settings
 from backend.core.database import get_session_local
+from backend.infrastructure.persistence import get_persistence_bridge
+from backend.infrastructure.persistence.migration import (
+    TaskStorageMode,
+    read_task_storage_mode,
+    task_storage_state_file,
+)
 from backend.models.wildcard_tombstone import WildcardTombstoneModel
+from backend.services.persistence_diagnostics import get_persistence_diagnostics
 from backend.services.sign_task_backend import BackendUserSigner
 from backend.services.sign_task_config_build import normalize_stored_task_fields
 from backend.services.sign_task_config_inspect import (
@@ -79,6 +88,7 @@ from backend.utils.tg_session import (
 )
 from backend.utils.time import utc_now_iso
 from tg_signer.async_utils import create_logged_task, schedule_deferred_cleanup
+from tg_signer.config import SignConfigV3
 from tg_signer.utils import read_positive_int_env
 
 settings = get_settings()
@@ -87,6 +97,14 @@ _service_logger = logging.getLogger("backend.sign_tasks")
 
 TASK_CONFIG_SCAN_ATTEMPTS = 3
 FileStamp = tuple[int, int, int, int, int]
+OrmTaskRows = dict[tuple[str, str], tuple[str, datetime]]
+
+
+def _record_orm_read_fallback(reason: str) -> None:
+    count = get_persistence_diagnostics().record_task_orm_read_fallback()
+    _service_logger.warning(
+        "任务配置 ORM 读取降级至 JSON (%s，累计 %d 次)", reason, count
+    )
 
 
 def _file_stamp(path: Path) -> FileStamp | None:
@@ -397,9 +415,25 @@ class SignTaskService(SignTaskCrudMixin):
     def _get_task_config_epoch(self) -> int:
         return int(getattr(self, "_task_config_epoch", 0))
 
+    def get_task_storage_mode(self) -> TaskStorageMode:
+        return read_task_storage_mode(task_storage_state_file(self.signs_dir))
+
+    def _check_task_storage_state_locked(self) -> None:
+        signs_dir = getattr(self, "signs_dir", None)
+        if signs_dir is None:
+            return
+        try:
+            stamp = _file_stamp(task_storage_state_file(signs_dir))
+        except OSError:
+            stamp = None
+        if stamp != getattr(self, "_task_storage_state_stamp", None):
+            self._task_storage_state_stamp = stamp
+            self._invalidate_tasks_cache_locked()
+
     def get_task_list_version(self) -> Optional[tuple[int, int]]:
         """返回当前未过期任务列表快照的版本令牌 `(epoch, version)`；miss 或过期返回 None。"""
         with self._cache_refresh_lock:
+            self._check_task_storage_state_locked()
             cache = self._get_task_list_cache()
             ttl_obj = getattr(self, "_tasks_list_ttl", None)
             if ttl_obj is not None and ttl_obj.get("all") is None:
@@ -828,7 +862,7 @@ class SignTaskService(SignTaskCrudMixin):
                             )
 
                             get_persistence_bridge().sync_task_config(
-                                acc, task_name, expanded_config
+                                acc, task_name, expanded_config, source_path=config_path
                             )
 
         self._refresh_tasks_cache_after_write()
@@ -1164,7 +1198,10 @@ class SignTaskService(SignTaskCrudMixin):
                         )
 
                         get_persistence_bridge().sync_task_config(
-                            effective_account, task_name, written_config
+                            effective_account,
+                            task_name,
+                            written_config,
+                            source_path=config_file,
                         )
 
     def _set_task_last_run_metadata(
@@ -1229,7 +1266,10 @@ class SignTaskService(SignTaskCrudMixin):
                 )
 
                 get_persistence_bridge().sync_task_config(
-                    effective_account, task_name, updated_config
+                    effective_account,
+                    task_name,
+                    updated_config,
+                    source_path=config_file,
                 )
 
     def _get_last_run_info(
@@ -1531,6 +1571,17 @@ class SignTaskService(SignTaskCrudMixin):
             return stamp is not None
 
         try:
+            remember(task_storage_state_file(self.signs_dir))
+        except OSError:
+            pass  # 状态文件不可读时按 JSON 扫描。
+        use_orm = self.get_task_storage_mode() == "orm"
+        orm_rows = None
+        if use_orm:
+            try:
+                orm_rows = get_persistence_bridge().read_task_config_rows()
+            except Exception as exc:
+                _record_orm_read_fallback(type(exc).__name__)
+        try:
             remember(self.signs_dir)
             for account_path in self.signs_dir.iterdir():
                 if not account_path.is_dir():
@@ -1545,7 +1596,9 @@ class SignTaskService(SignTaskCrudMixin):
                         if task_dir.is_dir() and remember(task_dir / "config.json")
                     )
                 for task_dir, inferred_account in task_dirs:
-                    task_info = self._load_task_config(task_dir)
+                    task_info = self._load_task_config(
+                        task_dir, use_orm=orm_rows is not None, orm_rows=orm_rows
+                    )
                     if task_info:
                         tasks.append(task_info)
                     else:
@@ -1584,17 +1637,24 @@ class SignTaskService(SignTaskCrudMixin):
         self, task_name: str, account_name: str
     ) -> TaskConfigScan | None:
         """读取补跑候选，仅保留配置版本供执行入口复验。"""
+        epoch = self._get_task_config_epoch()
+        state_file = task_storage_state_file(self.signs_dir)
+        stamps = {}
+        try:
+            stamps[state_file] = _file_stamp(state_file)
+        except OSError:
+            pass
         task_dir = self._resolve_task_dir(task_name, account_name)
         if task_dir is None:
             return None
         path = task_dir / "config.json"
-        stamps = {path: _file_stamp(path)}
+        stamps[path] = _file_stamp(path)
         nested_path = self.signs_dir / account_name / task_name / "config.json"
         if nested_path != path:
             # 旧目录的配置只在没有新布局的账号副本时生效。
             stamps[nested_path] = None
         task = self._load_task_config(task_dir)
-        return TaskConfigScan([task], self._task_config_epoch, stamps) if task else None
+        return TaskConfigScan([task], epoch, stamps) if task else None
 
     def _scan_and_accept_task_configs(self) -> Optional[List[Dict[str, Any]]]:
         """执行最多 TASK_CONFIG_SCAN_ATTEMPTS 次扫描并在版本匹配时发布快照。"""
@@ -1606,6 +1666,7 @@ class SignTaskService(SignTaskCrudMixin):
 
     def _prepare_task_list_cache(self, force_refresh: bool) -> TaskListCache:
         with self._cache_refresh_lock:
+            self._check_task_storage_state_locked()
             cache = self._get_task_list_cache()
             if not force_refresh:
                 ttl_obj = getattr(self, "_tasks_list_ttl", None)
@@ -1729,60 +1790,97 @@ class SignTaskService(SignTaskCrudMixin):
             runs = runs[:MAX_ACTIVE_RUNS]
         return runs
 
-    def _load_task_config(
-        self, task_dir: Path, *, return_raw: bool = False
-    ) -> Optional[Dict[str, Any]]:
-        """Load one task config and normalize multi-account metadata.
+    def _load_orm_task_config(
+        self, task_dir: Path, rows: OrmTaskRows | None
+    ) -> dict[str, Any] | None:
+        key = (task_dir.parent.name, task_dir.name)
+        try:
+            if rows is None:
+                rows = get_persistence_bridge().read_task_config_rows(key)
+            raw, observed_at = rows[key]
+            legacy_file = self.signs_dir / task_dir.name / "config.json"
+            if legacy_file.is_file():
+                legacy_config = read_json_safe(legacy_file)
+                if (
+                    isinstance(legacy_config, dict)
+                    and self._infer_account_name(legacy_config, legacy_file.parent)
+                    == key[0]
+                ):
+                    _record_orm_read_fallback("新旧目录存在同账号同名任务")
+                    return None
+            stamp = _file_stamp(task_dir / "config.json")
+            if stamp is None:
+                return None
+            if observed_at.tzinfo is None:  # SQLite 省略 UTC 时区。
+                observed_at = observed_at.replace(tzinfo=timezone.utc)
+            if max(stamp[3:]) > int(observed_at.timestamp() * 1_000_000_000):
+                _record_orm_read_fallback("JSON 文件比镜像新")
+                return None
+            config = json.loads(raw)
+            if not isinstance(config, dict) or SignConfigV3.load(config) is None:
+                _record_orm_read_fallback("镜像配置无效")
+                return None
+            return config
+        except Exception as exc:
+            _record_orm_read_fallback(type(exc).__name__)
+            return None
 
-        return_raw=True 时同时返回磁盘原始 dict（保留 retry_count 键存在性等
-        归一化会丢失的信息），避免调用方二次读盘。
-        """
+    def _load_task_config(
+        self,
+        task_dir: Path,
+        *,
+        return_raw: bool = False,
+        use_orm: bool | None = None,
+        orm_rows: OrmTaskRows | None = None,
+    ) -> dict[str, Any] | None | tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """读取任务配置，归一化视图可与原始配置一同返回。"""
         config_file = task_dir / "config.json"
         if not config_file.exists():
             return (None, None) if return_raw else None
 
-        # 读取与归一化分离：读盘失败由 read_json_safe 告警并回退 None，
-        # 归一化异常仍走下方 warning，避免用户排障无线索
+        if use_orm is None:
+            use_orm = self.get_task_storage_mode() == "orm"
+        # 旧版无账号目录沿用 JSON 所有权推断，避免与同名账号副本串用镜像。
+        if use_orm and task_dir.parent != self.signs_dir:
+            config = self._load_orm_task_config(task_dir, orm_rows)
+            if config is not None:
+                try:
+                    normalized = self._normalize_task_config(task_dir, config)
+                    return (normalized, config) if return_raw else normalized
+                except Exception as exc:
+                    _record_orm_read_fallback(type(exc).__name__)
+
         config = read_json_safe(config_file, default=None)
-        if not isinstance(config, dict):
-            return (None, None) if return_raw else None
-
-        try:
-            resolved_account_name = self._infer_account_name(config, task_dir)
-            resolved_account_names = self._resolve_account_names_from_config(
-                config,
-                task_dir=task_dir,
-                resolved_account_name=resolved_account_name,
-            )
-
-            last_run = config.get("last_run")
-            if not last_run:
-                last_run = self._get_last_run_info(
-                    task_dir, account_name=resolved_account_name
+        if isinstance(config, dict):
+            try:
+                normalized = self._normalize_task_config(task_dir, config)
+                return (normalized, config) if return_raw else normalized
+            except Exception as exc:
+                _service_logger.warning(
+                    "读取任务配置失败，按不存在处理: %s (%s)", config_file, exc
                 )
+        return (None, None) if return_raw else None
 
-            normalized = {
-                "name": task_dir.name,
-                # Raw records keep the owning account. Aggregation resolves linked accounts.
-                "account_name": resolved_account_name,
-                "account_names": self._normalize_account_names(
-                    resolved_account_names, resolved_account_name
-                ),
-                "last_run": last_run,
-                "last_run_account_name": str(
-                    (last_run or {}).get("account_name") or resolved_account_name
-                ),
-                **normalize_stored_task_fields(config),
-            }
-            if return_raw:
-                return normalized, config
-            return normalized
-        except Exception as exc:
-            # 配置损坏/读盘异常不能静默按「任务不存在」处理，否则用户排障无线索
-            _service_logger.warning(
-                "读取任务配置失败，按不存在处理: %s (%s)", config_file, exc
-            )
-            return (None, None) if return_raw else None
+    def _normalize_task_config(
+        self, task_dir: Path, config: dict[str, Any]
+    ) -> dict[str, Any]:
+        account_name = self._infer_account_name(config, task_dir)
+        account_names = self._resolve_account_names_from_config(
+            config, task_dir=task_dir, resolved_account_name=account_name
+        )
+        last_run = config.get("last_run") or self._get_last_run_info(
+            task_dir, account_name=account_name
+        )
+        return {
+            "name": task_dir.name,
+            "account_name": account_name,
+            "account_names": self._normalize_account_names(account_names, account_name),
+            "last_run": last_run,
+            "last_run_account_name": str(
+                (last_run or {}).get("account_name") or account_name
+            ),
+            **normalize_stored_task_fields(config),
+        }
 
     def get_task(
         self,

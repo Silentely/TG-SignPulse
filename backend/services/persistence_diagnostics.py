@@ -13,6 +13,7 @@ class PersistenceDiagnostics:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self._task_orm_read_fallbacks = 0
         self._task_mirror_write_failures = 0
         self._task_mirror_conflicts = 0
         self._task_mirror_delete_failures = 0
@@ -38,6 +39,11 @@ class PersistenceDiagnostics:
         self._task_deletion_replay_succeeded = 0
         self._task_deletion_replay_failed = 0
         self._last_task_deletion_replay_at: Optional[str] = None
+
+    def record_task_orm_read_fallback(self) -> int:
+        with self._lock:
+            self._task_orm_read_fallbacks += 1
+            return self._task_orm_read_fallbacks
 
     def record_task_mirror_write_failure(self) -> None:
         with self._lock:
@@ -154,6 +160,7 @@ class PersistenceDiagnostics:
 
     def reset(self) -> None:
         with self._lock:
+            self._task_orm_read_fallbacks = 0
             self._task_mirror_write_failures = 0
             self._task_mirror_conflicts = 0
             self._task_mirror_delete_failures = 0

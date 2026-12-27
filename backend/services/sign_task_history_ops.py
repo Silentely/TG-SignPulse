@@ -155,7 +155,10 @@ class SignTaskHistoryMixin:
                         )
 
                         get_persistence_bridge().sync_task_config(
-                            effective_account, task_name, written_config
+                            effective_account,
+                            task_name,
+                            written_config,
+                            source_path=config_file,
                         )
 
         tasks_cache = getattr(self, "_tasks_cache", None)
@@ -217,7 +220,10 @@ class SignTaskHistoryMixin:
                 )
 
                 get_persistence_bridge().sync_task_config(
-                    effective_account, task_name, updated_config
+                    effective_account,
+                    task_name,
+                    updated_config,
+                    source_path=config_file,
                 )
 
     def _get_last_run_info(

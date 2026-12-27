@@ -100,6 +100,7 @@ class TaskExecutionContext:
     # Config & signer parameters
     task_cfg: Optional[Dict[str, Any]] = None
     raw_task_cfg: Optional[Dict[str, Any]] = None
+    use_task_config_snapshot: bool = False
     requires_updates: bool = False
     has_keyword_monitor: bool = False
     signer_no_updates: bool = True

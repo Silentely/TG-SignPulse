@@ -5982,7 +5982,8 @@
           },
           "task_storage": {
             "enum": [
-              "json"
+              "json",
+              "orm"
             ],
             "title": "Task Storage",
             "type": "string"

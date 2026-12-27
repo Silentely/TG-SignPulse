@@ -8,7 +8,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional
 
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
@@ -20,9 +20,26 @@ from backend.core.database import (
     run_migrations,
 )
 from backend.infrastructure.persistence.uow import UnitOfWork, run_with_sqlite_retry
-from tg_signer.atomic_io import write_json_atomic
+from tg_signer.atomic_io import path_write_lock, read_json_safe, write_json_atomic
 
 logger = logging.getLogger("backend.persistence.migration")
+
+TaskStorageMode = Literal["json", "orm"]
+
+
+def task_storage_state_file(signs_dir: Path) -> Path:
+    return signs_dir.parent / ".storage_migration_state.json"
+
+
+def read_task_storage_mode(state_file: Path) -> TaskStorageMode:
+    state = read_json_safe(state_file)
+    if (
+        isinstance(state, dict)
+        and state.get("storage_mode") == "orm"
+        and state.get("cutover_applied") is True
+    ):
+        return "orm"
+    return "json"
 
 
 def extract_task_orm_fields(raw_cfg: Dict[str, Any]) -> Dict[str, Any]:
@@ -68,6 +85,7 @@ class InventoryItem:
     cron_expr: Optional[str]
     random_window: Optional[str]
     enabled: bool
+    read_started_at: datetime
 
 
 @dataclass
@@ -92,7 +110,7 @@ class StorageMigrationOrchestrator:
 
     阶段：
     Preflight -> Backup -> Inventory -> Backfill -> Validation
-    -> Shadow Read -> Cutover Preview -> Verification -> Rollback Support
+    -> Shadow Read -> Cutover -> Verification -> Rollback Support
 
     铁律：
     - 绝不删除或修改原始 JSON 文件；
@@ -112,15 +130,14 @@ class StorageMigrationOrchestrator:
         self.state_file = (
             Path(state_file)
             if state_file is not None
-            else self.signs_dir.parent / ".storage_migration_state.json"
+            else task_storage_state_file(self.signs_dir)
         )
 
     def _get_session_factory(self) -> sessionmaker:
         return self._session_factory_provider()
 
-    def get_storage_mode(self) -> str:
-        # 旧标记无法改变实际任务读写路径。
-        return "json"
+    def get_storage_mode(self) -> TaskStorageMode:
+        return read_task_storage_mode(self.state_file)
 
     # ---- Stage 1: Preflight ----
     def preflight(self) -> Dict[str, Any]:
@@ -216,6 +233,7 @@ class StorageMigrationOrchestrator:
                     continue
                 report.scanned_count += 1
                 try:
+                    read_started_at = datetime.now(timezone.utc)
                     content = cfg_file.read_text(encoding="utf-8")
                     raw_cfg = json.loads(content)
                     if not isinstance(raw_cfg, dict):
@@ -233,6 +251,7 @@ class StorageMigrationOrchestrator:
                             cron_expr=fields["cron_expr"],
                             random_window=fields["random_window"],
                             enabled=fields["enabled"],
+                            read_started_at=read_started_at,
                         )
                     )
                 except Exception as exc:
@@ -282,7 +301,7 @@ class StorageMigrationOrchestrator:
                         cron_expr=item.cron_expr,
                         random_window=item.random_window,
                         enabled=item.enabled,
-                        now=now,
+                        now=item.read_started_at,
                     )
                     if action == "inserted":
                         uow.migrations.add_item(
@@ -341,10 +360,19 @@ class StorageMigrationOrchestrator:
                 if row is None:
                     missing.append(key_label)
                     continue
-                row_sha = hashlib.sha256(row.config_json.encode("utf-8")).hexdigest()
-                if row_sha != item.sha256:
-                    hash_mismatches.append(key_label)
-                    continue
+                if row.config_json != item.config_json:
+                    try:
+                        # 双写与回填使用不同的 JSON 排版，比较配置内容。
+                        actual = json.loads(row.config_json)
+                        expected = json.loads(item.config_json)
+                        same_config = json.dumps(actual, sort_keys=True) == json.dumps(
+                            expected, sort_keys=True
+                        )
+                    except (TypeError, ValueError):
+                        same_config = False
+                    if not same_config:
+                        hash_mismatches.append(key_label)
+                        continue
                 if (
                     bool(row.is_wildcard) != item.is_wildcard
                     or row.cron_expr != item.cron_expr
@@ -388,22 +416,56 @@ class StorageMigrationOrchestrator:
             },
         }
 
-    # ---- Stage 7: Cutover Preview ----
+    # ---- Stage 7: Cutover ----
     def cutover(
         self,
         run_id: str,
         inventory: Optional[InventoryReport] = None,
+        *,
+        apply: bool = False,
     ) -> Dict[str, Any]:
-        val = self.validate(inventory)
-        return {
-            "stage": "cutover",
-            "ok": False,
-            "preview_only": True,
-            "run_id": run_id,
-            "storage_mode": self.get_storage_mode(),
-            "reason": "orm_not_wired" if val.ok else "validation_failed",
-            "validation": val.__dict__,
-        }
+        with path_write_lock(self.state_file):
+            # 切流校验当前目录，避免使用预览时留下的清单。
+            inv = self.inventory() if apply else inventory
+            val = self.validate(inv)
+            mode = self.get_storage_mode()
+            applied = apply and val.ok and self.signs_dir.is_dir()
+            if applied:
+                # 空目录也需要验证任务表可用。
+                with UnitOfWork(self._get_session_factory()) as uow:
+                    uow.tasks.count_tasks()
+                write_json_atomic(
+                    self.state_file,
+                    {
+                        "storage_mode": "orm",
+                        "cutover_applied": True,
+                        "active_run_id": run_id,
+                        "cutover_at": datetime.now(timezone.utc).isoformat(),
+                    },
+                )
+                mode = "orm"
+            return {
+                "stage": "cutover",
+                "ok": applied,
+                "preview_only": not apply,
+                "run_id": run_id,
+                "storage_mode": mode,
+                "reason": (
+                    "applied"
+                    if applied
+                    else "apply_required"
+                    if val.ok and not apply
+                    else "validation_failed"
+                ),
+                "validation": val.__dict__,
+            }
+
+    def revert(self) -> Dict[str, Any]:
+        """立即恢复 JSON 读取，保留镜像、任务文件和迁移账本。"""
+        with path_write_lock(self.state_file):
+            if self.get_storage_mode() == "orm":
+                write_json_atomic(self.state_file, {"storage_mode": "json"})
+        return {"stage": "revert", "ok": True, "storage_mode": "json"}
 
     # ---- Stage 8: Verification ----
     def verify(self, inventory: Optional[InventoryReport] = None) -> Dict[str, Any]:
@@ -448,14 +510,20 @@ class StorageMigrationOrchestrator:
                     "preserved_modified_count": preserved_modified,
                 }
 
-        res = run_with_sqlite_retry(_do_rollback)
-        if res.get("status") == "success" and self.state_file.exists():
-            write_json_atomic(
-                self.state_file,
-                {
-                    "storage_mode": "json",
-                    "rolled_back_run_id": run_id,
-                    "rolled_back_at": datetime.now(timezone.utc).isoformat(),
-                },
-            )
-        return res
+        with path_write_lock(self.state_file):
+            if self.get_storage_mode() == "orm":
+                return {
+                    "status": "error",
+                    "message": "请先执行 revert 恢复 JSON 读取，再撤销迁移批次",
+                }
+            res = run_with_sqlite_retry(_do_rollback)
+            if res.get("status") == "success" and self.state_file.exists():
+                write_json_atomic(
+                    self.state_file,
+                    {
+                        "storage_mode": "json",
+                        "rolled_back_run_id": run_id,
+                        "rolled_back_at": datetime.now(timezone.utc).isoformat(),
+                    },
+                )
+            return res

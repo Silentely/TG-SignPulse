@@ -120,10 +120,9 @@ def read_storage() -> RuntimeStorage:
     with _read_uow() as uow:
         runs = uow.migrations.list_runs(limit=1)
         latest = RuntimeMigration.from_orm(runs[0]) if runs else None
+    mode = migration.get_storage_mode()
     return RuntimeStorage(
-        migration_mode=migration.get_storage_mode(),
-        # The migration marker reflects the orchestrator state. The live sign-task
-        # service still reads JSON files as its authority.
-        task_storage="json",
+        migration_mode=mode,
+        task_storage=mode,
         latest_migration=latest,
     )

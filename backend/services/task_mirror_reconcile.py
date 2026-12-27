@@ -31,13 +31,13 @@ logger = logging.getLogger("backend.persistence.reconcile")
 
 def _scan_disk_task_configs(
     signs_dir: Path,
-) -> Tuple[List[Tuple[str, str, Dict[str, Any]]], int, int]:
+) -> Tuple[List[Tuple[str, str, Dict[str, Any], Path]], int, int]:
     """严格只读扫描 signs_dir 下全部 config.json，不触发通配扩展与缓存刷新。
 
     Returns:
         (entries, unreadable_count, skipped_unscoped_count)
     """
-    entries: List[Tuple[str, str, Dict[str, Any]]] = []
+    entries: List[Tuple[str, str, Dict[str, Any], Path]] = []
     unreadable = 0
     skipped_unscoped = 0
 
@@ -70,7 +70,7 @@ def _scan_disk_task_configs(
             key = (account_name, first_dir.name)
             if key not in seen:
                 seen.add(key)
-                entries.append((account_name, first_dir.name, raw))
+                entries.append((account_name, first_dir.name, raw, legacy_cfg))
             continue
 
         try:
@@ -93,7 +93,7 @@ def _scan_disk_task_configs(
             key = (account_name, task_name)
             if key not in seen:
                 seen.add(key)
-                entries.append((account_name, task_name, raw))
+                entries.append((account_name, task_name, raw, cfg_file))
 
     entries.sort(key=lambda item: (item[0], item[1]))
     return entries, unreadable, skipped_unscoped
@@ -126,7 +126,7 @@ def reconcile_task_mirror(
     disk_entries, unreadable, skipped_unscoped = _scan_disk_task_configs(
         resolved_signs_dir
     )
-    disk_keys = {(acc, task) for acc, task, _ in disk_entries}
+    disk_keys = {(acc, task) for acc, task, _, _ in disk_entries}
 
     checked = 0
     matched = 0
@@ -140,7 +140,7 @@ def reconcile_task_mirror(
     mismatched_samples: List[Dict[str, Any]] = []
     orphan_samples: List[Dict[str, Any]] = []
 
-    for account_name, task_name, raw_config in disk_entries:
+    for account_name, task_name, raw_config, config_file in disk_entries:
         cmp_result = bridge.shadow_compare_task(account_name, task_name, raw_config)
         if cmp_result.get("reason") == "orm_unavailable":
             orm_unavailable = True
@@ -157,7 +157,9 @@ def reconcile_task_mirror(
                 missing_samples.append(
                     {"account_name": account_name, "task_name": task_name}
                 )
-            if apply and bridge.sync_task_config(account_name, task_name, raw_config):
+            if apply and bridge.sync_task_config(
+                account_name, task_name, raw_config, source_path=config_file
+            ):
                 repaired += 1
         else:
             mismatched += 1
@@ -170,7 +172,9 @@ def reconcile_task_mirror(
                         "diff_keys": diff_keys,
                     }
                 )
-            if apply and bridge.sync_task_config(account_name, task_name, raw_config):
+            if apply and bridge.sync_task_config(
+                account_name, task_name, raw_config, source_path=config_file
+            ):
                 repaired += 1
 
     if not orm_unavailable:

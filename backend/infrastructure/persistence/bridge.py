@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 from sqlalchemy.exc import OperationalError
@@ -18,6 +19,7 @@ from backend.services.persistence_diagnostics import (
     record_task_mirror_history_clear_failure,
     record_task_mirror_write_failure,
 )
+from tg_signer.atomic_io import read_json_safe
 
 logger = logging.getLogger("backend.persistence.bridge")
 
@@ -114,6 +116,21 @@ class PersistenceBridge:
 
         return run_with_sqlite_retry(_exec)
 
+    def read_task_config_rows(
+        self, key: tuple[str, str] | None = None
+    ) -> dict[tuple[str, str], tuple[str, datetime]]:
+        """读取镜像快照，批量扫描仅查询一次任务表。"""
+        with UnitOfWork(self._get_session_factory()) as uow:
+            if key is None:
+                rows = uow.tasks.list_tasks(limit=0)
+            else:
+                row = uow.tasks.get_by_key(*key)
+                rows = [] if row is None else [row]
+            return {
+                (row.account_name, row.task_name): (row.config_json, row.updated_at)
+                for row in rows
+            }
+
     def sync_task_config(
         self,
         account_name: str,
@@ -121,11 +138,21 @@ class PersistenceBridge:
         config: Dict[str, Any],
         *,
         raw_json: Optional[str] = None,
+        source_path: Path | None = None,
     ) -> bool:
         """将任务配置同步镜像至 TaskRepository（失败仅记录日志，不阻断 JSON 主写）。"""
         if not account_name or not task_name or not isinstance(config, dict):
             return False
         try:
+            # 时间戳对应读取源文件之前的时刻。更晚的 JSON 写入即使未同步，
+            # 读侧也不会采信旧镜像；延迟到达的镜像写入同样保留其观测时刻。
+            observed_at = datetime.now(timezone.utc)
+            if source_path is not None:
+                current = read_json_safe(source_path)
+                if not isinstance(current, dict):
+                    return False
+                config = current
+                raw_json = None
             fields = extract_task_orm_fields(config)
             serialized = (
                 raw_json
@@ -143,6 +170,7 @@ class PersistenceBridge:
                         cron_expr=fields["cron_expr"],
                         random_window=fields["random_window"],
                         enabled=fields["enabled"],
+                        now=observed_at,
                     )
                     if status == "conflict":
                         record_task_mirror_conflict()
@@ -271,6 +299,7 @@ class PersistenceBridge:
         new_account_name: str,
         *,
         updated_tasks: Optional[list[tuple[str, str, Dict[str, Any]]]] = None,
+        source_read_times: dict[tuple[str, str], datetime] | None = None,
     ) -> Dict[str, int]:
         """账号改名时同步迁移 ORM 镜像（任务、历史、通配墓碑），消除旧账号键残留。"""
         if (
@@ -300,6 +329,7 @@ class PersistenceBridge:
                             r.cron_expr,
                             r.random_window,
                             bool(r.enabled),
+                            r.updated_at,
                         )
                         for r in old_rows
                     ]
@@ -315,6 +345,7 @@ class PersistenceBridge:
                             cron_expr,
                             rand_win,
                             enabled,
+                            observed_at,
                         ) in old_snapshots:
                             uow.tasks.upsert(
                                 new_account_name,
@@ -324,6 +355,7 @@ class PersistenceBridge:
                                 cron_expr=cron_expr,
                                 random_window=rand_win,
                                 enabled=enabled,
+                                now=observed_at,
                             )
                             tasks_migrated += 1
 
@@ -342,6 +374,7 @@ class PersistenceBridge:
                             cron_expr=fields["cron_expr"],
                             random_window=fields["random_window"],
                             enabled=fields["enabled"],
+                            now=(source_read_times or {}).get((acc_name, t_name)),
                         )
                         tasks_updated += 1
 
