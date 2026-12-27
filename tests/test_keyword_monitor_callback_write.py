@@ -302,6 +302,8 @@ async def test_callback_timeout_sdk_subclass(monkeypatch):
         ([1, 1], [TimeoutError()], False, ["A"]),
         ([1, 2, 1], [TimeoutError(), True], True, ["A", "B"]),
         ([0, 1], [TimeoutError()], False, ["A"]),
+        ([1, 3], [], False, []),
+        ([1, -1], [], False, []),
         ([1, 2], [TimeoutError(), ValueError("DATA_INVALID")], False, ["A", "B"]),
         ([1, 2], [TimeoutError(), True], True, ["A", "B"]),
     ],
@@ -353,7 +355,10 @@ async def test_ai_inline_no_replay(
             for record in caplog.records
             if record.exc_info
         )
-        assert (
-            "button click unconfirmed; aborted to prevent replay"
-            in log.call_args.args[1]
-        )
+        if expected_buttons:
+            assert (
+                "button click unconfirmed; aborted to prevent replay"
+                in log.call_args.args[1]
+            )
+        else:
+            assert "choose_options_by_image failed" in log.call_args.args[1]

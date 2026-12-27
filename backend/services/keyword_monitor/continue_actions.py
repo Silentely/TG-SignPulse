@@ -798,7 +798,7 @@ async def execute_ai_action(
         )
         if not success and side_effect:
             raise TerminalAIActionError(
-                "AI calculate+click partially executed (first step succeeded, subsequent step failed); aborted to prevent replay"
+                "AI calculate+click partially executed or unconfirmed; aborted to prevent replay"
             )
         return success
 
@@ -837,14 +837,12 @@ async def execute_ai_action(
                 system_prompt=action.get("ai_prompt"),
             )
             _elapsed = (time.monotonic() - _start) * 1000
-            # 收集选中的选项内容
-            selected_options = []
-            if result_indexes:
-                for idx in result_indexes:
-                    if 1 <= idx <= len(options):
-                        selected_options.append(options[idx - 1])
-                    elif 0 <= idx < len(options):
-                        selected_options.append(options[idx])
+            if any(not 0 <= index <= len(options) for index in result_indexes):
+                raise ValueError("invalid button index")
+            # AI 选项以 1 起算，兼容旧响应中的 0，并按选择顺序去重。
+            selected_indexes = list(
+                dict.fromkeys(max(index - 1, 0) for index in result_indexes)
+            )
             logger.debug(
                 "关键词监听 AI 响应 | chat=%s | %s",
                 target_chat_id,
@@ -854,7 +852,7 @@ async def execute_ai_action(
                     elapsed_ms=_elapsed,
                     result_type="list",
                     result_count=len(result_indexes or []),
-                    selected_options=selected_options,
+                    selected_options=[options[index] for index in selected_indexes],
                 ),
             )
         except Exception as exc:
@@ -871,19 +869,7 @@ async def execute_ai_action(
             ) from exc
         clicked = 0
         attempted_inline = 0
-        seen_indexes: set[int] = set()
-        for result_index in result_indexes:
-            if result_index == 0:
-                selected_index = 0
-            elif 1 <= result_index <= len(options):
-                selected_index = result_index - 1
-            elif 0 <= result_index < len(options):
-                selected_index = result_index
-            else:
-                return False
-            if selected_index in seen_indexes:
-                continue
-            seen_indexes.add(selected_index)
+        for selected_index in selected_indexes:
             button_kind, button, button_text = clickable_buttons[selected_index]
             if button_kind == "inline":
                 if getattr(button, "callback_data", None) is not None:
