@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -218,6 +219,71 @@ async def test_worker_drain_requeues_inflight_job_for_next_start(queue_factory):
         assert executed == [admitted.job_id]
     finally:
         await worker_2.stop()
+
+
+@pytest.mark.asyncio
+async def test_cancel_as_handler_returns_still_completes_job(queue_factory):
+    queue = ExecutionQueue(queue_factory, lease_ttl_seconds=30)
+    admitted = queue.admit(
+        TriggerRequest(
+            account_name="acc",
+            task_name="daily",
+            trigger_source=TriggerSource.MANUAL,
+            idempotency_key="manual:acc:daily:returned",
+        )
+    )
+
+    async def handler(_job):
+        asyncio.get_running_loop().call_soon(worker_task.cancel)
+        return BusinessResult.CONFIRMED
+
+    worker = ExecutionWorker(queue, handler)
+    worker_task = asyncio.create_task(worker.run_once())
+    with pytest.raises(asyncio.CancelledError):
+        await worker_task
+    with UnitOfWork(queue_factory) as uow:
+        assert uow.queue.get_by_job_id(admitted.job_id).status == "succeeded"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shutdown", [False, True])
+async def test_cancel_during_complete_does_not_requeue_or_cancel(
+    queue_factory, monkeypatch, shutdown
+):
+    queue = ExecutionQueue(queue_factory, lease_ttl_seconds=30)
+    admitted = queue.admit(
+        TriggerRequest(
+            account_name="acc",
+            task_name="daily",
+            trigger_source=TriggerSource.MANUAL,
+            idempotency_key="manual:acc:daily:complete",
+        )
+    )
+    started = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    complete = queue.complete
+
+    def blocking_complete(**kwargs):
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(5)
+        return complete(**kwargs)
+
+    monkeypatch.setattr(queue, "complete", blocking_complete)
+    worker = ExecutionWorker(queue, AsyncMock(return_value=BusinessResult.CONFIRMED))
+    task = asyncio.create_task(worker.run_once())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=3)
+        if shutdown:
+            await worker.stop()
+        task.cancel()
+        await asyncio.sleep(0)
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    with UnitOfWork(queue_factory) as uow:
+        assert uow.queue.get_by_job_id(admitted.job_id).status == "succeeded"
 
 
 @pytest.mark.asyncio

@@ -712,29 +712,15 @@ class ExecutionWorker:
         hb_task = asyncio.create_task(_heartbeat_loop())
         try:
             result = await exec_task
-            business_status = (
-                result
-                if isinstance(result, BusinessResult)
-                else BusinessResult.CONFIRMED
-            )
-            completed = await asyncio.to_thread(
-                self._queue.complete,
-                job_id=job.job_id,
-                worker_id=self.worker_id,
-                fencing_token=job.fencing_token,
-                business_status=business_status,
-            )
-            if completed:
-                self._processed_count += 1
-            else:
-                self._fenced_out_count += 1
-                logger.warning(
-                    "Worker %s fenced out on complete for job %s (fencing_token=%s)",
-                    self.worker_id,
-                    job.job_id,
-                    job.fencing_token,
-                )
         except asyncio.CancelledError:
+            if (
+                exec_task.done()
+                and not exec_task.cancelled()
+                and exec_task.exception() is None
+            ):
+                # 子任务返回后、结果传回前收到取消，仍应提交业务结果。
+                await self._complete_claimed(job, exec_task.result())
+                raise
             if not exec_task.done():
                 exec_task.cancel()
                 try:
@@ -776,6 +762,8 @@ class ExecutionWorker:
                 retryable=cls_info.retryable,
                 retry_delay_seconds=retry_delay if cls_info.retryable else 0.0,
             )
+        else:
+            await self._complete_claimed(job, result)
         finally:
             hb_stop.set()
             hb_task.cancel()
@@ -783,3 +771,33 @@ class ExecutionWorker:
                 await hb_task
             except asyncio.CancelledError:
                 pass
+
+    async def _complete_claimed(self, job: ClaimedJob, result: Any) -> None:
+        business_status = (
+            result if isinstance(result, BusinessResult) else BusinessResult.CONFIRMED
+        )
+        commit_task = asyncio.create_task(
+            asyncio.to_thread(
+                self._queue.complete,
+                job_id=job.job_id,
+                worker_id=self.worker_id,
+                fencing_token=job.fencing_token,
+                business_status=business_status,
+            )
+        )
+        # 业务已经返回。线程中的提交无法取消，禁止并发写入失败或重新入队。
+        try:
+            completed = await asyncio.shield(commit_task)
+        except asyncio.CancelledError:
+            await commit_task
+            raise
+        if completed:
+            self._processed_count += 1
+        else:
+            self._fenced_out_count += 1
+            logger.warning(
+                "Worker %s fenced out on complete for job %s (fencing_token=%s)",
+                self.worker_id,
+                job.job_id,
+                job.fencing_token,
+            )
