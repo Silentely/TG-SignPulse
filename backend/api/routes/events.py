@@ -8,9 +8,11 @@ from typing import AsyncGenerator, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
 
 from backend.core.auth import get_current_user
 from backend.models.user import User
+from backend.services import sign_history_events as history_events
 from backend.services.stream_tickets import (
     PURPOSE_SIGN_HISTORY_SSE,
     PURPOSE_TASK_RUN_WS,
@@ -122,8 +124,6 @@ async def _sign_history_event_stream(
     签到历史 SSE：优先订阅进程内事件总线；冷启动用索引种子；
     长时间无事件时用心跳 + 低频索引兜底（防 publish 丢失）。
     """
-    from backend.services.sign_history_events import subscribe, unsubscribe
-
     # 去重集合用 dict 保留插入序（Python 3.7+）：截断时保留的是真正的最近 key，
     # 用 set 的话尾部截取是无序的，长时间运行后可能漏推或重复推
     last_seen: dict[str, bool] = {}
@@ -131,7 +131,7 @@ async def _sign_history_event_stream(
     last_fallback_scan = 0.0
     fallback_interval = SSE_FALLBACK_SCAN_INTERVAL  # 兜底扫索引间隔（秒）
 
-    q = queue if queue is not None else subscribe()
+    q = queue if queue is not None else history_events.subscribe()
     try:
         # 在发送 ready 之前订阅，确保客户端收到 ready 后发布的事件进入队列。
         try:
@@ -182,7 +182,31 @@ async def _sign_history_event_stream(
                 yield b": keep-alive\n\n"
                 last_heartbeat = time.monotonic()
     finally:
-        unsubscribe(q)
+        if queue is None:
+            history_events.unsubscribe(q)
+
+
+class _SignHistoryResponse(StreamingResponse):
+    def __init__(self, queue: asyncio.Queue) -> None:
+        self._queue = queue
+        self._stream = _sign_history_event_stream(queue=queue)
+        super().__init__(
+            self._stream,
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # 响应头发送失败时，生成器尚未开始，仍须归还订阅名额。
+            history_events.unsubscribe(self._queue)
+            await self._stream.aclose()
 
 
 @router.get("/sign-history")
@@ -202,26 +226,13 @@ async def sign_history_events(
     # 票据兑换只碰内存字典，无需线程池；保留 _consume_stream_ticket 的同步签名
     _consume_stream_ticket(ticket)
 
-    from backend.services.sign_history_events import (
-        HistorySubscriberCapacityError,
-        subscribe,
-    )
-
     try:
-        q = subscribe()
-    except HistorySubscriberCapacityError as exc:
+        q = history_events.subscribe()
+    except history_events.HistorySubscriberCapacityError as exc:
         _logger.warning("签到历史 SSE 订阅超限，拒绝新连接: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Sign history stream capacity exceeded",
         ) from exc
 
-    return StreamingResponse(
-        _sign_history_event_stream(queue=q),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
+    return _SignHistoryResponse(q)

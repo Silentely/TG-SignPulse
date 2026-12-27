@@ -160,6 +160,35 @@ def stream_env(monkeypatch):
 
 class TestSignHistoryEventStream:
     @pytest.mark.asyncio()
+    @pytest.mark.parametrize(
+        "failed_message", ["http.response.start", "http.response.body"]
+    )
+    async def test_send_failure_releases_subscription(
+        self, monkeypatch, failed_message
+    ):
+        monkeypatch.setenv("SIGN_HISTORY_MAX_SUBSCRIBERS", "1")
+        monkeypatch.setattr(events, "_consume_stream_ticket", lambda ticket: None)
+        monkeypatch.setattr(events, "_read_recent_sign_history", lambda limit: [])
+        response = await events.sign_history_events(ticket="valid")
+
+        async def receive():
+            await asyncio.Future()
+
+        async def send(message):
+            assert she_mod.subscriber_count() == 1
+            if message["type"] == failed_message:
+                raise RuntimeError("send failed")
+
+        try:
+            with pytest.raises(RuntimeError, match="send failed"):
+                await response(
+                    {"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send
+                )
+            assert she_mod.subscriber_count() == 0
+        finally:
+            she_mod.reset_for_tests()
+
+    @pytest.mark.asyncio()
     async def test_history_scans_run_off_loop_and_release_subscription_on_cancel(
         self, stream_env, monkeypatch
     ):
