@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from cryptography.fernet import InvalidToken
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import URL, Connection, make_url
 
@@ -18,6 +20,8 @@ from backend.core.config import Settings
 from backend.services.global_settings_secrets import GLOBAL_SETTINGS_SECRET_FIELDS
 from tg_signer.atomic_io import write_text_atomic
 from tg_signer.security import SecretKeyRing, is_encrypted_secret
+
+_SESSION_STRING_SUFFIXES = {".session_string", ".store_session_string"}
 
 
 def _secret_fields(path: Path, data: dict):
@@ -48,13 +52,52 @@ def _files(settings: Settings):
         yield workdir / filename
         yield settings.data_dir / filename
     yield sessions / "accounts.json"
-    for directory in dict.fromkeys((sessions, workdir)):
+    backup_root = sessions / "session_backup"
+    if backup_root.is_symlink():
+        raise ValueError("symlinked directory")
+    directories = list(dict.fromkeys((sessions, workdir, backup_root)))
+    if backup_root.is_dir():
+        directories.extend(
+            path
+            for path in sorted(backup_root.iterdir())
+            if not path.name.startswith(".tmp-")
+            and (path.is_dir() or path.is_symlink())
+        )
+    for directory in directories:
         if directory.is_symlink():
             raise ValueError("symlinked directory")
         if directory.exists():
             for path in sorted(directory.iterdir()):
-                if path.suffix == ".session_string":
+                if path.suffix in _SESSION_STRING_SUFFIXES:
                     yield path
+
+
+def _plan_backup_manifests(
+    backup_root: Path, files: dict[Path, tuple[str, str]]
+) -> dict[Path, tuple[str, str]]:
+    changes = {}
+    for directory in sorted(
+        {path.parent for path in files if path.parent.parent == backup_root}
+    ):
+        path = directory / "manifest.json"
+        if path.is_symlink():
+            raise ValueError("symlinked backup manifest")
+        if not path.exists():
+            continue
+        original = path.read_text(encoding="utf-8")
+        manifest = json.loads(original)
+        for entry in manifest["files"]:
+            name = entry["name"]
+            if Path(name).name != name:
+                raise ValueError("invalid backup file name")
+            change = files.get(directory / name)
+            if change is not None:
+                payload = change[1].encode("utf-8")
+                entry.update(
+                    size=len(payload), sha256=hashlib.sha256(payload).hexdigest()
+                )
+        changes[path] = (original, json.dumps(manifest, ensure_ascii=False, indent=2))
+    return changes
 
 
 @dataclass
@@ -62,11 +105,16 @@ class Rotation:
     ring: SecretKeyRing
     checked: int = 0
     pending: int = 0
+    invalid: int = 0
 
     def process(self, value: str) -> str:
         if not is_encrypted_secret(value):
             return value
-        rotated = self.ring.rotate(value)
+        try:
+            rotated = self.ring.rotate(value)
+        except InvalidToken:
+            self.invalid += 1
+            return value
         self.checked += 1
         self.pending += int(rotated != value)
         return rotated
@@ -80,7 +128,7 @@ class Rotation:
                 continue
             original = path.read_text(encoding="utf-8")
             before = self.pending
-            if path.suffix == ".session_string":
+            if path.suffix in _SESSION_STRING_SUFFIXES:
                 replacement = self.process(original.strip())
             else:
                 data = json.loads(original)
@@ -141,6 +189,9 @@ def rotate(*, apply: bool) -> Rotation:
     settings = Settings.from_environment(offline=True)
     plan = Rotation(settings.data_keyring)
     files = plan.plan_files(settings)
+    manifests = _plan_backup_manifests(
+        settings.resolve_session_dir() / "session_backup", files
+    )
     engine = create_engine(_database_url(settings, apply), hide_parameters=True)
     try:
         with engine.begin() as conn:
@@ -155,7 +206,8 @@ def rotate(*, apply: bool) -> Rotation:
                     )
                     if result.rowcount != 1:
                         raise RuntimeError("TOTP changed during rotation")
-                for path, (original, replacement) in files.items():
+                # 先更新清单。中断后，仍使用旧密钥的文件会在重试时重新生成清单条目。
+                for path, (original, replacement) in (manifests | files).items():
                     if (
                         path.is_symlink()
                         or path.read_text(encoding="utf-8") != original
@@ -184,9 +236,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     mode_name = "apply" if args.apply else "dry-run"
     print(
-        f"{mode_name}: checked={plan.checked} pending={plan.pending} rotated={plan.pending if args.apply else 0}"
+        f"{mode_name}: checked={plan.checked} pending={plan.pending} rotated={plan.pending if args.apply else 0} invalid={plan.invalid}"
     )
-    return 0
+    if plan.invalid:
+        print("存在无法解密的密文，已保留原值，请保留新旧密钥并排查。", file=sys.stderr)
+    return int(bool(plan.invalid))
 
 
 if __name__ == "__main__":

@@ -23,6 +23,8 @@ from tg_signer.core.flow_durable import (
 )
 from tg_signer.core.operation_receipts import OperationAttemptState
 
+DURABLE_RUN_PRUNE_BATCH_SIZE = 500
+
 _PRUNABLE_RUN_STATUSES = (
     ExecutionStatus.SUCCEEDED.value,
     ExecutionStatus.FAILED.value,
@@ -206,7 +208,7 @@ class ExecutionRepository:
         run_ids = [
             run_id
             for (run_id,) in query.order_by(FlowRunModel.finished_at, FlowRunModel.id)
-            .limit(500)
+            .limit(DURABLE_RUN_PRUNE_BATCH_SIZE)
             .all()
         ]
         if not run_ids:

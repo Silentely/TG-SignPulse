@@ -501,21 +501,37 @@ async def serve_spa(full_path: str):
 
 def _migrate_telegram_secrets() -> None:
     from backend.services.config import get_config_service
-    from backend.utils.tg_session import migrate_account_secret_fields
+    from backend.utils.tg_session import (
+        count_plaintext_account_secrets,
+        migrate_account_secret_fields,
+    )
 
-    for field, migrate in (
+    logger = logging.getLogger("backend.startup")
+    for field, migrate, count in (
         (
             "Telegram api_hash",
             lambda: get_config_service().migrate_telegram_config_secret(),
+            lambda: get_config_service().count_plaintext_telegram_config_secrets(),
         ),
-        ("账号 api_hash / proxy", migrate_account_secret_fields),
+        (
+            "账号 api_hash / proxy",
+            migrate_account_secret_fields,
+            count_plaintext_account_secrets,
+        ),
     ):
         try:
             migrate()
         except Exception as exc:
-            logging.getLogger("backend.startup").warning(
+            logger.warning(
                 "%s 加密迁移失败，下次启动将重试: %s", field, type(exc).__name__
             )
+        try:
+            remaining = count()
+        except Exception as exc:
+            logger.warning("%s 明文凭据审计失败: %s", field, type(exc).__name__)
+        else:
+            log = logger.warning if remaining else logger.info
+            log("%s 迁移后剩余明文凭据数=%d", field, remaining)
 
 
 async def on_startup() -> None:

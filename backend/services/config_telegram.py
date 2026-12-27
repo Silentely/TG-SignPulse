@@ -2,12 +2,30 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Dict
 
 from backend.services.config_common import _warn_default_tg_credentials_once
 from backend.utils.atomic_io import path_write_lock, write_json_atomic
 from tg_signer import security as secret_security
+
+
+def _read_telegram_config_for_migration(path: Path) -> dict:
+    try:
+        with path.open(encoding="utf-8") as file:
+            config = json.load(file)
+    except FileNotFoundError:
+        return {}
+    if not isinstance(config, dict):
+        raise ValueError("Invalid Telegram configuration")
+    return config
+
+
+def _plaintext_api_hash(config: dict) -> str:
+    value = config.get("api_hash")
+    cleaned = str(value).strip() if value is not None else ""
+    return "" if secret_security.is_encrypted_secret(cleaned) else cleaned
 
 
 class TelegramConfigMixin:
@@ -109,15 +127,19 @@ class TelegramConfigMixin:
         """原子加密历史 api_hash，保留其余字段及既有密文。"""
         path = self._get_telegram_config_file()
         with path_write_lock(path):
-            config = self._read_json_file(path)
-            if not isinstance(config, dict):
-                return
-            raw_value = config.get("api_hash")
-            value = str(raw_value).strip() if raw_value is not None else ""
-            if not value or secret_security.is_encrypted_secret(value):
+            config = _read_telegram_config_for_migration(path)
+            value = _plaintext_api_hash(config)
+            if not value:
                 return
             config["api_hash"] = secret_security.encrypt_secret(value)
             write_json_atomic(path, config)
+
+    def count_plaintext_telegram_config_secrets(self) -> int:
+        path = self._get_telegram_config_file()
+        with path_write_lock(path):
+            return int(
+                bool(_plaintext_api_hash(_read_telegram_config_for_migration(path)))
+            )
 
     def reset_telegram_config(self) -> bool:
         """

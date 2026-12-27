@@ -270,12 +270,7 @@ def _serialize_account_store_update(function):
     return update
 
 
-def _save_account_store(data: dict, *, only_if_secrets_changed: bool = False) -> None:
-    # 统一走 write_json_atomic：进程内写锁 + 唯一临时名 + fsync + rename，
-    # 避免多协程/线程并发写固定 .tmp 文件时交错覆盖导致 accounts.json 损坏
-    from backend.utils.atomic_io import write_json_atomic
-
-    changed = False
+def _plaintext_account_secrets(data: dict) -> Iterator[tuple[dict, str, str]]:
     for entry in data["accounts"].values():
         if not isinstance(entry, dict):
             continue
@@ -286,8 +281,16 @@ def _save_account_store(data: dict, *, only_if_secrets_changed: bool = False) ->
             if not isinstance(value, str) or not value.strip():
                 continue
             if not secret_security.is_encrypted_secret(value):
-                entry[field] = secret_security.encrypt_secret(value)
-                changed = True
+                yield entry, field, value
+
+
+def _save_account_store(data: dict, *, only_if_secrets_changed: bool = False) -> None:
+    from backend.utils.atomic_io import write_json_atomic
+
+    changed = False
+    for entry, field, value in _plaintext_account_secrets(data):
+        entry[field] = secret_security.encrypt_secret(value)
+        changed = True
     if only_if_secrets_changed and not changed:
         return
 
@@ -304,6 +307,13 @@ def migrate_account_secret_fields() -> None:
         with _account_store_lock, _account_store_file_lock(path):
             data = _read_account_store_file(path, strict=True)
             _save_account_store(data, only_if_secrets_changed=True)
+
+
+def count_plaintext_account_secrets() -> int:
+    path = _account_store_path()
+    with _account_store_lock:
+        data = _read_account_store_file(path, strict=True)
+        return sum(1 for _ in _plaintext_account_secrets(data))
 
 
 def list_account_names() -> list[str]:

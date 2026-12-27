@@ -12,16 +12,6 @@ from typing import Literal
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
-from webauthn import verify_authentication_response, verify_registration_response
-from webauthn.helpers import (
-    base64url_to_bytes,
-    bytes_to_base64url,
-    parse_authentication_credential_json,
-    parse_client_data_json,
-    parse_registration_credential_json,
-)
-from webauthn.helpers.exceptions import WebAuthnException
-from webauthn.helpers.structs import AuthenticatorTransport, CredentialDeviceType
 
 from backend.core.passkey_config import PasskeySettings
 from backend.models.passkey import PasskeyCredential
@@ -29,8 +19,6 @@ from backend.models.user import User
 from backend.utils.time import utc_now_naive
 
 logger = logging.getLogger("backend.passkeys")
-_TRANSPORTS = {transport.value for transport in AuthenticatorTransport}
-_INVALID_WEBAUTHN = (WebAuthnException, ValueError, TypeError, OverflowError)
 
 
 class InvalidPasskey(Exception):
@@ -176,6 +164,15 @@ def verify_registration(
 ) -> PasskeyCredential:
     if not isinstance(payload, dict):
         raise InvalidPasskey
+    from webauthn import verify_registration_response
+    from webauthn.helpers import (
+        bytes_to_base64url,
+        parse_client_data_json,
+        parse_registration_credential_json,
+    )
+    from webauthn.helpers.exceptions import WebAuthnException
+    from webauthn.helpers.structs import AuthenticatorTransport, CredentialDeviceType
+
     try:
         credential = parse_registration_credential_json(payload)
         if parse_client_data_json(credential.response.client_data_json).cross_origin:
@@ -192,10 +189,11 @@ def verify_registration(
             or verified.credential_id != credential.raw_id
         ):
             raise InvalidPasskey
-    except _INVALID_WEBAUTHN as exc:
+    except (WebAuthnException, ValueError, TypeError, OverflowError) as exc:
         raise InvalidPasskey from exc
 
     transports = payload["response"].get("transports")
+    valid_transports = {transport.value for transport in AuthenticatorTransport}
     return PasskeyCredential(
         credential_id=bytes_to_base64url(verified.credential_id),
         public_key=bytes_to_base64url(verified.credential_public_key),
@@ -206,7 +204,7 @@ def verify_registration(
                 {
                     item
                     for item in transports
-                    if isinstance(item, str) and item in _TRANSPORTS
+                    if isinstance(item, str) and item in valid_transports
                 }
             )
             if isinstance(transports, list)
@@ -223,13 +221,24 @@ def verify_login(
 ) -> User:
     if not isinstance(payload, dict):
         raise InvalidPasskey
+    from webauthn import verify_authentication_response
+    from webauthn.helpers import (
+        base64url_to_bytes,
+        bytes_to_base64url,
+        parse_authentication_credential_json,
+        parse_client_data_json,
+    )
+    from webauthn.helpers.exceptions import WebAuthnException
+    from webauthn.helpers.structs import CredentialDeviceType
+
+    invalid_webauthn = (WebAuthnException, ValueError, TypeError, OverflowError)
     try:
         assertion = parse_authentication_credential_json(payload)
         if not 0 < len(assertion.raw_id) <= 1023:
             raise InvalidPasskey
         if parse_client_data_json(assertion.response.client_data_json).cross_origin:
             raise InvalidPasskey
-    except _INVALID_WEBAUTHN as exc:
+    except invalid_webauthn as exc:
         raise InvalidPasskey from exc
 
     credential_id = bytes_to_base64url(assertion.raw_id)
@@ -256,7 +265,7 @@ def verify_login(
             credential_current_sign_count=0,
             require_user_verification=True,
         )
-    except _INVALID_WEBAUTHN as exc:
+    except invalid_webauthn as exc:
         raise InvalidPasskey from exc
 
     user = lock_user(db, user.id, user.token_epoch)

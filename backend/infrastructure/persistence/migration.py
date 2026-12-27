@@ -142,7 +142,7 @@ class StorageMigrationOrchestrator:
     # ---- Stage 1: Preflight ----
     def preflight(self) -> Dict[str, Any]:
         issues: List[str] = []
-        source_exists = self.signs_dir.exists()
+        source_exists = self.signs_dir.is_dir()
         if not source_exists:
             issues.append(f"源目录不存在: {self.signs_dir}")
 
@@ -158,7 +158,7 @@ class StorageMigrationOrchestrator:
                 schema_ver = max((int(r[0]) for r in rows), default=0)
                 db_ok = True
         except Exception as exc:
-            issues.append(f"数据库预检失败: {exc}")
+            issues.append(f"数据库预检失败: {type(exc).__name__}")
 
         if db_ok and schema_ver > SCHEMA_VERSION:
             issues.append(
@@ -181,7 +181,7 @@ class StorageMigrationOrchestrator:
     ) -> Dict[str, Any]:
         batch_id = run_id or f"run_{uuid.uuid4().hex[:12]}"
         dest_dir = Path(backup_root) / f"migration-backup-{batch_id}"
-        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
         manifest_files: List[Dict[str, str]] = []
         if self.signs_dir.exists():
@@ -198,7 +198,7 @@ class StorageMigrationOrchestrator:
                     target = dest_dir / "signs" / rel
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(cfg_file, target)
-                    sha = hashlib.sha256(cfg_file.read_bytes()).hexdigest()
+                    sha = hashlib.sha256(target.read_bytes()).hexdigest()
                     manifest_files.append({"path": str(rel), "sha256": sha})
 
         manifest = {

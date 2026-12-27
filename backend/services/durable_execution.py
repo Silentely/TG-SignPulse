@@ -26,6 +26,9 @@ from backend.infrastructure.persistence import (
     DbOperationIntentSink,
     UnitOfWork,
 )
+from backend.infrastructure.persistence.execution_repositories import (
+    DURABLE_RUN_PRUNE_BATCH_SIZE,
+)
 from backend.infrastructure.persistence.time_utils import utc_now
 from backend.infrastructure.queue import ClaimedJob
 from tg_signer.core.flow_checkpoint_adapter import (
@@ -50,16 +53,21 @@ logger = logging.getLogger("backend.services.durable_execution")
 
 
 def prune_durable_run_history() -> int:
-    """清理一批超过保留期的持久运行记录及其检查点和操作意图。"""
+    """每轮最多清理十批过期记录，每批独立提交。"""
     try:
         cutoff = utc_now() - timedelta(days=get_settings().durable_run_retention_days)
     except OverflowError:
         # 保留期超出日期范围时，没有可清理的记录。
         return 0
-    with UnitOfWork(immediate_write=True) as uow:
-        pruned = uow.executions.prune_expired_runs(cutoff)
-        uow.commit()
-        return pruned
+    total = 0
+    for _ in range(10):
+        with UnitOfWork(immediate_write=True) as uow:
+            pruned = uow.executions.prune_expired_runs(cutoff)
+            uow.commit()
+        total += pruned
+        if pruned < DURABLE_RUN_PRUNE_BATCH_SIZE:
+            break
+    return total
 
 
 def _normalize_config_revision(raw: Any) -> str:

@@ -1,3 +1,5 @@
+import ast
+import hashlib
 import json
 import tempfile
 from datetime import datetime, timezone
@@ -200,6 +202,49 @@ def test_verify_missing_database_does_not_create_it(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="2"):
         cli.main()
     assert path.stat().st_size == 0
+
+
+def test_cli_preflight_checks_source_and_prepares_schema(monkeypatch, capsys):
+    from tools import migrate_json_to_orm as cli
+
+    signs = get_settings().resolve_workdir() / "signs"
+    monkeypatch.setattr("sys.argv", ["migration", "--preflight"])
+    assert cli.main() == 1
+    assert ast.literal_eval(capsys.readouterr().out)["source_exists"] is False
+    signs.mkdir(parents=True)
+    assert cli.main() == 0
+    report = ast.literal_eval(capsys.readouterr().out)
+    assert report["schema_version"] == db_mod.SCHEMA_VERSION
+    assert report["db_ok"] is True
+
+
+def test_cli_backup_copies_source_and_manifest_without_database(
+    tmp_path, monkeypatch, capsys
+):
+    from tools import migrate_json_to_orm as cli
+
+    signs = get_settings().resolve_workdir() / "signs"
+    relative = Path("acc/daily/config.json")
+    source = signs / relative
+    source.parent.mkdir(parents=True)
+    payload = b'{ "name": "daily" }\n'
+    source.write_bytes(payload)
+
+    def unexpected_db():
+        pytest.fail("backup touched the database")
+
+    monkeypatch.setattr(
+        "backend.infrastructure.persistence.migration.get_session_local", unexpected_db
+    )
+    monkeypatch.setattr("sys.argv", ["migration", "--backup", str(tmp_path)])
+    assert cli.main() == 0
+    result = ast.literal_eval(capsys.readouterr().out)
+    dest = Path(result["backup_dir"])
+    manifest = json.loads((dest / "manifest.json").read_text())
+    assert manifest["files"] == [
+        {"path": relative.as_posix(), "sha256": hashlib.sha256(payload).hexdigest()}
+    ]
+    assert (dest / "signs" / relative).read_bytes() == source.read_bytes() == payload
 
 
 def test_cli_cutover_preview_apply_and_revert(monkeypatch):

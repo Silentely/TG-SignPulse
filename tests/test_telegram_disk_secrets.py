@@ -15,6 +15,42 @@ API_HASH = "fixture-panel-hash-for-disk-tests"
 PROXY = "socks5://test-user:test-password@proxy.example:1080"
 
 
+def test_startup_audits_remaining_plaintext_without_logging_credentials(
+    isolated_env, monkeypatch, caplog
+):
+    from backend.main import _migrate_telegram_secrets
+    from backend.services.config import get_config_service
+    from backend.utils import atomic_io
+
+    panel = get_config_service()._get_telegram_config_file()
+    panel.parent.mkdir(parents=True, exist_ok=True)
+    panel.write_text(json.dumps({"api_hash": API_HASH}))
+    accounts = tg_session._account_store_path()
+    accounts.write_text(
+        json.dumps(
+            {
+                "accounts": {
+                    "private-account": {"api_hash": "fernet:bad", "proxy": PROXY}
+                }
+            }
+        )
+    )
+
+    def fail_account_write(*args):
+        raise OSError(PROXY)
+
+    monkeypatch.setattr(atomic_io, "write_json_atomic", fail_account_write)
+    with caplog.at_level("INFO", logger="backend.startup"):
+        _migrate_telegram_secrets()
+
+    assert "Telegram api_hash 迁移后剩余明文凭据数=0" in caplog.text
+    assert "账号 api_hash / proxy 迁移后剩余明文凭据数=1" in caplog.text
+    assert "加密迁移失败，下次启动将重试: OSError" in caplog.text
+    assert PROXY not in caplog.text
+    assert API_HASH not in caplog.text
+    assert "private-account" not in caplog.text
+
+
 def test_config_save_reads_and_exports_with_existing_redaction(isolated_env):
     service = ConfigService()
     assert service.save_telegram_config("12345", API_HASH)

@@ -93,6 +93,12 @@ def main() -> int:
     )
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument(
+        "--preflight", action="store_true", help="检查源目录并准备目标数据库结构"
+    )
+    actions.add_argument(
+        "--backup", type=Path, metavar="DIR", help="备份源任务 JSON 和校验清单到 DIR"
+    )
+    actions.add_argument(
         "--verify", action="store_true", help="只读核对 JSON 与 ORM 内容"
     )
     actions.add_argument("--shadow-read", action="store_true", help="只读列出任务差异")
@@ -116,6 +122,18 @@ def main() -> int:
     else:
         settings = get_settings()
         signs_path = settings.resolve_workdir() / "signs"
+        if args.preflight:
+            report = StorageMigrationOrchestrator(signs_path).preflight()
+            print(report)
+            return 0 if report["ok"] else 1
+        if args.backup is not None:
+            if not signs_path.is_dir():
+                parser.error("备份失败，源任务目录不存在或不可用")
+            try:
+                print(StorageMigrationOrchestrator(signs_path).backup(args.backup))
+            except OSError as exc:
+                parser.error(f"备份失败，请检查源目录及备份目录 ({type(exc).__name__})")
+            return 0
         if args.revert:
             print(StorageMigrationOrchestrator(signs_path).revert())
             return 0

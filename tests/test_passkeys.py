@@ -45,6 +45,34 @@ def _auth(token):
     return {"Authorization": f"Bearer {token}"}
 
 
+def test_app_import_defers_webauthn_until_passkey_request(
+    isolated_env, configured_passkeys
+):
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+
+from fastapi.testclient import TestClient
+
+from backend.main import app
+
+assert not any(name.partition(".")[0] == "webauthn" for name in sys.modules)
+response = TestClient(app).post("/api/auth/passkey/options")
+assert response.status_code == 200, response.text
+assert response.json()["options"]["userVerification"] == "required"
+assert "webauthn" in sys.modules
+""",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.fixture
 def configured_passkeys(monkeypatch):
     monkeypatch.setenv("APP_PASSKEY_ENABLED", "1")

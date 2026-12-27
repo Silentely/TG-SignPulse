@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -201,16 +202,75 @@ def test_offline_rotation_all_stores(old_env, monkeypatch, capsys):
 
 
 def test_apply_preflights_database_before_files(old_env, monkeypatch, capsys):
-    path = Settings.from_environment().resolve_workdir() / ".telegram_api.json"
+    settings = Settings.from_environment()
+    path = settings.resolve_workdir() / ".telegram_api.json"
     path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps({"api_hash": _legacy()}))
     raw = path.read_bytes()
-    _db(Settings.from_environment().resolve_db_path(), "fernet:broken-sensitive")
+    with closing(sqlite3.connect(settings.resolve_db_path())) as conn:
+        conn.execute("CREATE TABLE unrelated (id INTEGER)")
     _switch(monkeypatch)
     assert cli.main(["--apply"]) == 1
     assert path.read_bytes() == raw
+    assert "api_hash" not in capsys.readouterr().err
+
+
+def test_rotation_preserves_invalid_tokens_and_rotates_session_backups(
+    old_env, monkeypatch, capsys
+):
+    settings = Settings.from_environment()
+    path = settings.resolve_workdir() / ".openai_config.json"
+    path.parent.mkdir(exist_ok=True)
+    broken = "fernet:broken-sensitive"
+    legacy = _legacy()
+    path.write_text(
+        json.dumps({"api_key": legacy, "fallback_providers": [{"api_key": broken}]})
+    )
+    backup = settings.resolve_session_dir() / "session_backup" / "account-reset"
+    backup.mkdir(parents=True)
+    stored = backup / "one.store_session_string"
+    stored.write_text(legacy)
+    corrupt = backup / "two.session_string"
+    corrupt.write_text(broken)
+    manifest = backup / "manifest.json"
+    original_entries = [
+        {
+            "name": file.name,
+            "size": file.stat().st_size,
+            "sha256": hashlib.sha256(file.read_bytes()).hexdigest(),
+        }
+        for file in (stored, corrupt)
+    ]
+    manifest.write_text(json.dumps({"files": original_entries}))
+    db = settings.resolve_db_path()
+    _db(db, broken)
+    _switch(monkeypatch)
+    paths = (path, stored, corrupt, manifest, db)
+    snapshot = [file.read_bytes() for file in paths]
+    assert cli.main([]) == 1
+    assert "pending=2 rotated=0 invalid=3" in capsys.readouterr().out
+    assert [file.read_bytes() for file in paths] == snapshot
+
+    assert cli.main(["--apply"]) == 1
     captured = capsys.readouterr()
+    assert "pending=2 rotated=2 invalid=3" in captured.out
     assert "broken-sensitive" not in captured.err + captured.out
+    config = json.loads(path.read_text())
+    assert config["api_key"].startswith("fernet:v2:")
+    assert config["fallback_providers"][0]["api_key"] == broken
+    assert stored.read_text().startswith("fernet:v2:")
+    assert corrupt.read_text() == broken
+    assert json.loads(manifest.read_text())["files"] == [
+        {
+            "name": stored.name,
+            "size": stored.stat().st_size,
+            "sha256": hashlib.sha256(stored.read_bytes()).hexdigest(),
+        },
+        original_entries[1],
+    ]
+    with closing(sqlite3.connect(db)) as conn:
+        row = conn.execute("SELECT totp_secret FROM users WHERE id=1").fetchone()
+    assert row == (broken,)
 
 
 def test_offline_does_not_bootstrap_secret_or_database(old_env, monkeypatch):

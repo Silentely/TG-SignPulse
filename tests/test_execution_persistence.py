@@ -133,15 +133,15 @@ def test_durable_retention_env_override(
     assert durable_execution.prune_durable_run_history() == deleted
 
 
-def test_durable_retention_batch_limit(retention_session_factory):
+def test_durable_retention_maintenance_limit(retention_session_factory):
     with retention_session_factory.begin() as session:
-        for index in range(501):
+        for index in range(5001):
             _add_retention_run(session, f"run-{index}", "SUCCEEDED", _RETENTION_OLD)
 
-    assert durable_execution.prune_durable_run_history() == 500
+    assert durable_execution.prune_durable_run_history() == 5000
     with retention_session_factory() as session:
         for model in _DURABLE_TABLES:
-            assert session.query(model.run_id).all() == [("run-500",)]
+            assert session.query(model.run_id).all() == [("run-5000",)]
     assert durable_execution.prune_durable_run_history() == 1
     assert durable_execution.prune_durable_run_history() == 0
 

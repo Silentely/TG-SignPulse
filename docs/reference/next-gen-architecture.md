@@ -457,7 +457,13 @@ Standalone 持续使用单容器与 SQLite。镜像在降权后以同 UID 的 Ti
 
 ORM 模式从 `SignTaskModel.config_json` 读取账号目录下的任务配置。任务目录继续决定成员和所有权，旧版单层任务目录沿用 JSON。镜像不可用、缺失、损坏或落后于文件时回读 JSON，并记录告警及进程累计次数。任务配置继续双写并长期保留 JSON。`revert()` 只切回 JSON 读取，任务文件、镜像行和迁移账本均保留。销毁性批次回滚需要先恢复 JSON 读取。
 
-在项目根目录使用当前配置指向的任务目录和数据库。以下命令可检查回填结果。
+在项目根目录使用当前配置指向的任务目录和数据库。回填前可运行以下命令。
+
+- `python -m tools.migrate_json_to_orm --preflight` 检查源目录，并按现有数据库迁移流程准备目标表结构。检查通过退出码为 0，未通过为 1。
+- `python -m tools.migrate_json_to_orm --backup BACKUP_DIR` 将源任务 JSON 和 SHA-256 清单复制到指定目录下的独立批次目录。备份只访问文件系统。
+- `python -m tools.migrate_json_to_orm --dry-run` 只扫描源任务目录。
+
+以下命令可检查回填结果。
 
 - `python -m tools.migrate_json_to_orm --verify` 汇总 JSON 任务数及匹配数。
 - `python -m tools.migrate_json_to_orm --shadow-read` 列出缺失、配置哈希及索引字段差异。

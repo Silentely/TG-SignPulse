@@ -15,18 +15,6 @@ from pydantic import BaseModel, StrictStr
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from webauthn import (
-    generate_authentication_options,
-    generate_registration_options,
-)
-from webauthn.helpers import base64url_to_bytes, options_to_json_dict
-from webauthn.helpers.structs import (
-    AttestationConveyancePreference,
-    AuthenticatorSelectionCriteria,
-    PublicKeyCredentialDescriptor,
-    ResidentKeyRequirement,
-    UserVerificationRequirement,
-)
 
 from backend.api.routes.auth import (
     _append_login_log,
@@ -60,7 +48,6 @@ class _PasskeyRoute(APIRoute):
 
 router = APIRouter(route_class=_PasskeyRoute)
 rate_limiter = get_rate_limiter()
-_UV_REQUIRED = UserVerificationRequirement.REQUIRED
 
 
 class StepUp(BaseModel):
@@ -196,6 +183,16 @@ def registration_options(
     _check_capacity(len(records), settings)
     owner = _step_up(db, user, payload)
     ceremony_id, challenge = _issue("register", settings, owner)
+    from webauthn import generate_registration_options
+    from webauthn.helpers import base64url_to_bytes, options_to_json_dict
+    from webauthn.helpers.structs import (
+        AttestationConveyancePreference,
+        AuthenticatorSelectionCriteria,
+        PublicKeyCredentialDescriptor,
+        ResidentKeyRequirement,
+        UserVerificationRequirement,
+    )
+
     options = generate_registration_options(
         rp_id=settings.rp_id,
         rp_name=settings.rp_name,
@@ -207,7 +204,7 @@ def registration_options(
         authenticator_selection=AuthenticatorSelectionCriteria(
             resident_key=ResidentKeyRequirement.REQUIRED,
             require_resident_key=True,
-            user_verification=_UV_REQUIRED,
+            user_verification=UserVerificationRequirement.REQUIRED,
         ),
         exclude_credentials=[
             PublicKeyCredentialDescriptor(id=base64url_to_bytes(record.credential_id))
@@ -334,12 +331,16 @@ def authentication_options(request: Request):
     _rate_limit(request, "passkey.login.options")
     settings = get_settings().passkey
     ceremony_id, challenge = _issue("login", settings)
+    from webauthn import generate_authentication_options
+    from webauthn.helpers import options_to_json_dict
+    from webauthn.helpers.structs import UserVerificationRequirement
+
     options = generate_authentication_options(
         rp_id=settings.rp_id,
         challenge=challenge,
         timeout=settings.timeout_ms,
         allow_credentials=[],
-        user_verification=_UV_REQUIRED,
+        user_verification=UserVerificationRequirement.REQUIRED,
     )
     return PasskeyOptions(
         ceremony_id=ceremony_id, options=options_to_json_dict(options)
