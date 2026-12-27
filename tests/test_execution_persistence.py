@@ -61,7 +61,7 @@ def retention_session_factory(exec_session_factory, isolated_env, monkeypatch):
     return exec_session_factory
 
 
-def _add_retention_run(session, run_id, status, finished_at):
+def _add_retention_run(session, run_id, status, finished_at, *, scope=None):
     session.add_all(
         [
             FlowRunModel(
@@ -76,7 +76,7 @@ def _add_retention_run(session, run_id, status, finished_at):
                 finished_at=finished_at,
             ),
             FlowCheckpointModel(
-                run_id=run_id,
+                run_id=scope or run_id,
                 step_index=1,
                 current_node_id="n1",
                 checkpoint_json="{}",
@@ -84,7 +84,7 @@ def _add_retention_run(session, run_id, status, finished_at):
             ),
             FlowOperationIntentModel(
                 operation_id=f"{run_id}:n1",
-                run_id=run_id,
+                run_id=scope or run_id,
                 node_id="n1",
                 kind="send",
                 state="confirmed",
@@ -93,6 +93,33 @@ def _add_retention_run(session, run_id, status, finished_at):
             ),
         ]
     )
+
+
+@pytest.mark.parametrize("chat", [123, "long" * 30])
+def test_retention_removes_chat_scopes_only_for_expired_run(
+    retention_session_factory, chat
+):
+    from tg_signer.core.flow_durable_binding import DurableRunBinding
+
+    def scope(root):
+        binding = DurableRunBinding(root, "acc", "daily", None, None)
+        return binding.scope_run_id(chat, 42)
+
+    with retention_session_factory.begin() as session:
+        _add_retention_run(
+            session, "run_1", "SUCCEEDED", _RETENTION_OLD, scope=scope("run_1")
+        )
+        for root in ("run_10", "runX1", "RUN_1"):
+            _add_retention_run(
+                session, root, "UNCERTAIN", _RETENTION_OLD, scope=scope(root)
+            )
+
+    assert durable_execution.prune_durable_run_history() == 1
+    with retention_session_factory() as session:
+        for model in (FlowCheckpointModel, FlowOperationIntentModel):
+            assert set(session.scalars(session.query(model.run_id).statement)) == {
+                scope(root) for root in ("run_10", "runX1", "RUN_1")
+            }
 
 
 def test_durable_retention_only_removes_expired_allowlisted_runs(

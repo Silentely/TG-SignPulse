@@ -4,7 +4,7 @@ import json
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import and_, func, tuple_
+from sqlalchemy import and_, func, or_, tuple_
 from sqlalchemy.orm import Session, defer
 
 from backend.infrastructure.persistence.time_utils import utc_now as _utc_now
@@ -214,11 +214,23 @@ class ExecutionRepository:
         if not run_ids:
             return 0
 
-        # These tables share run_id without a foreign key or a database cascade.
-        for model in (FlowCheckpointModel, FlowOperationIntentModel, FlowRunModel):
-            self._session.query(model).filter(model.run_id.in_(run_ids)).delete(
-                synchronize_session=False
-            )
+        # 聊天检查点及操作回执使用 root:chat:… 或 root:摘要。
+        # 按根键长度分组做精确匹配，避免把 run_id 里的下划线当作 LIKE 通配符。
+        prefixes: dict[int, list[str]] = {}
+        for run_id in run_ids:
+            prefixes.setdefault(len(run_id) + 1, []).append(f"{run_id}:")
+        for model in (FlowCheckpointModel, FlowOperationIntentModel):
+            self._session.query(model).filter(
+                or_(
+                    *(
+                        func.substr(model.run_id + ":", 1, length).in_(keys)
+                        for length, keys in prefixes.items()
+                    )
+                )
+            ).delete(synchronize_session=False)
+        self._session.query(FlowRunModel).filter(
+            FlowRunModel.run_id.in_(run_ids)
+        ).delete(synchronize_session=False)
         return len(run_ids)
 
 
