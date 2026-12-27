@@ -55,19 +55,10 @@ test.describe('Accounts Management & Modal Workflows', () => {
     await expect(page).toHaveURL(/.*\/accounts/);
 
     await test.step('Trigger Add Account modal', async () => {
-      const emptyAddBtn = page.locator('.ui-empty button').first();
-      if (await emptyAddBtn.isVisible()) {
-        await emptyAddBtn.click();
-      } else {
-        const toolbarAddBtn = page.getByRole('button', { name: /(添加账号|Add Account)/i }).first();
-        if (await toolbarAddBtn.isVisible()) {
-          await toolbarAddBtn.click();
-        } else {
-          await page.locator('button.ui-fab').click();
-        }
-        const codeOptionBtn = page.getByRole('button', { name: /(验证码登录|Code Login)/i }).last();
-        await codeOptionBtn.click();
-      }
+      // 空列表直接提供登录入口，已有账号时使用工具栏。等待账号列表加载完毕。
+      const addButton = page.locator('.ui-empty button').first()
+        .or(page.getByRole('button', { name: /^(添加账号|Add Account)$/i }))
+      await addButton.first().click();
     });
 
     const modal = page.getByRole('dialog').or(page.locator('.ui-modal-container'));
