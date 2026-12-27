@@ -151,7 +151,7 @@ Docker 内置健康检查已配置，间隔 30s，超时 10s。
 ```text
 /data
 ├── db.sqlite                    # 主数据库
-├── .app_secret_key              # JWT 密钥
+├── .app_secret_key              # 数据密钥，默认也用于 JWT 签名
 ├── .admin_bootstrap_password    # 初始密码
 ├── .global_settings.json        # 全局设置
 ├── .openai_config.json          # AI 配置

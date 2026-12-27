@@ -18,6 +18,12 @@
 | `LOG_LEVEL` / `APP_LOG_LEVEL` | `INFO` | | 后端日志级别，可选 `DEBUG`、`INFO`、`WARNING`、`ERROR`、`CRITICAL` |
 | `DISABLE_ACCESS_LOG` | 未设置 | | 本地直接运行时，设为 `1`、`true` 或 `yes` 禁用 Uvicorn 访问日志；Docker 入口仅在 `LOG_LEVEL=DEBUG` 时启用访问日志 |
 | `APP_DATABASE_URL` / `DATABASE_URL` | （空=本地 SQLite） | | SQLAlchemy URL，可切换 Postgres 等 |
+| `APP_DURABLE_RUN_RETENTION_DAYS` | `30` | | 持久运行保留天数，非正数回退到默认值。只清理成功、失败、取消、超时的已结束运行及其检查点与操作回执 |
+| `APP_TASK_MIRROR_STARTUP_RECONCILE` | `true` | | 启动后只读核对任务 JSON 与 ORM 镜像，设为 `false` 关闭 |
+| `APP_TASK_DELETION_STARTUP_REPLAY` | `true` | | 启动后重放未完成的任务删除。关闭后，通配任务展开前仍会尝试重放 |
+| `SIGN_HISTORY_MAX_SUBSCRIBERS` | `64` | | 每进程签到历史 SSE 连接上限，超限返回 HTTP 503 |
+| `TASK_LOG_MAX_SUBSCRIBERS_PER_STREAM` | `32` | | 单个账号、任务、运行组合的日志订阅上限，超限时 WebSocket 关闭码为 1008 |
+| `TASK_LOG_MAX_TOTAL_SUBSCRIBERS` | `256` | | 每进程任务日志订阅总上限，超限时 WebSocket 关闭码为 1008 |
 | `APP_SCHEDULER_LOCK` | `1` | | 多实例调度文件锁；`0` 关闭 |
 | `APP_LEGACY_TASKS_READONLY` | `1` | | 历史变量；旧 `/api/tasks` 路由已删除，无效果 |
 | `APP_MONITOR_SHARD` | （空） | | 监听分片 `i/n`，如 `0/3` |

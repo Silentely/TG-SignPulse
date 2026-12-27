@@ -76,9 +76,9 @@ data/.admin_bootstrap_password
 
 项目**支持** Postgres，但**不强制**迁移，也未移除 SQLite 路径。
 
-## 从 v2.11.0 升级到 dev（schema v6）后如何回滚？
+## 从 v2.11.0 升级到 dev（schema v7）后如何回滚？
 
-先停服务，同时恢复升级前（v3）的数据库和应用数据，并保留原 `APP_SECRET_KEY`（或 `.app_secret_key`），再用固定的 `v2.11.0` 镜像或不可变 digest 启动。SQLite 需恢复整个数据目录（含 `db.sqlite`），外部 PostgreSQL 需单独从 `pg_dump` 或快照恢复到干净数据库。备份之后产生的变更会丢失，包括新注册的 Passkey。v2.11.0 与支持 v5 的旧程序都会拒绝 v6 库，请使用与目标版本匹配的备份恢复。隔离验证与完整步骤见 [升级与回滚](reference/upgrade-rollback.md)。
+先停服务，同时恢复升级前（v3）的数据库和应用数据，并保留原 `APP_SECRET_KEY`（或 `.app_secret_key`），再用固定的 `v2.11.0` 镜像或不可变 digest 启动。SQLite 需恢复整个数据目录（含 `db.sqlite`），外部 PostgreSQL 需单独从 `pg_dump` 或快照恢复到干净数据库。备份之后产生的变更会丢失，包括新注册的 Passkey。v2.11.0 与支持 v5、v6 的旧程序都会拒绝 v7 库，请使用与目标版本匹配的备份恢复。隔离验证与完整步骤见 [升级与回滚](reference/upgrade-rollback.md)。
 
 ## 为什么重启后数据丢了
 
