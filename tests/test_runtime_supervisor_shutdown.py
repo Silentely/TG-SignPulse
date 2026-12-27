@@ -85,7 +85,7 @@ async def test_chatops_start_and_run_reject_when_supervisor_closing(monkeypatch)
         sent_messages.append(str(kwargs.get("text") or ""))
 
     class _FakeSignTaskService:
-        def list_tasks(self):
+        async def alist_tasks(self):
             return [{"name": "daily", "account_name": "acc1", "enabled": True}]
 
         async def run_task_with_logs(self, account_name, task_name):

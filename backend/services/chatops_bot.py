@@ -133,7 +133,7 @@ class TelegramChatOpsWorker:
             svc = get_sign_task_service()
             acc_svc = get_telegram_service()
             all_accounts = acc_svc.list_accounts()
-            all_tasks = svc.list_tasks()
+            all_tasks = await svc.alist_tasks()
             active_runs = svc.list_active_runs()
             cooling = get_flood_backoff_manager().get_all_cooling_accounts()
 
@@ -161,7 +161,7 @@ class TelegramChatOpsWorker:
             from backend.services.sign_tasks import get_sign_task_service
 
             svc = get_sign_task_service()
-            all_tasks = svc.list_tasks()
+            all_tasks = await svc.alist_tasks()
             enabled_tasks = [t for t in all_tasks if t.get("enabled", True)]
 
             if not enabled_tasks:
@@ -213,7 +213,7 @@ class TelegramChatOpsWorker:
             from backend.services.sign_tasks import get_sign_task_service
 
             svc = get_sign_task_service()
-            all_tasks = svc.list_tasks()
+            all_tasks = await svc.alist_tasks()
             matched = [
                 t
                 for t in all_tasks

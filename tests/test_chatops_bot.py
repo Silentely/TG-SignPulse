@@ -35,7 +35,7 @@ async def test_chatops_status_command():
         patch("backend.services.sign_tasks.get_sign_task_service") as mock_svc,
         patch("backend.services.telegram.get_telegram_service") as mock_acc_svc,
     ):
-        mock_svc.return_value.list_tasks.return_value = [{"name": "task1"}]
+        mock_svc.return_value.alist_tasks = AsyncMock(return_value=[{"name": "task1"}])
         mock_svc.return_value.list_active_runs.return_value = []
         mock_acc_svc.return_value.list_accounts.return_value = ["acc1"]
 
@@ -56,9 +56,9 @@ async def test_chatops_run_command():
         ) as mock_send,
         patch("backend.services.sign_tasks.get_sign_task_service") as mock_svc,
     ):
-        mock_svc.return_value.list_tasks.return_value = [
-            {"name": "my_sign", "account_name": "acc1"}
-        ]
+        mock_svc.return_value.alist_tasks = AsyncMock(
+            return_value=[{"name": "my_sign", "account_name": "acc1"}]
+        )
         mock_svc.return_value.run_task_with_logs = AsyncMock()
 
         # 无参数提示
@@ -251,7 +251,7 @@ class TestChatOpsHtmlEscaping:
             ) as mock_send,
             patch("backend.services.sign_tasks.get_sign_task_service") as mock_svc,
         ):
-            mock_svc.return_value.list_tasks.return_value = []
+            mock_svc.return_value.alist_tasks = AsyncMock(return_value=[])
             await worker.handle_command("tok", "555", "/run <b>pwned</b>", {})
             text = mock_send.call_args[1]["text"]
             assert "&lt;b&gt;pwned&lt;/b&gt;" in text
@@ -269,9 +269,9 @@ class TestChatOpsHtmlEscaping:
             ) as mock_send,
             patch("backend.services.sign_tasks.get_sign_task_service") as mock_svc,
         ):
-            mock_svc.return_value.list_tasks.return_value = [
-                {"name": "task<&", "account_name": "acc>"}
-            ]
+            mock_svc.return_value.alist_tasks = AsyncMock(
+                return_value=[{"name": "task<&", "account_name": "acc>"}]
+            )
             mock_svc.return_value.run_task_with_logs = AsyncMock()
             await worker.handle_command("tok", "555", "/run task<&", {})
             text = mock_send.call_args[1]["text"]
@@ -320,9 +320,9 @@ async def test_chatops_run_retains_strong_background_task_ref_and_cleans_up():
         async def _fake_run(*args, **kwargs):
             await finish_event.wait()
 
-        mock_svc.return_value.list_tasks.return_value = [
-            {"name": "long_task", "account_name": "acc1"}
-        ]
+        mock_svc.return_value.alist_tasks = AsyncMock(
+            return_value=[{"name": "long_task", "account_name": "acc1"}]
+        )
         mock_svc.return_value.run_task_with_logs = _fake_run
 
         await worker.handle_command("dummy_token", "12345", "/run long_task", {})
@@ -348,9 +348,9 @@ async def test_chatops_stop_cancels_background_tasks():
         ),
         patch("backend.services.sign_tasks.get_sign_task_service") as mock_svc,
     ):
-        mock_svc.return_value.list_tasks.return_value = [
-            {"name": "infinite_task", "account_name": "acc1"}
-        ]
+        mock_svc.return_value.alist_tasks = AsyncMock(
+            return_value=[{"name": "infinite_task", "account_name": "acc1"}]
+        )
         mock_svc.return_value.run_task_with_logs = AsyncMock(
             side_effect=lambda *a: asyncio.sleep(100)
         )
