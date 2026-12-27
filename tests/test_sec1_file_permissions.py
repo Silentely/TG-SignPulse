@@ -200,3 +200,30 @@ def test_tighten_data_permissions_converges_legacy_0644_files(tmp_path: Path):
 
     # Idempotent second run
     assert tighten_data_permissions(settings) == 0
+
+
+@pytest.mark.parametrize("in_memory", [False, True])
+def test_database_override_only_tightens_connected_file(
+    tmp_path, monkeypatch, in_memory
+):
+    from backend.core import database
+
+    default = tmp_path / "default.sqlite"
+    default.touch(mode=0o644)
+    default.chmod(0o644)
+    actual = tmp_path / "override.sqlite"
+    url = "sqlite:///:memory:" if in_memory else f"sqlite:///{actual}"
+    settings = Settings(db_path=default, database_url_override=url)
+    monkeypatch.setattr(database, "get_settings", lambda: settings)
+    monkeypatch.setattr(database, "_engine", None)
+    monkeypatch.setattr(database, "_SessionLocal", None)
+    engine = database.get_engine()
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql("CREATE TABLE probe (id INTEGER)")
+            assert _mode(default) == 0o644
+            if not in_memory:
+                for suffix in ("", "-wal", "-shm"):
+                    assert _mode(Path(str(actual) + suffix)) == 0o600
+    finally:
+        engine.dispose()

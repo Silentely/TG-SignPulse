@@ -20,6 +20,7 @@ from backend.core.body_limit import RequestBodyLimitMiddleware  # noqa: E402
 from backend.core.config import get_settings  # noqa: E402
 from backend.core.database import (  # noqa: E402
     Base,
+    dispose_database_connections,
     get_engine,
     get_session_local,
     init_engine,
@@ -1141,6 +1142,14 @@ async def on_shutdown() -> None:
         except Exception as exc:
             log.warning(
                 "Close durable persistence executor on shutdown failed: %s", exc
+            )
+
+        try:
+            await asyncio.to_thread(dispose_database_connections)
+        except Exception as exc:
+            log.warning(
+                "Dispose database connections on shutdown failed: %s",
+                type(exc).__name__,
             )
     finally:
         # 必须在所有后台生产者停止且在途任务排空后再释放调度锁，防止新旧主节点所有权重叠

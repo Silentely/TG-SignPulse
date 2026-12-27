@@ -106,12 +106,17 @@ def init_engine() -> None:
             from tg_signer.atomic_io import ensure_sqlite_permissions
 
             cursor = dbapi_connection.cursor()
-            cursor.execute("PRAGMA journal_mode=WAL")
-            cursor.execute("PRAGMA synchronous=NORMAL")
-            cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.execute("PRAGMA busy_timeout=15000")
-            cursor.close()
-            ensure_sqlite_permissions(settings.resolve_db_path(), 0o600)
+            try:
+                cursor.execute("PRAGMA journal_mode=WAL")
+                cursor.execute("PRAGMA synchronous=NORMAL")
+                cursor.execute("PRAGMA foreign_keys=ON")
+                cursor.execute("PRAGMA busy_timeout=15000")
+                cursor.execute("PRAGMA database_list")
+                for _, name, path in cursor:
+                    if name == "main" and path:
+                        ensure_sqlite_permissions(path, 0o600)
+            finally:
+                cursor.close()
 
     _engine = engine
     _SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
@@ -285,6 +290,21 @@ def get_engine() -> Engine:
     if _engine is None:
         init_engine()
     return _engine  # type: ignore[return-value]
+
+
+def dispose_database_connections() -> None:
+    """停机时释放连接池，使文件 SQLite 正常关闭并合并 WAL。"""
+    engine = _engine
+    if engine is None:
+        return
+    url = engine.url
+    if engine.dialect.name == "sqlite" and (
+        not url.database
+        or url.database.removeprefix("file:") == ":memory:"
+        or url.query.get("mode") == "memory"
+    ):
+        return
+    engine.dispose()
 
 
 def get_session_local() -> sessionmaker:

@@ -280,6 +280,22 @@ def test_offline_does_not_bootstrap_secret_or_database(old_env, monkeypatch):
     assert not Path(os.environ["APP_DB_PATH"]).exists()
 
 
+def test_graceful_pool_close_prepares_sqlite_for_rotation(old_env, monkeypatch):
+    from backend.core import database
+
+    monkeypatch.setattr(database, "_engine", None)
+    monkeypatch.setattr(database, "_SessionLocal", None)
+    with database.get_engine().begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE users (id INTEGER, totp_secret TEXT)")
+    wal = Path(os.environ["APP_DB_PATH"] + "-wal")
+    assert wal.stat().st_size > 0
+
+    database.dispose_database_connections()
+
+    assert not wal.exists()
+    assert cli.main(["--dry-run"]) == 0
+
+
 def test_interrupted_apply_can_resume(old_env, monkeypatch):
     db = Settings.from_environment().resolve_db_path()
     old = security.encrypt_secret("code")
