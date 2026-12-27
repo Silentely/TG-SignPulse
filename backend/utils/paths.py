@@ -88,6 +88,10 @@ def tighten_data_permissions(settings: Settings) -> int:
         workdir / ".global_settings.json",
         base / ".telegram_api.json",
         workdir / ".telegram_api.json",
+        base / ".openai_config.json",
+        workdir / ".openai_config.json",
+        base / ".jev_config.json",
+        workdir / ".jev_config.json",
     ):
         if ensure_private_file(secret_file, 0o600):
             changed += 1

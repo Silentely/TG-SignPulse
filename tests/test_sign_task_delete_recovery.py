@@ -408,3 +408,37 @@ class TestStartupDeletionReplayHook:
         assert any(
             "启动重放待删除任务意图失败" in r.getMessage() for r in caplog.records
         )
+
+
+def test_sibling_strip_refreshes_cached_task_list(
+    tmp_path: Path,
+    memory_session_local,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """删除触发兄弟副本剥离 "*" 后，热缓存不得继续返回旧通配配置。"""
+    svc = _make_service(tmp_path, monkeypatch)
+    _write_task_config(
+        svc.signs_dir,
+        "acc_a",
+        "strip_cache",
+        account_names=["acc_a"],
+        task_group_id="g1",
+    )
+    _write_task_config(
+        svc.signs_dir,
+        "acc_b",
+        "strip_cache",
+        account_names=["*", "acc_b"],
+        task_group_id="g2",
+    )
+    monkeypatch.setattr("backend.scheduler.remove_sign_task_job", lambda a, t: None)
+    monkeypatch.setattr("backend.scheduler.has_sign_task_job", lambda a, t: False)
+
+    initial = {t["account_name"]: t for t in svc.list_tasks()}
+    assert "*" in initial["acc_b"]["account_names"]
+
+    assert svc.delete_task("strip_cache", account_name="acc_a") is True
+
+    refreshed = {t["account_name"]: t for t in svc.list_tasks()}
+    assert list(refreshed) == ["acc_b"]
+    assert refreshed["acc_b"]["account_names"] == ["acc_b"]

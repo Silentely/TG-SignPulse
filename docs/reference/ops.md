@@ -105,6 +105,7 @@ APScheduler 触发
 - `current_version = max(applied)` 大于 `SCHEMA_VERSION` 时启动失败。例如支持 v5 的程序读取 v6 库会报 `数据库 schema 版本 v6 高于当前程序支持的 v5，请升级程序版本后再启动`。
 - **回滚**时先停止服务，同时恢复升级前的应用数据和数据库并保留原 `APP_SECRET_KEY`，再启动与备份匹配的固定版本或不可变 digest。外部 PostgreSQL 需单独从 `pg_dump` 或快照恢复。备份之后的变更会丢失，包括新注册的 Passkey。
 - 隔离验证、备份清单和 Passkey、TOTP 回滚注意事项见 **[升级与回滚（数据库 v3 → v7）](./upgrade-rollback.md)**。
+- **签到历史对账**：可运行 `python tools/reconcile_task_history.py`（默认只读，支持 `--account`、`--task`、`--run-id`、`--history-dir`）核对历史 JSON、轻量索引与 ORM 镜像；确认后加 `--apply` 重建索引并补齐缺失镜像，不会改写历史 JSON。
 
 ### 多实例与数据库
 

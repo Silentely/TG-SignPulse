@@ -475,3 +475,5 @@ ORM 模式从 `SignTaskModel.config_json` 读取账号目录下的任务配置�
 - `python -m tools.migrate_json_to_orm --revert` 恢复 JSON 读取。
 
 在同一工作目录串行执行迁移命令。切流标记与任务目录共享工作目录，各进程在后续配置读取时重新检查标记。
+
+签到历史与轻量索引、ORM 镜像不一致时，使用 `python tools/reconcile_task_history.py [--history-dir DIR] [--account NAME] [--task NAME] [--run-id ID]` 只读对账；确认后加 `--apply` 重建索引并补齐缺失 ORM 镜像，历史 JSON 保持原样。

@@ -142,6 +142,7 @@ class PersistenceDiagnostics:
                     "orm_unavailable": self._last_reconcile_orm_unavailable,
                 }
             return {
+                "task_orm_read_fallbacks": self._task_orm_read_fallbacks,
                 "task_mirror_write_failures": self._task_mirror_write_failures,
                 "task_mirror_conflicts": self._task_mirror_conflicts,
                 "task_mirror_delete_failures": self._task_mirror_delete_failures,

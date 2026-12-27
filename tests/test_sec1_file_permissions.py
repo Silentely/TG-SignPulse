@@ -177,6 +177,10 @@ def test_tighten_data_permissions_converges_legacy_0644_files(tmp_path: Path):
         session_dir / "alice.session_string",
         session_dir / "accounts.json",
         data_dir / ".app_secret_key",
+        data_dir / ".openai_config.json",
+        workdir / ".openai_config.json",
+        data_dir / ".jev_config.json",
+        workdir / ".jev_config.json",
     ]
     for f in legacy_files:
         f.write_bytes(b"legacy")

@@ -9,8 +9,13 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-from backend.core.config import get_settings
-from backend.services.sign_task_history_reconcile import reconcile_history
+# 支持从仓库根目录直接执行 python tools/reconcile_task_history.py
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from backend.core.config import get_settings  # noqa: E402
+from backend.services.sign_task_history_reconcile import reconcile_history  # noqa: E402
 
 
 def build_parser() -> argparse.ArgumentParser:

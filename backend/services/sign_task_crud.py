@@ -1501,17 +1501,34 @@ class SignTaskCrudMixin:
                     all_succeeded = False
 
         # 剥离存活兄弟配置里的通配标记：没有 "*" 就不会再触发整体重扩展
-        if not self._strip_wildcard_marker(task_name, keep_accounts=target_accounts):
+        sibling_changes: set[str] = set()
+        if not self._strip_wildcard_marker(
+            task_name,
+            keep_accounts=target_accounts,
+            changed_accounts=sibling_changes,
+        ):
             all_succeeded = False
 
         # 后置条件复验：配置与调度任务都必须已消失，否则删除未真正生效
-        if not self._wildcard_delete_verified(task_name, target_accounts):
+        has_legacy_target = any(
+            isinstance(item, dict) and bool(item.get("is_legacy", False))
+            for item in targets
+        )
+        if not self._wildcard_delete_verified(
+            task_name,
+            target_accounts,
+            has_legacy_target=has_legacy_target,
+        ):
             all_succeeded = False
 
         if all_succeeded and self._clear_deletion_intent(task_name):
-            self._refresh_tasks_cache_after_write(
-                removed_keys=[(acc, task_name) for acc in target_accounts]
-            )
+            if sibling_changes:
+                # 兄弟副本已被改写或删除，增量移除不足以覆盖这些条目，整体失效后重扫。
+                self._refresh_tasks_cache_after_write()
+            else:
+                self._refresh_tasks_cache_after_write(
+                    removed_keys=[(acc, task_name) for acc in target_accounts]
+                )
             return True
 
         if is_replay:
@@ -1579,7 +1596,11 @@ class SignTaskCrudMixin:
         return summary
 
     def _strip_wildcard_marker(
-        self, task_name: str, *, keep_accounts: set[str]
+        self,
+        task_name: str,
+        *,
+        keep_accounts: set[str],
+        changed_accounts: Optional[set[str]] = None,
     ) -> bool:
         """把存活兄弟任务配置中的 "*" 从 account_names 中剥离。
 
@@ -1624,6 +1645,8 @@ class SignTaskCrudMixin:
                         record_task_deletion_sibling_strip_failure()
                         ok = False
                     else:
+                        if changed_accounts is not None:
+                            changed_accounts.add(account_name)
                         from backend.infrastructure.persistence import (
                             get_persistence_bridge,
                         )
@@ -1645,6 +1668,8 @@ class SignTaskCrudMixin:
                         record_task_deletion_sibling_strip_failure()
                         ok = False
                     else:
+                        if changed_accounts is not None:
+                            changed_accounts.add(account_name)
                         from backend.infrastructure.persistence import (
                             get_persistence_bridge,
                         )
@@ -1655,11 +1680,19 @@ class SignTaskCrudMixin:
         return ok
 
     def _wildcard_delete_verified(
-        self, task_name: str, target_accounts: set[str]
+        self,
+        task_name: str,
+        target_accounts: set[str],
+        *,
+        has_legacy_target: bool = False,
     ) -> bool:
         """删除后置条件：目标账号下无配置、无残留调度任务。"""
         from backend.scheduler import has_sign_task_job
 
+        if has_legacy_target and (self.signs_dir / task_name / "config.json").exists():
+            _logger.warning("删除后置条件失败：旧版任务配置仍存在 %s", task_name)
+            record_task_deletion_verify_failure()
+            return False
         for account_name in target_accounts:
             if not account_name:
                 continue
