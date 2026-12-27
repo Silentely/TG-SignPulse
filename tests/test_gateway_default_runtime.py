@@ -726,6 +726,8 @@ async def test_confirmed_target_is_rechecked_before_actions_after_gateway_prewar
 
 @pytest.mark.asyncio
 async def test_request_callback_answer_serializes_when_bound(monkeypatch):
+    from tg_signer.core.kurigram_compat import managed_rpc_active
+
     _bindable(monkeypatch)
     callbacks: list[tuple] = []
 
@@ -733,6 +735,8 @@ async def test_request_callback_answer_serializes_when_bound(monkeypatch):
         async def request_callback_answer(
             self, chat_id, message_id, callback_data=None, timeout=None, **kwargs
         ):
+            assert managed_rpc_active()
+            assert runtime.rate_limiter.write_lock("acc_callback").locked()
             callbacks.append((chat_id, message_id, callback_data, timeout))
             return SimpleNamespace(message="ok")
 
@@ -758,49 +762,68 @@ async def test_request_callback_answer_serializes_when_bound(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_request_callback_answer_falls_back_when_binding_released(monkeypatch):
-    """绑定在重试期间被并发释放时，后续尝试退回直连而不是复用失效绑定。"""
+@pytest.mark.parametrize("stale_binding", [False, True])
+async def test_signer_callback_fallback_uses_shared_lock_and_cooldown(
+    monkeypatch, stale_binding
+):
+    from tg_signer.compat import raw
+    from tg_signer.core.kurigram_compat import managed_rpc_active, patched_invoke
+
     _bindable(monkeypatch)
-    callbacks: list[tuple] = []
-
-    class _CallbackClient(_FakeClient):
-        async def request_callback_answer(
-            self, chat_id, message_id, callback_data=None, timeout=None, **kwargs
-        ):
-            callbacks.append((chat_id, message_id, callback_data, timeout))
-            return SimpleNamespace(message="ok")
-
-    client = _CallbackClient()
     runtime = gw_runtime.get_gateway_runtime()
-    binding = await runtime.ensure_binding(client, _spec("acc_callback_stale"))
-    assert binding is not None
+    limiter = runtime.rate_limiter
+    spec = _spec("acc_callback_fallback")
+    sdk = AsyncMock(side_effect=_Flood(5))
+    receipt = OperationReceipt("op", "click", 1, "callback")
+    client = _FakeClient()
 
-    async def released(_fn):
-        raise ConnectionError("gateway binding released; rebind required")
+    async def callback(*args, **kwargs):
+        assert managed_rpc_active()
+        assert limiter.write_lock(spec.account_name).locked()
+        assert receipt.state is OperationAttemptState.ATTEMPTED
+        await patched_invoke(client, raw.functions.help.GetConfig(), invoke_fn=sdk)
 
-    binding.execute_write_raw = released
-
-    async def no_sleep(_seconds):
-        return None
-
-    monkeypatch.setattr("tg_signer.core.signer_actions.asyncio.sleep", no_sleep)
+    client.request_callback_answer = AsyncMock(side_effect=callback)
+    if stale_binding:
+        binding = await runtime.ensure_binding(client, spec)
+        binding.execute_write = AsyncMock(
+            side_effect=ConnectionError("binding released")
+        )
 
     signer = UserSigner.__new__(UserSigner)
     signer.app = client
-    signer._gateway_spec = _spec("acc_callback_stale")
+    signer._gateway_spec = spec
     signer.log = lambda *args, **kwargs: None
     signer.context = SimpleNamespace(
         last_callback_answer=None, last_callback_unconfirmed=False
     )
-
-    async def ready():
-        return None
-
-    signer._ensure_app_ready = ready
-    answer = await signer.request_callback_answer(client, 1, 2, "cb-data")
-    assert answer is not None and answer.message == "ok"
-    # 第一次走失效绑定（未打到客户端），第二次退回直连成功。
-    assert callbacks == [(1, 2, "cb-data", 5)]
+    token = current_operation.set(receipt)
+    try:
+        async with limiter.write_lock(spec.account_name):
+            queued = asyncio.create_task(
+                signer.request_callback_answer(client, 1, 2, "cb-data")
+            )
+            await asyncio.sleep(0)
+            assert not queued.done()
+            assert receipt.state is OperationAttemptState.NOT_STARTED
+            sdk.assert_not_awaited()
+        with pytest.raises(FloodWaitActiveError):
+            await asyncio.wait_for(queued, 2)
+        with pytest.raises(FloodWaitActiveError):
+            await signer.request_callback_answer(client, 1, 2, "cb-data")
+    finally:
+        current_operation.reset(token)
+    assert 0 < limiter.remaining_cooldown(spec.account_name) <= 5
+    client.request_callback_answer.assert_awaited_once_with(
+        1, 2, callback_data="cb-data", timeout=5
+    )
+    sdk.assert_awaited_once()
+    assert sdk.await_args.kwargs == {
+        "retries": 1,
+        "sleep_threshold": 0,
+        "retry_delay": 0,
+    }
+    await runtime.shutdown()
 
 
 @pytest.mark.asyncio
@@ -1143,3 +1166,159 @@ def test_build_account_client_spec_uses_same_credentials_and_proxy(monkeypatch):
     assert from_env.proxy == from_empty.proxy
     assert from_env.proxy["hostname"] == "10.0.0.1"
     monkeypatch.delenv("TG_PROXY", raising=False)
+
+
+@pytest.mark.asyncio
+async def test_unbound_write_rechecks_cooldown_after_lock():
+    from tg_signer.core.gateway.rate_limit import FloodWaitActiveError, RateLimitManager
+
+    limiter = RateLimitManager()
+
+    async def unexpected_send():
+        pytest.fail("冷却期间不应发送")
+
+    async with limiter.write_lock("acc"):
+        pending = asyncio.create_task(limiter.execute_unbound("acc", unexpected_send))
+        await asyncio.sleep(0)
+        assert not pending.done()
+        limiter.record_flood_wait("acc", 60)
+    with pytest.raises(FloodWaitActiveError):
+        await pending
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("write", [True, False])
+async def test_unbound_rpc_single_attempt_and_cooldown(write, caplog):
+    from tg_signer.compat import raw
+    from tg_signer.core.gateway.account_actor import ActorReentrancyError
+    from tg_signer.core.gateway.rate_limit import FloodWaitActiveError, RateLimitManager
+    from tg_signer.core.kurigram_compat import managed_rpc_active, patched_invoke
+
+    limiter = RateLimitManager()
+    delegate = AsyncMock(side_effect=_Flood(5))
+
+    async def rpc():
+        assert managed_rpc_active()
+        assert limiter.write_lock("acc").locked() is write
+        if write:
+            with pytest.raises(ActorReentrancyError):
+                await limiter.execute_unbound("acc", rpc)
+        await patched_invoke(
+            _FakeClient(), raw.functions.help.GetConfig(), invoke_fn=delegate
+        )
+
+    with pytest.raises(FloodWaitActiveError) as error:
+        await limiter.execute_unbound("acc", rpc, write=write, allow_retry=False)
+    assert isinstance(error.value.__cause__, _Flood)
+    assert not managed_rpc_active()
+    assert not limiter.write_lock("acc").locked()
+    assert 0 < limiter.remaining_cooldown("acc") <= 5
+    with pytest.raises(FloodWaitActiveError):
+        await limiter.execute_unbound("acc", rpc)
+    delegate.assert_awaited_once()
+    assert delegate.await_args.kwargs == {
+        "retries": 1,
+        "sleep_threshold": 0,
+        "retry_delay": 0,
+    }
+    assert caplog.text.count("Gateway 未绑定") == 1
+
+
+@pytest.mark.asyncio
+async def test_bound_and_unbound_share_write_lock(monkeypatch):
+    _bindable(monkeypatch)
+    runtime = gw_runtime.GatewayRuntime()
+    client = _FakeClient()
+    binding = await runtime.ensure_binding(client, _spec("serial", in_memory=False))
+    limiter = runtime.rate_limiter
+    order = []
+
+    async def send(i):
+        order.append(i)
+        await asyncio.sleep(0)
+        order.append(i)
+
+    await asyncio.gather(
+        binding.execute_write(lambda: send(1)),
+        limiter.execute_unbound("serial", lambda: send(2)),
+        limiter.execute_unbound("serial", lambda: send(3)),
+    )
+    assert order == [1, 1, 2, 2, 3, 3]
+    await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_disabled_gateway_does_not_warn_or_manage_monitor_rpc(caplog):
+    from backend.services.keyword_monitor import KeywordMonitorService
+    from tg_signer.core.kurigram_compat import managed_rpc_active
+
+    gw_runtime.set_gateway_enabled_override(False)
+    service = KeywordMonitorService()
+    client = _FakeClient()
+    service._gateway_specs[client] = _spec()
+
+    async def direct():
+        assert not managed_rpc_active()
+        return 42
+
+    assert await service._call_client_with_retry(client, direct, operation="send") == 42
+    assert "Gateway 未绑定" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_unbound_peer_warmup_uses_shared_lock_and_cooldown(monkeypatch):
+    from tg_signer.core.gateway.rate_limit import FloodWaitActiveError
+    from tg_signer.core.kurigram_compat import managed_rpc_active
+
+    _bindable(monkeypatch)
+    runtime = gw_runtime.get_gateway_runtime()
+    monkeypatch.setattr(runtime, "ensure_binding", AsyncMock(return_value=None))
+    signer = UserSigner.__new__(UserSigner)
+    signer.app = _FakeClient()
+    signer._gateway_spec = _spec("warmup", in_memory=False)
+    signer._ensure_app_ready = AsyncMock()
+    signer.log = lambda *args, **kwargs: None
+    limiter = runtime.rate_limiter
+    chat = SignChatV3(chat_id=123456, actions=[])
+
+    async def resolve(*args, **kwargs):
+        assert managed_rpc_active()
+        assert limiter.write_lock("warmup").locked()
+        raise _Flood(3600)
+
+    rpc = AsyncMock(side_effect=resolve)
+    signer.app.get_chat = rpc
+    async with limiter.write_lock("warmup"):
+        pending = asyncio.create_task(
+            signer._resolve_chat_peer(chat, raise_on_error=True)
+        )
+        await asyncio.sleep(0)
+        rpc.assert_not_called()
+    with pytest.raises(FloodWaitActiveError):
+        await pending
+    assert limiter.remaining_cooldown("warmup") > 0
+    with pytest.raises(FloodWaitActiveError):
+        await signer._resolve_chat_peer(chat, raise_on_error=True)
+    rpc.assert_awaited_once()
+    assert not managed_rpc_active()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [TimeoutError, ConnectionError])
+async def test_signer_callback_does_not_repeat_after_submission(monkeypatch, error):
+    _bindable(monkeypatch)
+    monkeypatch.setenv("TG_SIGNER_CALLBACK_MAX_RETRIES", "3")
+    client = _FakeClient()
+    client.request_callback_answer = AsyncMock(side_effect=error("unconfirmed"))
+    runtime = gw_runtime.get_gateway_runtime()
+    signer = UserSigner.__new__(UserSigner)
+    signer.app = client
+    signer._gateway_spec = _spec("acc_callback_once")
+    signer.log = lambda *args, **kwargs: None
+    signer.context = SimpleNamespace(last_callback_unconfirmed=False)
+    await runtime.ensure_binding(client, signer._gateway_spec)
+
+    assert await signer.request_callback_answer(client, 1, 2, "cb") is None
+    client.request_callback_answer.assert_awaited_once()
+    assert signer.context.last_callback_unconfirmed is (error is TimeoutError)
+    await runtime.shutdown()

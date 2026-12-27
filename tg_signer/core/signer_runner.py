@@ -274,21 +274,30 @@ class SignerRunnerMixin:
                     ),
                 )
 
-            # 经统一 Gateway 借用绑定：peer 解析走账号只读并发预算，并按账号
-            # TTL 缓存结果；未绑定（开关关闭/测试替身）时保持原直连行为。
-            try:
-                from tg_signer.core.gateway.runtime import (
-                    get_gateway_runtime,
-                    peer_cache_scope,
-                )
+            from tg_signer.core.gateway.runtime import (
+                get_gateway_runtime,
+                is_bindable_client,
+                is_gateway_enabled,
+                peer_cache_scope,
+            )
 
-                binding = await get_gateway_runtime().ensure_binding(
-                    self.app, getattr(self, "_gateway_spec", None)
-                )
+            spec = getattr(self, "_gateway_spec", None)
+            runtime = get_gateway_runtime()
+            try:
+                binding = await runtime.ensure_binding(self.app, spec)
             except Exception:
                 binding = None
             if binding is None:
-                return await _resolve()
+                if (
+                    spec is None
+                    or not is_gateway_enabled()
+                    or not is_bindable_client(self.app)
+                ):
+                    return await _resolve()
+                # 未绑定时缺少 Actor 的保护，串行更新该账号的本地 peer 存储。
+                return await runtime.rate_limiter.execute_unbound(
+                    spec.account_name, _resolve, on_retry=self._ensure_app_ready
+                )
             # peer 预热落在客户端本地存储：缓存键必须包含客户端作用域与解析
             # 输入，string session 每轮新客户端不会复用旧客户端的解析结果。
             cache_key = (

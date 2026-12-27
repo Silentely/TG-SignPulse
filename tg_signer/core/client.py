@@ -1563,6 +1563,15 @@ async def close_cached_clients(retire_timeout: float = 5.0) -> None:
     await drain_pending_client_retires(timeout=retire_timeout)
 
 
+def share_file_client(name: str, workdir: Union[str, pathlib.Path]) -> bool:
+    """只有实际存在 SQLite 会话时才共享文件连接。"""
+    return (
+        os.getenv("SIGN_TASK_FORCE_IN_MEMORY") != "1"
+        and os.getenv("SIGN_TASK_SHARE_FILE_CLIENT", "1") != "0"
+        and (pathlib.Path(workdir) / f"{name}.session").is_file()
+    )
+
+
 def get_client(
     name: str = "my_account",
     proxy: dict = None,
@@ -1578,6 +1587,9 @@ def get_client(
     system_lang_code: str = None,
     **kwargs,
 ) -> Client:
+    if not in_memory and not session_string and share_file_client(name, workdir):
+        # 最先进入的探活也必须启动更新分发器，活跃连接无法安全切换模式。
+        kwargs["no_updates"] = False
     proxy = proxy or get_proxy()
 
     # fail-closed：显式只传了 api_id / api_hash 中的一项时，禁止与全局配置拼接

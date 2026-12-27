@@ -245,6 +245,7 @@ async def test_sync_cleans_up_client_on_aenter_failure(tmp_path: Path, monkeypat
     await service.restart_from_tasks()
     assert "acc" in closed_accounts
     assert mock_client.remove_handler.call_count == 2
+    assert mock_client not in service._gateway_specs
     mock_client.remove_handler.assert_called_with("handler_obj", 0)
 
 
@@ -480,3 +481,328 @@ async def test_keyword_listener_loop_lag_under_slow_writes(tmp_path, monkeypatch
     assert len(samples) >= 20
     p95 = sorted(samples)[int(0.95 * (len(samples) - 1))]
     assert p95 < 0.05
+
+
+def setup_file_monitor(tmp_path, monkeypatch, shared):
+    from tg_signer.core import client as pool
+    from tg_signer.core.gateway import runtime as gateway
+
+    monkeypatch.delenv("SIGN_TASK_FORCE_IN_MEMORY", raising=False)
+    monkeypatch.setenv("SIGN_TASK_SHARE_FILE_CLIENT", str(int(shared)))
+    (tmp_path / "acc.session").touch()
+    settings = _FakeSettings(tmp_path)
+    settings.resolve_session_dir = lambda: tmp_path
+    monkeypatch.setattr(runtime_mod, "settings", settings)
+    monkeypatch.setattr(runtime_mod, "get_session_mode", lambda: "file")
+    monkeypatch.setattr(
+        runtime_mod, "load_account_session_string", lambda *a, **kw: "backup"
+    )
+    monkeypatch.setattr(
+        "backend.services.config.get_config_service", lambda: _FakeConfig()
+    )
+    monkeypatch.setattr(
+        "backend.services.telegram.credentials.resolve_telegram_credentials",
+        lambda **kw: MagicMock(as_tuple=lambda: (12345, "hash")),
+    )
+    monkeypatch.setattr(
+        "backend.services.telegram.credentials.ensure_session_credentials_match",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        pool, "resolve_account_api_credentials", lambda *a, **kw: (12345, "hash")
+    )
+    monkeypatch.setattr(gateway, "is_gateway_enabled", lambda: True)
+    monkeypatch.setattr(pool.Client, "get_me", AsyncMock())
+    monkeypatch.setattr(pool.Client, "invoke", AsyncMock())
+    monkeypatch.setattr(pool.Client, "initialize", AsyncMock())
+
+    async def connect(client):
+        client.storage = MagicMock()
+        client.is_connected = True
+        return True
+
+    async def close(client, **kwargs):
+        await gateway.release_gateway_client(client)
+        client.is_connected = False
+
+    monkeypatch.setattr(pool.Client, "connect", connect)
+    monkeypatch.setattr(pool, "_safe_close_client", close)
+    handlers = []
+
+    def attach(client, handler, group=0):
+        handlers.append((handler, group))
+        return handler, group
+
+    monkeypatch.setattr(pool.Client, "add_handler", attach)
+    monkeypatch.setattr(
+        pool.Client, "remove_handler", lambda client, h, g: handlers.remove((h, g))
+    )
+    service = KeywordMonitorService()
+    service._dispatcher_adapter = None
+    monkeypatch.setattr(service, "_load_rules", lambda: [_make_rule()])
+    monkeypatch.setattr(
+        service, "_validate_account_targets", AsyncMock(return_value=set())
+    )
+    monkeypatch.setattr(service, "_append_rule_log", MagicMock())
+    monkeypatch.setattr(service, "_on_message", AsyncMock())
+    opts = {"workdir": tmp_path, "api_id": 12345, "api_hash": "hash"}
+    runtime = gateway.get_gateway_runtime()
+    return service, handlers, opts, runtime
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shared", [True, False])
+async def test_file_mode_monitor_and_signer_lifetime(tmp_path, monkeypatch, shared):
+    from tg_signer.compat import MessageHandler
+    from tg_signer.core import client as pool
+    from tg_signer.core.gateway import runtime as gateway
+    from tg_signer.core.signer_runner import SIGN_REPLY_HANDLER_GROUP
+
+    service, handlers, opts, runtime = setup_file_monitor(tmp_path, monkeypatch, shared)
+    async with pool.get_client(
+        "acc", **opts, session_string=None if shared else "backup", no_updates=shared
+    ) as probe:
+        assert not probe.no_updates
+        if shared:
+            # 模拟旧连接已启动且禁用了更新，监听不可静默挂载或关闭探活引用。
+            with monkeypatch.context() as conflict:
+                conflict.setattr(probe, "_tg_signpulse_no_updates", True)
+                conflict.setattr(probe, "no_updates", True)
+                await service.restart_from_tasks()
+                assert not service._handler_refs
+                assert not handlers
+                assert probe.is_connected and pool._CLIENT_REFS[probe.key] == 1
+        await service.restart_from_tasks()
+        monitor = service._handler_refs[0][1]
+        assert monitor is probe
+        assert monitor.session_string == (None if shared else "backup")
+        spec = service._gateway_specs[monitor]
+        first = await runtime.ensure_binding(monitor, spec)
+        session = None if shared else "backup"
+        async with pool.get_client(
+            "acc", **opts, in_memory=not shared, session_string=session, no_updates=True
+        ) as signer:
+            sign_spec = gateway.build_account_client_spec(
+                "acc",
+                **opts,
+                in_memory=not shared,
+                session_string=session,
+                no_updates=False,
+            )
+            assert (signer is monitor) is shared
+            assert len(
+                [key for key in pool._CLIENT_INSTANCES if key.startswith(str(tmp_path))]
+            ) == (1 if shared else 2)
+            assert pool._CLIENT_REFS[monitor.key] == (3 if shared else 2)
+            assert (
+                spec.config_fingerprint() == sign_spec.config_fingerprint()
+            ) is shared
+            for _ in range(3):
+                binding = await runtime.ensure_binding(signer, sign_spec)
+                assert (binding.actor is first.actor) is shared
+                assert await runtime.ensure_binding(monitor, spec) is first
+            if shared:
+                from types import SimpleNamespace
+
+                from tests.test_signer_actions import DummySigner
+                from tg_signer.compat import InlineKeyboardMarkup
+                from tg_signer.config import ClickKeyboardByTextAction, SignChatV3
+                from tg_signer.core.signer_runner import SignerRunnerMixin
+
+                class Receiver(DummySigner, SignerRunnerMixin):
+                    pass
+
+                receiver = Receiver()
+                receiver.app = signer
+                action = ClickKeyboardByTextAction(
+                    text="返回主菜单", continue_on_error=True
+                )
+                next_action = ClickKeyboardByTextAction(text="签到")
+                chat = SignChatV3(chat_id=1001, actions=[action, next_action])
+                receiver.context.sign_chats = {1001: [chat]}
+                reply = AsyncMock(wraps=receiver.on_message)
+                ref = signer.add_handler(
+                    MessageHandler(reply), group=SIGN_REPLY_HANDLER_GROUP
+                )
+                msg = _make_message(text="code", id=9, chat_id=1001)
+                msg.message_thread_id = msg.reply_to_top_message_id = None
+                msg.outgoing = False
+                msg.reply_markup = InlineKeyboardMarkup(
+                    [[SimpleNamespace(text="签到", callback_data=b"sign")]]
+                )
+                for group in sorted({g for _, g in handlers}):
+                    handler = next(
+                        h
+                        for h, g in handlers
+                        if group == g and isinstance(h, MessageHandler)
+                    )
+                    await handler.callback(signer, msg)
+                reply.assert_awaited_once_with(signer, msg)
+                service._on_message.assert_awaited_once_with("acc", monitor, msg)
+                assert await receiver.wait_for(
+                    chat, action, timeout=0.2, next_action=next_action
+                )
+                signer.remove_handler(*ref)
+            await service.stop()
+            assert not handlers
+            assert signer.is_connected
+        assert probe.is_connected
+    assert probe.key not in pool._CLIENT_REFS
+    assert probe.key not in pool._CLIENT_INSTANCES
+    assert signer.key not in pool._CLIENT_INSTANCES
+    await gateway.shutdown_gateway_runtime()
+
+
+@pytest.mark.asyncio
+async def test_validation_window_send_uses_account_write_lock(tmp_path, monkeypatch):
+    import asyncio
+
+    from backend.services.keyword_monitor.continue_actions import (
+        execute_continue_action,
+    )
+    from backend.utils.account_locks import get_account_lock
+    from tg_signer.compat import errors, raw
+    from tg_signer.core import client as pool
+    from tg_signer.core.gateway.rate_limit import FloodWaitActiveError
+    from tg_signer.core.kurigram_compat import managed_rpc_active, patched_invoke
+
+    service, handlers, _, runtime = setup_file_monitor(tmp_path, monkeypatch, True)
+    binding = AsyncMock(return_value=None)
+    monkeypatch.setattr(runtime, "ensure_binding", binding)
+    limiter = runtime.rate_limiter
+    sleep = AsyncMock()
+    monkeypatch.setattr(limiter, "_sleep", sleep)
+    ready = asyncio.Event()
+    clients = []
+    sdk = AsyncMock(side_effect=errors.FloodWait(3600))
+
+    async def send(client, chat_id, text, **kwargs):
+        assert managed_rpc_active()
+        assert limiter.write_lock("acc").locked()
+        await patched_invoke(
+            client,
+            raw.functions.messages.SendMessage(
+                peer=raw.types.InputPeerSelf(), message=text, random_id=1
+            ),
+            invoke_fn=sdk,
+            retries=10,
+            sleep_threshold=10,
+        )
+
+    attach = pool.Client.add_handler
+
+    def attach_with_spec(client, handler, group=0):
+        assert service._gateway_specs[client].account_name == "acc"
+        return attach(client, handler, group)
+
+    monkeypatch.setattr(pool.Client, "add_handler", attach_with_spec)
+    monkeypatch.setattr(pool.Client, "send_message", send)
+    rule = _make_rule()
+    monkeypatch.setattr(service, "_load_rules", lambda: [rule])
+
+    async def validate(client, rules):
+        clients.append(client)
+        # 校验期已经持有调度锁，未绑定的写入仍须等待 Gateway 的账号写锁。
+        assert get_account_lock("acc").locked()
+        ready.set()
+        for _ in range(2):
+            with pytest.raises(FloodWaitActiveError):
+                await execute_continue_action(
+                    service, client, rule.chat_id, None, {"action": 1, "text": "hello"}
+                )
+        return {rule.task_name}
+
+    monkeypatch.setattr(service, "_validate_account_targets", validate)
+    async with limiter.write_lock("acc"):
+        start = asyncio.create_task(service.restart_from_tasks())
+        await asyncio.wait_for(ready.wait(), 2)
+        sdk.assert_not_called()
+        assert not start.done()
+    await asyncio.wait_for(start, 2)
+
+    sdk.assert_awaited_once()
+    assert sdk.await_args.kwargs == {
+        "retries": 1,
+        "sleep_threshold": 0,
+        "retry_delay": 0,
+    }
+    assert 0 < limiter.remaining_cooldown("acc") <= 3600
+    assert not limiter.write_lock("acc").locked()
+    sleep.assert_not_awaited()
+    assert not handlers
+    assert clients[0] not in service._gateway_specs
+    assert not clients[0].is_connected
+    await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_same_account_continue_sequences_do_not_interleave(tmp_path, monkeypatch):
+    import asyncio
+
+    from backend.services.keyword_monitor import continue_actions
+    from backend.utils.account_locks import get_account_lock
+    from tg_signer.core import client as pool
+    from tg_signer.core.gateway.runtime import build_account_client_spec
+    from tg_signer.core.kurigram_compat import managed_rpc_active
+
+    service, _, opts, runtime = setup_file_monitor(tmp_path, monkeypatch, True)
+    first_step_done = asyncio.Event()
+    resume_first = asyncio.Event()
+    sequence_lock = get_account_lock("acc")
+    write_lock = runtime.rate_limiter.write_lock("acc")
+    sent = []
+
+    async def send(client, chat_id, text, **kwargs):
+        assert sequence_lock.locked()
+        assert write_lock.locked()
+        assert managed_rpc_active()
+        sent.append(text)
+
+    execute_step = continue_actions.execute_continue_action
+
+    async def pause_between_steps(
+        service, client, chat_id, thread_id, action, **kwargs
+    ):
+        result = await execute_step(
+            service, client, chat_id, thread_id, action, **kwargs
+        )
+        if action["text"] == "A1":
+            assert not write_lock.locked()
+            first_step_done.set()
+            await resume_first.wait()
+        return result
+
+    monkeypatch.setattr(pool.Client, "get_chat", AsyncMock())
+    monkeypatch.setattr(pool.Client, "send_message", send)
+    monkeypatch.setattr(
+        continue_actions, "execute_continue_action", pause_between_steps
+    )
+    message = _make_message(text="code", id=101, chat_id=1001)
+
+    async def execute_rule(client, name):
+        rule = dataclasses.replace(_make_rule(), task_name=name)
+        rule.action["continue_actions"] = [
+            {"action": 1, "text": f"{name}{step}", "delay": 0} for step in (1, 2)
+        ]
+        await service._execute_continue_actions(
+            account_name="acc", client=client, rule=rule, message=message, variables={}
+        )
+
+    async with pool.get_client("acc", **opts) as client:
+        service._gateway_specs[client] = build_account_client_spec("acc", **opts)
+        first = asyncio.create_task(execute_rule(client, "A"))
+        tasks = [first]
+        try:
+            await asyncio.wait_for(first_step_done.wait(), 2)
+            second = asyncio.create_task(execute_rule(client, "B"))
+            tasks.append(second)
+            await asyncio.sleep(0)
+            assert sent == ["A1"]
+            assert not second.done()
+        finally:
+            resume_first.set()
+            await asyncio.wait_for(asyncio.gather(*tasks), 3)
+
+    assert sent == ["A1", "A2", "B1", "B2"]
+    assert not sequence_lock.locked()
+    await runtime.shutdown()

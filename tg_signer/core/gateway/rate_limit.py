@@ -7,15 +7,29 @@ import logging
 import math
 import random
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Dict, Optional, TypeVar
 
+from tg_signer.core.kurigram_compat import managed_rpc_scope
 from tg_signer.runtime.errors import ErrorCategory, ErrorClassification, ErrorClassifier
 
 T = TypeVar("T")
 
 # 与既有任务日志同源：子 logger 会传播到 "tg-signer" 的 TaskLogHandler。
 logger = logging.getLogger("tg-signer.gateway")
+
+
+_HELD_WRITE_ACTORS: ContextVar[frozenset[asyncio.Lock]] = ContextVar(
+    "gateway_held_write_actors", default=frozenset()
+)
+
+
+class ActorReentrancyError(RuntimeError):
+    """Raised when a coroutine attempts to re-enter the same AccountActor write lock."""
+
+    non_retryable = True
+    failure_code = "actor_write_reentrancy"
 
 
 class FloodWaitActiveError(RuntimeError):
@@ -70,9 +84,11 @@ class RateLimitManager:
     ) -> None:
         self._default_budget = default_budget or AccountRateBudget()
         self._clock = clock
+        self._next_unbound_warning: dict[str, float] = {}
         self._sleep = sleep_fn
         self._classifier = ErrorClassifier()
         self._cooldown_until: Dict[str, float] = {}
+        self._write_locks: dict[str, asyncio.Lock] = {}
         self._account_budgets: Dict[str, AccountRateBudget] = {}
         self._stats: Dict[str, Dict[str, int]] = {}
 
@@ -144,6 +160,44 @@ class RateLimitManager:
                 retry_after_seconds=rem,
                 cooldown_until=self._cooldown_until[account_name],
             )
+
+    def write_lock(self, account_name: str) -> asyncio.Lock:
+        if account_name not in self._write_locks:
+            self._write_locks[account_name] = asyncio.Lock()
+        return self._write_locks[account_name]
+
+    async def execute_unbound(self, account_name, callback, *, write=True, **options):
+        """绑定缺失时仍与 Actor 共享单次写锁及冷却。"""
+
+        now = self._clock()
+        if now >= self._next_unbound_warning.get(account_name, 0):
+            logger.warning("Gateway 未绑定，使用账号限流: account=%s", account_name)
+            self._next_unbound_warning[account_name] = now + 60
+
+        async def invoke():
+            with managed_rpc_scope():
+                return await callback()
+
+        if not write:
+            return await self.execute(account_name, invoke, **options)
+
+        lock = self.write_lock(account_name)
+        held = _HELD_WRITE_ACTORS.get()
+        if lock in held:
+            raise ActorReentrancyError(
+                f"Reentrant write detected on account '{account_name}'"
+            )
+
+        async def attempt():
+            async with lock:
+                self.ensure_not_cooling_down(account_name)
+                token = _HELD_WRITE_ACTORS.set(held | {lock})
+                try:
+                    return await invoke()
+                finally:
+                    _HELD_WRITE_ACTORS.reset(token)
+
+        return await self.execute(account_name, attempt, **options)
 
     async def execute(
         self,

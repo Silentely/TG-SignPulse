@@ -48,6 +48,7 @@ from tg_signer.core.client import (
     get_now,
 )
 from tg_signer.core.context import chat_scope_key
+from tg_signer.core.gateway.rate_limit import FloodWaitActiveError
 from tg_signer.core.humanize import simulate_typing_action
 from tg_signer.core.plugin_host import PluginProcessHost
 from tg_signer.core.plugins import (
@@ -337,7 +338,12 @@ class SignerActionsMixin:
                 return True
             return False
 
-        if await click_inline_button_unified(message, btn, log_func=self.log):
+        if await self._execute_callback_write(
+            getattr(self, "app", None),
+            lambda: click_inline_button_unified(
+                message, btn, log_func=self.log, raise_on_error=True
+            ),
+        ):
             if getattr(self, "context", None) is not None:
                 self.context.pulseflow_side_effect_started = True
             return True
@@ -1992,6 +1998,53 @@ class SignerActionsMixin:
         finally:
             self.context.waiting_message = None
 
+    async def _execute_callback_write(self, client, callback):
+        from tg_signer.core.gateway.runtime import (
+            get_gateway_runtime,
+            is_bindable_client,
+            is_gateway_enabled,
+        )
+
+        if not is_gateway_enabled():
+            return await callback()
+
+        runtime = get_gateway_runtime()
+        binding = (
+            runtime.binding_for_client(client) if is_bindable_client(client) else None
+        )
+        spec = getattr(self, "_gateway_spec", None)
+        account = (
+            binding.spec.account_name
+            if binding is not None
+            else (
+                spec.account_name
+                if spec is not None
+                else getattr(self, "_account", None)
+            )
+        )
+        if not account:
+            return await callback()
+
+        attempted = False
+
+        async def submit():
+            nonlocal attempted
+            attempted = True
+            return await callback()
+
+        if binding is not None:
+            try:
+                return await binding.execute_write(
+                    submit, allow_retry=False, max_attempts=1
+                )
+            except (ConnectionError, OSError):
+                if attempted:
+                    raise
+                # 失效绑定尚未提交 RPC，转到共用账号锁下尝试发送。
+        return await runtime.rate_limiter.execute_unbound(
+            account, submit, allow_retry=False, max_attempts=1
+        )
+
     async def request_callback_answer(
         self,
         client: Client,
@@ -2005,28 +2058,20 @@ class SignerActionsMixin:
             read_positive_float_env("TG_SIGNER_CALLBACK_TIMEOUT", 5.0, 1.0),
         )
         max_retries = read_positive_int_env("TG_SIGNER_CALLBACK_MAX_RETRIES", 2, 1)
+        from tg_signer.core.gateway.runtime import is_gateway_enabled
         from tg_signer.core.operation_receipts import (
+            ReplaySideEffectBlockedError,
             current_operation,
             mark_operation_attempted,
         )
 
-        if current_operation.get() is not None:
+        if current_operation.get() is not None or is_gateway_enabled():
             max_retries = 1
-        mark_operation_attempted()
         if hasattr(self, "context"):
             self.context.last_callback_unconfirmed = False
 
-        # 回调确认自带超时/FloodWait 语义；绑定存在时只借用账号写锁串行化，
-        # 不接管重试与冷却分类，保持原有行为与错误处理。
-        def _current_binding():
-            try:
-                from tg_signer.core.gateway.runtime import get_gateway_runtime
-
-                return get_gateway_runtime().binding_for_client(client)
-            except Exception:
-                return None
-
         async def _request_callback_answer():
+            mark_operation_attempted()
             return await client.request_callback_answer(
                 chat_id,
                 message_id,
@@ -2035,18 +2080,11 @@ class SignerActionsMixin:
                 **kwargs,
             )
 
-        force_direct = False
         for attempt in range(1, max_retries + 1):
             try:
-                # 每次尝试重新解析绑定：并发释放/重建（监控停止、指纹变化）后
-                # 旧绑定会抛 “binding released”，继续复用只会白白丢点击。
-                gateway_binding = None if force_direct else _current_binding()
-                if gateway_binding is not None:
-                    answer = await gateway_binding.execute_write_raw(
-                        _request_callback_answer
-                    )
-                else:
-                    answer = await _request_callback_answer()
+                answer = await self._execute_callback_write(
+                    client, _request_callback_answer
+                )
                 callback_message = self._normalize_log_text(
                     getattr(answer, "message", None), 220
                 )
@@ -2062,6 +2100,8 @@ class SignerActionsMixin:
                 if callback_url:
                     self.log(f"按钮回调跳转：{callback_url}")
                 return answer
+            except (FloodWaitActiveError, ReplaySideEffectBlockedError):
+                raise
             except errors.FloodWait as e:
                 wait_seconds = max(int(getattr(e, "value", 1) or 1), 1)
                 if wait_seconds > FLOOD_WAIT_RETRY_MAX_SECONDS:
@@ -2097,9 +2137,6 @@ class SignerActionsMixin:
                         self.context.last_callback_unconfirmed = True
                     return None
             except (ConnectionError, OSError) as e:
-                # 绑定可能已因并发释放/重建失效（错误信息为 binding released /
-                # actor closed）：后续尝试退回直连，避免一直复用旧绑定。
-                force_direct = True
                 self.log(
                     f"网络连接异常，尝试重连 ({attempt}/{max_retries}): {e}",
                     level="WARNING",

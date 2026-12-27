@@ -4,28 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import time
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Awaitable, Callable, Dict, Optional, Set, TypeVar
 
 from tg_signer.core.gateway.kurigram_adapter import AccountClientSpec
-from tg_signer.core.gateway.rate_limit import AccountRateBudget, RateLimitManager
+from tg_signer.core.gateway.rate_limit import (
+    _HELD_WRITE_ACTORS,
+    AccountRateBudget,
+    ActorReentrancyError,
+    RateLimitManager,
+)
 from tg_signer.core.kurigram_compat import managed_rpc_scope
 from tg_signer.runtime.errors import ErrorCategory
 
 T = TypeVar("T")
-
-_HELD_WRITE_ACTORS: ContextVar[frozenset[str]] = ContextVar(
-    "gateway_held_write_actors", default=frozenset()
-)
-
-
-class ActorReentrancyError(RuntimeError):
-    """Raised when a coroutine attempts to re-enter the same AccountActor write lock."""
-
-    non_retryable = True
-    failure_code = "actor_write_reentrancy"
 
 
 class ConnectionState(str, Enum):
@@ -102,7 +95,7 @@ class AccountActor:
         # 借用绑定曾被显式释放：在重新 adopt 前禁止走工厂分支，避免释放并发
         # 窗口内又创建出第二套客户端/会话。
         self._detached = False
-        self._write_lock = asyncio.Lock()
+        self._write_lock = rate_limiter.write_lock(spec.account_name)
         self._connect_lock = asyncio.Lock()
         self._read_sem = asyncio.Semaphore(max(1, self._budget.max_concurrent_reads))
         self._in_flight_writes: int = 0
@@ -179,7 +172,7 @@ class AccountActor:
 
     def is_write_held(self) -> bool:
         """当前协程是否已持有本 Actor 的写锁（用于安全跳过重入包装）。"""
-        return self.actor_key in _HELD_WRITE_ACTORS.get()
+        return self._write_lock in _HELD_WRITE_ACTORS.get()
 
     async def adopt_client(self, client: Any) -> int:
         """绑定一个已存在/已连接的客户端，会话关闭权仍归属于原持有者。
@@ -340,7 +333,7 @@ class AccountActor:
         ``on_retry`` 重连钩子均在释放写锁后执行，避免长等待阻塞同账号其他写入。
         """
         held = _HELD_WRITE_ACTORS.get()
-        if self.actor_key in held:
+        if self._write_lock in held:
             raise ActorReentrancyError(
                 f"Reentrant write detected on AccountActor '{self.actor_key}'"
             )
@@ -350,7 +343,7 @@ class AccountActor:
                 # 排队获得写锁后复查冷却：若前序写请求刚触发 FloodWait 并释放写锁，
                 # 后续等待者应立刻感知冷却快速失败，不再发出重复 RPC。
                 self._rate_limiter.ensure_not_cooling_down(self.account_name)
-                token = _HELD_WRITE_ACTORS.set(held | {self.actor_key})
+                token = _HELD_WRITE_ACTORS.set(held | {self._write_lock})
                 try:
                     # 连接建立也纳入单层重试：借用连接瞬断时由 on_retry 在锁外重连
                     # 同一客户端后再取锁重试，避免直接失败或新建第二套会话。
@@ -392,14 +385,14 @@ class AccountActor:
         但保留调用方原本的 FloodWait/超时处理（调用方应在锁外执行重试等待）。
         """
         held = _HELD_WRITE_ACTORS.get()
-        if self.actor_key in held:
+        if self._write_lock in held:
             raise ActorReentrancyError(
                 f"Reentrant write detected on AccountActor '{self.actor_key}'"
             )
         self._in_flight_writes += 1
         try:
             async with self._write_lock:
-                token = _HELD_WRITE_ACTORS.set(held | {self.actor_key})
+                token = _HELD_WRITE_ACTORS.set(held | {self._write_lock})
                 try:
                     client = await self.ensure_connected()
                     self.touch()

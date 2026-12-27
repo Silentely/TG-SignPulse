@@ -168,14 +168,18 @@ class KeywordMonitorService:
     ):
         # 默认路径经统一 Gateway：写操作走账号级写锁串行，读操作走有界并发；
         # 两者都经 FloodWait 冷却/单层重试。绑定缺失（Gateway 关闭/初始化失败/
-        # 测试替身）时保持既有直连重试。
-        try:
-            from tg_signer.core.gateway.runtime import get_gateway_runtime
+        # 测试替身）时，已知账号仍共享限流与写锁。
+        from tg_signer.core.gateway.runtime import (
+            get_gateway_runtime,
+            is_gateway_enabled,
+        )
 
-            gateway_runtime = get_gateway_runtime()
-            spec = getattr(self, "_gateway_specs", {}).get(client)
+        gateway_runtime = get_gateway_runtime()
+        spec = getattr(self, "_gateway_specs", {}).get(client)
+        try:
             binding = await gateway_runtime.ensure_binding(client, spec)
-        except Exception:
+        except Exception as exc:
+            logger.debug("Gateway 绑定异常: %s", type(exc).__name__)
             binding = None
         if binding is not None:
             execute = binding.execute_write if write else binding.execute_read
@@ -185,6 +189,16 @@ class KeywordMonitorService:
                 on_retry=lambda: self._ensure_client_ready(client),
                 max_attempts=max_retries,
             )
+        if spec is not None and is_gateway_enabled():
+            return await gateway_runtime.rate_limiter.execute_unbound(
+                spec.account_name,
+                callback,
+                write=write,
+                allow_retry=max_retries > 1,
+                on_retry=lambda: self._ensure_client_ready(client),
+                max_attempts=max_retries,
+            )
+
         return await call_with_retry(
             callback,
             operation=operation,
@@ -1203,6 +1217,7 @@ class KeywordMonitorService:
         self, account_name: str, client: Any, refs: list
     ) -> None:
         self._detach_account_handlers(account_name, client, refs)
+        self._gateway_specs.pop(client, None)
         try:
             await client.__aexit__(None, None, None)
         except Exception:
@@ -1221,6 +1236,7 @@ class KeywordMonitorService:
             )
             from tg_signer.core import (
                 _CLIENT_INSTANCES,
+                _CLIENT_REFS,
                 close_client_by_name,
                 get_client,
             )
@@ -1354,7 +1370,13 @@ class KeywordMonitorService:
                 session_string = load_account_session_string(
                     account_name, session_dir=session_dir, session_mode=session_mode
                 )
+                from tg_signer.core.client import share_file_client
+
                 in_memory = False
+                if session_mode == "file" and share_file_client(
+                    account_name, session_dir
+                ):
+                    session_string = None
                 if session_mode == "string":
                     in_memory = bool(session_string)
                     if not session_string:
@@ -1374,7 +1396,7 @@ class KeywordMonitorService:
                     client_key = str(session_dir.joinpath(account_name).resolve())
                     # 凭据指纹已纳入缓存键，按键前缀匹配同账号的 file / ::memory 实例
                     existing = _CLIENT_INSTANCES.get(client_key)
-                    if existing is not None:
+                    if existing is not None and not _CLIENT_REFS.get(client_key):
                         # 旧键（未带凭据指纹）只可能来自升级前进程，直接重建
                         await close_client_by_name(account_name, workdir=session_dir)
                     else:
@@ -1384,10 +1406,9 @@ class KeywordMonitorService:
                                 or cached_key.startswith(f"{client_key}::")
                             ):
                                 continue
-                            if (
-                                getattr(cached, "_tg_signpulse_no_updates", None)
-                                is True
-                            ):
+                            if getattr(
+                                cached, "_tg_signpulse_no_updates", None
+                            ) is True and not _CLIENT_REFS.get(cached_key):
                                 logger.info(
                                     "关键词监听客户端需启用消息更新，正在重建: account=%s",
                                     account_name,
@@ -1408,42 +1429,75 @@ class KeywordMonitorService:
                         no_updates=False,
                     )
 
-                    if self._dispatcher_adapter is not None:
-                        self._dispatcher_adapter.attach_account(
-                            account_name, client, chat_ids, self._on_message
+                    if getattr(client, "_tg_signpulse_no_updates", None) is True:
+                        logger.warning(
+                            "关键词监听等待禁用更新的连接释放: account=%s", account_name
                         )
-                        handler_ref = None
-                        edited_handler_ref = None
-                    else:
-
-                        async def handler(
-                            client, message: Message, name: str = account_name
-                        ) -> None:
-                            await self._on_message(name, client, message)
-
-                        handler_ref = client.add_handler(
-                            MessageHandler(
-                                handler,
-                                filters.chat(chat_ids)
-                                & (filters.text | filters.caption),
+                        for rule in account_rules:
+                            self._append_rule_log(
+                                rule,
+                                "监听启动失败：活跃连接已禁用更新，请稍后重试",
+                                active=False,
                             )
-                        )
-                        edited_handler_ref = client.add_handler(
-                            EditedMessageHandler(
-                                handler,
-                                filters.chat(chat_ids)
-                                & (filters.text | filters.caption),
-                            )
-                        )
-                    refs = [
-                        ref
-                        for ref in (handler_ref, edited_handler_ref)
-                        if ref is not None
-                    ]
+                        continue
+
+                    # handler 一旦挂载即可收到消息，先登记账号规格。
+                    spec = None
                     try:
+                        from tg_signer.core.gateway.runtime import (
+                            build_account_client_spec,
+                            get_gateway_runtime,
+                        )
+
+                        spec = build_account_client_spec(
+                            account_name,
+                            workdir=session_dir,
+                            in_memory=in_memory,
+                            session_string=session_string,
+                            proxy=proxy,
+                            api_id=api_id,
+                            api_hash=api_hash,
+                            no_updates=False,
+                        )
+                        self._gateway_specs[client] = spec
+                    except Exception:
+                        logger.debug(
+                            "关键词监听 Gateway 规格登记失败: account=%s",
+                            account_name,
+                            exc_info=True,
+                        )
+
+                    refs = []
+                    try:
+                        if self._dispatcher_adapter is not None:
+                            self._dispatcher_adapter.attach_account(
+                                account_name, client, chat_ids, self._on_message
+                            )
+                        else:
+
+                            async def handler(
+                                client, message: Message, name: str = account_name
+                            ) -> None:
+                                await self._on_message(name, client, message)
+
+                            for handler_type in (MessageHandler, EditedMessageHandler):
+                                ref = client.add_handler(
+                                    handler_type(
+                                        handler,
+                                        filters.chat(chat_ids)
+                                        & (filters.text | filters.caption),
+                                    )
+                                )
+                                if ref is not None:
+                                    refs.append(ref)
                         await client.__aenter__()
+                    except asyncio.CancelledError:
+                        self._detach_account_handlers(account_name, client, refs)
+                        self._gateway_specs.pop(client, None)
+                        raise
                     except Exception:
                         self._detach_account_handlers(account_name, client, refs)
+                        self._gateway_specs.pop(client, None)
                         try:
                             await close_client_by_name(
                                 account_name, workdir=session_dir
@@ -1467,7 +1521,7 @@ class KeywordMonitorService:
                         failed_tasks = await self._validate_account_targets(
                             client, account_rules
                         )
-                    except asyncio.CancelledError:
+                    except (asyncio.CancelledError, Exception):
                         await self._close_unstarted_client(account_name, client, refs)
                         raise
                     account_rules = [
@@ -1494,32 +1548,20 @@ class KeywordMonitorService:
                             and (rule.account_name, rule.chat_id) not in pending_chats
                         ]
 
-                    # 统一 Gateway 借用绑定：监听客户端仍由既有引用计数生命周期
-                    # 持有，网关只接管发送串行化与 FloodWait 冷却。绑定失败不影响监听。
-                    try:
-                        from tg_signer.core.gateway.runtime import (
-                            build_account_client_spec,
-                            get_gateway_runtime,
-                        )
-
-                        spec = build_account_client_spec(
-                            account_name,
-                            workdir=session_dir,
-                            in_memory=in_memory,
-                            session_string=session_string,
-                            proxy=proxy,
-                            api_id=api_id,
-                            api_hash=api_hash,
-                            no_updates=False,
-                        )
-                        self._gateway_specs[client] = spec
-                        await get_gateway_runtime().ensure_binding(client, spec)
-                    except Exception:
-                        logger.debug(
-                            "关键词监听 Gateway 绑定失败，使用直连: account=%s",
-                            account_name,
-                            exc_info=True,
-                        )
+                    if spec is not None:
+                        try:
+                            await get_gateway_runtime().ensure_binding(client, spec)
+                        except asyncio.CancelledError:
+                            await self._close_unstarted_client(
+                                account_name, client, refs
+                            )
+                            raise
+                        except Exception:
+                            logger.debug(
+                                "关键词监听 Gateway 绑定失败: account=%s",
+                                account_name,
+                                exc_info=True,
+                            )
 
                     self._handler_refs.append((account_name, client, refs))
                     started_accounts.add(account_name)
@@ -1549,12 +1591,7 @@ class KeywordMonitorService:
                 self._detach_account_handlers(
                     account_name, client, refs if isinstance(refs, list) else [refs]
                 )
-                try:
-                    from tg_signer.core.gateway.runtime import release_gateway_client
-
-                    await release_gateway_client(client)
-                except Exception:
-                    pass
+                # 仅最后一个引用退出时由 _safe_close_client 释放共享绑定。
                 self._gateway_specs.pop(client, None)
                 try:
                     await client.__aexit__(None, None, None)

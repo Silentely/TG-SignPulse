@@ -19,7 +19,6 @@ from tg_signer.config import (
     normalize_join_chat_target,
 )
 from tg_signer.context_vars import task_retry_count_var
-from tg_signer.core.client import get_client_lock
 from tg_signer.core.flow_durable_binding import get_durable_binding
 from tg_signer.core.gateway.rate_limit import FloodWaitActiveError
 from tg_signer.core.gateway.runtime import get_gateway_runtime
@@ -299,8 +298,7 @@ async def execute_join_chat(runner, action: JoinChatAction) -> JoinChatResult:
     try:
         if binding is not None:
             return await binding.execute_write(join, **options)
-        async with get_client_lock(f"join_chat:{identity}"):
-            return await runtime.rate_limiter.execute(account, join, **options)
+        return await runtime.rate_limiter.execute_unbound(account, join, **options)
     except FloodWaitActiveError as exc:
         return _flood_wait_result(exc.value)
     except (UnknownOperationResult, ReplaySideEffectBlockedError):

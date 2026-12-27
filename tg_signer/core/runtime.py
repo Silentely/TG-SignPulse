@@ -208,18 +208,31 @@ class BaseUserWorker(Generic[ConfigT]):
 
         # 默认执行路径经统一 Gateway：账号级写锁串行 + FloodWait 冷却/单层重试。
         # allow_retry 跟随既有重试预算，保证「已尝试过外部操作」时绝不二次发送。
-        try:
-            from tg_signer.core.gateway.runtime import get_gateway_runtime
+        from tg_signer.core.gateway.runtime import (
+            get_gateway_runtime,
+            is_gateway_enabled,
+        )
 
-            gateway_runtime = get_gateway_runtime()
-            binding = await gateway_runtime.ensure_binding(
-                self.app, getattr(self, "_gateway_spec", None)
-            )
-        except Exception:
+        gateway_runtime = get_gateway_runtime()
+        spec = getattr(self, "_gateway_spec", None)
+        try:
+            binding = await gateway_runtime.ensure_binding(self.app, spec)
+        except Exception as exc:
+            logger.debug("Gateway 绑定异常: %s", type(exc).__name__)
             binding = None
         if binding is not None:
             return await binding.execute_write(
                 callback,
+                allow_retry=max_retries > 1,
+                on_retry=self._ensure_app_ready,
+                max_attempts=max_retries,
+            )
+
+        if spec is not None and is_gateway_enabled():
+            return await gateway_runtime.rate_limiter.execute_unbound(
+                spec.account_name,
+                callback,
+                write=True,
                 allow_retry=max_retries > 1,
                 on_retry=self._ensure_app_ready,
                 max_attempts=max_retries,

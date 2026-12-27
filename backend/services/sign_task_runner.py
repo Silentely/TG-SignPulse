@@ -382,7 +382,13 @@ async def _runner_resolve_credentials(
         use_in_memory = True
     else:
         use_in_memory = bool(session_string)
-        if os.getenv("SIGN_TASK_FORCE_IN_MEMORY") == "0":
+        force_memory = os.getenv("SIGN_TASK_FORCE_IN_MEMORY")
+        from tg_signer.core.client import share_file_client
+
+        share_file = share_file_client(account_name, session_dir)
+        if share_file:
+            _set_ctx(state, "signer_no_updates", False)
+        if share_file or force_memory == "0":
             session_string = None
             use_in_memory = False
 

@@ -187,8 +187,12 @@ async def test_join_chat_quota_is_atomic_and_isolated_by_account(tmp_path, monke
 
 
 @pytest.mark.asyncio
-async def test_join_chat_gateway_serializes_with_other_writes(tmp_path, monkeypatch):
+@pytest.mark.parametrize("unbound", [False, True])
+async def test_join_chat_gateway_serializes_with_other_writes(
+    tmp_path, monkeypatch, unbound
+):
     from tg_signer.core.gateway import runtime as gateway
+    from tg_signer.core.kurigram_compat import managed_rpc_active
 
     runner = Runner(tmp_path, None)
 
@@ -200,10 +204,16 @@ async def test_join_chat_gateway_serializes_with_other_writes(tmp_path, monkeypa
         account_name=runner._account, workdir=tmp_path, in_memory=True
     )
     monkeypatch.setattr(gateway, "is_bindable_client", lambda client: True)
+    runtime = gateway.get_gateway_runtime()
+    binding = await runtime.ensure_binding(runner.app, runner._gateway_spec)
+    if unbound:
+        monkeypatch.setattr(runtime, "ensure_binding", AsyncMock(return_value=None))
     entered = asyncio.Event()
     release = asyncio.Event()
 
     async def join(target):
+        assert managed_rpc_active()
+        assert runtime.rate_limiter.write_lock(runner._account).locked()
         entered.set()
         await release.wait()
         return types.ChatJoinResultSuccess(chat=None)
@@ -217,9 +227,6 @@ async def test_join_chat_gateway_serializes_with_other_writes(tmp_path, monkeypa
     )
     try:
         await asyncio.wait_for(entered.wait(), 2)
-        binding = await gateway.get_gateway_runtime().ensure_binding(
-            runner.app, runner._gateway_spec
-        )
         write = AsyncMock()
         write_task = asyncio.create_task(binding.execute_write(write))
         await asyncio.sleep(0)

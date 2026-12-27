@@ -34,12 +34,14 @@ async def click_inline_button_unified(
     message: Any,
     button: Any,
     log_func: Callable[..., Any] | None = None,
+    *,
+    raise_on_error: bool = False,
 ) -> bool:
     """Click an inline button on a message in a unified, safe manner.
 
     Prioritizes button text, falling back to button callback_data.
     Guards against missing attributes without raising AttributeError or TypeError.
-    Catches Pyrogram RPC exceptions and unexpected errors, returning False.
+    Use raise_on_error to let the caller classify RPC failures other than DATA_INVALID.
     """
     if message is None or button is None:
         return False
@@ -80,6 +82,8 @@ async def click_inline_button_unified(
                 "Message.click 也无法确认按钮回调，继续等待机器人后续消息确认",
                 level="WARNING",
             )
+        elif raise_on_error:
+            raise
         else:
             _log(
                 log_func,

@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional
 
 import pytest
 
+from backend.services.sign_task_backend import BackendUserSigner
 from backend.services.sign_task_run_status import (
     PHASE_CHECKING_ACCOUNT,
     PHASE_COOLDOWN,
@@ -482,6 +483,24 @@ class TestSuccessPath:
 
 class TestSessionModes:
     """session 模式分支"""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("shared", [True, False])
+    async def test_existing_file_session(
+        self, runner_env, tmp_path, monkeypatch, shared
+    ):
+        monkeypatch.delenv("SIGN_TASK_FORCE_IN_MEMORY", raising=False)
+        if not shared:
+            monkeypatch.setenv("SIGN_TASK_SHARE_FILE_CLIENT", "0")
+        runner_env.session_mode = "file"
+        runner_env.session_string_file = "backup"
+        (tmp_path / "acc.session").touch()
+        await execute_sign_task(FakeSvc(task_cfg={"name": "t"}), "acc", "t")
+        kwargs = FakeSigner.instances[0].kwargs
+        assert kwargs["in_memory"] is (not shared)
+        assert kwargs["session_string"] == (None if shared else "backup")
+        if shared:
+            assert kwargs["no_updates"] is False
 
     @pytest.mark.asyncio
     async def test_file_mode_with_fallback_string(self, runner_env):
@@ -1452,3 +1471,86 @@ class TestSignTaskServicePublicApiAndDecoupling:
         assert result["success"] is True
         assert PHASE_COOLDOWN in svc.phases
         assert svc.get_account_last_run_end("acc") >= recorded
+
+
+@pytest.mark.asyncio
+async def test_file_task_keeps_monitor_binding_until_last_exit(
+    runner_env, tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from backend.services import sign_task_backend
+    from tests.test_keyword_monitor_dedup import setup_file_monitor
+    from tg_signer.config import SendTextAction, SignChatV3, SignConfigV3
+    from tg_signer.core import client as pool
+    from tg_signer.core import peer_resolver
+
+    runner_env.session_mode = "file"
+    runner_env.session_string_file = "backup"
+    runner_env.execution_timeout = 15
+    service, handlers, _, runtime = setup_file_monitor(tmp_path, monkeypatch, True)
+    monkeypatch.delenv("SIGN_TASK_SHARE_FILE_CLIENT", raising=False)
+    config = SignConfigV3(
+        sign_at="0 0 * * *",
+        chats=[SignChatV3(chat_id=1001, actions=[SendTextAction(text="check")])],
+    )
+    signer_cls = BackendUserSigner
+    monkeypatch.setattr(sign_task_backend, "BackendUserSigner", signer_cls)
+    monkeypatch.setattr(signer_cls, "load_config", lambda self, *args: config)
+    monkeypatch.setattr(signer_cls, "load_sign_record", lambda self: {})
+
+    async def login(self, *args, **kwargs):
+        self.user = SimpleNamespace(id=123)
+
+    monkeypatch.setattr(signer_cls, "login", login)
+    monkeypatch.setattr(
+        peer_resolver,
+        "resolve_peer_id",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                chat_id=1001, chat=None, method="direct", dialogs_scanned=0
+            )
+        ),
+    )
+    await service.restart_from_tasks()
+    client = service._handler_refs[0][1]
+    spec = service._gateway_specs[client]
+    binding = await runtime.ensure_binding(client, spec)
+    assert binding is not None
+    assert pool._CLIENT_REFS[client.key] == 1
+    observed = []
+
+    async def send(app, *args, **kwargs):
+        observed.append(app)
+        assert binding.actor.is_write_held()
+        assert app is client
+        assert not app.no_updates
+        assert pool._CLIENT_REFS[client.key] == 2
+        assert [k for k in pool._CLIENT_INSTANCES if k.startswith(str(tmp_path))] == [
+            client.key
+        ]
+        assert await runtime.ensure_binding(client, spec) is binding
+        actors = runtime.gateway.sessions.health_snapshot()
+        assert [actor.actor_key for actor in actors if actor.account_name == "acc"] == [
+            "acc::file"
+        ]
+        await service.stop()
+        assert pool._CLIENT_REFS[client.key] == 1
+        assert client.is_connected
+        assert await runtime.ensure_binding(client, spec) is binding
+        return SimpleNamespace(id=42, chat=SimpleNamespace(id=1001), text="check")
+
+    monkeypatch.setattr(pool.Client, "send_message", send)
+    svc = FakeSvc(task_cfg={"name": "t"})
+    # 隔离外层调度锁，在签到仍持有 Client 引用时执行真实监听停止。
+    svc._account_locks = {"acc": asyncio.Lock()}
+    svc.workdir = tmp_path
+    result = await execute_sign_task(svc, "acc", "t")
+    assert observed == [client], result
+    assert result["success"], result
+    assert not handlers
+    assert client.key not in pool._CLIENT_INSTANCES
+    assert client.key not in pool._CLIENT_REFS
+    assert binding.actor.active_lease_count == 0
+    await runtime.shutdown()
