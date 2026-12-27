@@ -64,6 +64,57 @@ def _clean_diag():
     reset_persistence_diagnostics()
 
 
+@pytest.mark.parametrize("failure", ["unlink", "mirror", "queue", "tombstone"])
+def test_pending_delete_blocks_name_reuse_until_replayed(
+    tmp_path, memory_session_local, monkeypatch, failure
+):
+    from backend.infrastructure.persistence import get_persistence_bridge
+    from backend.infrastructure.persistence.repositories import (
+        WildcardTombstoneRepository,
+    )
+    from backend.services import execution_queue_runtime
+    from backend.services.sign_task_crud import TaskAlreadyExists
+
+    svc = _make_service(tmp_path, monkeypatch)
+    config = _write_task_config(svc.signs_dir, "acc", "daily")
+    monkeypatch.setattr("backend.scheduler.remove_sign_task_job", lambda a, t: None)
+    monkeypatch.setattr("backend.scheduler.has_sign_task_job", lambda a, t: False)
+    intent = svc.signs_dir / ".task-deletions" / "daily.json"
+
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("database offline")
+
+    with monkeypatch.context() as broken:
+        if failure == "unlink":
+            unlink = Path.unlink
+
+            def fail_unlink(path, *args, **kwargs):
+                if path == intent:
+                    raise PermissionError("read-only")
+                return unlink(path, *args, **kwargs)
+
+            broken.setattr(Path, "unlink", fail_unlink)
+        elif failure == "mirror":
+            broken.setattr(
+                get_persistence_bridge(), "_run_with_table_ensure", unavailable
+            )
+        elif failure == "queue":
+            broken.setattr(execution_queue_runtime, "get_execution_queue", unavailable)
+        else:
+            broken.setattr(WildcardTombstoneRepository, "record_removed", unavailable)
+        assert not svc.delete_task("daily", account_name="acc")
+        assert intent.exists()
+        assert config.exists() == (failure == "tombstone")
+        with pytest.raises(TaskAlreadyExists):
+            svc.create_task(
+                task_name="daily", account_name="acc", sign_at="08:00", chats=[]
+            )
+        assert config.exists() == (failure == "tombstone")
+    assert svc.replay_pending_task_deletions()["succeeded"] == 1
+    assert not intent.exists()
+    assert not config.exists()
+
+
 class TestDeletionUnidirectionalInvariant:
     def test_tombstone_and_intent_written_before_rmtree(
         self, tmp_path: Path, memory_session_local, monkeypatch: pytest.MonkeyPatch

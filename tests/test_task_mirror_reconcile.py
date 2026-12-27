@@ -95,6 +95,8 @@ def test_bridge_failures_log_warning_and_increment_diagnostics(caplog):
     warnings = [
         rec for rec in caplog.records if rec.name == "backend.persistence.bridge"
     ]
+    assert "db offline" not in caplog.text
+    assert all("RuntimeError" in rec.getMessage() for rec in warnings)
     assert len(warnings) == 3
     assert all(rec.levelno == logging.WARNING for rec in warnings)
 
@@ -170,9 +172,20 @@ def test_reconcile_dry_run_readonly_no_wildcard_expand_and_apply_idempotent(
         "backend.services.sign_tasks.list_account_names", lambda: ["acc1", "acc2"]
     )
 
+    from sqlalchemy import event
+
+    reads = []
+
+    @event.listens_for(_engine, "before_cursor_execute")
+    def track_queries(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT"):
+            reads.append(statement)
+
     dry = reconcile_task_mirror(
         apply=False, session_factory=factory, signs_dir=signs_dir
     )
+    event.remove(_engine, "before_cursor_execute", track_queries)
+    assert len(reads) == 1
     assert dry["apply"] is False
     assert dry["orm_unavailable"] is False
     assert dry["checked"] == 3

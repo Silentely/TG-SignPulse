@@ -190,6 +190,7 @@ class SignTaskConfigMixin:
             是否成功保存
         """
         from backend.services.task_config_io import (
+            deletion_intent_path,
             locked_task_paths,
             task_group_write_lock,
         )
@@ -210,6 +211,8 @@ class SignTaskConfigMixin:
         config_file = task_dir / "config.json"
 
         with task_group_write_lock(self.signs_dir, task_name):
+            if deletion_intent_path(self.signs_dir, task_name).exists():
+                return False
             with locked_task_paths([config_file]):
                 task_dir.mkdir(parents=True, exist_ok=True)
                 if not self._write_json_file(config_file, config):

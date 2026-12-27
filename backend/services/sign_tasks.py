@@ -790,6 +790,7 @@ class SignTaskService(SignTaskCrudMixin):
         已被显式删除的 (account, task) 组合不再重建，否则删除会被通配扩展撤销。
         """
         from backend.services.task_config_io import (
+            deletion_intent_path,
             locked_task_paths,
             task_group_write_lock,
         )
@@ -827,6 +828,8 @@ class SignTaskService(SignTaskCrudMixin):
 
         for task_name, source_path in wildcard_sources:
             with task_group_write_lock(self.signs_dir, task_name):
+                if deletion_intent_path(self.signs_dir, task_name).exists():
+                    continue
                 for acc in all_accounts:
                     config_path = self.signs_dir / acc / task_name / "config.json"
                     if config_path.exists():
@@ -926,6 +929,7 @@ class SignTaskService(SignTaskCrudMixin):
         *,
         parent_task_id: str = "",
         parent_revision: int = 1,
+        raise_on_error: bool = False,
     ) -> None:
         """记录某账号的通配任务副本已被显式删除，经 UnitOfWork 持久化墓碑。"""
         if not account_name or not task_name:
@@ -951,12 +955,13 @@ class SignTaskService(SignTaskCrudMixin):
                         continue
                     raise
         except Exception as exc:
+            if raise_on_error:
+                raise
             _service_logger.error(
                 "写入通配任务墓碑失败 (%s, %s): %s",
                 account_name,
                 task_name,
-                exc,
-                exc_info=True,
+                type(exc).__name__,
             )
             # 写库失败也要更新进程内镜像，保证本进程内不再对该副本重扩展
             self._wildcard_removed_cache[(account_name, task_name)] = True

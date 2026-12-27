@@ -397,19 +397,28 @@ def enqueue_scheduled_run(
 
 
 def cancel_queued_for_task(
-    account_name: str, task_name: str, *, reason: str = "task_disabled_or_deleted"
+    account_name: str,
+    task_name: str,
+    *,
+    reason: str = "task_disabled_or_deleted",
+    raise_on_error: bool = False,
 ) -> int:
     """任务停用/删除时取消其未领取的队列作业（best-effort）。
 
-    队列表不可用（如尚未迁移/新库）时不得阻断 CRUD 主流程，失败仅记日志。
+    删除重放要求取消结果可确认，其他调用方在队列表不可用时降级。
     """
     try:
         return get_execution_queue().cancel_queued_for_task(
             account_name=account_name, task_name=task_name, reason=reason
         )
     except Exception as exc:
+        if raise_on_error:
+            raise
         logger.warning(
-            "取消任务 %s/%s 未领取队列作业失败: %s", account_name, task_name, exc
+            "取消任务 %s/%s 未领取队列作业失败: %s",
+            account_name,
+            task_name,
+            type(exc).__name__,
         )
         return 0
 

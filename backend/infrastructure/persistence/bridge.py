@@ -13,6 +13,7 @@ from sqlalchemy.orm import sessionmaker
 from backend.core.database import Base, get_session_local
 from backend.infrastructure.persistence.migration import extract_task_orm_fields
 from backend.infrastructure.persistence.uow import UnitOfWork, run_with_sqlite_retry
+from backend.models.sign_task import SignTaskModel
 from backend.services.persistence_diagnostics import (
     record_task_mirror_conflict,
     record_task_mirror_delete_failure,
@@ -191,11 +192,13 @@ class PersistenceBridge:
                 "镜像同步任务配置到 ORM 失败 (%s/%s): %s",
                 account_name,
                 task_name,
-                exc,
+                type(exc).__name__,
             )
             return False
 
-    def delete_task_config(self, account_name: str, task_name: str) -> int:
+    def delete_task_config(
+        self, account_name: str, task_name: str, *, raise_on_error: bool = False
+    ) -> int:
         """同步移除 TaskRepository 中的任务镜像记录。"""
         if not account_name or not task_name:
             return 0
@@ -210,11 +213,13 @@ class PersistenceBridge:
             return int(self._run_with_table_ensure(_do))
         except Exception as exc:
             record_task_mirror_delete_failure()
+            if raise_on_error:
+                raise
             logger.warning(
                 "镜像删除任务 ORM 记录失败 (%s/%s): %s",
                 account_name,
                 task_name,
-                exc,
+                type(exc).__name__,
             )
             return 0
 
@@ -261,7 +266,7 @@ class PersistenceBridge:
                 account_name,
                 task_name,
                 run_id,
-                exc,
+                type(exc).__name__,
             )
             return False
 
@@ -289,7 +294,7 @@ class PersistenceBridge:
                 "镜像清理任务历史 ORM 记录失败 (%s/%s): %s",
                 account_name,
                 task_name,
-                exc,
+                type(exc).__name__,
             )
             return 0
 
@@ -415,7 +420,7 @@ class PersistenceBridge:
                 "账号改名同步 ORM 镜像失败 (%s -> %s): %s",
                 old_account_name,
                 new_account_name,
-                exc,
+                type(exc).__name__,
             )
             return {"tasks_migrated": 0, "tasks_updated": 0, "histories_updated": 0}
 
@@ -426,50 +431,11 @@ class PersistenceBridge:
         json_config: Dict[str, Any],
     ) -> Dict[str, Any]:
         """零副作用影子比对 JSON 配置与 TaskRepository 记录的索引字段及 config_json 哈希。"""
-        expected = extract_task_orm_fields(json_config)
-        expected_hash = _canonical_config_hash(json_config)
         try:
             factory = self._get_session_factory()
             with UnitOfWork(factory) as uow:
                 row = uow.tasks.get_by_key(account_name, task_name)
-                if row is None:
-                    return {"matched": False, "reason": "missing_in_orm"}
-                diffs: Dict[str, Any] = {}
-                for key in ("is_wildcard", "cron_expr", "random_window", "enabled"):
-                    actual_val = getattr(row, key)
-                    if actual_val != expected[key]:
-                        diffs[key] = {"json": expected[key], "orm": actual_val}
-                orm_dict = _parse_stored_config(getattr(row, "config_json", None))
-                orm_hash = (
-                    _canonical_config_hash(orm_dict) if orm_dict is not None else None
-                )
-                if orm_hash != expected_hash:
-                    # 兼容传入 SignTaskService.get_task() 归一化视图的调用方
-                    is_task_view = (
-                        orm_dict is not None
-                        and "name" in json_config
-                        and "last_run_account_name" in json_config
-                        and "name" not in orm_dict
-                    )
-                    # get_task() 在 config.json 无 last_run 时会从历史文件动态补全视图字段
-                    include_last_run = bool(
-                        orm_dict is not None and "last_run" in orm_dict
-                    )
-                    if not (
-                        is_task_view
-                        and _canonical_task_view_hash(
-                            json_config, include_last_run=include_last_run
-                        )
-                        == _canonical_task_view_hash(
-                            orm_dict, include_last_run=include_last_run
-                        )
-                    ):
-                        diffs["config_hash"] = {"json": expected_hash, "orm": orm_hash}
-                return {
-                    "matched": len(diffs) == 0,
-                    "revision": row.revision,
-                    "diffs": diffs,
-                }
+                return self.compare_task_row(json_config, row)
         except Exception as exc:
             logger.warning(
                 "影子比对任务配置失败 (%s/%s): %s",
@@ -482,6 +448,48 @@ class PersistenceBridge:
                 "reason": "orm_unavailable",
                 "error_type": type(exc).__name__,
             }
+
+    @staticmethod
+    def compare_task_row(
+        json_config: Dict[str, Any], row: Optional[SignTaskModel]
+    ) -> Dict[str, Any]:
+        """使用同一快照中的索引列和配置检查镜像漂移。"""
+        expected = extract_task_orm_fields(json_config)
+        expected_hash = _canonical_config_hash(json_config)
+        if row is None:
+            return {"matched": False, "reason": "missing_in_orm"}
+        diffs: Dict[str, Any] = {}
+        for key in ("is_wildcard", "cron_expr", "random_window", "enabled"):
+            actual_val = getattr(row, key)
+            if actual_val != expected[key]:
+                diffs[key] = {"json": expected[key], "orm": actual_val}
+        orm_dict = _parse_stored_config(getattr(row, "config_json", None))
+        orm_hash = _canonical_config_hash(orm_dict) if orm_dict is not None else None
+        if orm_hash != expected_hash:
+            # 兼容传入 SignTaskService.get_task() 归一化视图的调用方
+            is_task_view = (
+                orm_dict is not None
+                and "name" in json_config
+                and "last_run_account_name" in json_config
+                and "name" not in orm_dict
+            )
+            # get_task() 在 config.json 无 last_run 时会从历史文件动态补全视图字段
+            include_last_run = bool(orm_dict is not None and "last_run" in orm_dict)
+            if not (
+                is_task_view
+                and _canonical_task_view_hash(
+                    json_config, include_last_run=include_last_run
+                )
+                == _canonical_task_view_hash(
+                    orm_dict, include_last_run=include_last_run
+                )
+            ):
+                diffs["config_hash"] = {"json": expected_hash, "orm": orm_hash}
+        return {
+            "matched": len(diffs) == 0,
+            "revision": row.revision,
+            "diffs": diffs,
+        }
 
 
 _DEFAULT_BRIDGE: Optional[PersistenceBridge] = None

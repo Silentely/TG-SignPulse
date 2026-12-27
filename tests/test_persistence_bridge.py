@@ -141,7 +141,9 @@ def test_persistence_bridge_rename_account_migrates_mirrors(bridge_env):
         assert uow.tombstones.is_removed("old", "wildcard_task") is False
 
 
-def test_persistence_bridge_invalid_inputs_and_failures(bridge_env, monkeypatch):
+def test_persistence_bridge_invalid_inputs_and_failures(
+    bridge_env, monkeypatch, caplog
+):
     """非法入参与底层异常必须安全降级，不向调用方抛出。"""
     _engine, _factory, bridge = bridge_env
     assert bridge.sync_task_config("", "task", {"enabled": True}) is False
@@ -160,6 +162,8 @@ def test_persistence_bridge_invalid_inputs_and_failures(bridge_env, monkeypatch)
     assert broken.sync_task_config("acc", "task", {"enabled": True}) is False
     assert broken.delete_task_config("acc", "task") == 0
     assert broken.record_task_history("run", "acc", "task", status="failed") is False
+    assert "db unavailable" not in caplog.text
+    assert "RuntimeError" in caplog.text
     assert broken.rename_account("acc", "next") == {
         "tasks_migrated": 0,
         "tasks_updated": 0,

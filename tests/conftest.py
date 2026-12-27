@@ -293,9 +293,11 @@ def isolated_env(
     """
     from backend.core import config as config_module
     from backend.services import config as service_config_module
+    from backend.services.execution_queue_runtime import reset_execution_queue_runtime
 
     config_module.get_settings.cache_clear()
     service_config_module._config_service = None
+    reset_execution_queue_runtime()
     monkeypatch.setenv("APP_DATA_DIR", str(temp_data_dir))
     monkeypatch.setenv("APP_DB_PATH", str(temp_data_dir / "test.sqlite"))
     monkeypatch.setenv("APP_SECRET_KEY", "test-secret-key-0123456789abcdef")
@@ -309,6 +311,7 @@ def isolated_env(
     try:
         yield temp_data_dir
     finally:
+        reset_execution_queue_runtime()
         config_module.get_settings.cache_clear()
         service_config_module._config_service = None
 

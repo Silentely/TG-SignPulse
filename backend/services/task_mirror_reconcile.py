@@ -2,7 +2,7 @@
 
 默认严格只读（apply=False）：
 - 直接只读扫描 signs_dir 下的 config.json，绝不触发通配展开或写盘；
-- 经由 PersistenceBridge.shadow_compare_task 比对索引列与 config_json 哈希；
+- 经由 PersistenceBridge.compare_task_row 比对索引列与 config_json 哈希；
 - 检测 missing_in_orm / mismatched / orphan_in_orm 并记录安全聚合诊断计数；
 - 仅当 apply=True 时，对 missing/mismatched 调用 sync_task_config 修复（orphan 保守只报告不删）。
 """
@@ -126,7 +126,6 @@ def reconcile_task_mirror(
     disk_entries, unreadable, skipped_unscoped = _scan_disk_task_configs(
         resolved_signs_dir
     )
-    disk_keys = {(acc, task) for acc, task, _, _ in disk_entries}
 
     checked = 0
     matched = 0
@@ -140,12 +139,21 @@ def reconcile_task_mirror(
     mismatched_samples: List[Dict[str, Any]] = []
     orphan_samples: List[Dict[str, Any]] = []
 
-    for account_name, task_name, raw_config, config_file in disk_entries:
-        cmp_result = bridge.shadow_compare_task(account_name, task_name, raw_config)
-        if cmp_result.get("reason") == "orm_unavailable":
-            orm_unavailable = True
-            break
+    try:
+        with UnitOfWork(factory_fn()) as uow:
+            orm_rows = {
+                (row.account_name, row.task_name): row
+                for row in uow.tasks.list_tasks(limit=0)
+            }
+    except Exception as exc:
+        orm_unavailable = True
+        logger.warning("对账读取 ORM 任务列表失败 (%s)", type(exc).__name__)
 
+    for account_name, task_name, raw_config, config_file in disk_entries:
+        if orm_unavailable:
+            break
+        row = orm_rows.pop((account_name, task_name), None)
+        cmp_result = bridge.compare_task_row(raw_config, row)
         checked += 1
         if cmp_result.get("matched"):
             matched += 1
@@ -178,25 +186,12 @@ def reconcile_task_mirror(
                 repaired += 1
 
     if not orm_unavailable:
-        try:
-            with UnitOfWork(factory_fn()) as uow:
-                orm_rows = uow.tasks.list_tasks(limit=0)
-                for row in orm_rows:
-                    key = (row.account_name, row.task_name)
-                    if key not in disk_keys:
-                        orphan_in_orm += 1
-                        if len(orphan_samples) < sample_limit:
-                            orphan_samples.append(
-                                {
-                                    "account_name": row.account_name,
-                                    "task_name": row.task_name,
-                                }
-                            )
-        except Exception as exc:
-            orm_unavailable = True
-            logger.warning(
-                "对账读取 ORM 任务列表失败 (%s)",
-                type(exc).__name__,
+        orphan_in_orm = len(orm_rows)
+        for account_name, task_name in orm_rows:
+            if len(orphan_samples) >= sample_limit:
+                break
+            orphan_samples.append(
+                {"account_name": account_name, "task_name": task_name}
             )
 
     duration_ms = round((time.perf_counter() - started) * 1000.0, 3)

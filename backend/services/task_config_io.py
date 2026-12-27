@@ -20,6 +20,11 @@ class TaskConfigConflict(ValueError):
     pass
 
 
+def deletion_intent_path(signs_dir: Path, task_name: str) -> Path:
+    name = validate_storage_name(task_name, field_name="task_name")
+    return signs_dir / ".task-deletions" / f"{name}.json"
+
+
 def task_group_write_lock(signs_dir: Path, task_name: str):
     """Serialize membership discovery, wildcard materialization and deletion."""
     name = validate_storage_name(task_name, field_name="task_name")

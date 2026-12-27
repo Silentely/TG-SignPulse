@@ -23,7 +23,11 @@ from backend.services.sign_task_config_inspect import (
     validate_chats_regex_safety as _validate_chats_regex_safety,
 )
 from backend.services.sign_task_history_store import SignTaskHistoryStore
-from backend.services.task_config_io import locked_task_paths, task_group_write_lock
+from backend.services.task_config_io import (
+    deletion_intent_path,
+    locked_task_paths,
+    task_group_write_lock,
+)
 from backend.utils.atomic_io import (
     path_write_lock,
     read_json_safe,
@@ -162,6 +166,7 @@ class SignTaskCrudMixin:
         *,
         parent_task_id: str = "",
         parent_revision: int = 1,
+        raise_on_error: bool = False,
     ) -> None:
         pass
 
@@ -464,7 +469,10 @@ class SignTaskCrudMixin:
             task_group_write_lock(self.signs_dir, task_name),
             locked_task_paths((legacy_path, *paths.values())),
         ):
-            if any(path.exists() for path in paths.values()):
+            # 删除重放仍按名称移除目录，意图清除前禁止复用该名称。
+            if deletion_intent_path(self.signs_dir, task_name).exists() or any(
+                path.exists() for path in paths.values()
+            ):
                 raise TaskAlreadyExists("TASK_ALREADY_EXISTS")
             if legacy_path.exists():
                 legacy_config = read_json_safe(legacy_path, default=None)
@@ -653,7 +661,9 @@ class SignTaskCrudMixin:
                 self.signs_dir / target / task_name / "config.json"
                 for target in targets
             )
-        with locked_task_paths(paths):
+        with task_group_write_lock(self.signs_dir, task_name), locked_task_paths(paths):
+            if deletion_intent_path(self.signs_dir, task_name).exists():
+                raise TaskConfigConflict("TASK_CONFIG_CHANGED")
             if revision is not None:
                 primary_dir = self._resolve_task_dir(task_name, account)
                 if primary_dir is None:
@@ -1171,7 +1181,7 @@ class SignTaskCrudMixin:
         self._refresh_tasks_cache_after_write()
 
     def _cancel_and_clean_runtime_state(
-        self, account_name: str, task_name: str
+        self, account_name: str, task_name: str, *, raise_on_error: bool = False
     ) -> None:
         key = (account_name, task_name)
         if hasattr(self, "_run_statuses"):
@@ -1197,9 +1207,14 @@ class SignTaskCrudMixin:
             from backend.services import execution_queue_runtime
 
             execution_queue_runtime.cancel_queued_for_task(
-                account_name, task_name, reason="task_removed"
+                account_name,
+                task_name,
+                reason="task_removed",
+                raise_on_error=raise_on_error,
             )
         except Exception:
+            if raise_on_error:
+                raise
             _logger.warning(
                 "清理任务 %s/%s 未领取队列作业失败", account_name, task_name
             )
@@ -1219,10 +1234,6 @@ class SignTaskCrudMixin:
     def _deletion_intents_dir(self) -> Path:
         return self.signs_dir / ".task-deletions"
 
-    def _deletion_intent_path(self, task_name: str) -> Path:
-        safe_name = validate_storage_name(task_name, field_name="task_name")
-        return self._deletion_intents_dir() / f"{safe_name}.json"
-
     def _has_pending_deletion_intents(self) -> bool:
         intent_dir = self._deletion_intents_dir()
         if not intent_dir.is_dir():
@@ -1239,8 +1250,8 @@ class SignTaskCrudMixin:
         keep_accounts: set[str],
     ) -> tuple[Path, dict[str, Any]]:
         """在破坏性删除前原子落盘删除意图（支持与未收敛旧意图合并，0700/0600 私有权限）。"""
-        intent_dir = ensure_private_dir(self._deletion_intents_dir(), 0o700)
-        intent_path = intent_dir / f"{task_name}.json"
+        intent_path = deletion_intent_path(self.signs_dir, task_name)
+        ensure_private_dir(intent_path.parent, 0o700)
 
         merged_targets: dict[tuple[str, bool], dict[str, Any]] = {}
         merged_keep: set[str] = {
@@ -1300,12 +1311,14 @@ class SignTaskCrudMixin:
         write_json_atomic(intent_path, intent)
         return intent_path, intent
 
-    def _clear_deletion_intent(self, task_name: str) -> None:
-        intent_path = self._deletion_intent_path(task_name)
+    def _clear_deletion_intent(self, task_name: str) -> bool:
+        intent_path = deletion_intent_path(self.signs_dir, task_name)
         try:
             intent_path.unlink(missing_ok=True)
+            return True
         except OSError as exc:
             _logger.warning("清理任务删除意图文件失败 %s: %s", task_name, exc)
+            return False
 
     def _delete_task_group(self, task_name: str, account_name: Optional[str]) -> bool:
         related_tasks = self._find_related_task_infos(task_name, account_name)
@@ -1421,13 +1434,14 @@ class SignTaskCrudMixin:
                         task_name,
                         parent_task_id=parent_task_id,
                         parent_revision=parent_rev,
+                        raise_on_error=True,
                     )
                 except Exception as exc:
                     _logger.warning(
                         "删除任务写入通配墓碑失败，跳过目录删除 %s/%s: %s",
                         current_account,
                         task_name,
-                        exc,
+                        type(exc).__name__,
                     )
                     all_succeeded = False
                     continue
@@ -1461,26 +1475,28 @@ class SignTaskCrudMixin:
                     all_succeeded = False
 
                 try:
-                    self._cancel_and_clean_runtime_state(current_account, task_name)
+                    self._cancel_and_clean_runtime_state(
+                        current_account, task_name, raise_on_error=True
+                    )
                 except Exception as exc:
                     _logger.warning(
                         "清理任务运行态失败 %s/%s: %s",
                         current_account,
                         task_name,
-                        exc,
+                        type(exc).__name__,
                     )
                     all_succeeded = False
 
                 try:
                     get_persistence_bridge().delete_task_config(
-                        current_account, task_name
+                        current_account, task_name, raise_on_error=True
                     )
                 except Exception as exc:
                     _logger.warning(
                         "删除任务 ORM 镜像失败 %s/%s: %s",
                         current_account,
                         task_name,
-                        exc,
+                        type(exc).__name__,
                     )
                     all_succeeded = False
 
@@ -1492,8 +1508,7 @@ class SignTaskCrudMixin:
         if not self._wildcard_delete_verified(task_name, target_accounts):
             all_succeeded = False
 
-        if all_succeeded:
-            self._clear_deletion_intent(task_name)
+        if all_succeeded and self._clear_deletion_intent(task_name):
             self._refresh_tasks_cache_after_write(
                 removed_keys=[(acc, task_name) for acc in target_accounts]
             )
@@ -1539,7 +1554,11 @@ class SignTaskCrudMixin:
                 if not intent_file.exists():
                     continue
                 current_intent = read_json_safe(intent_file, default=None)
-                if not isinstance(current_intent, dict):
+                if (
+                    not isinstance(current_intent, dict)
+                    or current_intent.get("task_name") != task_name
+                    or intent_file.stem != task_name
+                ):
                     _logger.warning("重放前读取任务删除意图失败: %s", intent_file.name)
                     summary["failed"] += 1
                     record_task_deletion_replay_result(succeeded=False)
