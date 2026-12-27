@@ -36,6 +36,7 @@ export function useSettingsSave(options: {
   buildAiRuntimePayload: () => Record<string, unknown>
   buildBackupPayload: () => Record<string, unknown>
   markSectionClean: (section: SettingsSection) => void
+  isSectionDirty?: (section: SettingsSection) => boolean
   afterBotTokenSaved: () => void
   afterWebdavSettingsSaved: () => void
   afterTgSaved: () => void
@@ -202,8 +203,11 @@ export function useSettingsSave(options: {
         } catch {
           /* ignore */
         }
-        // 任一字段有值即保存（与独立保存一致）
-        if (options.tgConfig.value.api_id || options.tgConfig.value.api_hash) {
+        // 已保存的 API ID 和默认 AI 模型也会出现在未修改的表单里。
+        if (
+          options.isSectionDirty?.('tg') !== false &&
+          (options.tgConfig.value.api_id || options.tgConfig.value.api_hash)
+        ) {
           try {
             await saveTelegramConfig(token, {
               api_id: options.tgConfig.value.api_id,
@@ -218,7 +222,7 @@ export function useSettingsSave(options: {
         } else {
           options.markSectionClean('tg')
         }
-        if (hasPrimaryOrFallbackAiInput()) {
+        if (options.isSectionDirty?.('ai') !== false && hasPrimaryOrFallbackAiInput()) {
           try {
             await submitAiConfig(token)
             options.markSectionClean('ai')

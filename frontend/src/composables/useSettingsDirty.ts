@@ -7,6 +7,7 @@ import {
   dirtySectionEntries,
   dirtySectionLabels,
   isAnySectionDirty,
+  isSectionDirty,
   SETTINGS_SECTION_META,
   snapAllSections,
   type AiFormState,
@@ -142,6 +143,8 @@ export function useSettingsDirty(options: {
     saveJev,
     markAllClean,
     markSectionClean,
+    isSectionDirty: (section: SettingsSection) =>
+      isSectionDirty(section, sectionBaseline.value, currentSectionSnaps()),
     isDirty,
     dirtyLabels,
     dirtySectionItems,

@@ -277,6 +277,7 @@ export function snapSection(
         base_url: ai.base_url,
         model: ai.model,
         api_key: ai.api_key ? '***set***' : '',
+        allow_private_endpoints: !!ai.allow_private_endpoints,
         fallback_providers: (ai.fallback_providers || []).map((p) => ({
           provider: p.provider || 'openai',
           base_url: p.base_url,

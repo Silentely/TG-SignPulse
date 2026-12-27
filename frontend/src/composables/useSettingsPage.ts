@@ -51,6 +51,7 @@ export function useSettingsPage() {
     aiConfig: data.aiConfig,
     aiKeyDecryptFailed: data.aiKeyDecryptFailed,
     aiConfigLoaded: data.aiConfigLoaded,
+    isSectionDirty: dirty.isSectionDirty,
     jevDirty: dirty.jevDirty,
     saveJev: dirty.saveJev,
     buildGeneralPayload,

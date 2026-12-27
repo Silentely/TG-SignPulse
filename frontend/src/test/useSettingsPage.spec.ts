@@ -154,6 +154,38 @@ describe('useSettingsPage (mount + dirty)', () => {
     unmount()
   })
 
+  it('saves general edits without submitting unchanged Telegram or default AI credentials', async () => {
+    api.getAIConfig.mockResolvedValueOnce({ has_config: false })
+    const { result, unmount } = mountComposable(() => useSettingsPage())
+    await vi.waitFor(() => expect(result.pageLoading.value).toBe(false))
+    result.settings.value.logDays = 15
+    await result.saveAllSettings()
+    expect(api.saveGlobalSettings).toHaveBeenCalledOnce()
+    expect(api.saveTelegramConfig).not.toHaveBeenCalled()
+    expect(api.saveAIConfig).not.toHaveBeenCalled()
+    expect(result.isDirty.value).toBe(false)
+
+    result.aiConfig.value.api_key = 'test-only'
+    await result.saveAllSettings()
+    expect(api.saveAIConfig).toHaveBeenCalledOnce()
+    expect(result.isDirty.value).toBe(false)
+    unmount()
+  })
+
+  it('saves a change to the AI private endpoint setting', async () => {
+    const { result, unmount } = mountComposable(() => useSettingsPage())
+    await vi.waitFor(() => expect(result.pageLoading.value).toBe(false))
+    result.aiConfig.value.allow_private_endpoints = true
+    expect(result.isDirty.value).toBe(true)
+    await result.saveAllSettings()
+    expect(api.saveAIConfig).toHaveBeenCalledWith(
+      'tok',
+      expect.objectContaining({ allow_private_endpoints: true }),
+    )
+    expect(result.isDirty.value).toBe(false)
+    unmount()
+  })
+
   it('starts independent runtime metadata loads without waiting for backup status', async () => {
     let releaseBackup!: (value: unknown) => void
     api.getBackupStatus.mockImplementationOnce(
