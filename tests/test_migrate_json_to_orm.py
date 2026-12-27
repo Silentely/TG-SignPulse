@@ -273,3 +273,10 @@ def test_cli_cutover_preview_apply_and_revert(monkeypatch):
     assert orch.get_storage_mode() == "json"
     assert source.read_text(encoding="utf-8") == '{"sign_at":"08:00"}'
     assert orch.validate().matched_count == 1
+
+
+def test_rollback_cli_reports_rejected_batch(monkeypatch):
+    from tools import migrate_json_to_orm
+
+    monkeypatch.setattr("sys.argv", ["migrate_json_to_orm.py", "--rollback", "missing"])
+    assert migrate_json_to_orm.main() == 1

@@ -119,6 +119,7 @@ def main() -> int:
     if args.rollback:
         res = rollback_migration(run_id=args.rollback)
         print(f"回滚结果: {res}")
+        return 0 if res["status"] == "success" else 1
     else:
         settings = get_settings()
         signs_path = settings.resolve_workdir() / "signs"
