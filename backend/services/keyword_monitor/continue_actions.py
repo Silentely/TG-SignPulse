@@ -47,7 +47,6 @@ from backend.services.keyword_monitor.rules import (
     _resolve_action_delay,
 )
 from backend.utils.account_locks import get_account_lock
-from tg_signer.async_utils import compute_backoff
 from tg_signer.compat import (
     Message,
     collect_clickable_buttons,
@@ -55,6 +54,9 @@ from tg_signer.compat import (
     matching_text_buttons,
     parse_click_targets,
 )
+from tg_signer.core.gateway.rate_limit import FloodWaitActiveError
+from tg_signer.core.gateway.runtime import get_gateway_runtime
+from tg_signer.core.kurigram_compat import managed_rpc_scope
 from tg_signer.core.telegram_actions import click_inline_button_unified
 from tg_signer.log_utils import (
     safe_ai_request_meta,
@@ -282,6 +284,19 @@ async def warm_chat(client: Any, chat_id: Union[int, str]) -> None:
         logger.debug("关键词监听会话预热失败 %r: %s", chat_id, exc)
 
 
+def _is_callback_timeout(exc: Exception) -> bool:
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+        return True
+    bot_timeout = getattr(errors, "BotResponseTimeout", None)
+    if isinstance(bot_timeout, type) and isinstance(exc, bot_timeout):
+        return True
+    # 不同 SDK 版本对机器人回执超时的命名不同。
+    return type(exc).__name__ in {
+        "BotResponseTimeout",
+        "BotResponseTimeoutError",
+    } or "bot_response_timeout" in str(exc).lower().replace(" ", "_")
+
+
 async def request_callback_answer(
     service: Any,
     client: Any,
@@ -289,57 +304,64 @@ async def request_callback_answer(
     message_id: int,
     callback_data: Union[str, bytes],
 ) -> bool:
-    """请求 inline 按钮回执，FloodWait 等待 / 瞬态错误重连重试。"""
-    max_retries = 3
-    for attempt in range(1, max_retries + 1):
-        try:
-            await client.request_callback_answer(
+    """回调可能已送达，单次写入未确认时交给后续消息判断。"""
+
+    async def send_callback():
+        # 直连路径同样需要限制 SDK 内部的重发和等待。
+        with managed_rpc_scope():
+            return await client.request_callback_answer(
                 chat_id, message_id, callback_data=callback_data
             )
-            return True
-        except errors.FloodWait as exc:
-            wait_seconds = max(int(getattr(exc, "value", 1) or 1), 1)
-            if attempt >= max_retries:
-                logger.warning("关键词监听回调触发 FloodWait 失败: %s", exc)
-                return False
-            await asyncio.sleep(wait_seconds)
-        except (TimeoutError, asyncio.TimeoutError, OSError, ConnectionError) as exc:
-            if attempt >= max_retries:
-                logger.warning(
-                    "Keyword monitor button callback did not respond after retries: %s",
-                    exc,
+
+    try:
+        await service._call_client_with_retry(
+            client,
+            send_callback,
+            operation=f"keyword monitor callback {chat_id}:{message_id}",
+            max_retries=1,
+            write=True,
+        )
+        return True
+    except FloodWaitActiveError as exc:
+        logger.warning("关键词监听回调处于 FloodWait 冷却期: %s", exc)
+    except errors.FloodWait as exc:
+        # 直连时网关未登记冷却，尽量使用已知账号补记。
+        try:
+            runtime = get_gateway_runtime()
+            spec = getattr(service, "_gateway_specs", {}).get(client)
+            if spec is None and (binding := runtime.binding_for_client(client)):
+                spec = binding.spec
+            if spec is not None:
+                runtime.rate_limiter.record_flood_wait(
+                    spec.account_name, max(int(exc.value or 1), 1)
                 )
-                return False
-            try:
-                await service._ensure_client_ready(client)
-            except Exception as reconnect_exc:
-                logger.warning(
-                    "Keyword monitor callback reconnect failed: %s: %s",
-                    type(reconnect_exc).__name__,
-                    reconnect_exc,
-                )
-            await asyncio.sleep(compute_backoff(attempt, cap=6, shift=1))
-        except Exception as exc:
-            if _is_callback_data_invalid(exc):
-                logger.warning(
-                    "Keyword monitor callback returned DATA_INVALID; waiting for follow-up messages"
-                )
-                return False
+        except Exception as record_error:
+            logger.debug("关键词监听无法登记回调冷却: %s", type(record_error).__name__)
+        logger.warning("关键词监听回调触发 FloodWait: %s", exc)
+    except Exception as exc:
+        if _is_callback_data_invalid(exc):
+            logger.warning(
+                "Keyword monitor callback returned DATA_INVALID; waiting for follow-up messages"
+            )
+        elif _is_callback_timeout(exc):
+            logger.warning(
+                "Keyword monitor button callback unconfirmed (timeout); waiting for follow-up messages: %s",
+                exc,
+            )
+        else:
             logger.warning("关键词监听回调无法确认: %s", exc)
-            return False
     return False
 
 
 async def click_inline_button(
     service: Any, client: Any, message: Message, button: Any
 ) -> bool:
-    """点击 inline 按钮：优先走回执，回退统一 click_inline_button_unified。"""
+    """有回调数据时仅请求一次回执，其余按钮使用统一点击逻辑。"""
     callback_data = getattr(button, "callback_data", None)
     if callback_data is not None:
-        if await request_callback_answer(
+        return await request_callback_answer(
             service, client, message.chat.id, message.id, callback_data
-        ):
-            return True
+        )
 
     def _log(msg: str, level: str = "INFO") -> None:
         if level == "WARNING":
@@ -457,7 +479,8 @@ async def click_keyboard_sequence_result(
             single_action,
             current_message,
         )
-        if clicked:
+        # 匹配后即使回执未确认，也可能已触发操作，禁止重放序列。
+        if clicked or matched:
             side_effect_started = True
         if not clicked or not matched:
             logger.warning(
@@ -847,6 +870,8 @@ async def execute_ai_action(
                 f"AI choose_options_by_image failed: {type(exc).__name__}"
             ) from exc
         clicked = 0
+        attempted_inline = 0
+        seen_indexes: set[int] = set()
         for result_index in result_indexes:
             if result_index == 0:
                 selected_index = 0
@@ -856,8 +881,13 @@ async def execute_ai_action(
                 selected_index = result_index
             else:
                 return False
+            if selected_index in seen_indexes:
+                continue
+            seen_indexes.add(selected_index)
             button_kind, button, button_text = clickable_buttons[selected_index]
             if button_kind == "inline":
+                if getattr(button, "callback_data", None) is not None:
+                    attempted_inline += 1
                 if await click_inline_button(service, client, message, button):
                     clicked += 1
             else:
@@ -870,6 +900,10 @@ async def execute_ai_action(
                 )
                 clicked += 1
             await asyncio.sleep(0.3)
+        if clicked == 0 and attempted_inline > 0:
+            raise TerminalAIActionError(
+                "AI choose_options_by_image button click unconfirmed; aborted to prevent replay"
+            )
         return clicked > 0
 
     return False
