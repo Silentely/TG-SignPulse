@@ -101,7 +101,7 @@ APScheduler 触发
 
 ### 数据库升级与回滚
 
-- 启动时 `main.py:on_startup` 依次执行 `init_engine()`、`Base.metadata.create_all()` 和 `run_migrations()`。当前 `dev` 按 `schema_version` 账本补跑 v1–v7 未执行的迁移，v6 新增 `passkey_credentials`，v7 增加运行记录和签到历史的复合索引，v2.11.0 的 v3 库可直升 v7。
+- 启动时 `main.py:on_startup` 依次执行 `init_engine()`、`Base.metadata.create_all()` 和 `run_migrations()`。v2.12.0 按 `schema_version` 账本补跑 v1–v7 未执行的迁移，v6 新增 `passkey_credentials`，v7 增加运行记录和签到历史的复合索引，v2.11.0 的 v3 库可直升 v7。
 - `current_version = max(applied)` 大于 `SCHEMA_VERSION` 时启动失败。例如支持 v5 的程序读取 v6 库会报 `数据库 schema 版本 v6 高于当前程序支持的 v5，请升级程序版本后再启动`。
 - **回滚**时先停止服务，同时恢复升级前的应用数据和数据库并保留原 `APP_SECRET_KEY`，再启动与备份匹配的固定版本或不可变 digest。外部 PostgreSQL 需单独从 `pg_dump` 或快照恢复。备份之后的变更会丢失，包括新注册的 Passkey。
 - 隔离验证、备份清单和 Passkey、TOTP 回滚注意事项见 **[升级与回滚（数据库 v3 → v7）](./upgrade-rollback.md)**。
