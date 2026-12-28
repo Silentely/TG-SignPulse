@@ -1,3 +1,4 @@
+import type { GroupReplyFields } from './flow-types'
 /** 旧版 ORM 账号/任务/任务日志类型已删除：面板统一使用 api.ts 的 AccountInfo / SignTask / SignTaskHistoryItem。
  *  保留 TokenResponse 及下方视图模型类型。 */
 
@@ -114,6 +115,7 @@ export type TaskActionType =
   | 'vision_send'
   | 'calc_click'
   | 'poetry_reply'
+  | 'ai_group_reply'
   | 'bot_cmd'
   | 'join_chat'
   | 'delay'
@@ -139,6 +141,13 @@ export interface TaskActionItem {
   type: TaskActionType;
   value: string;
   aiPrompt: string;
+  replyRequirement?: string;
+  remindAfterDays?: number;
+  confirmedProvider?: string;
+  confirmedModel?: string;
+  confirmedEndpointFingerprint?: string;
+  confirmedChatId?: number;
+
   replyMode?: 'auto' | 'text' | 'button';
   /** 该范围延时来自独立流程节点。 */
   standaloneDelay?: boolean;
@@ -170,7 +179,7 @@ export interface TaskActionItem {
 }
 
 // 后端原始 action 结构
-export interface RawTaskAction {
+export interface RawTaskAction extends GroupReplyFields {
   action: number;
   text?: string;
   dice?: string;
@@ -216,7 +225,7 @@ export interface RawTaskAction {
 }
 
 // 构建 API 请求体时的中间类型
-export interface BuiltAction {
+export interface BuiltAction extends GroupReplyFields {
   action: number;
   text?: string;
   dice?: string;

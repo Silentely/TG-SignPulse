@@ -19,14 +19,18 @@ import TaskJoinChatConfig from './TaskJoinChatConfig.vue'
 import type { TaskActionItem, TaskActionType } from '../../lib/types'
 import { activeJoinReply } from '../../lib/task-join-chat-flow'
 import type { PluginInfo } from '../../lib/api'
+import TaskGroupReplyConfig from './TaskGroupReplyConfig.vue'
 import { useI18n } from '../../composables/useI18n'
 
 const props = withDefaults(defineProps<{
   action: TaskActionItem
+  account?: string
+  chatId?: number
   index: number
   total: number
   allowCustomPlugin: boolean
   allowJoinChat?: boolean
+  allowAiGroupReply?: boolean
   debugMode?: boolean
   firstMovableIndex?: number
   availablePlugins: PluginInfo[]
@@ -35,6 +39,7 @@ const props = withDefaults(defineProps<{
   isDragOver: boolean
 }>(), {
   allowJoinChat: true,
+  allowAiGroupReply: true,
   firstMovableIndex: 0,
 })
 
@@ -66,6 +71,7 @@ const actionTypeOptions = computed(() => [
   { label: t('taskForm.aiCalc'), value: '_ai_calc', disabled: true },
   { label: t('taskForm.calcSend'), value: 'calc_send', indent: true },
   { label: t('taskForm.calcClick'), value: 'calc_click', indent: true },
+  ...(props.allowAiGroupReply ? [{ label: t('taskForm.groupReply'), value: 'ai_group_reply', disabled: props.debugMode }] : []),
   { label: t('taskForm.poetryReply'), value: 'poetry_reply', indent: true },
   { label: t('taskForm.customPlugin'), value: 'custom_plugin', disabled: props.allowCustomPlugin === false },
 ])
@@ -84,6 +90,7 @@ function selectActionType(value: string | number) {
   if (props.action.type === 'poetry_reply' && nextType !== 'poetry_reply') {
     delete props.action.replyMode
   }
+  if (nextType === 'ai_group_reply') props.action.remindAfterDays = 25
   props.action.type = nextType
 }
 
@@ -180,7 +187,7 @@ const hasActiveAdvancedOptions = computed(() =>
   >
     <div
       class="flex items-start gap-2 p-2 sm:p-3"
-      :class="{ 'flex-wrap': action.type === 'join_chat' || debugMode || action.type === 'send_text' }"
+      :class="{ 'flex-wrap': ['join_chat', 'ai_group_reply'].includes(action.type) || debugMode || action.type === 'send_text' }"
     >
       <!-- 拖拽把手 -->
       <div
@@ -206,10 +213,12 @@ const hasActiveAdvancedOptions = computed(() =>
       <!-- 动作具体输入/配置区 -->
       <div
         class="flex-1 min-w-0"
-        :class="{ 'order-last basis-full': action.type === 'join_chat', 'order-last basis-full sm:order-none sm:basis-auto': (debugMode || action.type === 'send_text') && action.type !== 'join_chat' }"
+        :class="{ 'order-last basis-full': ['join_chat', 'ai_group_reply'].includes(action.type), 'order-last basis-full sm:order-none sm:basis-auto': (debugMode || action.type === 'send_text') && action.type !== 'join_chat' }"
       >
         <!-- 1. 发送文本 -->
         <TaskDictTextInput v-if="action.type === 'send_text'" v-model="action.value" />
+
+        <TaskGroupReplyConfig v-else-if="action.type === 'ai_group_reply'" :action="action" :account="account" :chat-id="chatId" />
 
         <!-- 2. 点击按钮 -->
         <div v-else-if="action.type === 'click_text_button'" class="flex flex-col gap-1 w-full">
@@ -331,7 +340,7 @@ const hasActiveAdvancedOptions = computed(() =>
       </div>
 
       <!-- 操作按钮：高级设置/上移/下移/删除 -->
-      <div class="flex items-center gap-0.5 shrink-0 pt-0.5" :class="{ 'ml-auto': action.type === 'join_chat' }">
+      <div class="flex items-center gap-0.5 shrink-0 pt-0.5" :class="{ 'ml-auto': ['join_chat', 'ai_group_reply'].includes(action.type) }">
         <button
           v-if="action.type !== 'delay'"
           type="button"

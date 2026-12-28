@@ -8,6 +8,10 @@ import { buildJoinChatFlowGraph } from '../lib/task-join-chat-flow'
 import TaskForm from '../components/tasks/TaskForm.vue'
 import EditTaskModal from '../components/tasks/EditTaskModal.vue'
 
+const ai = { has_config: true, provider: 'openai', model: 'current', endpoint_fingerprint: 'fp' }
+const getAIConfig = vi.hoisted(() => vi.fn())
+vi.mock('../lib/api/settings', () => ({ getAIConfig }))
+
 const api = vi.hoisted(() => ({
   listAccounts: vi.fn(async () => ({ accounts: [{ name: 'a' }] })),
   getAccountChats: vi.fn(async () => []),
@@ -31,7 +35,7 @@ const original = {
 const BasicSectionStub = defineComponent({
   name: 'TaskFormBasicSection',
   props: { selectedAccounts: { type: Array, default: () => [] } },
-  emits: ['update:selectedAccounts'],
+  emits: ['update:selectedAccounts', 'update:scheduleMode'],
   setup(props, { emit, expose }) {
     expose({ validate: () => true, syncTagsFromInput: () => undefined })
     const removeAccountB = () => {
@@ -89,6 +93,98 @@ const mountNewTaskForm = async () => {
   await flushPromises()
   return wrapper
 }
+
+describe('AI group reply submit validation', () => {
+  const confirmed = {
+    type: 'ai_group_reply', confirmedProvider: ai.provider, confirmedModel: ai.model,
+    confirmedEndpointFingerprint: ai.endpoint_fingerprint, confirmedChatId: -42,
+  }
+
+  async function setupReply() {
+    const wrapper = await mountNewTaskForm()
+    const targets = wrapper.findComponent(TargetSectionStub)
+    targets.vm.$emit('select-chat', { id: -42, title: 'Group', type: 'group' })
+    const action = wrapper.findComponent(ActionsSectionStub).props('actions')[0] as TaskActionItem
+    Object.assign(action, confirmed)
+    return { wrapper, targets, action }
+  }
+
+  it('checks the current provider, model, endpoint and target before saving', async () => {
+    getAIConfig.mockResolvedValueOnce(ai)
+    const { wrapper, targets, action } = await setupReply()
+    for (const key of ['confirmedProvider', 'confirmedModel', 'confirmedEndpointFingerprint'] as const) {
+      action[key] = 'old'
+      expect(wrapper.vm.validateForSubmit()).toBe(false)
+      action[key] = confirmed[key]
+      expect(wrapper.vm.validateForSubmit()).toBe(true)
+    }
+    targets.vm.$emit('select-chat', { id: -43, title: 'Other', type: 'group' })
+    expect(wrapper.vm.validateForSubmit()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('fails closed during loading and after a configuration error', async () => {
+    let reject!: () => void
+    getAIConfig.mockReturnValueOnce(new Promise((_, fail) => { reject = () => fail(new Error('offline')) }))
+    const { wrapper } = await setupReply()
+    expect(wrapper.vm.validateForSubmit()).toBe(false)
+    reject()
+    await flushPromises()
+    expect(wrapper.vm.validateForSubmit()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each([{ ...ai, has_config: false }, { ...ai, api_key_decrypt_failed: true }])('rejects unavailable AI %o', async config => {
+    getAIConfig.mockResolvedValueOnce(config)
+    const { wrapper } = await setupReply()
+    expect(wrapper.vm.validateForSubmit()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('checks each saved group against its own confirmation when editing', async () => {
+    getAIConfig.mockResolvedValueOnce(ai)
+    const chats = [1, 2].map(chat_id => ({
+      chat_id, name: String(chat_id), action_interval: 1, actions: [{ action: 12, confirmed_provider: ai.provider,
+        confirmed_model: ai.model, confirmed_endpoint_fingerprint: ai.endpoint_fingerprint, confirmed_chat_id: chat_id }],
+    }))
+    const wrapper = mount(TaskForm, {
+      props: { initialTask: { ...original, chats }, lockTaskName: true },
+      global: { stubs: taskFormStubs },
+    })
+    await flushPromises()
+    expect(wrapper.vm.validateForSubmit()).toBe(true)
+    wrapper.findComponent(TargetSectionStub).vm.$emit('update:activeChatIndex', 1)
+    await flushPromises()
+    const action = wrapper.findComponent(ActionsSectionStub).props('actions')[0] as TaskActionItem
+    action.confirmedChatId = 1
+    expect(wrapper.vm.validateForSubmit()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('rejects group replies retained when switching to listener continuation', async () => {
+    getAIConfig.mockResolvedValueOnce(ai)
+    const { wrapper } = await setupReply()
+    const flow = wrapper.getComponent({ name: 'TaskFormFlowSection' })
+    flow.vm.$emit('patch-listener', { pushChannel: 'continue' })
+    wrapper.getComponent(BasicSectionStub).vm.$emit('update:scheduleMode', 'listen')
+    await flushPromises()
+    expect(wrapper.vm.validateForSubmit()).toBe(false)
+    expect(wrapper.vm.validationSection).toBe('task-section-flow')
+    wrapper.unmount()
+  })
+
+  it('rejects shared consent in split mode', async () => {
+    getAIConfig.mockResolvedValueOnce(ai)
+    const { wrapper, targets } = await setupReply()
+    expect(wrapper.vm.validateForSubmit()).toBe(true)
+    await wrapper.get('[data-testid="add-target"]').trigger('click')
+    targets.vm.$emit('select-chat', { id: -43, title: 'Other', type: 'group' })
+    await wrapper.get('[data-testid="split-targets"]').trigger('click')
+    expect(wrapper.vm.validateForSubmit()).toBe(false)
+    expect(wrapper.vm.validationSection).toBe('task-section-target')
+    wrapper.unmount()
+  })
+})
 
 describe('direct target start commands in new multi-target forms', () => {
   it('replaces an existing send-text action for every target in the shared action sequence', async () => {

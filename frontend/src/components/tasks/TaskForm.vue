@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref, reactive, shallowReactive, watch, onMounted, onUnmounted, computed } from 'vue'
+import { provide, ref, reactive, shallowReactive, watch, onMounted, onUnmounted, computed } from 'vue'
 import { listAccounts, getAccountChats, searchAccountChats } from '../../lib/api'
+import { groupReplyConfigKey, groupReplyConsent, useGroupReplyConfig } from '../../composables/useGroupReplyConfig'
 import { getAuthToken } from '../../lib/api/core'
 import { useLatestResponseGuard } from '../../lib/latest-response'
 import type { SignTask, AccountInfo, ChatInfo, CreateSignTaskRequest, UpdateSignTaskRequest, SignTaskChat } from '../../lib/api'
@@ -489,6 +490,9 @@ const buildUpdatePatch = (): UpdateSignTaskRequest => {
   }
   return patch
 }
+const groupReplyConfig = useGroupReplyConfig()
+provide(groupReplyConfigKey, groupReplyConfig)
+
 const validationSection = ref('task-section-basic')
 const validateForSubmit = (): boolean => {
   validationSection.value = 'task-section-basic'
@@ -508,19 +512,44 @@ const validateForSubmit = (): boolean => {
 
   const currentActions = scheduleMode.value === 'scheduled' || listener.pushChannel === 'continue'
     ? actions.value : []
+  const validTargets = targetChats.value.filter(({ chatId }) => Number.isFinite(chatId) && chatId !== 0)
+  if (!editingExisting.value && validTargets.length > 1 && currentActions.some(action => action.type === 'ai_group_reply')) {
+    validationSection.value = 'task-section-target'
+    toast.error(t('taskForm.groupSingleTarget'))
+    return false
+  }
   // 校验其他会话及未保存的编辑草稿，包括切换到监听后被折叠的动作。
   const checkedTargets = editingExisting.value
-    ? targetChats.value.map(({ id }) => ({
+    ? targetChats.value.map(({ id, chatId }) => ({
         actions: id === activeChat.value?.id && flowEditorEnabled.value
           ? actions.value
           : (flowEditorDrafts.get(id)?.actions ?? parseableRawActions(originalTargets.get(id))
             ?? (originalTargets.has(id) ? [] : currentActions)),
+        chatId,
         engine: originalTargets.get(id)?.execution_engine,
       }))
-    : [{ actions: currentActions, engine: undefined }]
+    : [{ actions: currentActions, chatId: validTargets[0]?.chatId, engine: undefined }]
   const isClassic = (engine?: string | null) => engine?.trim().toLowerCase() === 'v3'
-  for (const { actions: checkedActions, engine } of checkedTargets) {
+  for (const { actions: checkedActions, engine, chatId } of checkedTargets) {
     for (const action of checkedActions) {
+      if (action.type === 'ai_group_reply') {
+        const days = action.remindAfterDays
+        if (scheduleMode.value === 'listen') {
+          validationSection.value = 'task-section-flow'
+          toast.error(t('taskForm.groupListenerUnavailable'))
+          return false
+        }
+        const expected = groupReplyConsent(groupReplyConfig.config.value, chatId)
+        if (!expected || action.confirmedChatId !== expected.confirmedChatId ||
+            action.confirmedProvider !== expected.confirmedProvider || action.confirmedModel !== expected.confirmedModel ||
+            action.confirmedEndpointFingerprint !== expected.confirmedEndpointFingerprint ||
+            (action.replyRequirement?.length ?? 0) > 500 ||
+            (days != null && (!Number.isInteger(days) || days < 1 || days > 365))) {
+          validationSection.value = 'task-section-flow'
+          toast.error(t('taskForm.groupInvalid'))
+          return false
+        }
+      }
       if (action.type !== 'join_chat') continue
       const errors = joinChatValidation(action)
       const reply = activeJoinReply(action)
@@ -626,6 +655,8 @@ onMounted(() => { loadAccounts() })
     <section id="task-section-flow">
       <TaskFormFlowSection
         v-model:actions="actions"
+        :account="selectedAccount"
+        :chat-id="activeChat?.chatId"
         :schedule-mode="scheduleMode"
         :editing-existing="editingExisting"
         :can-edit-target-flow="canEditTargetFlow"

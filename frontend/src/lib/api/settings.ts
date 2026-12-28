@@ -77,6 +77,7 @@ export type AIProviderType =
 
 export interface AIConfig {
   has_config: boolean;
+  endpoint_fingerprint?: string;
   provider?: AIProviderType;
   cloudflare_account_id_masked?: string | null;
   base_url?: string;

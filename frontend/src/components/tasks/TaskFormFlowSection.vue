@@ -173,6 +173,8 @@ import { useI18n } from '../../composables/useI18n'
 import { nextActionId } from '../../lib/task-form-utils'
 
 defineProps<{
+    account?: string
+    chatId?: number
   scheduleMode: 'scheduled' | 'listen'
   editingExisting: boolean
   canEditTargetFlow: boolean
@@ -255,9 +257,12 @@ const reorderAction = (from: number, to: number) => {
   <TaskFormActionsSection
     v-if="(!editingExisting || flowEditorEnabled) && (scheduleMode === 'scheduled' || listener.pushChannel === 'continue')"
     :actions="actions"
+    :account="account"
+    :chat-id="chatId"
     :step-num="scheduleMode === 'listen' ? '04' : '03'"
     :allow-custom-plugin="true"
     :allow-join-chat="scheduleMode !== 'listen'"
+    :allow-ai-group-reply="scheduleMode !== 'listen'"
     :adaptive-schedule-enabled="adaptive.enabled"
     :adaptive-schedule-padding-seconds="adaptive.paddingSeconds"
     :adaptive-schedule-patterns="adaptive.patterns"

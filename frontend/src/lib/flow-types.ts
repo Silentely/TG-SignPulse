@@ -34,7 +34,16 @@ export interface PreviewFlowResponse {
   warnings: FlowValidationIssue[]
 }
 
-export interface FlowActionParams {
+export interface GroupReplyFields {
+  reply_requirement?: string
+  remind_after_days?: number
+  confirmed_provider?: string
+  confirmed_model?: string
+  confirmed_endpoint_fingerprint?: string
+  confirmed_chat_id?: number
+}
+
+export interface FlowActionParams extends GroupReplyFields {
   delay?: string
   skip_if_matched?: string
   text?: string

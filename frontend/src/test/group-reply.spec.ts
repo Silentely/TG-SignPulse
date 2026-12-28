@@ -1,0 +1,153 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { reactive } from 'vue'
+import i18n from '../i18n'
+import TaskFormFlowSection, { createDefaultAdaptiveState, createDefaultListenerState } from '../components/tasks/TaskFormFlowSection.vue'
+import TaskActionStepCard from '../components/tasks/TaskActionStepCard.vue'
+import CustomSelect from '../components/CustomSelect.vue'
+import TaskGroupReplyConfig from '../components/tasks/TaskGroupReplyConfig.vue'
+import { request } from '../lib/api/core'
+import { parseActions, buildActions, actionsToFlowSteps, parseStepsToActions } from '../lib/task-form-utils'
+
+vi.mock('../lib/api/core', () => ({
+  request: vi.fn(), withToken: vi.fn(), getAuthToken: () => 'token', LONG_TIMEOUT_MS: 600000,
+}))
+
+const params = {
+  reply_requirement: '简短', remind_after_days: 25, confirmed_provider: 'openai',
+  confirmed_model: 'model', confirmed_endpoint_fingerprint: 'fp', confirmed_chat_id: -42,
+}
+const config = { has_config: true, provider: 'openai', model: 'model', endpoint_fingerprint: 'fp' }
+const sent = '2026-09-01T12:00:00+00:00'
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  vi.mocked(request).mockResolvedValueOnce({ last_success_at: sent }).mockResolvedValueOnce(config)
+})
+
+function render(saved = false) {
+  const action = reactive(parseActions([{ action: 12, ...(saved ? params : {}) }])[0])
+  const wrapper = mount(TaskGroupReplyConfig, {
+    props: { action, account: 'alice', chatId: -42 },
+    global: { plugins: [i18n], stubs: { RouterLink: true } },
+  })
+  return { wrapper, action }
+}
+
+describe('AI_GROUP_REPLY', () => {
+  it('round trips raw actions and flow params', () => {
+    const raw = [{ action: 12, ...params }]
+    const actions = parseActions(raw)
+    expect(actions[0]).toMatchObject({ type: 'ai_group_reply', remindAfterDays: 25, replyRequirement: '简短' })
+    expect(buildActions(actions)).toEqual(raw)
+    const steps = actionsToFlowSteps(buildActions(actions))
+    expect(steps[0]).toMatchObject({ action_type: 'AI_GROUP_REPLY', params })
+    expect(buildActions(parseStepsToActions(steps)!)).toEqual(raw)
+  })
+
+  it('requires consent for the exact chat and endpoint', async () => {
+    const { wrapper, action } = render()
+    await flushPromises()
+    expect(wrapper.get('button').element.disabled).toBe(true)
+    expect(wrapper.text()).toContain('openai / model')
+    await wrapper.get('input[type=checkbox]').setValue(true)
+    expect(buildActions([action])).toEqual([{ action: 12, confirmed_provider: 'openai', confirmed_model: 'model',
+      confirmed_endpoint_fingerprint: 'fp', confirmed_chat_id: -42 }])
+    expect(wrapper.get('button').element.disabled).toBe(false)
+    await wrapper.setProps({ chatId: -43 })
+    expect(wrapper.get('button').element.disabled).toBe(true)
+    await wrapper.setProps({ chatId: -42 })
+    expect(action.confirmedChatId).toBeUndefined()
+    expect(wrapper.get('button').element.disabled).toBe(true)
+    await wrapper.get('input[type=checkbox]').setValue(true)
+    action.confirmedProvider = 'gemini'
+    await flushPromises()
+    expect(wrapper.get('button').element.disabled).toBe(true)
+  })
+
+  it('clears all saved confirmation fields on account change', async () => {
+    const { wrapper, action } = render(true)
+    await flushPromises()
+    await wrapper.setProps({ account: 'bob' })
+    expect(buildActions([action])).toEqual([{ action: 12, reply_requirement: '简短', remind_after_days: 25 }])
+    expect(wrapper.get('button').element.disabled).toBe(true)
+  })
+
+  it('clears saved confirmation when loading the AI settings fails', async () => {
+    vi.mocked(request).mockReset().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('offline'))
+    const { action } = render(true)
+    await flushPromises()
+    expect(action.confirmedChatId).toBeUndefined()
+  })
+
+  it('discards consent when the saved fingerprint is stale', async () => {
+    vi.mocked(request).mockReset().mockResolvedValueOnce({}).mockResolvedValueOnce({ ...config, endpoint_fingerprint: 'changed' })
+    const { action, wrapper } = render(true)
+    await flushPromises()
+    expect(action.confirmedEndpointFingerprint).toBeUndefined()
+    expect(wrapper.get('button').element.disabled).toBe(true)
+  })
+
+  it('offers group replies only for scheduled actions', async () => {
+    const wrapper = mount(TaskFormFlowSection, {
+      props: {
+        scheduleMode: 'listen', editingExisting: false, canEditTargetFlow: true,
+        flowEditorEnabled: true, preservedTargetLabel: '',
+        listener: { ...createDefaultListenerState(), pushChannel: 'continue' },
+        adaptive: createDefaultAdaptiveState(), actions: parseActions([{ action: 2, dice: '🎲' }]),
+      },
+      global: { plugins: [i18n], stubs: { TaskFormListenSection: true, CustomSelect: true } },
+    })
+    const options = () => wrapper.getComponent(CustomSelect).props('options').map(option => option.value)
+    expect(options()).not.toContain('ai_group_reply')
+    await wrapper.setProps({ scheduleMode: 'scheduled' })
+    expect(options()).toContain('ai_group_reply')
+    const card = wrapper.getComponent(TaskActionStepCard)
+    const debug = mount(TaskActionStepCard, {
+      props: { ...card.props(), debugMode: true },
+      global: { plugins: [i18n], stubs: { CustomSelect: true } },
+    })
+    expect(debug.getComponent(CustomSelect).props('options')).toContainEqual(
+      expect.objectContaining({ value: 'ai_group_reply', disabled: true }),
+    )
+    debug.unmount()
+    wrapper.unmount()
+  })
+
+  it.each(['ready', 'skipped', 'failed'])('renders %s without sending', async status => {
+    const { wrapper } = render(true)
+    await flushPromises()
+    expect(wrapper.text()).toContain(new Date(sent).toLocaleString('zh'))
+    expect(request).toHaveBeenCalledWith('/sign-tasks/ai-group-reply/status?account_name=alice&chat_id=-42', {}, 'token')
+    vi.mocked(request).mockResolvedValueOnce({ status, reason: 'reason', candidates_count: 8,
+      ...(status === 'ready' && { quote_text: 'original', quote_message_id: 45, reply_text: 'answer' }) })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    const { remind_after_days, ...confirmation } = params
+    expect(remind_after_days).toBe(25)
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(request).toHaveBeenLastCalledWith('/sign-tasks/ai-group-reply/preview', {
+      method: 'POST', body: JSON.stringify({ account_name: 'alice', chat_id: -42, ...confirmation }),
+    }, 'token', 600000)
+    expect(wrapper.text()).toContain('reason')
+    expect(wrapper.text()).toContain('8')
+    expect(wrapper.text()).toContain(i18n.global.t('taskForm.group_' + status))
+    if (status === 'ready') {
+      expect(wrapper.text()).toContain('#45 original')
+      expect(wrapper.text()).toContain('answer')
+    }
+    await wrapper.get('textarea').setValue('new')
+    expect(wrapper.text()).not.toContain('reason')
+  })
+
+  it('refreshes configuration after a confirmation mismatch', async () => {
+    const { wrapper, action } = render(true)
+    await flushPromises()
+    vi.mocked(request).mockRejectedValueOnce({ status: 400 }).mockResolvedValueOnce({ ...config, provider: 'gemini' })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('gemini')
+    expect(action.confirmedChatId).toBeUndefined()
+    expect(wrapper.get('button').element.disabled).toBe(true)
+  })
+})

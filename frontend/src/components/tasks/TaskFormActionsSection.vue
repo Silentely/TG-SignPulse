@@ -13,12 +13,15 @@ import { withToken } from '../../lib/api/core'
 
 const props = withDefaults(
   defineProps<{
+    account?: string
+    chatId?: number
     actions: TaskActionItem[]
     /** 步骤编号展示：listen 为 04，定时为 03 */
     stepNum: string
     /** 是否允许选用自定义插件（默认为 true）。 */
     allowCustomPlugin?: boolean
     allowJoinChat?: boolean
+    allowAiGroupReply?: boolean
     adaptiveScheduleEnabled?: boolean
     adaptiveSchedulePaddingSeconds?: number
     adaptiveSchedulePatterns?: string[]
@@ -26,6 +29,7 @@ const props = withDefaults(
   {
     allowCustomPlugin: true,
     allowJoinChat: true,
+    allowAiGroupReply: true,
   },
 )
 
@@ -114,10 +118,13 @@ const onDrop = (targetIdx: number) => {
         v-for="(action, idx) in actions"
         :key="action.id"
         :action="action"
+        :account="account"
+        :chat-id="chatId"
         :index="idx"
         :total="actions.length"
         :allow-custom-plugin="props.allowCustomPlugin"
         :allow-join-chat="props.allowJoinChat"
+        :allow-ai-group-reply="props.allowAiGroupReply"
         :available-plugins="availablePlugins"
         :plugin-info="getPluginInfo(action.value)"
         :is-dragged="draggedIdx === idx"
