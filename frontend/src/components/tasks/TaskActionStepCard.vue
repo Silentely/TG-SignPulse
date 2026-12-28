@@ -11,6 +11,7 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from '@lucide/vue'
+import TaskDictTextInput from './TaskDictTextInput.vue'
 import CustomSelect from '../CustomSelect.vue'
 import TaskActionPluginConfig from './TaskActionPluginConfig.vue'
 import TaskActionReplyRules from './TaskActionReplyRules.vue'
@@ -179,7 +180,7 @@ const hasActiveAdvancedOptions = computed(() =>
   >
     <div
       class="flex items-start gap-2 p-2 sm:p-3"
-      :class="{ 'flex-wrap': action.type === 'join_chat' || debugMode }"
+      :class="{ 'flex-wrap': action.type === 'join_chat' || debugMode || action.type === 'send_text' }"
     >
       <!-- 拖拽把手 -->
       <div
@@ -205,16 +206,10 @@ const hasActiveAdvancedOptions = computed(() =>
       <!-- 动作具体输入/配置区 -->
       <div
         class="flex-1 min-w-0"
-        :class="{ 'order-last basis-full': action.type === 'join_chat', 'order-last basis-full sm:order-none sm:basis-auto': debugMode && action.type !== 'join_chat' }"
+        :class="{ 'order-last basis-full': action.type === 'join_chat', 'order-last basis-full sm:order-none sm:basis-auto': (debugMode || action.type === 'send_text') && action.type !== 'join_chat' }"
       >
         <!-- 1. 发送文本 -->
-        <input
-          v-if="action.type === 'send_text'"
-          v-model="action.value"
-          :aria-label="t('taskForm.inputText')"
-          :placeholder="t('taskForm.textPlaceholder')"
-          class="ui-input !h-9 !text-xs !px-2 w-full"
-        />
+        <TaskDictTextInput v-if="action.type === 'send_text'" v-model="action.value" />
 
         <!-- 2. 点击按钮 -->
         <div v-else-if="action.type === 'click_text_button'" class="flex flex-col gap-1 w-full">
