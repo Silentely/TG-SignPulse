@@ -1,0 +1,595 @@
+"""AI 群聊回复：只用离线 Telegram 消息与 AI 响应。"""
+
+import asyncio
+import json
+import logging
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+
+from tg_signer import ai_tools
+from tg_signer.ai_failover import AIProviderManager
+from tg_signer.compat import ChatType
+from tg_signer.core import ai_group_reply as core
+from tg_signer.core.kurigram_compat import _PRIVATE_RPC_ACTIVE, private_rpc_scope
+
+CHAT = -10021098
+
+
+def message(number, text, **attrs):
+    return SimpleNamespace(
+        **{
+            "id": number,
+            "chat": SimpleNamespace(id=CHAT, title="群名称", type=ChatType.SUPERGROUP),
+            "from_user": SimpleNamespace(
+                first_name="发言人", username="private_uid", id=23239876
+            ),
+            "text": text,
+            "service": None,
+            "empty": False,
+            "outgoing": False,
+            **attrs,
+        }
+    )
+
+
+def client(history):
+    app = AsyncMock()
+    app.get_chat.return_value = history[0].chat
+    app.get_chat.return_value.is_forum = False
+
+    async def history_iter(chat_id, *, limit):
+        assert chat_id == history[0].chat.id and limit == 20
+        for item in history:
+            yield item
+        if len(history) >= 20:
+            raise AssertionError("不应向前翻页")
+
+    app.get_chat_history = history_iter
+    app.get_messages.return_value = history[0]
+    return app
+
+
+@pytest.mark.asyncio
+async def test_first_twenty_raw_messages_only():
+    messages = [message(i, str(i)) for i in range(21, 1, -1)]
+    messages[1].outgoing = True
+    messages[2].from_user.is_self = True
+    messages[3].from_user.is_bot = True
+    messages[4].service = "new_members"
+    messages[5].empty = True
+    messages[6].text = "  "
+    messages[7].text = "t.me/bot"
+    messages[8].text = None
+    messages[8].caption = "配文"
+    messages[9].via_bot = True
+    result = await core.collect_candidates(client(messages), CHAT)
+    assert [item.message_id for item in result] == [*range(2, 12), 13, 21]
+    assert result[-2].text == "配文"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "@name",
+        " @username ",
+        "ＨＴＴＰＳ：／／example.com",
+        "www.example.com/test",
+        "中文t.me/test",
+        "发送至 test@example.org",
+        "联系13800138000咨询",
+        "+1 (800) 555-4567",
+        "tg://user?id=134",
+        "http\u200bs://foo.org",
+        "https://192.0.2.1/chat",
+        "t。me/link",
+    ],
+)
+def test_sanitize_contacts_and_links(text):
+    cleaned = core.sanitize_text(text)
+    assert cleaned in {"", "中文", "发送至", "联系 咨询"}
+
+
+@pytest.mark.parametrize(
+    ("text", "cleaned"),
+    [
+        ("微信号：abcde12345", ""),
+        ("加我 QQ:12345", "加我"),
+        ("微信abcde12345", ""),
+        ("加我QQ12345", "加我"),
+        ("加我扣扣12345", "加我"),
+        ("电报idabc-123", ""),
+        ("纸飞机abc_01", ""),
+        ("联系 WEIXIN ：hello-123", "联系"),
+        ("WeChat ID name_123", ""),
+        ("vx hello123", ""),
+        ("v信号hello123", ""),
+        ("wx:abc", ""),
+        ("扣扣号 12345", ""),
+        ("WhatsApp chat-abc", ""),
+        ("Telegram ID:chat_abc", ""),
+        ("tg:chat_abc", ""),
+        ("纸飞机号：chat_abc", ""),
+        ("Line:chat_abc", ""),
+        ("Instagram chat_abc", ""),
+        ("ins chat_abc", ""),
+    ],
+)
+def test_redact_contact_handles_and_reject_them_in_replies(text, cleaned):
+    assert core.sanitize_text(text) == cleaned
+    assert "联系方式" in core.validate_reply(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "微信",
+        "微信聊",
+        "install",
+        "online",
+        "baseline",
+        "lineage test",
+        "wechatting",
+        "1/2",
+        "a/b",
+    ],
+)
+def test_contact_labels_do_not_match_ordinary_words(text):
+    assert core.sanitize_text(text) == text
+    assert core.validate_reply(text) is None
+
+
+@pytest.mark.parametrize(
+    "reply",
+    ["请试试：/start", "回复 /sign 试试", "/start", "请，/start@bot", "点这里(/go)"],
+)
+def test_reject_commands_after_punctuation_or_text(reply):
+    assert core.validate_reply(reply) == "回复含有命令"
+
+
+@pytest.mark.parametrize("reply", ["价格 1/2", "a/b 测试"])
+def test_allow_fractions_and_ordinary_slashes(reply):
+    assert core.validate_reply(reply) is None
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "",
+        " ",
+        "x" * 201,
+        "/start",
+        "请 /command",
+        "／cmd",
+        "试试 @别人",
+        "试试＠名字",
+        "看这里t.me/abc",
+        "www.a.example/page",
+        "https://foo.com",
+        "tg://resolve?domain=A",
+        "示例.com",
+        "x\x00y",
+        "www.exam\u200bple.com",
+        "手机 13800138000",
+    ],
+)
+def test_rejected_replies(reply):
+    assert core.validate_reply(reply)
+
+
+def test_reply_limit_and_plain_text():
+    assert core.validate_reply("好" * 200) is None
+    assert core.validate_reply("明天的天气如何？\n有人去公园吗？") is None
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "foo",
+        "[]",
+        "{}",
+        '{"candidate":true,"reply":"hello"}',
+        '{"candidate":-1,"reply":"hello"}',
+        '{"candidate":"1","reply":"hello"}',
+        '{"candidate":2,"reply":"hello"}',
+        '{"candidate":1,"reply":null}',
+        '{"candidate":1,"reply":" "}',
+        '{"candidate":1.0,"reply":"ok"}',
+    ],
+)
+def test_invalid_choices_fail_closed(content):
+    with pytest.raises(ai_tools.GroupReplyOutputError):
+        ai_tools._parse_group_reply(content, 1)
+
+
+@pytest.mark.parametrize("skip", [None, 0, ""])
+def test_skip_choice(skip):
+    assert (
+        ai_tools._parse_group_reply(json.dumps({"candidate": skip, "reply": ""}), 1)
+        is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_only_numbered_sanitized_input_is_sent(monkeypatch, caplog):
+    mention = SimpleNamespace(
+        type=SimpleNamespace(name="TEXT_MENTION"), offset=2, length=2
+    )
+    history = [
+        message(2, "🐱小明 大家好", entities=[mention]),
+        message(
+            1,
+            "今天出去玩吗？ @private_uid https://secret.org 微信abcde12345 QQ12345",
+        ),
+        *[message(i, "") for i in range(20, 2, -1)],
+    ]
+    call = AsyncMock(
+        return_value={
+            "choices": [{"message": {"content": '{"candidate":2,"reply":" 好的 "}'}}]
+        }
+    )
+    monkeypatch.setattr(AIProviderManager, "_call_single_provider", call)
+    ai = ai_tools.AITools(
+        {
+            "api_key": "fake",
+            "model": "example",
+            "fallback_providers": [
+                {"base_url": "https://other.invalid", "api_key": "fake2"}
+            ],
+        }
+    )
+    caplog.set_level(logging.INFO)
+    result = await core.run_ai_group_reply(
+        client(history), CHAT, ai_tools=ai, requirement="简短 @contact"
+    )
+    assert result.status == "ready"
+    assert result.quote_message_id == 2
+    assert result.reply_text == "好的"
+    call.assert_awaited_once()
+    provider, payload, _ = call.await_args.args
+    assert provider.api_key == "fake"
+    prompt = json.loads(payload["messages"][-1]["content"])
+    assert prompt == {
+        "candidates": {"1": "今天出去玩吗?", "2": "🐱  大家好"},
+        "requirement": "简短",
+    }
+    assert "大家好" not in caplog.text and "好的" not in caplog.text
+    assert "大家好" not in repr(result)
+    call.side_effect = RuntimeError("大家好")
+    result = await core.run_ai_group_reply(client(history), CHAT, ai_tools=ai)
+    assert result.status == "failed" and "大家好" not in caplog.text
+    assert "大家好" not in result.reason and call.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"chat": SimpleNamespace(id=-111)},
+        {"text": "已修改"},
+        {"service": "pin"},
+        {"empty": True},
+        {"outgoing": True},
+        {"from_user": SimpleNamespace(is_bot=True)},
+    ],
+)
+async def test_recheck_never_claims_irrelevant_quotes(tmp_path, change):
+    app = client([message(42, "问题")])
+    app.get_messages.return_value = message(42, "问题")
+    vars(app.get_messages.return_value).update(change)
+    send = AsyncMock()
+    result = await core.run_ai_group_reply(
+        app,
+        CHAT,
+        ai_tools=SimpleNamespace(
+            choose_group_reply=AsyncMock(return_value=(1, "答案"))
+        ),
+        send=send,
+        workdir=tmp_path,
+        account_name="foo",
+    )
+    assert result.status == "skipped"
+    send.assert_not_awaited()
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_claim_survives_cancellation_and_state_corruption(tmp_path):
+    app = client([message(33, "原消息")])
+    account = "测" * 42
+
+    async def send(target, text):
+        assert _PRIVATE_RPC_ACTIVE.get()
+        state = core.read_group_reply_state(tmp_path, account, CHAT)
+        assert state["handled"]["33"]["status"] == "pending"
+        raise asyncio.CancelledError()
+
+    async def attempt():
+        return await core.run_ai_group_reply(
+            app,
+            CHAT,
+            ai_tools=SimpleNamespace(
+                choose_group_reply=AsyncMock(return_value=(1, "回复正文"))
+            ),
+            send=send,
+            workdir=tmp_path,
+            account_name=account,
+        )
+
+    with pytest.raises(asyncio.CancelledError):
+        await attempt()
+    assert not _PRIVATE_RPC_ACTIVE.get()
+    result = await attempt()
+    assert result.status == "skipped" and "重复" in result.reason
+    path = tmp_path / "ai_group_reply" / account / f"{CHAT}.json"
+    raw = path.read_text()
+    assert "原消息" not in raw and "回复正文" not in raw
+    path.write_text("{")
+    assert (await attempt()).status == "failed"
+    assert path.read_text() == "{"
+
+
+def test_pruned_pending_ids_are_never_claimed_again(tmp_path):
+    with core.edit_group_reply_state(tmp_path, "x", CHAT) as state:
+        for number in range(1, 600):
+            assert core._record_pending(state, number) is None
+    with core.edit_group_reply_state(tmp_path, "x", CHAT) as state:
+        assert len(state["handled"]) == 500
+        assert core._record_pending(state, 1)
+        assert core._record_pending(state, 599)
+
+
+def test_private_rpc_scope_does_not_leak_to_other_calls():
+    assert not _PRIVATE_RPC_ACTIVE.get()
+    with private_rpc_scope():
+        assert _PRIVATE_RPC_ACTIVE.get()
+    assert not _PRIVATE_RPC_ACTIVE.get()
+
+
+def test_private_rpc_redacts_outbound_and_later_response(caplog):
+    from pyrogram.raw.core import Message
+
+    from tg_signer.compat import Session, raw
+
+    logger = logging.getLogger(Session.__module__)
+    with caplog.at_level(logging.DEBUG, logger=logger.name):
+        with private_rpc_scope():
+            logger.debug(
+                "Sent: %s",
+                Message(
+                    raw.functions.messages.SendMessage(
+                        peer=raw.types.InputPeerSelf(),
+                        message="回复原文",
+                        random_id=991,
+                    ),
+                    991,
+                    0,
+                    0,
+                ),
+            )
+        logger.debug(
+            "Received: %s",
+            Message(
+                raw.types.RpcResult(
+                    req_msg_id=991,
+                    result=raw.types.Message(
+                        id=1,
+                        peer_id=raw.types.PeerChat(chat_id=123),
+                        date=0,
+                        message="私群原文",
+                    ),
+                ),
+                992,
+                0,
+                0,
+            ),
+        )
+        logger.debug("其他调试日志")
+    assert "其他调试日志" in caplog.text
+    assert "私群原文" not in caplog.text
+    assert "回复原文" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_cannot_post_from_private_or_empty_history():
+    msg = message(1, "原文")
+    msg.chat.type = ChatType.PRIVATE
+    ai = SimpleNamespace(choose_group_reply=AsyncMock())
+    result = await core.run_ai_group_reply(client([msg]), CHAT, ai_tools=ai)
+    assert result.status == "skipped"
+    msg.chat.type = ChatType.GROUP
+    msg.text = None
+    result = await core.run_ai_group_reply(client([msg]), CHAT, ai_tools=ai)
+    assert result.status == "skipped" and "没有可回复" in result.reason
+    ai.choose_group_reply.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_unconfirmed_node_never_sees_content(monkeypatch):
+    ai = ai_tools.AITools(
+        {
+            "api_key": "fake",
+            "model": "example",
+            "fallback_providers": [
+                {"api_key": "fake-other", "base_url": "https://unapproved.invalid"},
+            ],
+        }
+    )
+    call = AsyncMock(side_effect=TimeoutError("群内隐私"))
+    monkeypatch.setattr(AIProviderManager, "_call_single_provider", call)
+    result = await core.run_ai_group_reply(
+        client([message(1, "群内隐私")]), CHAT, ai_tools=ai
+    )
+    assert result.status == "failed" and "超时" in result.reason
+    call.assert_awaited_once()
+    assert call.await_args.args[0].api_key == "fake"
+
+
+@pytest.mark.asyncio
+async def test_state_isolation_during_send(tmp_path):
+    ai = SimpleNamespace(choose_group_reply=AsyncMock(return_value=(1, "回答")))
+    send = AsyncMock(return_value=SimpleNamespace(id=43))
+
+    async def attempt(account, group):
+        msg = message(42, "原文")
+        msg.chat.id = group
+        return await core.run_ai_group_reply(
+            client([msg]),
+            group,
+            ai_tools=ai,
+            send=send,
+            workdir=tmp_path,
+            account_name=account,
+        )
+
+    for key in [("one", CHAT), ("two", CHAT), ("one", CHAT - 1)]:
+        assert (await attempt(*key)).status == "sent"
+        assert (await attempt(*key)).status == "skipped"
+    assert send.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_same_provider_parameter_downgrade_and_truncated_output(monkeypatch):
+    from tg_signer.ai_failover import AIProviderResponseError
+
+    ai = ai_tools.AITools({"api_key": "fake", "model": "test-model"})
+    success = {"message": {"content": '{"candidate":1,"reply":"你好"}'}}
+    call = AsyncMock(
+        side_effect=[
+            AIProviderResponseError("HTTP 400: unsupported response_format"),
+            {"choices": [success]},
+            {"choices": [{**success, "finish_reason": "length"}]},
+        ]
+    )
+    monkeypatch.setattr(AIProviderManager, "_call_single_provider", call)
+    assert await ai.choose_group_reply(["早上好"]) == (1, "你好")
+    assert call.await_args_list[0].args[0] is call.await_args_list[1].args[0]
+    assert call.await_args_list[0].args[1] != call.await_args_list[1].args[1]
+    with pytest.raises(ai_tools.GroupReplyOutputError):
+        await ai.choose_group_reply(["早上好"])
+
+
+def test_confirmation_uses_normalized_endpoint_not_api_key():
+    original = {
+        "provider": "openai",
+        "base_url": "https://EXAMPLE.test:443/v1/",
+        "api_key": "old",
+    }
+    confirmation = {
+        "confirmed_chat_id": CHAT,
+        "confirmed_provider": "openai",
+        "confirmed_model": ai_tools.DEFAULT_MODEL,
+        "confirmed_endpoint_fingerprint": ai_tools.ai_endpoint_fingerprint(original),
+    }
+    assert core.confirmation_matches(original, CHAT, **confirmation)
+    changed = {**original, "base_url": "https://example.test/v1", "api_key": "new"}
+    assert core.confirmation_matches(changed, CHAT, **confirmation)
+    assert not core.confirmation_matches(
+        {**changed, "base_url": "https://example.test/v2"}, CHAT, **confirmation
+    )
+    assert not core.confirmation_matches(
+        {**changed, "base_url": "https://other.test/v1"}, CHAT, **confirmation
+    )
+    assert not core.confirmation_matches(
+        {**original, "base_url": ""}, CHAT, **confirmation
+    )
+
+
+def test_cloudflare_confirmation_uses_computed_account_url():
+    account_id = "ab" * 16
+    config = {
+        "provider": "cloudflare",
+        "api_key": "fake",
+        "cloudflare_account_id": account_id,
+        "model": "@cf/example",
+    }
+    explicit = {
+        "base_url": f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/",
+        "model": config["model"],
+    }
+    assert ai_tools.AITools(config).base_url == explicit["base_url"].rstrip("/")
+    confirmation = {
+        "confirmed_provider": "cloudflare",
+        "confirmed_model": config["model"],
+        "confirmed_chat_id": CHAT,
+        "confirmed_endpoint_fingerprint": ai_tools.ai_endpoint_fingerprint(explicit),
+    }
+    assert core.confirmation_matches(config, CHAT, **confirmation)
+    assert not core.confirmation_matches(
+        {**config, "cloudflare_account_id": "ba" * 16}, CHAT, **confirmation
+    )
+
+
+@pytest.mark.parametrize(
+    ("provider", "endpoint"),
+    [
+        ("openai", "https://api.openai.com/v1"),
+        ("anthropic", "https://api.anthropic.com/v1"),
+        ("gemini", "https://generativelanguage.googleapis.com/v1beta"),
+    ],
+)
+def test_default_endpoint_matches_explicit_provider_endpoint(provider, endpoint):
+    original = {"provider": provider}
+    assert ai_tools.resolve_ai_endpoint(original)[2] == endpoint
+    assert ai_tools.ai_endpoint_fingerprint(
+        original
+    ) == ai_tools.ai_endpoint_fingerprint({**original, "base_url": endpoint + "/"})
+
+
+@pytest.mark.parametrize("provider", ["openai", "cloudflare"])
+@pytest.mark.parametrize("query", ["", "?tenant=original"])
+def test_confirmation_binds_endpoint_query(provider, query):
+    config = {
+        "provider": provider,
+        "model": "test-model",
+        "api_key": "fake",
+        "base_url": "https://EXAMPLE.test/v1/" + query,
+    }
+    confirmation = {
+        "confirmed_provider": provider,
+        "confirmed_model": config["model"],
+        "confirmed_chat_id": CHAT,
+        "confirmed_endpoint_fingerprint": ai_tools.ai_endpoint_fingerprint(config),
+    }
+    assert core.confirmation_matches(config, CHAT, **confirmation)
+    assert core.confirmation_matches(
+        {**config, "base_url": "https://example.test/v1" + query}, CHAT, **confirmation
+    )
+    assert not core.confirmation_matches(
+        {**config, "base_url": "https://example.test/v1?tenant=other"},
+        CHAT,
+        **confirmation,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["openai", "cloudflare"])
+async def test_group_reply_uses_validated_endpoint_with_query(monkeypatch, provider):
+    monkeypatch.setattr("socket.getaddrinfo", lambda *args, **kwargs: [])
+    ai = ai_tools.AITools(
+        {
+            "api_key": "fake",
+            "provider": provider,
+            "model": "test-model",
+            "base_url": "https://EXAMPLE.test/v1/?tenant=original",
+        }
+    )
+    content = '{"candidate":1,"reply":"好的"}'
+    if provider == "cloudflare":
+        expected_path = "/v1/ai/run/test-model"
+        body = {"result": {"response": content}}
+    else:
+        expected_path = "/v1/chat/completions"
+        body = {"choices": [{"message": {"content": content}}]}
+    expected = f"https://example.test{expected_path}?tenant=original"
+    post = AsyncMock(
+        return_value=httpx.Response(
+            200, request=httpx.Request("POST", expected), json=body
+        )
+    )
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    assert await ai.choose_group_reply(["大家好"]) == (1, "好的")
+    post.assert_awaited_once()
+    assert post.await_args.args[0] == expected

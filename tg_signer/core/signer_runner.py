@@ -933,6 +933,7 @@ class SignerRunnerMixin:
                     execution_status="aborted" if is_account_err else "failed",
                     business_status="failed"
                     if is_account_err
+                    or getattr(exc, "failure_code", None) == "ai_group_reply_failed"
                     or str(getattr(exc, "failure_code", "")).startswith("join_chat_")
                     else ("unknown" if unknown else "failed"),
                     failure_category=failure_category,
@@ -1322,7 +1323,7 @@ class SignerRunnerMixin:
             await self.login(num_of_dialogs, print_chat=True)
 
         config = self.load_config(self.cfg_cls)
-        if config.requires_ai:
+        if any(chat.requires_ai_setup for chat in config.chats):
             self.ensure_ai_cfg()
         if not config.chats:
             raise RuntimeError("任务没有配置任何会话")
@@ -1525,6 +1526,9 @@ class SignerRunnerMixin:
         if not chats:
             self.log("忽略意料之外的聊天", level="WARNING")
             return
+        private_chat = any(
+            isinstance(chat, SignChatV3) and chat.has_ai_group_reply for chat in chats
+        )
         message_thread_id = getattr(message, "message_thread_id", None) or getattr(
             message, "reply_to_top_message_id", None
         )
@@ -1555,7 +1559,7 @@ class SignerRunnerMixin:
         )
         # 自己发出的消息（outgoing）不是机器人回复，不能覆盖 last_received_text
         is_outgoing_msg = bool(getattr(message, "outgoing", False))
-        if msg_text and not is_outgoing_msg:
+        if msg_text and not is_outgoing_msg and not private_chat:
             if message_thread_id is None or has_unthreaded_chat:
                 self.context.last_received_text = str(msg_text)
             if message_thread_id is not None:
@@ -1892,7 +1896,7 @@ class SignerRunnerMixin:
                         self.log(
                             f"PulseFlow (v4) 执行成功：共推进 {steps} 个节点，耗时 {dur:.1f}ms"
                         )
-                        if ctx.last_output:
+                        if ctx.last_output and not chat.has_ai_group_reply:
                             scope_key = chat_scope_key(
                                 chat.chat_id, chat.message_thread_id
                             )
@@ -1962,6 +1966,8 @@ class SignerRunnerMixin:
                             ).strip()
                         else:
                             received_text = ctx.last_output
+                        if chat.has_ai_group_reply:
+                            received_text = ""
                         if chat.message_thread_id is None:
                             self.context.last_received_text = received_text
                         else:
@@ -2009,7 +2015,9 @@ class SignerRunnerMixin:
                             last_error.non_retryable = True
                     if gateway_retried:
                         last_error.gateway_retried = True
-                    if str(failure_code).startswith("join_chat_"):
+                    if failure_code == "ai_group_reply_failed" or str(
+                        failure_code
+                    ).startswith("join_chat_"):
                         last_error.failure_code = failure_code
                     if failure_cat:
                         last_error.failure_category = failure_cat

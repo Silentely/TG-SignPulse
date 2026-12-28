@@ -185,7 +185,8 @@ class SupportAction(int, Enum):
     KEYWORD_NOTIFY = 8  # Listen for keywords
     JOIN_CHAT = 10
     REPLY_BY_POETRY = 11  # AI 诗词填空
-    CUSTOM_PLUGIN = 99  # 自定义插件动作（12-98 预留给未来官方通用动作）
+    AI_GROUP_REPLY = 12
+    CUSTOM_PLUGIN = 99  # 自定义插件动作（13-98 预留给未来官方通用动作）
 
     @property
     def desc(self):
@@ -200,6 +201,7 @@ class SupportAction(int, Enum):
             SupportAction.KEYWORD_NOTIFY: "关键词监听",
             SupportAction.JOIN_CHAT: "加入群组或频道",
             SupportAction.REPLY_BY_POETRY: "AI 诗词填空",
+            SupportAction.AI_GROUP_REPLY: "AI 群聊回复",
             SupportAction.CUSTOM_PLUGIN: "自定义插件",
         }[self]
 
@@ -328,6 +330,26 @@ class ReplyByPoetryAction(SignAction):
     reply_mode: Literal["auto", "text", "button"] = "auto"
 
 
+class AiGroupReplyAction(SignAction):
+    action: Literal[SupportAction.AI_GROUP_REPLY] = SupportAction.AI_GROUP_REPLY
+    reply_requirement: Optional[str] = Field(None, max_length=500, repr=False)
+    remind_after_days: Optional[int] = Field(None, ge=1, le=365)
+    confirmed_provider: Optional[str] = None
+    confirmed_model: Optional[str] = None
+    confirmed_endpoint_fingerprint: Optional[str] = None
+    confirmed_chat_id: Optional[int] = None
+
+    @validator("reply_requirement", pre=True)
+    def _normalize_reply_requirement(cls, value):
+        return (value.strip() or None) if isinstance(value, str) else value
+
+    @validator("remind_after_days", "confirmed_chat_id", pre=True)
+    def _validate_group_reply_integer(cls, value):
+        if value is not None and type(value) is not int:
+            raise ValueError("必须为整数")
+        return value
+
+
 class ReplyByCalculationProblemAction(SignAction):
     action: Literal[SupportAction.REPLY_BY_CALCULATION_PROBLEM] = (
         SupportAction.REPLY_BY_CALCULATION_PROBLEM
@@ -418,6 +440,7 @@ ActionT: TypeAlias = Union[
     KeywordNotifyAction,
     JoinChatAction,
     ReplyByPoetryAction,
+    AiGroupReplyAction,
     PluginAction,
 ]
 
@@ -704,6 +727,7 @@ ACTION_MODEL_MAP: Dict[SupportAction, Type[SignAction]] = {
     SupportAction.KEYWORD_NOTIFY: KeywordNotifyAction,
     SupportAction.JOIN_CHAT: JoinChatAction,
     SupportAction.REPLY_BY_POETRY: ReplyByPoetryAction,
+    SupportAction.AI_GROUP_REPLY: AiGroupReplyAction,
     SupportAction.CUSTOM_PLUGIN: PluginAction,
 }
 
@@ -903,6 +927,11 @@ class SignChatV3(BaseJSONConfig):
 
     @property
     def requires_ai(self) -> bool:
+        return self.requires_ai_setup or self.has_ai_group_reply
+
+    @property
+    def requires_ai_setup(self) -> bool:
+        """动作是否使用旧版运行前 AI 配置流程。"""
         ai_actions = {
             SupportAction.CHOOSE_OPTION_BY_IMAGE,
             SupportAction.REPLY_BY_CALCULATION_PROBLEM,
@@ -910,40 +939,53 @@ class SignChatV3(BaseJSONConfig):
             SupportAction.CLICK_BUTTON_BY_CALCULATION_PROBLEM,
             SupportAction.REPLY_BY_POETRY,
         }
-        ai_action_vals = {a.value for a in ai_actions}
-        ai_action_names = {a.name for a in ai_actions}
+        return self._has_action_types(ai_actions)
 
-        def _is_ai(action_val: Any) -> bool:
-            if (
-                action_val in ai_actions
-                or action_val in ai_action_vals
-                or action_val in ai_action_names
-            ):
-                return True
+    @property
+    def has_ai_group_reply(self) -> bool:
+        return self._has_action_types({SupportAction.AI_GROUP_REPLY})
+
+    def _has_action_types(self, types: set[SupportAction]) -> bool:
+        action_values = {action.value for action in types}
+        action_names = {action.name for action in types}
+
+        def matches(action: Any) -> bool:
             try:
-                return int(action_val) in ai_action_vals
+                return (
+                    str(action).strip().upper() in action_names
+                    or int(action) in action_values
+                )
             except (ValueError, TypeError):
                 return False
 
         if self.steps is not None:
             for s in self.steps:
-                if _is_ai(getattr(s, "action_type", None)):
+                if matches(getattr(s, "action_type", None)):
                     return True
                 sub = getattr(s, "subflow_graph", None)
-                if isinstance(sub, dict) and self._graph_has_ai(sub, _is_ai, set()):
+                if isinstance(sub, dict) and self._graph_has_action_type(
+                    sub, matches, set()
+                ):
+                    return True
+                if any(
+                    self._graph_has_action_type(branch, matches, set())
+                    for branch in getattr(s, "branches", None) or ()
+                ):
                     return True
             return False
 
         if self.actions is not None:
-            return any(_is_ai(action.action) for action in self.actions)
+            return any(matches(action.action) for action in self.actions)
 
         if self.flow_graph is not None:
-            return self._graph_has_ai(self.flow_graph, _is_ai, set())
+            return self._graph_has_action_type(self.flow_graph, matches, set())
 
         return False
 
     @classmethod
-    def _graph_has_ai(cls, graph_dict: Dict[str, Any], is_ai_fn, visited: set) -> bool:
+    def _graph_has_action_type(
+        cls, graph_dict: Dict[str, Any], matches, visited: set
+    ) -> bool:
         if not isinstance(graph_dict, dict):
             return False
         gid = id(graph_dict)
@@ -960,10 +1002,18 @@ class SignChatV3(BaseJSONConfig):
             if not isinstance(node, dict):
                 continue
             act = node.get("action_type") or node.get("action")
-            if is_ai_fn(act):
+            if matches(act):
                 return True
             sub = node.get("subflow_graph")
-            if isinstance(sub, dict) and cls._graph_has_ai(sub, is_ai_fn, visited):
+            if isinstance(sub, dict) and cls._graph_has_action_type(
+                sub, matches, visited
+            ):
+                return True
+            branches = node.get("branches")
+            if isinstance(branches, (list, tuple)) and any(
+                cls._graph_has_action_type(branch, matches, visited)
+                for branch in branches
+            ):
                 return True
         return False
 

@@ -424,6 +424,8 @@ def rename_account_entry(old_account_name: str, new_account_name: str) -> None:
 
     if not isinstance(entry, dict):
         entry = {}
+    # 保留老账号已使用的存储标识，改名后仍沿用群聊去重和活跃记录。
+    entry.setdefault("storage_id", old_account_name)
     entry["updated_at"] = utc_now_iso()
     accounts[new_account_name] = entry
     _save_account_store(data)

@@ -1374,6 +1374,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sign-tasks/ai-group-reply/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Ai Group Reply */
+        post: operations["preview_ai_group_reply_api_sign_tasks_ai_group_reply_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sign-tasks/ai-group-reply/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Ai Group Reply Status */
+        get: operations["get_ai_group_reply_status_api_sign_tasks_ai_group_reply_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/debug-sessions": {
         parameters: {
             query?: never;
@@ -3599,6 +3633,11 @@ export interface components {
         };
         /** AIConfigResponse */
         AIConfigResponse: {
+            /**
+             * Endpoint Fingerprint
+             * @default
+             */
+            endpoint_fingerprint: string;
             /** Has Config */
             has_config: boolean;
             /** Base Url */
@@ -4052,6 +4091,57 @@ export interface components {
         ActiveRunsResponse: {
             /** Runs */
             runs?: components["schemas"]["ActiveRunSummary"][];
+        };
+        /** AiGroupReplyPreviewRequest */
+        AiGroupReplyPreviewRequest: {
+            /** Account Name */
+            account_name: string;
+            /** Chat Id */
+            chat_id: number;
+            /** Reply Requirement */
+            reply_requirement?: string;
+            /** Confirmed Provider */
+            confirmed_provider?: string;
+            /** Confirmed Model */
+            confirmed_model?: string;
+            /** Confirmed Endpoint Fingerprint */
+            confirmed_endpoint_fingerprint?: string;
+            /** Confirmed Chat Id */
+            confirmed_chat_id?: number;
+        };
+        /** AiGroupReplyPreviewResponse */
+        AiGroupReplyPreviewResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "skipped" | "failed";
+            /** Reason */
+            reason: string;
+            /** Quote Message Id */
+            quote_message_id?: number;
+            /** Quote Text */
+            quote_text?: string;
+            /** Reply Text */
+            reply_text?: string;
+            /**
+             * Candidates Count
+             * @default 0
+             */
+            candidates_count: number;
+        };
+        /** AiGroupReplyStatusResponse */
+        AiGroupReplyStatusResponse: {
+            /** Account Name */
+            account_name: string;
+            /** Chat Id */
+            chat_id: number;
+            /** Last Success At */
+            last_success_at?: string;
+            /** Last Success Message Id */
+            last_success_message_id?: number;
+            /** Handled Count */
+            handled_count: number;
         };
         /** AuditPluginRequest */
         AuditPluginRequest: {
@@ -10372,6 +10462,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_ai_group_reply_api_sign_tasks_ai_group_reply_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiGroupReplyPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiGroupReplyPreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_ai_group_reply_status_api_sign_tasks_ai_group_reply_status_get: {
+        parameters: {
+            query: {
+                account_name: string;
+                chat_id: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiGroupReplyStatusResponse"];
                 };
             };
             /** @description Validation Error */

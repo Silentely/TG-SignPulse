@@ -657,6 +657,14 @@ def test_graph_actions_materialize_to_registered_models(name, kind):
         SupportAction.SEND_DICE: {"dice": "🎲"},
         SupportAction.CLICK_KEYBOARD_BY_TEXT: {"text": "签到"},
         SupportAction.KEYWORD_NOTIFY: {"keywords": ["签到"]},
+        SupportAction.AI_GROUP_REPLY: {
+            "reply_requirement": "只回答技术问题",
+            "confirmed_chat_id": 123,
+            "confirmed_provider": "openai",
+            "confirmed_model": "model",
+            "confirmed_endpoint_fingerprint": "a" * 32,
+            "remind_after_days": 25,
+        },
         SupportAction.JOIN_CHAT: {"chat": "@example_group"},
         SupportAction.CUSTOM_PLUGIN: {"plugin_name": "example"},
     }.get(kind, {"ai_prompt": "{{ vars.prompt }}"})

@@ -60,37 +60,60 @@ def _iter_chat_actions(task_config: Optional[Dict[str, Any]]):
     for chat in chats:
         if not isinstance(chat, dict):
             continue
-        actions = chat.get("actions")
-        if isinstance(actions, (list, tuple)):
-            for action in actions:
-                if isinstance(action, dict) or hasattr(action, "action"):
-                    yield action
+        yield from iter_chat_actions(chat, visited)
 
-        steps = chat.get("steps")
-        if isinstance(steps, (list, tuple)):
-            for step in steps:
-                if not isinstance(step, dict):
-                    continue
-                config = step.get("config")
-                config = config if isinstance(config, dict) else {}
-                item = {
-                    "action": step.get("action_type"),
-                    "mode": config.get("mode"),
-                    "node_type": step.get("node_type"),
-                }
-                yield item
-                subflow = step.get("subflow_graph")
-                if isinstance(subflow, dict):
-                    yield from _iter_graph_items(subflow, visited)
-                branches = step.get("branches")
-                if isinstance(branches, (list, tuple)):
-                    for b in branches:
-                        if isinstance(b, dict):
-                            yield from _iter_graph_items(b, visited)
 
-        flow_graph = chat.get("flow_graph")
-        if isinstance(flow_graph, dict):
-            yield from _iter_graph_items(flow_graph, visited)
+def iter_chat_actions(chat: Dict[str, Any], visited: Optional[set] = None):
+    """遍历单个目标聊天的动作、步骤和执行图节点。"""
+    if visited is None:
+        visited = set()
+    actions = chat.get("actions")
+    if isinstance(actions, (list, tuple)):
+        for action in actions:
+            if isinstance(action, dict) or hasattr(action, "action"):
+                yield action
+
+    steps = chat.get("steps")
+    if isinstance(steps, (list, tuple)):
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            config = step.get("config")
+            config = config if isinstance(config, dict) else {}
+            yield {
+                "action": step.get("action_type"),
+                "mode": config.get("mode"),
+                "node_type": step.get("node_type"),
+                "config": config,
+                "params": step.get("params"),
+            }
+            yield from _iter_graph_items(step.get("subflow_graph"), visited)
+            branches = step.get("branches")
+            if isinstance(branches, (list, tuple)):
+                for branch in branches:
+                    yield from _iter_graph_items(branch, visited)
+
+    yield from _iter_graph_items(chat.get("flow_graph"), visited)
+
+
+def iter_group_reply_actions(chat: Dict[str, Any]):
+    """遍历目标聊天的 AI 群聊回复动作。"""
+    from tg_signer.config import SupportAction
+
+    kind = SupportAction.AI_GROUP_REPLY
+    for item in iter_chat_actions(chat):
+        value = (
+            item.get("action_type") or item.get("action")
+            if isinstance(item, dict)
+            else getattr(item, "action", None)
+        )
+        if value == kind or str(value).strip().upper() in (kind.name, str(kind.value)):
+            yield item
+
+
+def chat_has_group_reply(chat: Dict[str, Any]) -> bool:
+    """群聊回复群的历史不能用作签到回执。"""
+    return next(iter_group_reply_actions(chat), None) is not None
 
 
 def task_requires_updates(task_config: Optional[Dict[str, Any]]) -> bool:

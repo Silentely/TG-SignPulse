@@ -21,6 +21,7 @@ from tg_signer.compat import (
 )
 from tg_signer.config import (
     ActionT,
+    AiGroupReplyAction,
     ChooseOptionByImageAction,
     ClickButtonByCalculationProblemAction,
     ClickKeyboardByTextAction,
@@ -109,6 +110,8 @@ class SignerMatchersMixin:
         return value
 
     def _describe_chat_run(self, chat: SignChatV3) -> str:
+        if isinstance(chat, SignChatV3) and chat.has_ai_group_reply:
+            return "开始执行含 AI 群聊回复的任务对象"
         parts = [f"开始执行任务对象: Chat ID={chat.chat_id}"]
         if chat.message_thread_id is not None:
             parts.append(f"话题ID={chat.message_thread_id}")
@@ -137,7 +140,7 @@ class SignerMatchersMixin:
             return "识图后发送文本"
         if isinstance(action, ClickButtonByCalculationProblemAction):
             return "计算答案后点击按钮"
-        if isinstance(action, JoinChatAction):
+        if isinstance(action, (AiGroupReplyAction, JoinChatAction)):
             return action.action.desc
         if isinstance(action, KeywordNotifyAction):
             keywords = ", ".join(
@@ -215,6 +218,12 @@ class SignerMatchersMixin:
 
     def _summarize_target_message(self, message: Optional[Message]) -> str:
         if message is None:
+            return ""
+        chat_id = getattr(getattr(message, "chat", None), "id", None)
+        chats = getattr(self.context, "sign_chats", {}).get(chat_id, ())
+        if any(
+            isinstance(chat, SignChatV3) and chat.has_ai_group_reply for chat in chats
+        ):
             return ""
 
         parts: list[str] = []

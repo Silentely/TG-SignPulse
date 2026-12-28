@@ -1040,7 +1040,7 @@ async def send_apprise_notification(
     return {"sent": sent, "failed": failed, "skipped": skipped, "errors": errors}
 
 
-async def _send_apprise_channel(urls_text: str, title: str, text: str) -> None:
+async def _send_apprise_channel(urls_text: str, title: str, text: str) -> bool:
     """矩阵分发层的 Apprise 适配器：记录告警但不抛异常，确保其余渠道继续执行。"""
     result = await send_apprise_notification(urls_text, title, text)
     if result.get("errors"):
@@ -1052,6 +1052,8 @@ async def _send_apprise_channel(urls_text: str, title: str, text: str) -> None:
             "; ".join(result["errors"][:5]),
         )
 
+    return bool(result.get("sent"))
+
 
 async def dispatch_matrix_notification(
     settings: Dict[str, Any],
@@ -1060,14 +1062,15 @@ async def dispatch_matrix_notification(
     fields: list[tuple[str, str]],
     footer: str = "",
     channel_ids: Optional[list[str]] = None,
-) -> None:
+) -> bool:
     """统一向外部 Webhook 矩阵(企业微信、飞书、钉钉、Discord、Apprise)分发通知。
 
     ``channel_ids`` 为 None 时保持原行为(向所有已配置的渠道发送);
-    传入列表时只发送任务选中的渠道,缺失或未知的渠道记日志后跳过,绝不整体失败。
+    传入列表时只发送任务选中的渠道,缺失或未知的渠道记日志后跳过。
+    至少一个渠道成功分发时返回 True，供按周期去重的通知记录本次结果。
     """
     if is_in_quiet_hours(settings):
-        return
+        return False
 
     from backend.services.notification_channels import (
         NOTIFY_CHANNELS,
@@ -1098,6 +1101,7 @@ async def dispatch_matrix_notification(
         selected = normalize_channel_ids(channel_ids)
         strict = True
 
+    delivered = False
     for channel_id in selected:
         channel = NOTIFY_CHANNELS.get(channel_id)
         if channel is None:
@@ -1114,8 +1118,12 @@ async def dispatch_matrix_notification(
                 )
             continue
         try:
-            await senders[channel_id](url, title, body_text)
+            result = await senders[channel_id](url, title, body_text)
+            # 普通 Webhook 发送失败会抛异常，Apprise 则显式返回是否有成功渠道。
+            if result is not False:
+                delivered = True
         except Exception as exc:
             logger.warning(
                 "%s通知发送失败: %s", channel.label, sanitize_push_error(exc)
             )
+    return delivered

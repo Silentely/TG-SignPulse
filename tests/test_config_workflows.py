@@ -15,7 +15,14 @@ from backend.services.config import get_config_service
 
 
 @pytest.fixture
-def config_client(isolated_env):
+def config_client(isolated_env, monkeypatch):
+    for name in (
+        "OPENAI_API_KEY",
+        "OPENAI_BASE_URL",
+        "OPENAI_MODEL",
+        "OPENAI_FALLBACK_PROVIDERS",
+    ):
+        monkeypatch.delenv(name, raising=False)
     app = FastAPI()
     app.include_router(router, prefix="/api/config")
     app.dependency_overrides[get_current_user] = lambda: object()
@@ -263,7 +270,11 @@ def test_ai_config_preserves_redacted_provider_shape(config_client, monkeypatch)
     assert dummy_main_key not in response.text
     assert dummy_fallback_key not in response.text
 
+    from tg_signer.ai_tools import ai_endpoint_fingerprint
+
     settings = response.json()
+    assert settings["endpoint_fingerprint"] == ai_endpoint_fingerprint(config)
+    assert settings["endpoint_fingerprint"] != ai_endpoint_fingerprint(settings)
     assert settings["cloudflare_account_id_masked"] == "aaaa" + "*" * 24 + "bbbb"
     assert settings["base_url"] == "https://example.test/accounts/aaaa****bbbb/ai"
     assert settings["fallback_providers"][0]["base_url"] == settings["base_url"]
@@ -271,6 +282,69 @@ def test_ai_config_preserves_redacted_provider_shape(config_client, monkeypatch)
         settings["fallback_providers"][0]["api_key_masked"] == "vvvv" + "*" * 6 + "vvvv"
     )
     assert settings["fallback_providers"][1]["api_key_masked"] is None
+
+
+@pytest.mark.parametrize("with_disk_config", [False, True])
+def test_ai_config_uses_effective_environment_endpoint(
+    config_client, monkeypatch, tmp_path, with_disk_config
+):
+    from tg_signer.ai_tools import OpenAIConfigManager
+    from tg_signer.core.ai_group_reply import confirmation_matches
+
+    disk_config = {
+        "api_key": "disk-secret",
+        "provider": "cloudflare",
+        "base_url": "https://disk.example/v1",
+        "model": "disk-model",
+    }
+    monkeypatch.setattr(
+        get_config_service(),
+        "get_ai_config",
+        lambda: disk_config if with_disk_config else None,
+    )
+    env_key = "environment-secret-key"
+    monkeypatch.setenv("OPENAI_API_KEY", env_key)
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://env.example/v1?tenant=active")
+    monkeypatch.setenv("OPENAI_MODEL", "environment-model")
+    monkeypatch.setenv(
+        "OPENAI_FALLBACK_PROVIDERS",
+        json.dumps(
+            [{"base_url": "https://fallback.example/v1", "api_key": "shortkey"}]
+        ),
+    )
+    response = config_client.get("/api/config/ai")
+    assert response.status_code == 200
+    settings = response.json()
+    assert settings["has_config"]
+    assert settings["provider"] == "openai"
+    assert settings["model"] == "environment-model"
+    assert settings["base_url"] == "https://env.example/v1?tenant=active"
+    assert settings["api_key_masked"] == "envi" + "*" * (len(env_key) - 8) + "-key"
+    assert env_key not in response.text
+    assert "shortkey" not in response.text
+    assert settings["fallback_providers"][0]["api_key_masked"] == "****"
+    assert "disk-secret" not in response.text
+    assert confirmation_matches(
+        OpenAIConfigManager(tmp_path).load_config(),
+        -100123,
+        confirmed_provider=settings["provider"],
+        confirmed_model=settings["model"],
+        confirmed_endpoint_fingerprint=settings["endpoint_fingerprint"],
+        confirmed_chat_id=-100123,
+    )
+
+
+def test_ai_config_reports_effective_defaults(config_client, monkeypatch):
+    from tg_signer.ai_tools import DEFAULT_MODEL, ai_endpoint_fingerprint
+
+    monkeypatch.setattr(
+        get_config_service(), "get_ai_config", lambda: {"api_key": "disk-secret"}
+    )
+    settings = config_client.get("/api/config/ai").json()
+    assert settings["provider"] == "openai"
+    assert settings["model"] == DEFAULT_MODEL
+    assert settings["base_url"] == "https://api.openai.com/v1"
+    assert settings["endpoint_fingerprint"] == ai_endpoint_fingerprint(settings)
 
 
 def test_telegram_panel_keeps_saved_hash_and_masks_it_on_read(config_client):

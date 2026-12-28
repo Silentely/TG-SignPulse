@@ -16,6 +16,7 @@ from typing import Any, Optional
 from tg_signer.compat import ChatType
 from tg_signer.config import (
     ACTION_MODEL_MAP,
+    AiGroupReplyAction,
     ClickKeyboardByTextAction,
     JoinChatAction,
     PluginAction,
@@ -463,7 +464,9 @@ class TelegramNodeExecutor:
             if already_satisfied:
                 runner_context._action_already_satisfied = False
             elif res is not False:
-                self.compat.mark_side_effect_started()
+                # 群聊回复的跳过也是 True，只有发送回调会标记实际副作用。
+                if not isinstance(exec_action, AiGroupReplyAction):
+                    self.compat.mark_side_effect_started()
                 msg_id = getattr(res, "id", None)
                 if msg_id:
                     context.system["last_sent_message_id"] = msg_id

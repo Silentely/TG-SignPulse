@@ -116,8 +116,12 @@ def normalize_ai_base_url(url: Optional[str]) -> str:
             userinfo = f"{userinfo}:{parsed.password}"
         netloc = f"{userinfo}@{netloc}"
     path = parsed.path.rstrip("/")
-    normalized = urlunparse((scheme, netloc, path, "", "", ""))
-    return normalized.rstrip("/")
+    return urlunparse((scheme, netloc, path, parsed.params, parsed.query, ""))
+
+
+def append_ai_endpoint_path(base_url: str, suffix: str) -> str:
+    parsed = urlparse(base_url)
+    return urlunparse(parsed._replace(path=parsed.path.rstrip("/") + suffix))
 
 
 def _is_blocked_ip(
@@ -331,8 +335,12 @@ def build_openai_responses_request(
     payload: Dict[str, Any],
     user_agent: str = "TG-SignPulse",
 ) -> Tuple[str, Dict[str, str], Dict[str, Any]]:
-    base = (base_url or DEFAULT_PROVIDER_BASE_URLS["openai_responses"]).rstrip("/")
-    url = base if base.endswith("/responses") else f"{base}/responses"
+    base = base_url or DEFAULT_PROVIDER_BASE_URLS["openai_responses"]
+    url = (
+        base
+        if urlparse(base).path.rstrip("/").endswith("/responses")
+        else append_ai_endpoint_path(base, "/responses")
+    )
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
@@ -465,14 +473,14 @@ def build_anthropic_request(
     payload: Dict[str, Any],
     user_agent: str = "TG-SignPulse",
 ) -> Tuple[str, Dict[str, str], Dict[str, Any]]:
-    base = (base_url or DEFAULT_PROVIDER_BASE_URLS["anthropic"]).rstrip("/")
+    base = base_url or DEFAULT_PROVIDER_BASE_URLS["anthropic"]
     parsed = urlparse(base)
-    if base.endswith("/messages"):
+    if parsed.path.rstrip("/").endswith("/messages"):
         url = base
     elif parsed.path.rstrip("/") in {"", "/"}:
-        url = f"{base}/v1/messages"
+        url = append_ai_endpoint_path(base, "/v1/messages")
     else:
-        url = f"{base}/messages"
+        url = append_ai_endpoint_path(base, "/messages")
 
     headers = {
         "x-api-key": api_key,
@@ -599,14 +607,14 @@ def build_gemini_request(
     payload: Dict[str, Any],
     user_agent: str = "TG-SignPulse",
 ) -> Tuple[str, Dict[str, str], Dict[str, Any]]:
-    base = (base_url or DEFAULT_PROVIDER_BASE_URLS["gemini"]).rstrip("/")
+    base = base_url or DEFAULT_PROVIDER_BASE_URLS["gemini"]
     target_model = (model or payload.get("model") or "").strip()
     if target_model.startswith("models/"):
         target_model = target_model[len("models/") :]
-    if ":generateContent" in base:
+    if ":generateContent" in urlparse(base).path:
         url = base
     else:
-        url = f"{base}/models/{target_model}:generateContent"
+        url = append_ai_endpoint_path(base, f"/models/{target_model}:generateContent")
 
     headers = {
         "x-goog-api-key": api_key,

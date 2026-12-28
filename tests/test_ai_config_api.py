@@ -23,6 +23,7 @@ from tg_signer.ai_failover import AIProviderManager
 
 @pytest.fixture
 def cfg_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ConfigService:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setenv("APP_DATA_DIR", str(tmp_path))
     svc = ConfigService()
     svc._workdir = tmp_path

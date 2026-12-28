@@ -160,6 +160,7 @@ class TestAccountStoreCRUD:
         data = json.loads(path.read_text(encoding="utf-8"))
         assert "old" not in data["accounts"]
         assert data["accounts"]["new"]["x"] == 1
+        assert tg_session.get_account_storage_id("new") == "old"
         assert "updated_at" in data["accounts"]["new"]
 
     def test_rename_same_name_is_noop(self, tmp_path, monkeypatch):

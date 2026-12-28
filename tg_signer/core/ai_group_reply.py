@@ -1,0 +1,513 @@
+"""签到 AI 群聊回复的读取、校验和发送去重。"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import re
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Literal
+from unicodedata import category, normalize
+
+from filelock import FileLock
+
+from tg_signer.ai_tools import (
+    GroupReplyOutputError,
+    ai_endpoint_fingerprint,
+    resolve_ai_endpoint,
+)
+from tg_signer.atomic_io import ensure_private_dir, path_write_lock, write_json_atomic
+from tg_signer.compat import ChatType, errors
+from tg_signer.core.gateway.rate_limit import FloodWaitActiveError
+from tg_signer.core.gateway.runtime import (
+    get_gateway_runtime,
+    is_bindable_client,
+    is_gateway_enabled,
+)
+from tg_signer.core.kurigram_compat import managed_rpc_scope, private_rpc_scope
+from tg_signer.core.operation_receipts import ReplaySideEffectBlockedError
+from tg_signer.utils import read_positive_float_env
+
+HISTORY_LIMIT = 20
+MAX_REPLY_CHARS = 200
+_MAX_HANDLED = 500
+_LINK = re.compile(
+    r"(?i)(?:[a-z][a-z0-9+.-]*://|www\.|mailto:|tel:|tg:)[^\s<>]+"
+    r"|(?:[^\W\d_]{1,63}\.(?:com|net|org|中国|公司|网络|cn|me))(?![a-z0-9-])(?:[/?:#][^\s<>]*)?"
+    r"|(?:t|telegram)[。.]me/[^\s<>]+"
+    r"|(?<![A-Za-z0-9_.])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+"
+    r"(?:[a-z]{2,63}|xn--[a-z0-9-]+)(?![a-z0-9-])(?:[/?:#][^\s<>]*)?"
+    r"|(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)(?:[:/][^\s<>]*)?"
+)
+_EMAIL = re.compile(r"[^\s<>@]+@[^\s<>@]+\.[a-z]{2,}", re.IGNORECASE)
+_MENTION = re.compile(r"@[\w]+")
+_PHONE = re.compile(r"(?<!\d)\+?(?:\(\d{2,4}\)|\d)[\d ().-]{5,}\d(?!\d)")
+# 中文标签可紧接账号；英文缩写须带分隔符，QQ 另支持紧接数字。
+_CONTACT = re.compile(
+    r"(?:"
+    r"(?:微信|扣扣|电报|纸飞机|v信)\s*(?:号|id)?\s*[:：]?\s*"
+    r"|(?<![a-z0-9_])(?:weixin|wechat|vx|wx|qq|whatsapp|telegram|tg|line|instagram|ins)"
+    r"(?:\s*(?:号|id\b)\s*[:：]?\s*|\s*[:：]\s*|\s+)"
+    r")[a-z0-9_][a-z0-9_-]{2,}"
+    r"|(?<![a-z0-9_])qq[0-9]{5,}",
+    re.IGNORECASE | re.ASCII,
+)
+_COMMAND = re.compile(r"(?<![A-Za-z0-9_/])/[A-Za-z][A-Za-z0-9_]{0,31}")
+_PRIVATE_ENTITIES = {
+    "URL",
+    "TEXT_LINK",
+    "EMAIL",
+    "PHONE_NUMBER",
+    "MENTION",
+    "TEXT_MENTION",
+    "BANK_CARD",
+    "BOT_COMMAND",
+}
+
+
+@dataclass(frozen=True)
+class GroupReplyResult:
+    status: Literal["ready", "skipped", "failed", "sent"]
+    reason: str
+    quote_message_id: int | None = None
+    quote_text: str | None = field(default=None, repr=False)
+    reply_text: str | None = field(default=None, repr=False)
+    candidates_count: int = 0
+
+
+@dataclass(frozen=True)
+class Candidate:
+    message_id: int
+    text: str = field(repr=False)
+
+
+def confirmation_matches(
+    config: Mapping[str, Any] | None,
+    chat_id: int,
+    *,
+    confirmed_provider: str | None,
+    confirmed_model: str | None,
+    confirmed_chat_id: int | None,
+    confirmed_endpoint_fingerprint: str | None = None,
+) -> bool:
+    if not config or not config.get("api_key") or not confirmed_endpoint_fingerprint:
+        return False
+    provider, model, _ = resolve_ai_endpoint(config)
+    return (
+        confirmed_provider == provider
+        and confirmed_model == model
+        and confirmed_chat_id == chat_id
+        and confirmed_endpoint_fingerprint == ai_endpoint_fingerprint(config)
+    )
+
+
+def sanitize_text(text: str, entities=()) -> str:
+    # Telegram entity 的 offset/length 以 UTF-16 code unit 计。
+    encoded = text.encode("utf-16-le")
+    spans = (
+        (entity.offset * 2, (entity.offset + entity.length) * 2)
+        for entity in entities or ()
+        if entity.type.name in _PRIVATE_ENTITIES
+    )
+    cursor = 0
+    parts = []
+    for start, end in sorted(spans):
+        if start > cursor:
+            parts.append(encoded[cursor:start].decode("utf-16-le", errors="ignore"))
+        cursor = max(cursor, end)
+    parts.append(encoded[cursor:].decode("utf-16-le", errors="ignore"))
+    cleaned = normalize("NFKC", " ".join(parts))
+    cleaned = "".join(
+        char for char in cleaned if char.isspace() or category(char)[0] != "C"
+    )
+    for pattern in (_EMAIL, _LINK, _MENTION, _CONTACT, _PHONE):
+        cleaned = pattern.sub(" ", cleaned)
+    return cleaned.strip()
+
+
+def _is_own(message) -> bool:
+    return bool(
+        getattr(message, "outgoing", False)
+        or getattr(getattr(message, "from_user", None), "is_self", False)
+    )
+
+
+def _message_text(message) -> str:
+    if (
+        not message
+        or getattr(message, "empty", False)
+        or getattr(message, "service", None)
+    ):
+        return ""
+    sender = getattr(message, "from_user", None)
+    if (
+        _is_own(message)
+        or getattr(sender, "is_bot", False)
+        or getattr(message, "via_bot", None)
+    ):
+        return ""
+    if getattr(message, "text", None):
+        return sanitize_text(message.text, getattr(message, "entities", None))
+    return sanitize_text(
+        getattr(message, "caption", None) or "",
+        getattr(message, "caption_entities", None),
+    )
+
+
+def _is_forum(chat) -> bool:
+    return bool(
+        getattr(chat, "is_forum", False)
+        or getattr(getattr(chat, "type", None), "value", None) == "forum"
+    )
+
+
+async def _read_telegram(app, account_name: str | None, callback):
+    with private_rpc_scope():
+        if account_name is None:
+            return await callback()
+        runtime = get_gateway_runtime()
+        if is_gateway_enabled() and is_bindable_client(app):
+            binding = runtime.binding_for_client(app)
+            if binding is not None:
+                return await binding.execute_read(
+                    callback,
+                    allow_retry=False,
+                    max_attempts=1,
+                )
+        # 预览和未绑定的客户端也使用相同账号的冷却，且只读取一次。
+        with managed_rpc_scope():
+            return await runtime.rate_limiter.execute(
+                account_name,
+                callback,
+                allow_retry=False,
+                max_attempts=1,
+            )
+
+
+async def collect_candidates(
+    app,
+    chat_id: int,
+    thread_id: int | None = None,
+    *,
+    account_name: str | None = None,
+) -> list[Candidate] | GroupReplyResult:
+    if thread_id is not None:
+        return GroupReplyResult("skipped", "首版暂不支持开启话题的群")
+
+    async def read():
+        chat = await app.get_chat(chat_id)
+        if _is_forum(chat):
+            return GroupReplyResult("skipped", "首版暂不支持开启话题的群")
+        if (
+            chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}
+            or getattr(chat, "id", chat_id) != chat_id
+        ):
+            return GroupReplyResult("skipped", "仅支持普通群和未开启话题的超级群")
+        history = []
+        async for message in app.get_chat_history(chat_id, limit=HISTORY_LIMIT):
+            if _is_forum(getattr(message, "chat", None)) or getattr(
+                message, "topic", None
+            ):
+                return GroupReplyResult("skipped", "首版暂不支持开启话题的群")
+            if not history and _is_own(message):
+                return GroupReplyResult("skipped", "最近一条是自己的发言")
+            history.append(message)
+            if len(history) == HISTORY_LIMIT:
+                break
+        candidates = [
+            Candidate(message.id, text)
+            for message in reversed(history)
+            if getattr(getattr(message, "chat", None), "id", chat_id) == chat_id
+            and (text := _message_text(message))
+        ]
+        return candidates or GroupReplyResult("skipped", "没有可回复的消息")
+
+    try:
+        return await _read_telegram(app, account_name, read)
+    except FloodWaitActiveError:
+        return GroupReplyResult("failed", "Telegram 账号正在冷却，无法读取群历史")
+    except Exception:
+        return GroupReplyResult("failed", "无法读取群历史")
+
+
+def validate_reply(reply: str) -> str | None:
+    if not reply.strip() or len(reply) > MAX_REPLY_CHARS:
+        return "回复必须为 1–200 字"
+    if any(char not in "\n\t" and category(char)[0] == "C" for char in reply):
+        return "回复含有控制字符"
+    checked = normalize("NFKC", reply).strip()
+    if checked.startswith("/") or _COMMAND.search(checked):
+        return "回复含有命令"
+    if "@" in checked:
+        return "回复含有 @ 提及或联系方式"
+    if any(pattern.search(checked) for pattern in (_LINK, _CONTACT, _PHONE)):
+        return "回复含有链接或联系方式"
+    return None
+
+
+def _state_path(workdir: Path, account_name: str, chat_id: int) -> Path:
+    # 保留合法中文账号，只有特殊路径段需要单独编码。
+    safe_account = account_name
+    if (
+        account_name in {"", ".", ".."}
+        or any(c in account_name for c in "/\\%\0")
+        or len(account_name.encode()) > 240
+    ):
+        safe_account = "%" + hashlib.sha256(account_name.encode()).hexdigest()
+    return Path(workdir) / "ai_group_reply" / safe_account / f"{int(chat_id)}.json"
+
+
+def _read_state(path: Path, account_name: str, chat_id: int) -> dict:
+    try:
+        with path.open(encoding="utf-8") as stream:
+            state = json.load(stream)
+    except FileNotFoundError:
+        return {
+            "version": 1,
+            "account": account_name,
+            "chat_id": chat_id,
+            "last_success_at": None,
+            "last_success_message_id": None,
+            "handled": {},
+            "reminders": {},
+            "retired_through": 0,
+        }
+    if (
+        not isinstance(state, dict)
+        or state.get("version") != 1
+        or state.get("account") != account_name
+        or state.get("chat_id") != chat_id
+        or not isinstance(state.get("handled"), dict)
+        or not isinstance(state.get("reminders"), dict)
+        or type(state.get("retired_through")) is not int
+        or "last_success_at" not in state
+        or "last_success_message_id" not in state
+    ):
+        raise ValueError("群聊回复状态格式无效")
+    return state
+
+
+def read_group_reply_state(workdir: Path, account_name: str, chat_id: int) -> dict:
+    return _read_state(
+        _state_path(workdir, account_name, chat_id), account_name, chat_id
+    )
+
+
+@contextmanager
+def edit_group_reply_state(
+    workdir: Path,
+    account_name: str,
+    chat_id: int,
+) -> Iterator[dict]:
+    path = _state_path(workdir, account_name, chat_id)
+    ensure_private_dir(path.parent.parent)
+    ensure_private_dir(path.parent)
+    with path_write_lock(path), FileLock(f"{path}.lock", timeout=2.0, mode=0o600):
+        state = _read_state(path, account_name, chat_id)
+        before = json.dumps(state)
+        yield state
+        if json.dumps(state) != before:
+            write_json_atomic(path, state)
+
+
+def _record_pending(state: dict, message_id: int) -> str | None:
+    handled = state["handled"]
+    entry = handled.get(str(message_id))
+    if entry is not None:
+        return (
+            "该消息已回复过"
+            if entry["status"] == "replied"
+            else "该消息已处理或发送结果不明，跳过以防重复"
+        )
+    if message_id <= state["retired_through"]:
+        return "该消息早于去重保留范围，跳过以防重复"
+    handled[str(message_id)] = {
+        "status": "pending",
+        "at": datetime.now(timezone.utc).isoformat(),
+    }
+    if len(handled) > _MAX_HANDLED:
+        # 已裁剪记录仍由消息 ID 水位保护，包括后来因删除消息再次进入历史窗口的旧消息。
+        retired = sorted(handled, key=int)[: len(handled) - _MAX_HANDLED]
+        for key in retired:
+            del handled[key]
+        state["retired_through"] = max(state["retired_through"], int(retired[-1]))
+    return None
+
+
+async def _send_group_reply(
+    app,
+    chat_id: int,
+    candidate: Candidate,
+    reply: str,
+    candidates_count: int,
+    *,
+    workdir: Path,
+    account_name: str,
+    send: Callable[[int, str], Awaitable[Any]],
+    storage_account_id: str | None = None,
+) -> GroupReplyResult:
+    message_id = candidate.message_id
+    state_account = storage_account_id or account_name
+
+    async def get_original():
+        return await app.get_messages(chat_id, message_id, replies=0)
+
+    try:
+        original = await _read_telegram(app, account_name, get_original)
+        original_chat = getattr(original, "chat", None)
+        if (
+            not original
+            or original.id != message_id
+            or getattr(original_chat, "id", None) != chat_id
+            or _is_forum(original_chat)
+            or getattr(original, "topic", None)
+            or _message_text(original) != candidate.text
+        ):
+            return GroupReplyResult(
+                "skipped", "引用消息已不可回复", candidates_count=candidates_count
+            )
+    except FloodWaitActiveError:
+        return GroupReplyResult(
+            "failed",
+            "Telegram 账号正在冷却，无法复核引用消息",
+            candidates_count=candidates_count,
+        )
+    except Exception:
+        return GroupReplyResult(
+            "failed", "无法复核引用消息", candidates_count=candidates_count
+        )
+
+    def reserve():
+        with edit_group_reply_state(workdir, state_account, chat_id) as state:
+            return _record_pending(state, message_id)
+
+    try:
+        skip = await asyncio.to_thread(reserve)
+        if skip:
+            return GroupReplyResult("skipped", skip, candidates_count=candidates_count)
+    except Exception:
+        return GroupReplyResult(
+            "failed", "无法保存回复去重记录", candidates_count=candidates_count
+        )
+
+    try:
+        with private_rpc_scope():
+            sent = await send(message_id, reply)
+        sent_id = getattr(sent, "id", None)
+        if type(sent_id) is not int or sent_id <= 0 or getattr(sent, "empty", False):
+            raise ValueError("Telegram 未返回发送确认")
+    except ReplaySideEffectBlockedError:
+        raise
+    except FloodWaitActiveError:
+        return GroupReplyResult(
+            "failed",
+            "Telegram 账号正在冷却，已记录防止重复发送",
+            candidates_count=candidates_count,
+        )
+    except errors.FloodWait as exc:
+        get_gateway_runtime().rate_limiter.record_flood_wait(
+            account_name, max(1, int(getattr(exc, "value", 1) or 1))
+        )
+        return GroupReplyResult(
+            "failed",
+            "Telegram 账号正在冷却，已记录防止重复发送",
+            candidates_count=candidates_count,
+        )
+    except Exception:
+        return GroupReplyResult(
+            "failed",
+            "发送结果不明，已记录防止重复发送",
+            candidates_count=candidates_count,
+        )
+
+    def confirm():
+        with edit_group_reply_state(workdir, state_account, chat_id) as state:
+            sent_at = datetime.now(timezone.utc).isoformat()
+            if str(message_id) in state["handled"]:
+                state["handled"][str(message_id)] = {"status": "replied", "at": sent_at}
+            state["last_success_at"] = sent_at
+            state["last_success_message_id"] = sent_id
+
+    try:
+        await asyncio.to_thread(confirm)
+    except Exception:
+        return GroupReplyResult(
+            "sent",
+            "已发送，无法更新成功发言状态",
+            message_id,
+            reply_text=reply,
+            candidates_count=candidates_count,
+        )
+    return GroupReplyResult(
+        "sent", "", message_id, reply_text=reply, candidates_count=candidates_count
+    )
+
+
+async def run_ai_group_reply(
+    app,
+    chat_id: int,
+    *,
+    ai_tools,
+    requirement: str | None = None,
+    thread_id: int | None = None,
+    workdir: Path | None = None,
+    account_name: str | None = None,
+    storage_account_id: str | None = None,
+    send: Callable[[int, str], Awaitable[Any]] | None = None,
+) -> GroupReplyResult:
+    candidates = await collect_candidates(
+        app, chat_id, thread_id, account_name=account_name
+    )
+    if isinstance(candidates, GroupReplyResult):
+        return candidates
+    count = len(candidates)
+    try:
+        timeout = read_positive_float_env("SIGN_TASK_AI_ACTION_TIMEOUT", 60.0, 10.0)
+        choice = await asyncio.wait_for(
+            ai_tools.choose_group_reply(
+                [item.text for item in candidates],
+                (sanitize_text(requirement) or None) if requirement else None,
+            ),
+            timeout=timeout,
+        )
+    except asyncio.TimeoutError:
+        return GroupReplyResult("failed", "AI 调用超时", candidates_count=count)
+    except GroupReplyOutputError:
+        return GroupReplyResult("failed", "AI 输出异常", candidates_count=count)
+    except Exception:
+        return GroupReplyResult("failed", "AI 调用失败", candidates_count=count)
+
+    if choice is None:
+        return GroupReplyResult(
+            "skipped", "AI 判断没有合适话题", candidates_count=count
+        )
+    index, reply = choice
+    error = validate_reply(reply)
+    if error:
+        return GroupReplyResult(
+            "failed", f"AI 回复未通过校验（{error}）", candidates_count=count
+        )
+
+    candidate = candidates[index - 1]
+    if send is None:
+        return GroupReplyResult(
+            "ready", "", candidate.message_id, candidate.text, reply, count
+        )
+    if workdir is None or account_name is None:
+        return GroupReplyResult("failed", "缺少回复去重配置", candidates_count=count)
+    return await _send_group_reply(
+        app,
+        chat_id,
+        candidate,
+        reply,
+        count,
+        workdir=workdir,
+        account_name=account_name,
+        storage_account_id=storage_account_id,
+        send=send,
+    )

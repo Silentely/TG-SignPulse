@@ -62,6 +62,11 @@
             "title": "Cloudflare Account Id Masked",
             "type": "string"
           },
+          "endpoint_fingerprint": {
+            "default": "",
+            "title": "Endpoint Fingerprint",
+            "type": "string"
+          },
           "fallback_providers": {
             "items": {
               "type": "object"
@@ -858,6 +863,116 @@
           }
         },
         "title": "ActiveRunsResponse",
+        "type": "object"
+      },
+      "AiGroupReplyPreviewRequest": {
+        "properties": {
+          "account_name": {
+            "title": "Account Name",
+            "type": "string"
+          },
+          "chat_id": {
+            "title": "Chat Id",
+            "type": "integer"
+          },
+          "confirmed_chat_id": {
+            "title": "Confirmed Chat Id",
+            "type": "integer"
+          },
+          "confirmed_endpoint_fingerprint": {
+            "title": "Confirmed Endpoint Fingerprint",
+            "type": "string"
+          },
+          "confirmed_model": {
+            "title": "Confirmed Model",
+            "type": "string"
+          },
+          "confirmed_provider": {
+            "title": "Confirmed Provider",
+            "type": "string"
+          },
+          "reply_requirement": {
+            "maxLength": 500,
+            "title": "Reply Requirement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_name",
+          "chat_id"
+        ],
+        "title": "AiGroupReplyPreviewRequest",
+        "type": "object"
+      },
+      "AiGroupReplyPreviewResponse": {
+        "properties": {
+          "candidates_count": {
+            "default": 0,
+            "title": "Candidates Count",
+            "type": "integer"
+          },
+          "quote_message_id": {
+            "title": "Quote Message Id",
+            "type": "integer"
+          },
+          "quote_text": {
+            "title": "Quote Text",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "reply_text": {
+            "title": "Reply Text",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "skipped",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "reason"
+        ],
+        "title": "AiGroupReplyPreviewResponse",
+        "type": "object"
+      },
+      "AiGroupReplyStatusResponse": {
+        "properties": {
+          "account_name": {
+            "title": "Account Name",
+            "type": "string"
+          },
+          "chat_id": {
+            "title": "Chat Id",
+            "type": "integer"
+          },
+          "handled_count": {
+            "title": "Handled Count",
+            "type": "integer"
+          },
+          "last_success_at": {
+            "title": "Last Success At",
+            "type": "string"
+          },
+          "last_success_message_id": {
+            "title": "Last Success Message Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "account_name",
+          "chat_id",
+          "handled_count"
+        ],
+        "title": "AiGroupReplyStatusResponse",
         "type": "object"
       },
       "AuditPluginRequest": {
@@ -15549,6 +15664,108 @@
           }
         ],
         "summary": "Create Sign Task",
+        "tags": [
+          "sign-tasks"
+        ]
+      }
+    },
+    "/api/sign-tasks/ai-group-reply/preview": {
+      "post": {
+        "operationId": "preview_ai_group_reply_api_sign_tasks_ai_group_reply_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiGroupReplyPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGroupReplyPreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Preview Ai Group Reply",
+        "tags": [
+          "sign-tasks"
+        ]
+      }
+    },
+    "/api/sign-tasks/ai-group-reply/status": {
+      "get": {
+        "operationId": "get_ai_group_reply_status_api_sign_tasks_ai_group_reply_status_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "account_name",
+            "required": true,
+            "schema": {
+              "title": "Account Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGroupReplyStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Get Ai Group Reply Status",
         "tags": [
           "sign-tasks"
         ]

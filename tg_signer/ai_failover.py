@@ -21,6 +21,7 @@ import httpx
 from tg_signer.ai_protocols import (
     DEFAULT_PROVIDER_BASE_URLS,
     AIResponseTruncatedError,
+    append_ai_endpoint_path,
     build_anthropic_request,
     build_gemini_request,
     build_openai_responses_request,
@@ -275,7 +276,7 @@ class AIProviderManager:
                 "Content-Type": "application/json",
                 "User-Agent": ua,
             }
-            url = f"{validated_base.rstrip('/')}/chat/completions"
+            url = append_ai_endpoint_path(validated_base, "/chat/completions")
             req_body = payload
 
         async with httpx.AsyncClient(

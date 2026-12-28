@@ -25,7 +25,7 @@ def _raise_pyrogram_import_error() -> None:
 try:
     from pyrogram import Client as BaseClient
     from pyrogram import errors, filters, raw, types
-    from pyrogram.enums import ChatMembersFilter, ChatType
+    from pyrogram.enums import ChatMembersFilter, ChatType, ParseMode
     from pyrogram.handlers import EditedMessageHandler, MessageHandler
     from pyrogram.methods.utilities.idle import idle
     from pyrogram.session import Session
@@ -77,6 +77,9 @@ except Exception as exc:  # pragma: no cover - fallback for unsupported runtimes
         GROUP = "group"
         SUPERGROUP = "supergroup"
         CHANNEL = "channel"
+
+    class ParseMode:
+        DISABLED = "disabled"
 
     class MessageHandler:
         def __init__(self, *args, **kwargs):

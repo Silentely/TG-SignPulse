@@ -43,6 +43,7 @@ _ORIGINAL_INVOKE = BaseClient.invoke
 _INVOKE_SIGNATURE = inspect.signature(_ORIGINAL_INVOKE)
 _MANAGED_RPC = ContextVar("managed_rpc_scope", default=False)
 _CLEANUP_RPC_ACTIVE = ContextVar("cleanup_rpc_scope", default=False)
+_PRIVATE_RPC_ACTIVE = ContextVar("private_rpc_scope", default=False)
 join_chat_before_rpc: ContextVar[Optional[Callable[[], Awaitable[None]]]] = ContextVar(
     "join_chat_before_rpc", default=None
 )
@@ -192,6 +193,16 @@ def cleanup_rpc_scope():
         yield
     finally:
         _CLEANUP_RPC_ACTIVE.reset(token)
+
+
+@contextmanager
+def private_rpc_scope():
+    """屏蔽敏感操作的 MTProto 请求及对应响应正文。"""
+    token = _PRIVATE_RPC_ACTIVE.set(True)
+    try:
+        yield
+    finally:
+        _PRIVATE_RPC_ACTIVE.reset(token)
 
 
 async def patched_invoke(
@@ -386,8 +397,10 @@ def _filter_sensitive_rpc_payload(record: logging.LogRecord) -> bool:
     # Unwrap MTProto modifiers such as InvokeWithoutUpdates and InvokeWithTakeout.
     query = envelope.body
     while query is not None:
-        if isinstance(query, _SENSITIVE_REQUESTS) or (
-            _CLEANUP_RPC_ACTIVE.get() and isinstance(query, _CLEANUP_PEER_REQUESTS)
+        if (
+            _PRIVATE_RPC_ACTIVE.get()
+            or isinstance(query, _SENSITIVE_REQUESTS)
+            or (_CLEANUP_RPC_ACTIVE.get() and isinstance(query, _CLEANUP_PEER_REQUESTS))
         ):
             with _SENSITIVE_REQUEST_IDS_LOCK:
                 _SENSITIVE_REQUEST_IDS[envelope.msg_id] = None

@@ -1,0 +1,181 @@
+"""AI 群聊回复的预览和最近成功发送状态。"""
+
+import asyncio
+from dataclasses import asdict
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, Field, StrictInt, validator
+
+from backend.core.auth import get_current_user
+from backend.core.config import get_settings
+from backend.services.sign_task_chats import validate_chat_id
+from backend.services.sign_task_runner import _runner_resolve_credentials
+from backend.services.sign_tasks import get_sign_task_service
+from backend.services.telegram import get_telegram_service
+from backend.utils.account_locks import (
+    AccountLockTimeout,
+    acquire_account_lock_with_timeout,
+)
+from backend.utils.names import validate_storage_name
+from backend.utils.tg_session import get_account_storage_id
+from tg_signer.ai_tools import AITools, OpenAIConfigManager
+from tg_signer.compat import errors
+from tg_signer.context_vars import interactive_debug
+from tg_signer.core import get_client
+from tg_signer.core.ai_group_reply import (
+    confirmation_matches,
+    read_group_reply_state,
+    run_ai_group_reply,
+)
+from tg_signer.core.gateway.rate_limit import FloodWaitActiveError
+from tg_signer.core.gateway.runtime import get_gateway_runtime
+from tg_signer.utils import read_positive_float_env
+
+router = APIRouter(dependencies=[Depends(get_current_user)])
+
+
+class AiGroupReplyPreviewRequest(BaseModel):
+    account_name: str
+    chat_id: int
+    reply_requirement: str | None = Field(None, max_length=500, repr=False)
+    confirmed_provider: str | None = None
+    confirmed_model: str | None = None
+    confirmed_endpoint_fingerprint: str | None = None
+    confirmed_chat_id: StrictInt | None = None
+
+    @validator("account_name")
+    def validate_account_name(cls, value: str) -> str:
+        return validate_storage_name(value, field_name="account_name")
+
+    @validator("chat_id", pre=True)
+    def validate_target_chat_id(cls, value) -> int:
+        if isinstance(value, float):
+            raise ValueError("chat_id 必须为整数")
+        return validate_chat_id(value)
+
+
+class AiGroupReplyPreviewResponse(BaseModel):
+    status: Literal["ready", "skipped", "failed"]
+    reason: str
+    quote_message_id: int | None = None
+    quote_text: str | None = Field(None, repr=False)
+    reply_text: str | None = Field(None, repr=False)
+    candidates_count: int = 0
+
+
+class AiGroupReplyStatusResponse(BaseModel):
+    account_name: str
+    chat_id: int
+    last_success_at: str | None = None
+    last_success_message_id: int | None = None
+    handled_count: int
+
+
+async def _preview_with_account(
+    payload: AiGroupReplyPreviewRequest, settings, config
+) -> AiGroupReplyPreviewResponse:
+    account = payload.account_name
+    state = {
+        "svc": get_sign_task_service(),
+        "account_name": account,
+        "settings": settings,
+    }
+    await _runner_resolve_credentials(state)
+    client = get_client(
+        account,
+        proxy=state["proxy_dict"],
+        workdir=state["session_dir"],
+        session_string=state["session_string"],
+        in_memory=state["use_in_memory"],
+        api_id=state["api_id"],
+        api_hash=state["api_hash"],
+        no_updates=True,
+    )
+    async with client:
+        result = await run_ai_group_reply(
+            client,
+            payload.chat_id,
+            ai_tools=AITools(config),
+            requirement=payload.reply_requirement,
+            account_name=account,
+        )
+    return AiGroupReplyPreviewResponse(**asdict(result))
+
+
+@router.post("/preview", response_model=AiGroupReplyPreviewResponse)
+async def preview_ai_group_reply(
+    payload: AiGroupReplyPreviewRequest, response: Response
+):
+    response.headers["Cache-Control"] = "no-store"
+    settings = get_settings()
+    account = payload.account_name
+    rate_limiter = get_gateway_runtime().rate_limiter
+    try:
+        async with acquire_account_lock_with_timeout(account, timeout=10.0):
+            if not get_telegram_service().account_exists(account):
+                raise HTTPException(404, "Telegram 账号不存在")
+            config = OpenAIConfigManager(settings.resolve_workdir()).load_config()
+            if not config:
+                return AiGroupReplyPreviewResponse(
+                    status="failed", reason="未配置 AI 服务"
+                )
+            if not confirmation_matches(
+                config,
+                payload.chat_id,
+                confirmed_provider=payload.confirmed_provider,
+                confirmed_model=payload.confirmed_model,
+                confirmed_endpoint_fingerprint=payload.confirmed_endpoint_fingerprint,
+                confirmed_chat_id=payload.confirmed_chat_id,
+            ):
+                raise HTTPException(400, "AI_GROUP_REPLY_CONFIRMATION_REQUIRED")
+
+            rate_limiter.ensure_not_cooling_down(account)
+            token = interactive_debug.set(True)
+            try:
+                return await asyncio.wait_for(
+                    _preview_with_account(payload, settings, config),
+                    timeout=read_positive_float_env(
+                        "SIGN_TASK_AI_ACTION_TIMEOUT", 60.0, 10.0
+                    ),
+                )
+            finally:
+                interactive_debug.reset(token)
+    except HTTPException:
+        raise
+    except AccountLockTimeout:
+        reason = "Telegram 账号正在使用，请稍后重试"
+    except FloodWaitActiveError:
+        reason = "Telegram 账号正在冷却，请稍后重试"
+    except errors.FloodWait as exc:
+        rate_limiter.record_flood_wait(account, max(1, int(exc.value or 1)))
+        reason = "Telegram 账号正在冷却，请稍后重试"
+    except asyncio.TimeoutError:
+        reason = "AI 群聊回复预览超时"
+    except Exception:
+        reason = "无法读取群历史或初始化 AI 服务"
+    return AiGroupReplyPreviewResponse(status="failed", reason=reason)
+
+
+@router.get("/status", response_model=AiGroupReplyStatusResponse)
+def get_ai_group_reply_status(account_name: str, chat_id: int):
+    try:
+        account_name = validate_storage_name(account_name, field_name="account_name")
+        chat_id = validate_chat_id(chat_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    try:
+        state = read_group_reply_state(
+            get_settings().resolve_workdir(),
+            get_account_storage_id(account_name),
+            chat_id,
+        )
+    except (ValueError, OSError):
+        raise HTTPException(500, "无法读取群聊回复状态") from None
+    return AiGroupReplyStatusResponse(
+        account_name=account_name,
+        chat_id=chat_id,
+        last_success_at=state.get("last_success_at"),
+        last_success_message_id=state.get("last_success_message_id"),
+        handled_count=len(state.get("handled", {})),
+    )

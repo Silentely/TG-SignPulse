@@ -18,6 +18,7 @@ from croniter import croniter
 from tg_signer.compat import (
     InlineKeyboardMarkup,
     Message,
+    ParseMode,
     ReplyKeyboardMarkup,
     clean_text_for_match,
     collect_clickable_buttons,
@@ -27,6 +28,7 @@ from tg_signer.compat import (
 )
 from tg_signer.config import (
     ActionT,
+    AiGroupReplyAction,
     ChooseOptionByImageAction,
     ClickButtonByCalculationProblemAction,
     ClickKeyboardByTextAction,
@@ -101,6 +103,13 @@ class SequenceClickPartialError(RuntimeError):
     """顺序点击部分执行后失败，标记为不可重试以防破坏已完成的前置步骤。"""
 
     non_retryable = True
+
+
+class AiGroupReplyActionError(RuntimeError):
+    """记录群聊回复失败，并结束当前自动执行尝试。"""
+
+    non_retryable = True
+    failure_code = "ai_group_reply_failed"
 
 
 class SignerActionsMixin:
@@ -1444,6 +1453,89 @@ class SignerActionsMixin:
             self.context.last_plugin_result = adapted
         return bool(adapted.handled) and adapted.outcome != "failed"
 
+    async def _ai_group_reply(
+        self, chat: SignChatV3, action: AiGroupReplyAction
+    ) -> bool:
+        from tg_signer.ai_tools import AITools, OpenAIConfigManager
+        from tg_signer.core.ai_group_reply import (
+            confirmation_matches,
+            run_ai_group_reply,
+        )
+        from tg_signer.core.kurigram_compat import managed_rpc_scope
+        from tg_signer.core.operation_receipts import (
+            ReplaySideEffectBlockedError,
+            UnknownOperationResult,
+            mark_operation_attempted,
+            replay_mode_active,
+        )
+
+        send_attempted = False
+
+        def failed(reason: str) -> RuntimeError:
+            message = f"AI 群聊回复：执行失败（{reason}）"
+            self.log(message, level="WARNING")
+            if send_attempted:
+                return UnknownOperationResult(message)
+            return AiGroupReplyActionError(message)
+
+        if replay_mode_active.get():
+            raise ReplaySideEffectBlockedError("回放模式禁止执行 AI 群聊回复")
+        try:
+            config = OpenAIConfigManager(self.workdir).load_config()
+        except Exception:
+            raise failed("无法读取 AI 配置") from None
+        if not config or not confirmation_matches(
+            config,
+            chat.chat_id,
+            confirmed_provider=action.confirmed_provider,
+            confirmed_model=action.confirmed_model,
+            confirmed_endpoint_fingerprint=action.confirmed_endpoint_fingerprint,
+            confirmed_chat_id=action.confirmed_chat_id,
+        ):
+            raise failed("未确认当前 AI 服务商或目标群，请重新确认")
+        try:
+            ai_tools = AITools(config)
+        except Exception:
+            raise failed("无法初始化 AI 服务") from None
+
+        async def send(message_id: int, reply_text: str):
+            async def submit():
+                nonlocal send_attempted
+                mark_operation_attempted()
+                send_attempted = True
+                self.context.pulseflow_side_effect_started = True
+                with managed_rpc_scope():
+                    return await self.app.send_message(
+                        chat.chat_id,
+                        reply_text,
+                        reply_to_message_id=message_id,
+                        parse_mode=ParseMode.DISABLED,
+                    )
+
+            return await self._execute_callback_write(self.app, submit)
+
+        result = await run_ai_group_reply(
+            self.app,
+            chat.chat_id,
+            ai_tools=ai_tools,
+            requirement=action.reply_requirement,
+            thread_id=chat.message_thread_id,
+            workdir=self.workdir,
+            account_name=self._account,
+            storage_account_id=getattr(self, "_storage_account_id", None),
+            send=send,
+        )
+        if result.status == "skipped":
+            self.log(f"AI 群聊回复：已跳过（{result.reason}）")
+            return True
+        if result.status != "sent":
+            raise failed(result.reason)
+        detail = result.reason or (
+            f"引用消息 {result.quote_message_id}，回复字数 {len(result.reply_text or '')}"
+        )
+        self.log(f"AI 群聊回复：已发送（{detail}）")
+        return True
+
     async def wait_for(
         self,
         chat: SignChatV3,
@@ -1459,6 +1551,8 @@ class SignerActionsMixin:
         context = getattr(self, "context", None)
         if context is not None:
             context.last_callback_answer = None
+        if isinstance(action, AiGroupReplyAction):
+            return await self._ai_group_reply(chat, action)
         self._jev_unavailable_logged = False
         self._jev_button_cache = {}
         if timeout is None:

@@ -95,6 +95,15 @@ ADDITIVE_PHASE3_SCHEMAS = {
     "HealthAuditResponse",
     "TemplateExportOut",
 }
+ADDITIVE_AI_GROUP_REPLY_PATHS = {
+    "/api/sign-tasks/ai-group-reply/preview",
+    "/api/sign-tasks/ai-group-reply/status",
+}
+ADDITIVE_AI_GROUP_REPLY_SCHEMAS = {
+    "AiGroupReplyPreviewRequest",
+    "AiGroupReplyPreviewResponse",
+    "AiGroupReplyStatusResponse",
+}
 
 
 def _contract_digest(contract):
@@ -122,10 +131,11 @@ def _contract_digest(contract):
         # Phase 2 仅在既有 LoginStartResponse 纯新增可选字段 session_reset_notice；
         # Phase 4 仅在既有 GlobalSettingsRequest / GlobalSettingsResponse 纯新增可选字段
         # apprise_urls / apprise_urls_set；
+        # 群聊回复仅追加 AIConfigResponse.endpoint_fingerprint。
         # 上述既有 schema 继续纳入稳定契约摘要。
         (
             "components",
-            "3e2ada9d4f851ac2e71883e009927f9eeadd375c3c222ced67894697be73371b",
+            "2476f3a1be0362c4e68ce61ee5fc47e07cfa8a8fab03fa1ab29549a45fb540f4",
         ),
     ],
 )
@@ -143,6 +153,7 @@ def test_batch8_openapi_contract(section, baseline_digest):
             | ADDITIVE_PASSKEY_SCHEMAS
             | ADDITIVE_PHASE2_SCHEMAS
             | ADDITIVE_PHASE3_SCHEMAS
+            | ADDITIVE_AI_GROUP_REPLY_SCHEMAS
         )
         assert additive_schemas <= schemas.keys()
         contract = {
@@ -160,6 +171,8 @@ def test_batch8_openapi_contract(section, baseline_digest):
             if section == "accounts"
             else ADDITIVE_PHASE3_OPS_PATHS
             if section == "ops"
+            else ADDITIVE_AI_GROUP_REPLY_PATHS
+            if section == "sign-tasks"
             else set()
         )
         if additive_paths:

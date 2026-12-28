@@ -195,6 +195,7 @@ class AIConfigRequest(BaseModel):
 
 
 class AIConfigResponse(BaseModel):
+    endpoint_fingerprint: str = ""
     has_config: bool
     base_url: Optional[str] = None
     model: Optional[str] = None

@@ -147,18 +147,29 @@ async def _sync_scheduler_after_settings_change() -> None:
 
 
 def read_redacted_ai_config() -> dict[str, Any]:
-    config = get_config_service().get_ai_config()
-    if not config:
-        return {"has_config": False}
+    from tg_signer.ai_tools import (
+        OpenAIConfigManager,
+        ai_endpoint_fingerprint,
+        resolve_ai_endpoint,
+    )
 
-    api_key = config.get("api_key", "")
-    masked = None
-    if api_key:
-        masked = (
-            api_key[:4] + "*" * (len(api_key) - 8) + api_key[-4:]
-            if len(api_key) > 8
-            else "****"
-        )
+    config = OpenAIConfigManager.load_env_config()
+    if config is None:
+        config = get_config_service().get_ai_config()
+    if not config:
+        return {
+            "has_config": False,
+            "endpoint_fingerprint": ai_endpoint_fingerprint({}),
+        }
+
+    provider, model, base_url = resolve_ai_endpoint(config)
+
+    def mask_key(key: str | None) -> str | None:
+        if not key:
+            return None
+        if len(key) <= 8:
+            return "****"
+        return key[:4] + "*" * (len(key) - 8) + key[-4:]
 
     cf_id = config.get("cloudflare_account_id")
     masked_cf_id = None
@@ -188,11 +199,7 @@ def read_redacted_ai_config() -> dict[str, Any]:
             or fallback_provider_id(entry.get("base_url"), entry.get("model")),
             "base_url": mask_url_account(entry.get("base_url")),
             "model": entry.get("model"),
-            "api_key_masked": (
-                key[:4] + "*" * max(len(key) - 8, 0) + key[-4:]
-                if len(key) > 4
-                else ("****" if key else None)
-            ),
+            "api_key_masked": mask_key(key),
         }
         if entry.get("provider"):
             fb_item["provider"] = str(entry.get("provider")).strip().lower()
@@ -200,12 +207,13 @@ def read_redacted_ai_config() -> dict[str, Any]:
 
     return {
         "has_config": True,
-        "base_url": mask_url_account(config.get("base_url")),
-        "model": config.get("model"),
-        "api_key_masked": masked,
+        "endpoint_fingerprint": ai_endpoint_fingerprint(config),
+        "base_url": mask_url_account(base_url),
+        "model": model,
+        "api_key_masked": mask_key(config.get("api_key")),
         "api_key_decrypt_failed": bool(config.get("api_key_decrypt_failed")),
         "fallback_providers": fallbacks,
-        "provider": config.get("provider") or "openai",
+        "provider": provider,
         "cloudflare_account_id_masked": masked_cf_id,
         "allow_private_endpoints": bool(config.get("allow_private_endpoints", False)),
     }

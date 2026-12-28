@@ -618,6 +618,16 @@ async def _runner_execute_with_retry(
     await asyncio.sleep(POST_RUN_LOCK_BUFFER_SECONDS)
 
 
+def _has_group_reply_chat(state) -> bool:
+    from backend.services.sign_task_config_inspect import chat_has_group_reply
+
+    return any(
+        chat_has_group_reply(chat)
+        for chat in (state.get("task_cfg") or {}).get("chats", [])
+        if isinstance(chat, dict)
+    )
+
+
 async def _runner_parse_reply(state: TaskExecutionContext | Dict[str, Any]) -> None:
     """Phase 9: 从日志流解析最近回复，检测强失败翻转。"""
     svc: SignTaskService = state["svc"]
@@ -630,14 +640,20 @@ async def _runner_parse_reply(state: TaskExecutionContext | Dict[str, Any]) -> N
     if signer and hasattr(signer, "context"):
         if getattr(signer.context, "last_received_text", None):
             last_reply = str(signer.context.last_received_text).strip()
-        elif getattr(signer.context, "target_messages", None):
+        elif not _has_group_reply_chat(state) and getattr(
+            signer.context, "target_messages", None
+        ):
             t_msgs = getattr(signer.context, "target_messages", [])
             if t_msgs and t_msgs[-1].text:
                 last_reply = str(t_msgs[-1].text).strip()
-    if not last_reply and state.get("target_message"):
+    if (
+        not last_reply
+        and not _has_group_reply_chat(state)
+        and state.get("target_message")
+    ):
         last_reply = str(state["target_message"]).strip()
 
-    if not last_reply:
+    if not last_reply and not _has_group_reply_chat(state):
         for line in reversed(final_logs):
             if "收到来自「" in line and (
                 "」的消息:" in line or "」对消息的更新，消息:" in line
@@ -735,7 +751,8 @@ async def _runner_fetch_target_message(
 
     last_target_message = state.get("last_reply") or ""
     if not last_target_message:
-        last_target_message = extract_last_target_message(final_logs)
+        if not _has_group_reply_chat(state):
+            last_target_message = extract_last_target_message(final_logs)
         if not last_target_message:
             try:
                 last_target_fetch_timeout = float(
@@ -1327,7 +1344,11 @@ async def _runner_finalize(state: TaskExecutionContext | Dict[str, Any]) -> None
         signer = state.get("signer")
         if not state.get("last_reply") and signer and hasattr(signer, "context"):
             signer_last_recv = getattr(signer.context, "last_received_text", None)
-            if not signer_last_recv and state.get("success"):
+            if (
+                not signer_last_recv
+                and state.get("success")
+                and not _has_group_reply_chat(state)
+            ):
                 signer_last_recv = getattr(signer.context, "last_output", None)
             if (
                 signer_last_recv

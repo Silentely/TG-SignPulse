@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Union
 
 from tg_signer.config import (
+    AiGroupReplyAction,
     ChooseOptionByImageAction,
     ClickButtonByCalculationProblemAction,
     ClickKeyboardByTextAction,
@@ -44,6 +45,7 @@ from tg_signer.core.timeout_defaults import (
     is_legacy_action_timeout,
 )
 from tg_signer.flow_delay import MAX_DEBUG_DELAY_SECONDS, delay_seconds_bounds
+from tg_signer.pydantic_compat import model_dump
 from tg_signer.reply_settings import upgrade_reply_patterns
 
 
@@ -59,11 +61,20 @@ AI_ACTION_TYPES = {
     "REPLY_BY_CALCULATION",
     "REPLY_BY_CALCULATION_PROBLEM",
     "REPLY_BY_POETRY",
+    "AI_GROUP_REPLY",
 }
 
 
 class GraphNormalizer:
     """负责将旧版 SignChatV3 (actions/steps) 归一化为统一的 ExecutionGraph IR，并支持静态分析与可视化导出"""
+
+    @staticmethod
+    def _ai_timeout(action_type: str) -> float:
+        from tg_signer.utils import read_positive_float_env
+
+        timeout = read_positive_float_env("SIGN_TASK_AI_ACTION_TIMEOUT", 60.0, 10.0)
+        # 群聊动作先读历史，给 AI 自身的超时留出 Telegram 读写时间。
+        return timeout + 5.0 if action_type == "AI_GROUP_REPLY" else timeout
 
     @classmethod
     def compile(
@@ -241,11 +252,8 @@ class GraphNormalizer:
             base_timeout = read_positive_float_env(
                 "SIGN_TASK_ACTION_TIMEOUT", DEFAULT_ACTION_TIMEOUT_SECONDS, 5.0
             )
-            ai_default_timeout = read_positive_float_env(
-                "SIGN_TASK_AI_ACTION_TIMEOUT", 60.0, 10.0
-            )
             if action_type in AI_ACTION_TYPES:
-                step_timeout = max(base_timeout, ai_default_timeout)
+                step_timeout = max(base_timeout, cls._ai_timeout(action_type))
             else:
                 step_timeout = base_timeout
 
@@ -457,11 +465,8 @@ class GraphNormalizer:
                 base_timeout = read_positive_float_env(
                     "SIGN_TASK_ACTION_TIMEOUT", DEFAULT_ACTION_TIMEOUT_SECONDS, 5.0
                 )
-                ai_default_timeout = read_positive_float_env(
-                    "SIGN_TASK_AI_ACTION_TIMEOUT", 60.0, 10.0
-                )
                 if action_type in AI_ACTION_TYPES:
-                    step_timeout = max(base_timeout, ai_default_timeout)
+                    step_timeout = max(base_timeout, cls._ai_timeout(action_type))
                 else:
                     step_timeout = base_timeout
 
@@ -584,10 +589,9 @@ class GraphNormalizer:
                     else str(step.action_type)
                 ).upper()
             if act_type_str in AI_ACTION_TYPES:
-                ai_default = read_positive_float_env(
-                    "SIGN_TASK_AI_ACTION_TIMEOUT", 60.0, 10.0
+                timeout_val = max(
+                    timeout_val, GraphNormalizer._ai_timeout(act_type_str)
                 )
-                timeout_val = max(timeout_val, ai_default)
         return timeout_val
 
     @classmethod
@@ -848,6 +852,20 @@ class GraphNormalizer:
             params["ai_prompt"] = act.ai_prompt
             if act.reply_mode != "auto":
                 params["reply_mode"] = act.reply_mode
+        elif isinstance(act, AiGroupReplyAction):
+            action_type = act.action.name
+            params = model_dump(
+                act,
+                include={
+                    "reply_requirement",
+                    "remind_after_days",
+                    "confirmed_provider",
+                    "confirmed_model",
+                    "confirmed_endpoint_fingerprint",
+                    "confirmed_chat_id",
+                },
+                exclude_none=True,
+            )
         elif isinstance(act, JoinChatAction):
             action_type = "JOIN_CHAT"
             params["chat"] = act.chat

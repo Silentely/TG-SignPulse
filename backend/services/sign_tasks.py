@@ -573,8 +573,22 @@ class SignTaskService(SignTaskCrudMixin):
         if signer is None or not isinstance(task_config, dict):
             return ""
 
+        from backend.services.sign_task_config_inspect import chat_has_group_reply
+
         chats = task_config.get("chats")
         if not isinstance(chats, list) or not chats:
+            return ""
+        private_ids = {
+            str(chat.get("chat_id"))
+            for chat in chats
+            if isinstance(chat, dict) and chat_has_group_reply(chat)
+        }
+        chats = [
+            chat
+            for chat in chats
+            if isinstance(chat, dict) and str(chat.get("chat_id")) not in private_ids
+        ]
+        if not chats:
             return ""
 
         history_limit = read_positive_int_env(
@@ -604,8 +618,6 @@ class SignTaskService(SignTaskCrudMixin):
         try:
             async with signer.app:
                 for chat in chats:
-                    if not isinstance(chat, dict):
-                        continue
                     chat_id = chat.get("chat_id")
                     if chat_id in (None, ""):
                         continue

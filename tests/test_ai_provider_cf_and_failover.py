@@ -21,6 +21,11 @@ from tg_signer.core.ai_failover import (
 _FAKE_PUBLIC_IP = "93.184.216.34"
 
 
+@pytest.fixture
+def disk_ai_config(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+
 @pytest.fixture(autouse=True)
 def _pin_hostname_dns(monkeypatch):
     """把主机名解析钉死为公网 IP，彻底解耦外部真实 DNS。"""
@@ -87,7 +92,7 @@ class TestAiLegacyMigrationAndProvider:
                 cloudflare_account_id="invalid-short-id",
             )
 
-    def test_account_id_masked(self, isolated_env: Path):
+    def test_account_id_masked(self, isolated_env: Path, disk_ai_config):
         """Account ID 应在脱敏后正确生成掩码"""
         service = ConfigService()
         cf_id = "0123456789abcdef0123456789abcdef"
@@ -104,7 +109,9 @@ class TestAiLegacyMigrationAndProvider:
         resp = get_ai_config(current_user=User(username="test"))
         assert resp.cloudflare_account_id_masked == "0123************************cdef"
 
-    def test_account_id_not_leaked_in_get_ai_config_response(self, isolated_env: Path):
+    def test_account_id_not_leaked_in_get_ai_config_response(
+        self, isolated_env: Path, disk_ai_config
+    ):
         """P2: get_ai_config 响应的整个 JSON 中（包括 base_url），绝对不许出现完整的 32 位 hex account id"""
         from backend.api.routes.config import get_ai_config
         from backend.models.user import User
@@ -447,7 +454,7 @@ class TestAiConfigRouteValidation:
             )
 
     def test_masked_fallback_url_roundtrips_without_dropping_node(
-        self, isolated_env: Path
+        self, isolated_env: Path, disk_ai_config
     ):
         from backend.api.routes.config import (
             AIConfigRequest,

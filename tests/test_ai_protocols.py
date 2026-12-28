@@ -397,3 +397,21 @@ async def test_ai_provider_manager_failover_across_native_protocols_and_preserve
             ],
             abort_on_config_error=True,
         )
+
+
+@pytest.mark.parametrize(
+    ("build_request", "path"),
+    [
+        (build_openai_responses_request, "/v1/responses"),
+        (build_anthropic_request, "/v1/messages"),
+        (build_gemini_request, "/v1/models/test:generateContent"),
+    ],
+)
+def test_provider_path_is_added_before_query(build_request, path):
+    url, _, _ = build_request(
+        base_url="https://example.test/v1/?tenant=original",
+        api_key="fake",
+        model="test",
+        payload={"messages": [{"role": "user", "content": "test"}]},
+    )
+    assert url == f"https://example.test{path}?tenant=original"
