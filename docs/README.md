@@ -28,7 +28,7 @@ TG-SignPulse 用来集中管理多个 Telegram 账号，并把「发送消息、
 | 后端 | FastAPI、Uvicorn、SQLAlchemy、SQLite (WAL)、APScheduler |
 | 认证 | JWT (HS256)、TOTP 2FA、bcrypt、Rate Limiting |
 | Telegram | Pyrogram / Kurigram、Session File / String 双模式 |
-| AI | OpenAI SDK（兼容接口）、识图 / OCR / 计算题 |
+| AI | OpenAI SDK（兼容接口）、识图 / OCR / 计算题 / AI 群聊回复 |
 | 语义引擎 | **JEV (SystemOne 协议)**、三态熔断降级 (closed/half_open/open)、规则优化建议 |
 | 数据库 | **默认 SQLite**；可选 `APP_DATABASE_URL` 使用 PostgreSQL |
 | 部署 | Docker Multi-stage、GitHub Actions、GHCR |
@@ -37,7 +37,8 @@ TG-SignPulse 用来集中管理多个 Telegram 账号，并把「发送消息、
 
 - **多账号管理**：支持短信登录、二维码登录、2FA 密码、状态检测、重新登录
 - **任务编排**：支持固定时间、时间段随机执行、监听触发三种执行模式
-- **AI 动作**：支持识图选项、OCR 文本提取、计算题作答、AI 推断后点按钮
+- **AI 动作**：支持识图选项、OCR 文本提取、计算题作答、AI 推断后点按钮、AI 群聊回复（读取最近 20 条群消息、引用回复/跳过、只读预览、确认门、去重防重与 25 天活跃提醒）
+- **素材字典选择器**：发送文本旁「插入字典」按钮（搜索字典、随机/轮询、整句/混排插入、已删除提示）
 - **JEV 语义决策**：专为 Telegram 打造的原生语义决策引擎、三态熔断保护与规则自愈建议（Suggestions）
 - **关键词监听**：支持包含、完全匹配、正则；支持继续执行后续动作
 - **推送通知**：支持 Telegram Bot、转发、Bark、自定义 URL

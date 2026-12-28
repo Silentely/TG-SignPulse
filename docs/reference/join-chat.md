@@ -68,7 +68,7 @@ flow_graph:
 ```
 
 - `prev.links` 读取紧邻的等待节点捕获到的链接。提取器按 URL 按钮、文字超链接、正文可见链接的顺序逐条匹配，使用首条完整匹配的链接。没有匹配时，`required: true` 让提取步骤明确失败。隔了其他步骤时可用 `steps.reply.links`，其中 `reply` 是等待节点 ID。
-- 已知按钮位置时，可以用 `source_field: prev.buttons.0.url` 提取，或直接把 JOIN_CHAT 的 `chat` 设为 `{{ steps.reply.buttons[0].url }}`。按钮按从上到下、从左到右排序，从 0 开始，普通回调按钮也占位。按钮字段为 `text` 和 `url`，回调数据和小程序地址不进入流程作用域。
+- 已知按钮位置时，可以用 `source_field: prev.buttons.0.url` 提取，或直接把 JOIN_CHAT 的 `chat` 设为 <span v-pre>`{{ steps.reply.buttons[0].url }}`</span>。按钮按从上到下、从左到右排序，从 0 开始，普通回调按钮也占位。按钮字段为 `text` 和 `url`，回调数据和小程序地址不进入流程作用域。
 - JOIN_CHAT 在运行时校验解析后的目标，非法地址会失败。URL 按钮只提供链接，真正的加群请求由 JOIN_CHAT 发出。私有邀请链接在执行日志和步骤追踪中脱敏，运行时值会保存在检查点中供中断后续跑。
 
 ### 完整示例：自动加群 → 签到
