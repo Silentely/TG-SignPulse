@@ -71,6 +71,15 @@ class AiGroupReplyPreviewRequest(BaseModel):
         return value
 
 
+class AiGroupReplyCandidateItem(BaseModel):
+    index: int
+    message_id: int
+    text: str = Field(..., repr=False)
+    prompt_text: str = Field(..., repr=False)
+    speaker: str | None = None
+    reply_to_index: int | None = None
+
+
 class AiGroupReplyPreviewResponse(BaseModel):
     status: Literal["ready", "skipped", "failed"]
     reason: str
@@ -78,6 +87,10 @@ class AiGroupReplyPreviewResponse(BaseModel):
     quote_text: str | None = Field(None, repr=False)
     reply_text: str | None = Field(None, repr=False)
     candidates_count: int = 0
+    temperature: float | None = None
+    candidates: list[AiGroupReplyCandidateItem] = Field(
+        default_factory=list, repr=False
+    )
 
 
 class AiGroupReplyStatusResponse(BaseModel):

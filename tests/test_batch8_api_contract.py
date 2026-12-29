@@ -100,6 +100,7 @@ ADDITIVE_AI_GROUP_REPLY_PATHS = {
     "/api/sign-tasks/ai-group-reply/status",
 }
 ADDITIVE_AI_GROUP_REPLY_SCHEMAS = {
+    "AiGroupReplyCandidateItem",
     "AiGroupReplyPreviewRequest",
     "AiGroupReplyPreviewResponse",
     "AiGroupReplyStatusResponse",

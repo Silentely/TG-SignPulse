@@ -59,6 +59,13 @@ const previewBadgeClass = computed(() => {
   if (preview.value?.status === 'skipped') return 'ui-badge-warn'
   return 'ui-badge-error'
 })
+const previewTemperatureLabel = computed(() => {
+  if (!preview.value) return ''
+  const temp = preview.value.temperature
+  return t('taskForm.groupPreviewTemperature', {
+    value: temp != null ? String(temp) : t('taskForm.groupPreviewTemperatureDefault'),
+  })
+})
 
 function setDays(input: HTMLInputElement) {
   daysBadInput.value = input.validity.badInput
@@ -332,6 +339,12 @@ async function generate() {
           <span class="font-mono text-[11px] tabular-nums text-[var(--sp-text-muted)]">
             {{ t('taskForm.groupResult', { count: preview.candidates_count }) }}
           </span>
+          <span
+            v-if="preview.candidates_count > 0 || preview.temperature != null"
+            class="ui-badge ui-badge-neutral !text-[10px] !py-0 font-mono tabular-nums"
+          >
+            {{ previewTemperatureLabel }}
+          </span>
         </div>
         <p
           v-if="preview.reason"
@@ -352,6 +365,42 @@ async function generate() {
           </span>
           <p class="text-[var(--sp-text)] whitespace-pre-wrap">{{ preview.reply_text }}</p>
         </div>
+        <details
+          v-if="preview.candidates?.length"
+          class="border-t border-[var(--sp-border-subtle)] pt-2 text-[11px]"
+        >
+          <summary class="cursor-pointer select-none font-medium text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)]">
+            {{ t('taskForm.groupPreviewCandidatesSummary', { count: preview.candidates.length }) }}
+          </summary>
+          <ol class="mt-2 max-h-56 space-y-1.5 overflow-y-auto pr-1">
+            <li
+              v-for="item in preview.candidates"
+              :key="item.index"
+              class="rounded-[var(--sp-radius-sm)] border px-2 py-1.5"
+              :class="item.message_id === preview.quote_message_id
+                ? 'border-[var(--sp-accent)]/45 bg-[var(--sp-accent-soft)]/40'
+                : 'border-[var(--sp-border-subtle)] bg-[var(--sp-surface-subtle)]'"
+            >
+              <div class="flex flex-wrap items-center gap-1.5 font-mono text-[10px] tabular-nums text-[var(--sp-text-muted)]">
+                <span>[{{ item.index }}]</span>
+                <span>#{{ item.message_id }}</span>
+                <span v-if="item.speaker" class="ui-badge ui-badge-neutral !text-[10px] !py-0">{{ item.speaker }}</span>
+                <span v-if="item.reply_to_index != null" class="ui-badge ui-badge-neutral !text-[10px] !py-0">
+                  {{ t('taskForm.groupPreviewReplyTo', { index: item.reply_to_index }) }}
+                </span>
+                <span
+                  v-if="item.message_id === preview.quote_message_id"
+                  class="ui-badge ui-badge-success !text-[10px] !py-0"
+                >
+                  {{ t('taskForm.groupPreviewCandidateSelected') }}
+                </span>
+              </div>
+              <p class="mt-1 whitespace-pre-wrap break-words text-[var(--sp-text-secondary)]">
+                {{ item.text }}
+              </p>
+            </li>
+          </ol>
+        </details>
       </div>
     </div>
   </div>

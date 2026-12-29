@@ -4110,6 +4110,21 @@ export interface components {
             /** Runs */
             runs?: components["schemas"]["ActiveRunSummary"][];
         };
+        /** AiGroupReplyCandidateItem */
+        AiGroupReplyCandidateItem: {
+            /** Index */
+            index: number;
+            /** Message Id */
+            message_id: number;
+            /** Text */
+            text: string;
+            /** Prompt Text */
+            prompt_text: string;
+            /** Speaker */
+            speaker?: string;
+            /** Reply To Index */
+            reply_to_index?: number;
+        };
         /** AiGroupReplyPreviewRequest */
         AiGroupReplyPreviewRequest: {
             /** Account Name */
@@ -4149,6 +4164,10 @@ export interface components {
              * @default 0
              */
             candidates_count: number;
+            /** Temperature */
+            temperature?: number;
+            /** Candidates */
+            candidates?: components["schemas"]["AiGroupReplyCandidateItem"][];
         };
         /** AiGroupReplyStatusResponse */
         AiGroupReplyStatusResponse: {

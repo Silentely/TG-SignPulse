@@ -129,8 +129,17 @@ describe('AI_GROUP_REPLY', () => {
     await flushPromises()
     expect(wrapper.text()).toContain(new Date(sent).toLocaleString('zh'))
     expect(request).toHaveBeenCalledWith('/sign-tasks/ai-group-reply/status?account_name=alice&chat_id=-42', {}, 'token')
-    vi.mocked(request).mockResolvedValueOnce({ status, reason: 'reason', candidates_count: 8,
-      ...(status === 'ready' && { quote_text: 'original', quote_message_id: 45, reply_text: 'answer' }) })
+    vi.mocked(request).mockResolvedValueOnce({
+      status,
+      reason: 'reason',
+      candidates_count: 8,
+      temperature: 0.75,
+      candidates: [
+        { index: 1, message_id: 44, text: 'first msg', prompt_text: '[U1] first msg', speaker: 'U1', reply_to_index: null },
+        { index: 2, message_id: 45, text: 'original', prompt_text: '[U2](回#1) original', speaker: 'U2', reply_to_index: 1 },
+      ],
+      ...(status === 'ready' && { quote_text: 'original', quote_message_id: 45, reply_text: 'answer' }),
+    })
     await wrapper.get('button').trigger('click')
     await flushPromises()
     const { remind_after_days, ...confirmation } = params
@@ -144,10 +153,15 @@ describe('AI_GROUP_REPLY', () => {
     const reasonEl = wrapper.findAll('p').find(node => node.text() === 'reason')
     expect(reasonEl?.classes()).toContain(status === 'failed' ? 'text-[var(--sp-danger-text)]' : 'text-[var(--sp-text-secondary)]')
     expect(wrapper.text()).toContain('8')
+    expect(wrapper.text()).toContain(i18n.global.t('taskForm.groupPreviewTemperature', { value: '0.75' }))
+    expect(wrapper.text()).toContain(i18n.global.t('taskForm.groupPreviewCandidatesSummary', { count: 2 }))
+    expect(wrapper.text()).toContain('first msg')
+    expect(wrapper.text()).toContain('U2')
     expect(wrapper.text()).toContain(i18n.global.t('taskForm.group_' + status))
     if (status === 'ready') {
       expect(wrapper.text()).toContain('#45 original')
       expect(wrapper.text()).toContain('answer')
+      expect(wrapper.text()).toContain(i18n.global.t('taskForm.groupPreviewCandidateSelected'))
     }
     await wrapper.get('textarea').setValue('new')
     expect(wrapper.text()).not.toContain('reason')

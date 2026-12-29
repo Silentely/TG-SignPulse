@@ -899,6 +899,42 @@
         "title": "ActiveRunsResponse",
         "type": "object"
       },
+      "AiGroupReplyCandidateItem": {
+        "properties": {
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "message_id": {
+            "title": "Message Id",
+            "type": "integer"
+          },
+          "prompt_text": {
+            "title": "Prompt Text",
+            "type": "string"
+          },
+          "reply_to_index": {
+            "title": "Reply To Index",
+            "type": "integer"
+          },
+          "speaker": {
+            "title": "Speaker",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "message_id",
+          "text",
+          "prompt_text"
+        ],
+        "title": "AiGroupReplyCandidateItem",
+        "type": "object"
+      },
       "AiGroupReplyPreviewRequest": {
         "properties": {
           "account_name": {
@@ -944,6 +980,13 @@
       },
       "AiGroupReplyPreviewResponse": {
         "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/AiGroupReplyCandidateItem"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
           "candidates_count": {
             "default": 0,
             "title": "Candidates Count",
@@ -973,6 +1016,10 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "temperature": {
+            "title": "Temperature",
+            "type": "number"
           }
         },
         "required": [

@@ -636,6 +636,11 @@
     "groupDaysInvalid": "Interval days must be an integer from 1 to 365, or blank to disable.",
     "groupOrderWarning": "An earlier action sends a message in this chat, so AI group reply may skip because the latest message is yours. Move it earlier or use a separate task.",
     "groupPreviewReplyLabel": "Proposed reply",
+    "groupPreviewTemperature": "Temperature {value}",
+    "groupPreviewTemperatureDefault": "default",
+    "groupPreviewCandidatesSummary": "Candidate messages used ({count})",
+    "groupPreviewCandidateSelected": "Selected",
+    "groupPreviewReplyTo": "reply #{index}",
 
     "directTarget": "Enter target directly",
     "directTargetResolve": "Resolve",

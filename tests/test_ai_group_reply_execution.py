@@ -137,7 +137,10 @@ def signer(tmp_path, monkeypatch):
     monkeypatch.setattr(
         ai_tools,
         "AITools",
-        lambda config: SimpleNamespace(choose_group_reply=runner.choice),
+        lambda config: SimpleNamespace(
+            choose_group_reply=runner.choice,
+            group_reply_temperature=lambda: 0.75,
+        ),
     )
     return runner
 
@@ -169,8 +172,11 @@ async def test_reply_once_with_managed_rpc(monkeypatch, signer, chat, engine):
     assert signer.app.send_message.await_count == 1
     log = str(signer.log.call_args_list)
     assert "未满 25 天" in log
+    assert "温度=0.75" in log
+    assert f"[1] #44 {unicodedata.normalize('NFKC', QUOTE)}" in log
+    assert REPLY in log
     signer.choice.assert_awaited_once()
-    assert QUOTE not in log and REPLY not in log
+    assert "abcde12345" not in log and "QQ:12345" not in log
     assert "回答中文" not in log
     assert chat.name not in log
     state = read_group_reply_state(signer.workdir, ACCOUNT, CHAT_ID)
@@ -248,16 +254,17 @@ async def test_skip_without_side_effects(signer, chat, case, reason):
     [("history", "群历史"), ("timeout", "超时"), ("invalid", "命令")],
 )
 async def test_failures_are_redacted(signer, chat, case, reason):
+    raw_error_secret = "未脱敏异常敏感详情"
     if case == "history":
-        signer.app.get_chat.side_effect = RuntimeError(QUOTE)
+        signer.app.get_chat.side_effect = RuntimeError(raw_error_secret)
     elif case == "timeout":
-        signer.choice.side_effect = TimeoutError(QUOTE)
+        signer.choice.side_effect = TimeoutError(raw_error_secret)
     else:
         signer.choice.return_value = (1, "/hello")
     with pytest.raises(AiGroupReplyActionError, match=reason) as err:
         await signer.wait_for(chat, chat.actions[0])
     assert is_retry_blocked(err.value)
-    assert QUOTE not in str(signer.log.call_args_list)
+    assert raw_error_secret not in str(signer.log.call_args_list)
     signer.app.send_message.assert_not_awaited()
     assert not (signer.workdir / "ai_group_reply").exists()
 

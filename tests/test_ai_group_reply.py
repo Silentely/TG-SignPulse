@@ -250,11 +250,18 @@ async def test_only_numbered_sanitized_input_is_sent(monkeypatch, caplog):
     call.assert_awaited_once()
     provider, payload, _ = call.await_args.args
     assert provider.api_key == "fake"
+    assert payload["temperature"] == ai_tools.GROUP_REPLY_TEMPERATURE
     prompt = json.loads(payload["messages"][-1]["content"])
     assert prompt == {
-        "candidates": {"1": "今天出去玩吗?", "2": "🐱  大家好"},
+        "candidates": {"1": "[U1] 今天出去玩吗?", "2": "[U1] 🐱  大家好"},
         "requirement": "简短",
     }
+    assert result.temperature == ai_tools.GROUP_REPLY_TEMPERATURE
+    assert [item.message_id for item in result.candidates] == [1, 2]
+    assert [item.speaker for item in result.candidates] == ["U1", "U1"]
+    assert "发言人" not in json.dumps(prompt, ensure_ascii=False)
+    assert "private_uid" not in json.dumps(prompt, ensure_ascii=False)
+    assert "23239876" not in json.dumps(prompt, ensure_ascii=False)
     assert "大家好" not in caplog.text and "好的" not in caplog.text
     assert "大家好" not in repr(result)
     call.side_effect = RuntimeError("大家好")
@@ -593,6 +600,62 @@ async def test_group_reply_uses_validated_endpoint_with_query(monkeypatch, provi
     assert await ai.choose_group_reply(["大家好"]) == (1, "好的")
     post.assert_awaited_once()
     assert post.await_args.args[0] == expected
+    sent_json = post.await_args.kwargs["json"]
+    assert sent_json["temperature"] == ai_tools.GROUP_REPLY_TEMPERATURE
+    assert sent_json["messages"][0]["role"] == "system"
+    assert sent_json["messages"][1]["role"] == "user"
+
+
+@pytest.mark.asyncio
+async def test_group_reply_speaker_tags_reply_refs_and_decoupled_reasoning(monkeypatch):
+    monkeypatch.setenv("AI_VISION_REASONING_EFFORT", "none")
+    history = [
+        message(
+            12,
+            "正宗的反而吃不惯",
+            from_user=SimpleNamespace(first_name="李四", username="u_b", id=2002),
+            reply_to_message_id=10,
+        ),
+        message(
+            11,
+            "我也觉得",
+            from_user=SimpleNamespace(first_name="张三", username="u_a", id=1001),
+        ),
+        message(
+            10,
+            "这家猪脚饭卤汁好少",
+            from_user=SimpleNamespace(first_name="张三", username="u_a", id=1001),
+        ),
+    ]
+    call = AsyncMock(
+        return_value={
+            "choices": [
+                {"message": {"content": '{"candidate":3,"reply":"还是汁多拌饭香"}'}}
+            ]
+        }
+    )
+    monkeypatch.setattr(AIProviderManager, "_call_single_provider", call)
+    ai = ai_tools.AITools({"api_key": "fake", "model": "example"})
+    result = await core.run_ai_group_reply(client(history), CHAT, ai_tools=ai)
+    assert result.status == "ready"
+    assert result.quote_message_id == 12
+    assert result.quote_text == "正宗的反而吃不惯"
+    assert result.temperature == ai_tools.GROUP_REPLY_TEMPERATURE
+    assert [(c.index, c.speaker, c.reply_to_index) for c in result.candidates] == [
+        (1, "U1", None),
+        (2, "U1", None),
+        (3, "U2", 1),
+    ]
+    _, payload, _ = call.await_args.args
+    assert "reasoning_effort" not in payload
+    assert "reasoning" not in payload
+    assert payload["temperature"] == ai_tools.GROUP_REPLY_TEMPERATURE
+    prompt = json.loads(payload["messages"][-1]["content"])
+    assert prompt["candidates"] == {
+        "1": "[U1] 这家猪脚饭卤汁好少",
+        "2": "[U1] 我也觉得",
+        "3": "[U2](回#1) 正宗的反而吃不惯",
+    }
 
 
 @pytest.mark.asyncio

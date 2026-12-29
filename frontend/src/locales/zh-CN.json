@@ -636,6 +636,11 @@
     "groupDaysInvalid": "间隔天数须为 1 至 365 的整数，或留空关闭。",
     "groupOrderWarning": "前方存在发消息动作，执行到此步时可能因「最近一条是自己的发言」而跳过；如需共用，请将 AI 群聊回复移至前面或拆分为独立任务。",
     "groupPreviewReplyLabel": "拟发送回复",
+    "groupPreviewTemperature": "温度 {value}",
+    "groupPreviewTemperatureDefault": "默认",
+    "groupPreviewCandidatesSummary": "本次参考的候选消息（{count} 条）",
+    "groupPreviewCandidateSelected": "已选中",
+    "groupPreviewReplyTo": "回#{index}",
 
     "directTarget": "直接输入目标",
     "directTargetResolve": "解析",

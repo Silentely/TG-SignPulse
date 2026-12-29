@@ -1619,19 +1619,41 @@ class SignerActionsMixin:
             storage_account_id=getattr(self, "_storage_account_id", None),
             send=send,
         )
-        self.log(
-            f"AI 群聊回复：结果={result.status} 候选数={result.candidates_count} 总耗时={(time.monotonic() - started) * 1000:.0f}ms"
+        temp_label = (
+            f"{result.temperature:g}" if result.temperature is not None else "默认"
         )
+        self.log(
+            f"AI 群聊回复：结果={result.status} 候选数={result.candidates_count} 温度={temp_label} 总耗时={(time.monotonic() - started) * 1000:.0f}ms"
+        )
+        if result.candidates:
+            candidate_lines = "\n".join(
+                f"  [{item.index}] #{item.message_id} {self._format_group_reply_log_text(item.prompt_text)}"
+                for item in result.candidates
+            )
+            self.log(
+                f"AI 群聊回复：参考候选（共 {len(result.candidates)} 条，温度={temp_label}）:\n{candidate_lines}"
+            )
         if result.status == "skipped":
             self.log(f"AI 群聊回复：已跳过（{result.reason}）")
             return result
         if result.status != "sent":
             raise failed(result.reason)
         detail = result.reason or (
-            f"引用消息 {result.quote_message_id}，回复字数 {len(result.reply_text or '')}"
+            f"引用消息 #{result.quote_message_id}，回复字数 {len(result.reply_text or '')}"
         )
         self.log(f"AI 群聊回复：已发送（{detail}）")
+        if result.reply_text:
+            self.log(
+                f"AI 群聊回复：发送内容={self._format_group_reply_log_text(result.reply_text, limit=200)}"
+            )
         return result
+
+    @staticmethod
+    def _format_group_reply_log_text(text: str, *, limit: int = 160) -> str:
+        collapsed = " ".join(text.split())
+        if len(collapsed) <= limit:
+            return collapsed
+        return f"{collapsed[: limit - 1]}…"
 
     async def wait_for(
         self,

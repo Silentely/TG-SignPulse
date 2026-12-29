@@ -77,6 +77,16 @@ _PRIVATE_ENTITIES = {
 
 
 @dataclass(frozen=True)
+class GroupReplyCandidateInfo:
+    index: int
+    message_id: int
+    text: str = field(repr=False)
+    prompt_text: str = field(repr=False)
+    speaker: str | None = None
+    reply_to_index: int | None = None
+
+
+@dataclass(frozen=True)
 class GroupReplyResult:
     status: Literal["ready", "skipped", "failed", "sent"]
     reason: str
@@ -84,12 +94,26 @@ class GroupReplyResult:
     quote_text: str | None = field(default=None, repr=False)
     reply_text: str | None = field(default=None, repr=False)
     candidates_count: int = 0
+    temperature: float | None = None
+    candidates: list[GroupReplyCandidateInfo] = field(default_factory=list, repr=False)
 
 
 @dataclass(frozen=True)
 class Candidate:
     message_id: int
     text: str = field(repr=False)
+    speaker: str | None = None
+    reply_to_index: int | None = None
+
+    def prompt_text(self) -> str:
+        prefix_parts: list[str] = []
+        if self.speaker:
+            prefix_parts.append(f"[{self.speaker}]")
+        if self.reply_to_index is not None:
+            prefix_parts.append(f"(回#{self.reply_to_index})")
+        if not prefix_parts:
+            return self.text
+        return f"{''.join(prefix_parts)} {self.text}"
 
 
 def confirmation_matches(
@@ -165,6 +189,29 @@ def _message_text(message) -> str:
     )
 
 
+def _message_sender_key(message) -> tuple[str, int] | None:
+    sender = getattr(message, "from_user", None)
+    sender_id = getattr(sender, "id", None)
+    if type(sender_id) is int:
+        return ("user", sender_id)
+    sender_chat = getattr(message, "sender_chat", None)
+    sender_chat_id = getattr(sender_chat, "id", None)
+    if type(sender_chat_id) is int:
+        return ("chat", sender_chat_id)
+    return None
+
+
+def _reply_to_message_id(message) -> int | None:
+    reply_id = getattr(message, "reply_to_message_id", None)
+    if type(reply_id) is int:
+        return reply_id
+    replied = getattr(message, "reply_to_message", None)
+    replied_id = getattr(replied, "id", None)
+    if type(replied_id) is int:
+        return replied_id
+    return None
+
+
 def _is_forum(chat) -> bool:
     return bool(
         getattr(chat, "is_forum", False)
@@ -225,12 +272,35 @@ async def collect_candidates(
             history.append(message)
             if len(history) == HISTORY_LIMIT:
                 break
-        candidates = [
-            Candidate(message.id, text)
-            for message in reversed(history)
-            if getattr(getattr(message, "chat", None), "id", chat_id) == chat_id
-            and (text := _message_text(message))
-        ]
+        candidates: list[Candidate] = []
+        speaker_labels: dict[tuple[str, int], str] = {}
+        id_to_index: dict[int, int] = {}
+        for message in reversed(history):
+            if getattr(getattr(message, "chat", None), "id", chat_id) != chat_id:
+                continue
+            text = _message_text(message)
+            if not text:
+                continue
+            sender_key = _message_sender_key(message)
+            speaker: str | None = None
+            if sender_key is not None:
+                speaker = speaker_labels.get(sender_key)
+                if speaker is None:
+                    speaker = f"U{len(speaker_labels) + 1}"
+                    speaker_labels[sender_key] = speaker
+            reply_to_id = _reply_to_message_id(message)
+            reply_to_index = (
+                id_to_index.get(reply_to_id) if reply_to_id is not None else None
+            )
+            candidates.append(
+                Candidate(
+                    message.id,
+                    text,
+                    speaker=speaker,
+                    reply_to_index=reply_to_index,
+                )
+            )
+            id_to_index[message.id] = len(candidates)
         return candidates or GroupReplyResult("skipped", "没有可回复的消息")
 
     try:
@@ -498,9 +568,31 @@ async def _send_group_reply(
     account_name: str,
     send: Callable[[int, str], Awaitable[Any]],
     storage_account_id: str | None = None,
+    temperature: float | None = None,
+    candidate_infos: list[GroupReplyCandidateInfo] | None = None,
 ) -> GroupReplyResult:
     message_id = candidate.message_id
     state_account = storage_account_id or account_name
+    infos = list(candidate_infos or ())
+
+    def make_result(
+        status: Literal["ready", "skipped", "failed", "sent"],
+        reason: str,
+        *,
+        quote_message_id: int | None = None,
+        quote_text: str | None = None,
+        reply_text: str | None = None,
+    ) -> GroupReplyResult:
+        return GroupReplyResult(
+            status,
+            reason,
+            quote_message_id=quote_message_id,
+            quote_text=quote_text,
+            reply_text=reply_text,
+            candidates_count=candidates_count,
+            temperature=temperature,
+            candidates=infos,
+        )
 
     async def get_original():
         return await app.get_messages(chat_id, message_id, replies=0)
@@ -516,21 +608,11 @@ async def _send_group_reply(
             or getattr(original, "topic", None)
             or _message_text(original) != candidate.text
         ):
-            return GroupReplyResult(
-                "skipped", "引用消息已不可回复", candidates_count=candidates_count
-            )
+            return make_result("skipped", "引用消息已不可回复")
     except FloodWaitActiveError:
-        return GroupReplyResult(
-            "failed",
-            "Telegram 账号正在冷却，无法复核引用消息",
-            candidates_count=candidates_count,
-        )
+        return make_result("failed", "Telegram 账号正在冷却，无法复核引用消息")
     except Exception as exc:
-        return GroupReplyResult(
-            "failed",
-            f"无法复核引用消息：{type(exc).__name__}",
-            candidates_count=candidates_count,
-        )
+        return make_result("failed", f"无法复核引用消息：{type(exc).__name__}")
 
     def reserve():
         with edit_group_reply_state(workdir, state_account, chat_id) as state:
@@ -546,11 +628,9 @@ async def _send_group_reply(
     try:
         skip = await asyncio.to_thread(reserve)
         if skip:
-            return GroupReplyResult("skipped", skip, candidates_count=candidates_count)
+            return make_result("skipped", skip)
     except Exception:
-        return GroupReplyResult(
-            "failed", "无法保存回复去重记录", candidates_count=candidates_count
-        )
+        return make_result("failed", "无法保存回复去重记录")
 
     try:
         with private_rpc_scope():
@@ -561,25 +641,15 @@ async def _send_group_reply(
     except ReplaySideEffectBlockedError:
         raise
     except FloodWaitActiveError:
-        return GroupReplyResult(
-            "failed",
-            "Telegram 账号正在冷却，已记录防止重复发送",
-            candidates_count=candidates_count,
-        )
+        return make_result("failed", "Telegram 账号正在冷却，已记录防止重复发送")
     except errors.FloodWait as exc:
         get_gateway_runtime().rate_limiter.record_flood_wait(
             account_name, max(1, int(getattr(exc, "value", 1) or 1))
         )
-        return GroupReplyResult(
-            "failed",
-            "Telegram 账号正在冷却，已记录防止重复发送",
-            candidates_count=candidates_count,
-        )
+        return make_result("failed", "Telegram 账号正在冷却，已记录防止重复发送")
     except Exception as exc:
-        return GroupReplyResult(
-            "failed",
-            f"发送结果不明，已记录防止重复发送：{type(exc).__name__}",
-            candidates_count=candidates_count,
+        return make_result(
+            "failed", f"发送结果不明，已记录防止重复发送：{type(exc).__name__}"
         )
 
     def confirm():
@@ -598,15 +668,19 @@ async def _send_group_reply(
     try:
         await asyncio.to_thread(confirm)
     except Exception:
-        return GroupReplyResult(
+        return make_result(
             "sent",
             "已发送，无法更新成功发言状态",
-            message_id,
+            quote_message_id=message_id,
+            quote_text=candidate.text,
             reply_text=reply,
-            candidates_count=candidates_count,
         )
-    return GroupReplyResult(
-        "sent", "", message_id, reply_text=reply, candidates_count=candidates_count
+    return make_result(
+        "sent",
+        "",
+        quote_message_id=message_id,
+        quote_text=candidate.text,
+        reply_text=reply,
     )
 
 
@@ -698,11 +772,24 @@ async def run_ai_group_reply(
     if isinstance(candidates, GroupReplyResult):
         return candidates
     count = len(candidates)
+    temp_getter = getattr(ai_tools, "group_reply_temperature", None)
+    temperature = temp_getter() if callable(temp_getter) else None
+    candidate_infos = [
+        GroupReplyCandidateInfo(
+            index=idx,
+            message_id=item.message_id,
+            text=item.text,
+            prompt_text=item.prompt_text(),
+            speaker=item.speaker,
+            reply_to_index=item.reply_to_index,
+        )
+        for idx, item in enumerate(candidates, 1)
+    ]
     try:
         timeout = read_positive_float_env("SIGN_TASK_AI_ACTION_TIMEOUT", 60.0, 10.0)
         choice = await asyncio.wait_for(
             ai_tools.choose_group_reply(
-                [item.text for item in candidates],
+                [item.prompt_text for item in candidate_infos],
                 (sanitize_text(requirement) or None) if requirement else None,
             ),
             timeout=timeout,
@@ -714,26 +801,53 @@ async def run_ai_group_reply(
             reason,
             type(exc).__name__,
         )
-        return GroupReplyResult("failed", reason, candidates_count=count)
+        return GroupReplyResult(
+            "failed",
+            reason,
+            candidates_count=count,
+            temperature=temperature,
+            candidates=candidate_infos,
+        )
 
     if choice is None:
         return GroupReplyResult(
-            "skipped", "AI 判断没有合适话题", candidates_count=count
+            "skipped",
+            "AI 判断没有合适话题",
+            candidates_count=count,
+            temperature=temperature,
+            candidates=candidate_infos,
         )
     index, reply = choice
     error = validate_reply(reply)
     if error:
         return GroupReplyResult(
-            "failed", f"AI 回复未通过校验（{error}）", candidates_count=count
+            "failed",
+            f"AI 回复未通过校验（{error}）",
+            candidates_count=count,
+            temperature=temperature,
+            candidates=candidate_infos,
         )
 
     candidate = candidates[index - 1]
     if send is None:
         return GroupReplyResult(
-            "ready", "", candidate.message_id, candidate.text, reply, count
+            "ready",
+            "",
+            candidate.message_id,
+            candidate.text,
+            reply,
+            count,
+            temperature=temperature,
+            candidates=candidate_infos,
         )
     if workdir is None or account_name is None:
-        return GroupReplyResult("failed", "缺少回复去重配置", candidates_count=count)
+        return GroupReplyResult(
+            "failed",
+            "缺少回复去重配置",
+            candidates_count=count,
+            temperature=temperature,
+            candidates=candidate_infos,
+        )
     return await _send_group_reply(
         app,
         chat_id,
@@ -744,4 +858,6 @@ async def run_ai_group_reply(
         account_name=account_name,
         storage_account_id=storage_account_id,
         send=send,
+        temperature=temperature,
+        candidate_infos=candidate_infos,
     )

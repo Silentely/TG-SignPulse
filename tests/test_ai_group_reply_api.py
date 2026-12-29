@@ -57,7 +57,10 @@ def reply_api(monkeypatch, tmp_path):
     telegram.get_chat.return_value = chat
     telegram.get_chat_history = history
     get_client = Mock(return_value=telegram)
-    ai = SimpleNamespace(choose_group_reply=AsyncMock(return_value=(1, "预览回复")))
+    ai = SimpleNamespace(
+        choose_group_reply=AsyncMock(return_value=(1, "预览回复")),
+        group_reply_temperature=lambda: 0.75,
+    )
     settings = SimpleNamespace(resolve_workdir=lambda: tmp_path)
 
     async def resolve_credentials(state):
@@ -131,6 +134,18 @@ def test_preview_reads_only_latest_twenty_and_never_sends(authenticated_api, tmp
         "quote_text": "候选 2",
         "reply_text": "预览回复",
         "candidates_count": 20,
+        "temperature": 0.75,
+        "candidates": [
+            {
+                "index": idx,
+                "message_id": message_id,
+                "text": f"候选 {message_id}",
+                "prompt_text": f"候选 {message_id}",
+                "speaker": None,
+                "reply_to_index": None,
+            }
+            for idx, message_id in enumerate(range(2, 22), 1)
+        ],
     }
     assert api.read_ids == list(range(21, 1, -1))
     api.ai.choose_group_reply.assert_awaited_once_with(
