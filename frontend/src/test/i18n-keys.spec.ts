@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { createI18n } from 'vue-i18n'
 import zhCN from '../locales/zh-CN.json'
 import enUS from '../locales/en-US.json'
 
@@ -39,6 +40,31 @@ describe('i18n 文案完整性', () => {
       const full = `${match[1]}.${match[2]}`
       if (!used.has(full)) used.set(full, path)
     }
+  }
+
+  // 动态键和条件面板的文案也要实际编译，避免特殊字符在渲染时抛错。
+  const messages = { 'zh-CN': zhCN, 'en-US': enUS }
+  for (const [locale, catalog] of Object.entries(messages)) {
+    it(`${locale} 全部文案可编译`, () => {
+      const { global } = createI18n({ legacy: false, locale, messages })
+      const errors: string[] = []
+      function checkMessages(value: unknown, key: string) {
+        if (typeof value === 'string') {
+          try {
+            global.t(key)
+          } catch (error) {
+            errors.push(`${key}: ${String(error)}`)
+          }
+        } else if (value && typeof value === 'object') {
+          for (const [name, child] of Object.entries(value)) {
+            checkMessages(child, key ? `${key}.${name}` : name)
+          }
+        }
+      }
+      checkMessages(catalog, '')
+      expect(errors).toEqual([])
+      expect(global.t('taskForm.directTargetInvalid')).toContain('@username')
+    })
   }
 
   it('扫描到的源码与静态文案键非空（防止扫描逻辑失效）', () => {
