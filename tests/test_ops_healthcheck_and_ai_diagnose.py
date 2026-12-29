@@ -212,7 +212,9 @@ def test_ai_diagnose_returns_400_when_ai_not_configured_and_never_mutates_config
 @pytest.mark.asyncio
 @pytest.mark.parametrize("allow_private", [False, True])
 async def test_ai_diagnose_uses_saved_private_endpoint_policy(allow_private):
-    from backend.services.ops_diagnostics import _invoke_ai_diagnose_llm
+    from backend.services.ops_diagnostics import (
+        _invoke_ai_diagnose_llm,
+    )
 
     with patch(
         "tg_signer.ai_failover.AIProviderManager.dispatch_request",
@@ -249,7 +251,9 @@ async def test_ai_diagnose_resolves_provider_default_model(
     provider, explicit_model, expected_model
 ):
     """AI 排障在未配置模型时按提供商解析默认模型，保证与主 AI 链路默认模型一致。"""
-    from backend.services.ops_diagnostics import _invoke_ai_diagnose_llm
+    from backend.services.ops_diagnostics import (
+        _invoke_ai_diagnose_llm,
+    )
 
     cfg: dict = {"api_key": "test-key", "provider": provider}
     if explicit_model is not None:
@@ -268,3 +272,93 @@ async def test_ai_diagnose_resolves_provider_default_model(
     provider_cfg = dispatch.await_args.kwargs["providers"][0]
     assert payload["model"] == expected_model
     assert provider_cfg.model == expected_model
+    if provider != "cloudflare" and expected_model == "gpt-5-nano":
+        assert "max_completion_tokens" in payload
+        assert "max_tokens" not in payload
+        assert "temperature" not in payload
+    else:
+        assert payload["max_tokens"] == 800
+        assert payload["temperature"] == 0.2
+
+
+def test_list_accounts_for_audit_reads_from_telegram_service():
+    """健康体检必须从 TelegramService 读取真实账号列表，避免导错模块恒定返回空列表。"""
+    from backend.services.ops_diagnostics import _list_accounts_for_audit
+
+    fake_tg = MagicMock()
+    fake_tg.list_accounts.return_value = [
+        {"name": "acc1", "status": "connected", "needs_relogin": False},
+        {"name": "acc2", "status": "connected", "needs_relogin": False},
+        {"name": "acc3", "status": "connected", "needs_relogin": False},
+    ]
+    with patch(
+        "backend.services.telegram.get_telegram_service", return_value=fake_tg
+    ) as getter:
+        accounts = _list_accounts_for_audit()
+
+    getter.assert_called_once()
+    fake_tg.list_accounts.assert_called_once_with()
+    assert [a["name"] for a in accounts] == ["acc1", "acc2", "acc3"]
+
+
+def test_parse_ai_diagnose_response_strips_thinking_blocks():
+    from backend.services.ops_diagnostics import _parse_ai_diagnose_response
+
+    raw = (
+        "<think>先分析一下日志里的代理错误</think>\n"
+        "```json\n"
+        '{"root_cause": "代理超时", "confidence": "high", "suggestions": ["检查代理端口"]}\n'
+        "```"
+    )
+    root_cause, confidence, suggestions = _parse_ai_diagnose_response(raw)
+    assert root_cause == "代理超时"
+    assert confidence == "high"
+    assert suggestions == ["检查代理端口"]
+
+
+@pytest.mark.asyncio
+async def test_ai_diagnose_cloudflare_uses_run_endpoint_and_disables_qwen3_thinking(
+    monkeypatch,
+):
+    import httpx
+
+    from backend.services.ops_diagnostics import (
+        _invoke_ai_diagnose_llm,
+        _parse_ai_diagnose_response,
+    )
+
+    monkeypatch.setattr("socket.getaddrinfo", lambda *args, **kwargs: [])
+    expected_url = (
+        "https://api.cloudflare.com/client/v4/accounts/acc123/ai/run/"
+        "@cf/qwen/qwen3.8-27b"
+    )
+    post = AsyncMock(
+        return_value=httpx.Response(
+            200,
+            request=httpx.Request("POST", expected_url),
+            json={
+                "success": True,
+                "result": {
+                    "response": '{"root_cause":"ok","confidence":"high","suggestions":[]}'
+                },
+            },
+        )
+    )
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+
+    result = await _invoke_ai_diagnose_llm(
+        {
+            "provider": "cloudflare",
+            "api_key": "cf-token",
+            "cloudflare_account_id": "acc123",
+            "model": "@cf/qwen/qwen3.8-27b",
+        },
+        "system",
+        "question",
+    )
+    assert _parse_ai_diagnose_response(result) == ("ok", "high", [])
+    post.assert_awaited_once()
+    assert post.await_args.args[0] == expected_url
+    sent_body = post.await_args.kwargs["json"]
+    assert "model" not in sent_body
+    assert sent_body["chat_template_kwargs"] == {"enable_thinking": False}

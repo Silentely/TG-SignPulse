@@ -254,6 +254,7 @@ class AIProviderManager:
             ) from exc
 
         ua = get_user_agent("AIFailover")
+        thinking_disabled = False
         if provider_type == "openai_responses":
             url, headers, req_body = build_openai_responses_request(
                 base_url=validated_base,
@@ -278,6 +279,23 @@ class AIProviderManager:
                 payload=payload,
                 user_agent=ua,
             )
+        elif provider_type == "cloudflare":
+            from tg_signer.ai_tools import (
+                _build_cloudflare_run_url,
+                disables_cloudflare_thinking,
+            )
+
+            headers = {
+                "Authorization": f"Bearer {provider.api_key}",
+                "Content-Type": "application/json",
+                "User-Agent": ua,
+            }
+            url = _build_cloudflare_run_url(validated_base, provider.model)
+            req_body = {k: v for k, v in payload.items() if k != "model"}
+            req_body.setdefault("stream", False)
+            thinking_disabled = disables_cloudflare_thinking(provider.model)
+            if thinking_disabled and "chat_template_kwargs" not in req_body:
+                req_body["chat_template_kwargs"] = {"enable_thinking": False}
         else:
             headers = {
                 "Authorization": f"Bearer {provider.api_key}",
@@ -330,6 +348,7 @@ class AIProviderManager:
                 data,
                 provider_type=provider_type,
                 model=provider.model,
+                allow_reasoning_fallback=thinking_disabled,
             )
 
     async def dispatch_request(

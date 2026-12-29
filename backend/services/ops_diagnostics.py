@@ -326,9 +326,9 @@ def get_runtime_diagnostics(
 
 def _list_accounts_for_audit() -> list[dict[str, Any]]:
     try:
-        from backend.services.accounts import get_account_service
+        from backend.services.telegram import get_telegram_service
 
-        return get_account_service().list_accounts() or []
+        return get_telegram_service().list_accounts() or []
     except Exception as exc:
         logger.debug("健康体检读取账号列表失败: %s", exc)
         return []
@@ -683,6 +683,28 @@ async def _invoke_ai_diagnose_llm(
 
     if not base_url and provider_type in ("openai", "openai_compatible"):
         base_url = "https://api.openai.com/v1"
+    elif not base_url and provider_type == "cloudflare":
+        cf_account_id = str(ai_config.get("cloudflare_account_id") or "").strip()
+        if cf_account_id:
+            base_url = (
+                f"https://api.cloudflare.com/client/v4/accounts/{cf_account_id}/ai"
+            )
+
+    from tg_signer.ai_tools import prefers_max_completion_tokens
+
+    use_completion_tokens = (
+        provider_type != "cloudflare" and prefers_max_completion_tokens(model)
+    )
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "max_completion_tokens" if use_completion_tokens else "max_tokens": 800,
+    }
+    if not use_completion_tokens:
+        payload["temperature"] = 0.2
 
     manager = AIProviderManager(total_deadline=max(float(timeout_seconds), 5.0))
     provider_cfg = ProviderConfig(
@@ -697,15 +719,7 @@ async def _invoke_ai_diagnose_llm(
     try:
         result = await asyncio.wait_for(
             manager.dispatch_request(
-                payload={
-                    "model": model,
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                    "max_tokens": 800,
-                    "temperature": 0.2,
-                },
+                payload=payload,
                 providers=[provider_cfg],
                 abort_on_config_error=True,
             ),
@@ -719,13 +733,23 @@ async def _invoke_ai_diagnose_llm(
             raise AIDiagnoseTimeoutError("AI_DIAGNOSE_TIMEOUT") from exc
         raise
 
-    return str(
+    content = str(
         result.get("choices", [{}])[0].get("message", {}).get("content", "") or ""
     )
+    if provider_type == "cloudflare":
+        try:
+            wrapped = json.loads(content)
+            if isinstance(wrapped, dict) and isinstance(wrapped.get("answer"), str):
+                content = wrapped["answer"]
+        except (ValueError, TypeError):
+            pass
+    return content
 
 
 def _parse_ai_diagnose_response(raw_text: str) -> tuple[str, str, list[str]]:
-    text = (raw_text or "").strip()
+    from tg_signer.ai_tools import strip_thinking_blocks
+
+    text = strip_thinking_blocks(raw_text or "").strip()
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*", "", text)
         text = re.sub(r"\s*```$", "", text)
