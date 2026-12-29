@@ -139,6 +139,7 @@ describe('PluginsView & 侧边栏菜单', () => {
       },
     })
 
+    expect(wrapper.text()).toContain('插件「sample_plugin」执行失败')
     const replayLink = wrapper.findComponent({ name: 'RouterLink' })
     expect(replayLink.exists()).toBe(true)
     expect(replayLink.props('to')).toEqual({

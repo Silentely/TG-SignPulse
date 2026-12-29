@@ -38,6 +38,15 @@ const emit = defineEmits<{
 const historyItemKey = (log: SignTaskHistoryItem) =>
   `${log.account_name || '-'}|${log.time || log.created_at || ''}|${log.success ? 1 : 0}`
 
+function outcomeDetail(log: SignTaskHistoryItem): string {
+  const aiDetail = [...(log.flow_logs || [])].reverse().find((line) =>
+    (log.success
+      ? /AI 群聊回复：已跳过|上次发送结果待核对，已跳过/
+      : /AI 群聊回复：执行失败|AI 调用失败/).test(line),
+  )
+  return aiDetail || (log.success ? '' : log.message?.trim() || log.summary?.trim() || '')
+}
+
 /** 从失败日志或响应中尝试提取插件名称及输入文本，便于一键跳转回放 */
 const extractPluginFromLog = (log: SignTaskHistoryItem): { pluginName?: string; input?: string } => {
   const content = [
@@ -100,6 +109,10 @@ const extractPluginFromLog = (log: SignTaskHistoryItem): { pluginName?: string; 
         <span class="text-xs text-[var(--sp-text-muted)] font-mono shrink-0">{{ formatDate(log.time || log.created_at || '') }}</span>
       </div>
 
+      <p v-if="outcomeDetail(log)" class="mt-2 whitespace-pre-wrap break-words text-sm" :class="log.success ? 'text-[var(--sp-text-secondary)]' : 'text-[var(--sp-danger-text)]'">
+        {{ outcomeDetail(log) }}
+      </p>
+
       <div v-if="log.last_target_message || log.bot_message" class="mt-2 text-sm text-[var(--sp-text-secondary)]">
         <div class="ui-section-label mb-1">{{ t('taskLogs.lastResponse') }}</div>
         <div class="whitespace-pre-wrap break-all p-2 bg-[var(--sp-surface)] border border-[var(--sp-border)] rounded-[var(--sp-radius)] text-xs text-[var(--sp-text)] font-mono">
@@ -139,7 +152,7 @@ const extractPluginFromLog = (log: SignTaskHistoryItem): { pluginName?: string; 
         <FlowLogViewer
           :aggregate-status="log.aggregate_status"
           :targets="log.targets"
-          :lines="log.flow_logs || (log.message || log.summary ? [String(log.message || log.summary)] : [])"
+          :lines="log.flow_logs?.length ? log.flow_logs : (log.message || log.summary ? [String(log.message || log.summary)] : [])"
           :last-target-message="log.last_target_message || log.bot_message"
           :truncated="!!log.flow_truncated"
           compact

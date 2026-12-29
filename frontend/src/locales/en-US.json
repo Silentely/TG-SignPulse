@@ -1810,6 +1810,8 @@
     "cloudflareAccountId": "Cloudflare Account ID",
     "cloudflareAccountIdPlaceholder": "32-character hex Account ID (leave empty to keep)",
     "cloudflareAccountIdHint": "Found in the Cloudflare dashboard right sidebar (32 hex characters)",
+    "aiTestModel": "Model {model}",
+    "aiTestLatency": "Elapsed {ms} ms",
     "testAiSavedNote": "Tests saved config",
     "apiToken": "API Token (leave empty to keep unchanged)",
     "cloudflareApiToken": "Cloudflare Workers AI API Token",

@@ -516,6 +516,22 @@ describe('useSettingsSave', () => {
     expect(api.testAIConnection).toHaveBeenCalledWith('tok', 'reply')
   })
 
+  it('shows the AI test failure reason and diagnostic metadata', async () => {
+    api.testAIConnection.mockResolvedValue({
+      success: false,
+      message: '连接失败',
+      error_summary: 'HTTP 429',
+      model_used: 'test-model',
+      latency_ms: 125,
+    })
+    const { save } = setup()
+
+    await save.testAi()
+    expect(String(toastSpy.error.mock.calls[0]?.[0])).toContain('HTTP 429')
+    expect(String(toastSpy.error.mock.calls[0]?.[0])).toContain('settings.aiTestModel')
+    expect(String(toastSpy.error.mock.calls[0]?.[0])).toContain('settings.aiTestLatency')
+  })
+
   it('sends only reply_ai when disk primary is unmodified and sends empty base_url when cleared', async () => {
     api.saveAIConfig.mockResolvedValue({ success: true, message: 'ok' })
     const { ref } = await import('vue')

@@ -1810,6 +1810,8 @@
     "cloudflareAccountId": "Cloudflare 账户 ID",
     "cloudflareAccountIdPlaceholder": "32 位十六进制 Account ID（留空沿用已保存）",
     "cloudflareAccountIdHint": "位于 Cloudflare 控制台右侧侧边栏，32 位十六进制格式",
+    "aiTestModel": "模型 {model}",
+    "aiTestLatency": "耗时 {ms} 毫秒",
     "testAiSavedNote": "测试基于已保存配置",
     "apiToken": "API Token（留空表示不修改）",
     "cloudflareApiToken": "Cloudflare Workers AI API Token",

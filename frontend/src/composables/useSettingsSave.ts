@@ -8,6 +8,7 @@ import {
   resetTelegramConfig,
   saveAIConfig,
   testAIConnection,
+  type AITestResult,
   runDeviceKeepalive,
   testBotNotification,
 } from '../lib/api'
@@ -406,6 +407,15 @@ export function useSettingsSave(options: {
       },
     )
 
+  function showAiTestFailure(result: AITestResult) {
+    const reason = result.error_summary?.trim() || result.message?.trim() || t('settings.testFailed')
+    const details = [
+      result.model_used && t('settings.aiTestModel', { model: result.model_used }),
+      result.latency_ms != null && t('settings.aiTestLatency', { ms: result.latency_ms }),
+    ].filter(Boolean)
+    notifyError([reason, ...details].join(' · '))
+  }
+
   const testAi = () =>
     runSettingAction(
       { loading: aiLoading, fallbackErrorKey: 'settings.testFailed', requireToken: true },
@@ -414,7 +424,7 @@ export function useSettingsSave(options: {
         if (res.success) {
           notifySuccess(res.message || t('settings.testSuccess'))
         } else {
-          notifyError(res.message || t('settings.testFailed'))
+          showAiTestFailure(res)
         }
       },
     )
@@ -427,7 +437,7 @@ export function useSettingsSave(options: {
         if (res.success) {
           notifySuccess(res.message || t('settings.testSuccess'))
         } else {
-          notifyError(res.message || t('settings.testFailed'))
+          showAiTestFailure(res)
         }
       },
     )
