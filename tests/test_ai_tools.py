@@ -1601,7 +1601,7 @@ class SuccessTextDetectionTest(unittest.TestCase):
 
 
 class OpenAIConfigCacheTest(unittest.TestCase):
-    """OpenAIConfigManager 文件配置按 mtime 缓存：热路径免重复读盘与解密。"""
+    """OpenAIConfigManager 缓存原始配置，加载时按当前密钥解密。"""
 
     def setUp(self):
         import tempfile
@@ -1613,9 +1613,9 @@ class OpenAIConfigCacheTest(unittest.TestCase):
         _FILE_CFG_CACHE.clear()
         self.addCleanup(_FILE_CFG_CACHE.clear)
 
-    def test_second_load_uses_cache_without_decrypt(self):
-        """同 mtime 复用缓存：新实例第二次加载不再触发解密与读盘。"""
-        import tg_signer.ai_tools as ai_tools
+    def test_second_load_reuses_raw_cache_and_decrypts_current_key(self):
+        from unittest.mock import patch
+
         from tg_signer.ai_tools import OpenAIConfigManager
 
         mgr = OpenAIConfigManager(self.tmp.name)
@@ -1623,16 +1623,26 @@ class OpenAIConfigCacheTest(unittest.TestCase):
         first = mgr.load_file_config()
         self.assertEqual(first["api_key"], "sk-test-1")
 
-        calls = []
-        real = ai_tools.decrypt_secret
-        ai_tools.decrypt_secret = lambda v: (calls.append(v), real(v))[1]
-        try:
-            # 新实例（ensure_ai_cfg 每次新建）也应命中进程级缓存
-            second = OpenAIConfigManager(self.tmp.name).load_file_config()
-        finally:
-            ai_tools.decrypt_secret = real
-        self.assertEqual(second["api_key"], "sk-test-1")
-        self.assertEqual(calls, [])
+        raw, error = mgr.read_raw_file_strict()
+        self.assertIsNone(error)
+        self.assertNotEqual(raw["api_key"], first["api_key"])
+
+        second_manager = OpenAIConfigManager(self.tmp.name)
+        with patch(
+            "tg_signer.ai_tools.open",
+            side_effect=AssertionError("重复读取配置文件"),
+            create=True,
+        ) as read_file:
+            self.assertEqual(second_manager.load_file_config()["api_key"], "sk-test-1")
+            with patch.dict(
+                "os.environ",
+                {
+                    "APP_SECRET_KEY": "different-test-secret-key",
+                    "APP_SECRET_KEY_PREVIOUS": "{}",
+                },
+            ):
+                self.assertIsNone(second_manager.load_file_config())
+            read_file.assert_not_called()
 
     def test_rewrite_invalidates_cache(self):
         """写盘后再次加载返回新值。"""
