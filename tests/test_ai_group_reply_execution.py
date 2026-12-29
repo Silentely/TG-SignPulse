@@ -404,6 +404,10 @@ async def test_due_notification_only_after_unsent_attempt(signer, chat, monkeypa
     assert notify.await_count == 2
     assert "超时" in notify.await_args.args[1]
     assert "private" not in notify.await_args.args[1]
+    signer.choice.side_effect = None
+    await signer.wait_for(chat, AiGroupReplyAction(**CONFIG))
+    assert signer.choice.await_count == 4
+    signer.app.send_message.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -495,19 +499,33 @@ async def test_reconcile_before_ai(signer, chat, outcome, monkeypatch):
     signer.app.send_message.return_value = SimpleNamespace(id=551, date=sent_at)
     await signer.wait_for(chat, chat.actions[0])
     state = read_group_reply_state(signer.workdir, ACCOUNT, CHAT_ID)
-    if outcome == "absent":
-        assert signer.app.send_message.await_count == 2
-        assert state["last_success_message_id"] == 551
+    signer.choice.assert_awaited_once()
+    signer.app.send_message.assert_awaited_once()
+    if outcome in ("sent", "crash"):
         assert state["last_success_at"] == sent_at.isoformat()
+        assert state["last_success_message_id"] == 45
         notify.assert_not_awaited()
-    else:
-        signer.choice.assert_awaited_once()
-        signer.app.send_message.assert_awaited_once()
-        if outcome in ("sent", "crash"):
-            assert state["last_success_at"] == sent_at.isoformat()
-            assert state["last_success_message_id"] == 45
-            notify.assert_not_awaited()
-        else:
-            assert state["handled"]["44"]["status"] == "pending"
-            notify.assert_awaited_once()
-            assert QUOTE not in str(notify.await_args)
+        return
+
+    assert state["handled"]["44"]["status"] == "pending"
+    assert state["last_success_at"] is None
+    notify.assert_awaited_once()
+    reason = notify.await_args.args[1]
+    assert "等待 25 天" in reason
+    assert (sent_at + timedelta(days=25, seconds=-2)).isoformat() in reason
+    assert QUOTE not in reason
+    assert reason in str(signer.log.call_args_list)
+    if outcome != "absent":
+        return
+
+    sent_at -= timedelta(days=25)
+    with edit_group_reply_state(signer.workdir, ACCOUNT, CHAT_ID) as state:
+        state["handled"]["44"]["at"] = (sent_at - timedelta(seconds=2)).isoformat()
+    signer.app.search_messages = search
+    signer.original.id = 1000
+    signer.app.send_message.return_value = SimpleNamespace(id=1001)
+    await signer.wait_for(chat, chat.actions[0])
+    assert signer.app.send_message.await_count == 2
+    state = read_group_reply_state(signer.workdir, ACCOUNT, CHAT_ID)
+    assert state["last_success_message_id"] == 1001
+    assert state["handled"]["44"]["status"] == "unconfirmed"

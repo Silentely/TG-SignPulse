@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 HISTORY_LIMIT = 20
 MAX_REPLY_CHARS = 200
 _MAX_HANDLED = 500
+_UNCONFIRMED_SEND_WAIT = timedelta(days=25)
 _LINK = re.compile(
     r"(?i)(?:[a-z][a-z0-9+.-]*://|www\.|mailto:|tel:|tg:)[^\s<>]+"
     r"|(?:[^\W\d_]{1,63}\.(?:com|net|org|中国|公司|网络|cn|me))(?![a-z0-9-])(?:[/?:#][^\s<>]*)?"
@@ -356,7 +357,7 @@ def _pending_entries(state: dict) -> dict:
 async def reconcile_group_reply(
     app, workdir: Path, account_name: str, storage_account: str, chat_id: int
 ) -> tuple[dict, str | None]:
-    """只有完整覆盖待确认发送窗口的历史才可解除发送保护。"""
+    """核对待确认发送；无回执和可见发言时保守等待。"""
     state = read_group_reply_state(workdir, storage_account, chat_id)
     pending = _pending_entries(state)
     if not pending:
@@ -368,8 +369,13 @@ async def reconcile_group_reply(
     started = datetime.fromisoformat(entry["at"])
     window_start = started - timedelta(minutes=1)
     window_end = started + timedelta(minutes=5)
-    if datetime.now(timezone.utc) < window_end:
-        return state, "上次发送仍可能在途，稍后再核对"
+    retry_at = started + _UNCONFIRMED_SEND_WAIT
+    now = datetime.now(timezone.utc)
+
+    def wait_reason(detail: str) -> str:
+        return (
+            f"{detail}；按上次尝试时间等待 25 天，最早回复时间 {retry_at.isoformat()}"
+        )
 
     def matches(message):
         if (
@@ -408,44 +414,45 @@ async def reconcile_group_reply(
             if not message.date:
                 return None
             posted = message.date.astimezone(timezone.utc)
-            if posted < window_start:
-                return False
-            if message.id == target:
-                if posted > started:
-                    return None
-                return False
-            if message.id < target:
-                return None
+            if posted < window_start or message.id <= target:
+                break
             if getattr(message, "service", None):
                 continue
             if not getattr(message, "from_user", None) and not _is_own(message):
                 return None
-            if _is_own(message):
-                return message if matches(message) else None
+            if matches(message):
+                return message
         return None
 
+    if now < window_end:
+        return state, wait_reason("上次发送仍可能在途")
+
+    detail = "群历史未找到匹配发言，消息可能已被删除"
     try:
         found = await _read_telegram(app, account_name, search_own)
         if found is None:
             found = await _read_telegram(app, account_name, inspect_history)
     except Exception as exc:
-        return state, f"读取 Telegram 群历史失败：{type(exc).__name__}"
-    if found is None:
-        return (
-            state,
-            "群历史未覆盖发送时段或本人发言无法匹配，仍无法确认上次发送结果",
-        )
+        found = None
+        detail = f"读取 Telegram 群历史失败：{type(exc).__name__}"
+    if found is None and now < retry_at:
+        return state, wait_reason(detail)
 
     with edit_group_reply_state(workdir, storage_account, chat_id) as current:
         if _pending_entries(current) != pending:
             return current, "核对期间发送记录已变化，等待下次检查"
-        if found is False:
-            del current["handled"][key]
+        if found is None:
+            # 等满后允许回复新消息，旧引用仍受去重保护。
+            current["handled"][key] = {"status": "unconfirmed", "at": entry["at"]}
         else:
             sent_at = found.date.astimezone(timezone.utc).isoformat()
             current["handled"][key] = {"status": "replied", "at": sent_at}
-            current["last_success_at"] = sent_at
-            current["last_success_message_id"] = found.id
+            last = current["last_success_at"]
+            if last is None or found.date.astimezone(
+                timezone.utc
+            ) >= datetime.fromisoformat(last):
+                current["last_success_at"] = sent_at
+                current["last_success_message_id"] = found.id
     return current, None
 
 

@@ -129,6 +129,12 @@ describe('PluginsView & 侧边栏菜单', () => {
             message: '插件「sample_plugin」执行失败',
             bot_message: 'sample input message',
           },
+          {
+            account_name: 'test_acc',
+            time: '2026-09-20 09:00:00',
+            success: true,
+            flow_logs: ['AI 群聊回复：已跳过（上次 Telegram 发送结果待核对：消息可能已被删除；按上次尝试时间等待 25 天）'],
+          },
         ],
         expandedIdx: null,
         formatDate: (d) => d,
@@ -140,6 +146,7 @@ describe('PluginsView & 侧边栏菜单', () => {
     })
 
     expect(wrapper.text()).toContain('插件「sample_plugin」执行失败')
+    expect(wrapper.text()).toContain('消息可能已被删除；按上次尝试时间等待 25 天')
     const replayLink = wrapper.findComponent({ name: 'RouterLink' })
     expect(replayLink.exists()).toBe(true)
     expect(replayLink.props('to')).toEqual({

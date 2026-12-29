@@ -1474,7 +1474,9 @@ class SignerActionsMixin:
             )
             last = state["last_success_at"]
             if reason:
-                message = f"上次发送结果待核对，已跳过：{reason}"
+                message = (
+                    f"AI 群聊回复：已跳过（上次 Telegram 发送结果待核对：{reason}）"
+                )
                 self.log(message, level="WARNING")
                 await self._notify_group_reply_unsent(chat.chat_id, message)
                 return True
@@ -1502,7 +1504,9 @@ class SignerActionsMixin:
         try:
             result = await self._attempt_group_reply(chat, action)
         except (AiGroupReplyActionError, UnknownOperationResult) as exc:
-            if action.remind_after_days is not None:
+            if action.remind_after_days is not None or isinstance(
+                exc, UnknownOperationResult
+            ):
                 await self._notify_group_reply_unsent(chat.chat_id, str(exc))
             raise
         if result.status == "skipped" and action.remind_after_days is not None:
