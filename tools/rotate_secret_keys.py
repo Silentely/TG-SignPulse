@@ -38,6 +38,9 @@ def _secret_fields(path: Path, data: dict):
         if path.name == ".openai_config.json":
             for provider in data.get("fallback_providers") or []:
                 yield provider, ("api_key",)
+            reply_ai = data.get("reply_ai")
+            if isinstance(reply_ai, dict):
+                yield reply_ai, ("api_key",)
 
 
 def _files(settings: Settings):

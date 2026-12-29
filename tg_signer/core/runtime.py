@@ -148,7 +148,9 @@ class BaseUserWorker(Generic[ConfigT]):
         self.user: Optional[User] = None
         self._config = None
         self._ai_tools: Optional[AITools] = None
-        self._ai_cfg_signature: Optional[tuple[str, str, str, str]] = None
+        self._ai_cfg_signature: Optional[tuple[str, ...]] = None
+        self._reply_ai_tools: Optional[AITools] = None
+        self._reply_ai_cfg_signature: Optional[tuple[str, ...]] = None
         self.context = self.ensure_ctx()
 
     def ensure_ctx(self):
@@ -553,6 +555,25 @@ class BaseUserWorker(Generic[ConfigT]):
             self._ai_tools = AITools(cfg)
             self._ai_cfg_signature = signature
         return self._ai_tools
+
+    def ensure_reply_ai_cfg(self):
+        cfg_manager = OpenAIConfigManager(self.workdir)
+        resolved = cfg_manager.resolve_reply_config()
+        if resolved.enabled and resolved.config is None:
+            raise RuntimeError(
+                f"回复专用 AI 不可用: {resolved.error_code or 'REPLY_AI_INVALID_CONFIG'}"
+            )
+        if resolved.config is None:
+            return self.ensure_ai_cfg()
+        return resolved.config
+
+    def get_reply_ai_tools(self):
+        cfg = self.ensure_reply_ai_cfg()
+        signature = ai_cfg_signature(cfg)
+        if self._reply_ai_tools is None or self._reply_ai_cfg_signature != signature:
+            self._reply_ai_tools = AITools(cfg)
+            self._reply_ai_cfg_signature = signature
+        return self._reply_ai_tools
 
 
 class UserSigner(

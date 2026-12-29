@@ -471,4 +471,112 @@ describe('useSettingsSave', () => {
     expect(toastSpy.error).toHaveBeenCalled()
     expect(toastSpy.success).not.toHaveBeenCalled()
   })
+
+  it('supports reply-only save for env primary and calls testAIConnection with target reply', async () => {
+    api.saveAIConfig.mockResolvedValue({ success: true, message: 'ok' })
+    api.testAIConnection.mockResolvedValue({ success: true, message: 'reply ok' })
+    const { save, ai } = setup({
+      ai: {
+        provider: 'openai',
+        base_url: 'https://env.example/v1',
+        model: 'env-vision',
+        api_key: '',
+        api_key_masked: 'env-****key',
+        fallback_providers: [],
+        reply_ai: {
+          enabled: true,
+          provider: 'cloudflare',
+          cloudflare_account_id: '0123456789abcdef0123456789abcdef',
+          base_url: '',
+          model: '@cf/qwen/qwen3.8-27b',
+          api_key: 'cf-reply-token',
+          api_key_masked: null,
+          allow_private_endpoints: false,
+        },
+      },
+      aiConfigLoaded: true,
+    })
+    await save.saveAiConfig()
+    expect(api.saveAIConfig).toHaveBeenCalledWith('tok', expect.objectContaining({
+      reply_ai: {
+        enabled: true,
+        provider: 'cloudflare',
+        cloudflare_account_id: '0123456789abcdef0123456789abcdef',
+        base_url: undefined,
+        model: '@cf/qwen/qwen3.8-27b',
+        api_key: 'cf-reply-token',
+        allow_private_endpoints: false,
+      },
+    }))
+    expect(ai.value.reply_ai?.api_key).toBe('')
+    expect(ai.value.reply_ai?.api_key_masked).toBe('cf-r******oken')
+    expect(ai.value.reply_ai?.cloudflare_account_id).toBe('')
+
+    await save.testReplyAi()
+    expect(api.testAIConnection).toHaveBeenCalledWith('tok', 'reply')
+  })
+
+  it('sends only reply_ai when disk primary is unmodified and sends empty base_url when cleared', async () => {
+    api.saveAIConfig.mockResolvedValue({ success: true, message: 'ok' })
+    const { ref } = await import('vue')
+    const { snapPrimaryAiState, snapReplyAiState } = await import('../lib/settings-form')
+    const ai = ref({
+      provider: 'openai' as const,
+      base_url: 'https://primary.example/v1',
+      model: 'vision-1',
+      api_key: '',
+      api_key_masked: 'sk-p****1234',
+      allow_private_endpoints: false,
+      fallback_providers: [],
+      reply_ai: {
+        enabled: true,
+        provider: 'openai' as const,
+        cloudflare_account_id: '',
+        cloudflare_account_id_masked: null,
+        base_url: 'https://custom-reply.example/v1',
+        model: 'reply-1',
+        api_key: '',
+        api_key_masked: 'sk-r****5678',
+        allow_private_endpoints: false,
+      },
+    })
+    const primaryBaseline = ref(snapPrimaryAiState(ai.value))
+    const replyBaseline = ref(snapReplyAiState(ai.value.reply_ai))
+    const save = useSettingsSave({
+      tgConfig: ref({ api_id: '', api_hash: '' }),
+      tgHasApiHash: ref(false),
+      tgApiHashMasked: ref(''),
+      aiConfig: ai,
+      aiKeyDecryptFailed: ref(false),
+      primaryAiBaseline: primaryBaseline,
+      replyAiBaseline: replyBaseline,
+      buildGeneralPayload: () => ({}),
+      buildBotPayload: () => ({}),
+      buildAdvancedPayload: () => ({}),
+      buildAiRuntimePayload: () => ({}),
+      buildBackupPayload: () => ({}),
+      markSectionClean: vi.fn(),
+      afterBotTokenSaved: vi.fn(),
+      afterWebdavSettingsSaved: vi.fn(),
+      afterTgSaved: vi.fn(),
+      afterTgReset: vi.fn(),
+      loadBackupStatus: vi.fn(),
+    })
+
+    // 仅清空回复自定义代理地址并填入新 Key：不应连带提交主 AI
+    ai.value.reply_ai.base_url = ''
+    ai.value.reply_ai.api_key = 'sk-official-new'
+    await save.saveAiConfig()
+    expect(api.saveAIConfig).toHaveBeenCalledWith('tok', {
+      reply_ai: {
+        enabled: true,
+        provider: 'openai',
+        cloudflare_account_id: undefined,
+        base_url: '',
+        model: 'reply-1',
+        api_key: 'sk-official-new',
+        allow_private_endpoints: false,
+      },
+    })
+  })
 })

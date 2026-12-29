@@ -18,6 +18,46 @@ from backend.utils.names import validate_storage_name
 
 _logger = logging.getLogger("backend.services.config_sign_task")
 
+_GROUP_REPLY_CONFIRM_KEYS = (
+    "confirmed_provider",
+    "confirmed_model",
+    "confirmed_endpoint_fingerprint",
+    "confirmed_chat_id",
+)
+
+
+def strip_group_reply_confirmations(config: Any) -> Any:
+    """业务导入签到任务时清除群聊 AI 外发确认字段，要求目标实例重新确认。"""
+    if not isinstance(config, dict):
+        return config
+    chats = config.get("chats")
+    if not isinstance(chats, list):
+        return config
+    for chat in chats:
+        if not isinstance(chat, dict):
+            continue
+        actions = chat.get("actions")
+        if isinstance(actions, list):
+            for action in actions:
+                if isinstance(action, dict) and action.get("action") in (
+                    12,
+                    "AI_GROUP_REPLY",
+                ):
+                    for key in _GROUP_REPLY_CONFIRM_KEYS:
+                        action.pop(key, None)
+        flow = chat.get("flow")
+        steps = flow.get("steps") if isinstance(flow, dict) else None
+        if isinstance(steps, list):
+            for step in steps:
+                if not isinstance(step, dict):
+                    continue
+                if step.get("action_type") == "AI_GROUP_REPLY" and isinstance(
+                    step.get("params"), dict
+                ):
+                    for key in _GROUP_REPLY_CONFIRM_KEYS:
+                        step["params"].pop(key, None)
+    return config
+
 
 class SignTaskConfigMixin:
     """签到/监控任务配置文件 CRUD 与导入导出。"""
@@ -398,6 +438,7 @@ class SignTaskConfigMixin:
 
             # 脱敏占位不得作为真实凭据落盘：见到 ***MASKED*** 即丢弃该字段
             config = _drop_masked_secret_fields(config)
+            config = strip_group_reply_confirmations(config)
 
             # 导入同样要过正则安全判据，避免把灾难性回溯正则从导出文件带回
             chats = config.get("chats")

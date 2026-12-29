@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -325,3 +326,282 @@ def test_fallback_provider_type_roundtrips_through_redacted_get_and_save(
     assert reloaded is not None
     assert reloaded["fallback_providers"][0]["provider"] == "anthropic"
     assert reloaded["fallback_providers"][0]["api_key"] == "sk-ant-fallback-9999"
+
+
+@pytest.mark.asyncio
+async def test_reply_ai_only_save_d1_and_delete_isolation(
+    cfg_service: ConfigService, monkeypatch: pytest.MonkeyPatch
+):
+    from backend.api.routes.config import (
+        AITestRequest,
+        ReplyAIConfigRequest,
+    )
+    from backend.api.routes.config import (
+        delete_ai_config as route_delete_ai_config,
+    )
+    from tg_signer.ai_tools import AITools, OpenAIConfigManager
+
+    # 1. 主 AI 仅由环境变量提供时，仍可独立保存 reply_ai
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-env-primary-secret-1111")
+    with patch(
+        "backend.api.routes.config.get_config_service", return_value=cfg_service
+    ):
+        save_ai_config(
+            AIConfigRequest(
+                reply_ai=ReplyAIConfigRequest(
+                    enabled=True,
+                    provider="cloudflare",
+                    cloudflare_account_id="0123456789abcdef0123456789abcdef",
+                    api_key="cf-reply-secret-2222",
+                    model="@cf/qwen/qwen3.8-27b",
+                )
+            ),
+            current_user=object(),  # type: ignore[arg-type]
+        )
+    assert cfg_service.get_ai_config() is None
+    reply_saved = cfg_service.get_reply_ai_config()
+    assert reply_saved is not None
+    assert reply_saved["enabled"] is True
+    assert reply_saved["provider"] == "cloudflare"
+    assert reply_saved["api_key"] == "cf-reply-secret-2222"
+
+    # 2. D1：Cloudflare 更换 Account ID 且未填新 Token 必须拒绝（即使 enabled=False）
+    with pytest.raises(ValueError, match="AI_KEY_REQUIRED_ON_BASE_URL_CHANGE"):
+        cfg_service.save_ai_config(
+            reply_ai={
+                "enabled": False,
+                "provider": "cloudflare",
+                "cloudflare_account_id": "fedcba9876543210fedcba9876543210",
+                "model": "@cf/qwen/qwen3.8-27b",
+            }
+        )
+
+    # 3. 省略 reply_ai 保存主 AI 时，完整保留磁盘 reply_ai
+    assert cfg_service.save_ai_config(
+        api_key="sk-disk-primary-3333",
+        base_url="https://api.openai.com/v1",
+        model="gpt-5-nano",
+        provider="openai",
+    )
+    # D1：回传与默认值等价的 URL 只改模型不应误报
+    assert cfg_service.save_ai_config(
+        api_key=None,
+        base_url="https://api.openai.com/v1/",
+        model="gpt-5-mini",
+        provider="openai",
+    )
+    assert cfg_service.get_reply_ai_config()["api_key"] == "cf-reply-secret-2222"
+
+    # 4. target="reply" 对 Cloudflare 走无图纯文本探测（image is None）
+    cf_query = AsyncMock(return_value="test ok")
+    with (
+        patch("backend.api.routes.config.get_config_service", return_value=cfg_service),
+        patch(
+            "tg_signer.ai_protocols.validate_ai_endpoint_url",
+            side_effect=lambda u, **_: u,
+        ),
+        patch.object(AITools, "_cloudflare_vision_query", cf_query),
+    ):
+        resp = await run_ai_connection_test(
+            request=AITestRequest(target="reply"),
+            current_user=object(),  # type: ignore[arg-type]
+        )
+    assert resp.success is True
+    assert cf_query.await_count == 1
+    assert cf_query.await_args.args[0] is None
+
+    # 5. 关闭 enabled=False 保留密文，再删除主配置仍保留 reply_ai
+    assert cfg_service.save_ai_config(
+        reply_ai={"enabled": False, "provider": "cloudflare"}
+    )
+    assert cfg_service.get_reply_ai_config()["api_key"] == "cf-reply-secret-2222"
+    with patch(
+        "backend.api.routes.config.get_config_service", return_value=cfg_service
+    ):
+        route_delete_ai_config(target="primary", current_user=object())  # type: ignore[arg-type]
+    assert cfg_service.get_ai_config() is None
+    assert cfg_service.get_reply_ai_config()["api_key"] == "cf-reply-secret-2222"
+    # 删除 reply 后文件完全清空
+    with patch(
+        "backend.api.routes.config.get_config_service", return_value=cfg_service
+    ):
+        route_delete_ai_config(target="reply", current_user=object())  # type: ignore[arg-type]
+    assert not OpenAIConfigManager(cfg_service.workdir).get_config_file().exists()
+
+
+@pytest.mark.asyncio
+async def test_reply_ai_test_fail_closed_and_accepts_empty_body(
+    cfg_service: ConfigService, monkeypatch: pytest.MonkeyPatch
+):
+    from backend.api.routes.config import AITestRequest
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-env-primary-secret-9999")
+    cfg_path = cfg_service.workdir / ".openai_config.json"
+    cfg_path.write_text(
+        '{"reply_ai": {"enabled": true, "provider": "openai", "api_key": "plain-not-fernet"}}',
+        encoding="utf-8",
+    )
+    with patch(
+        "backend.api.routes.config.get_config_service", return_value=cfg_service
+    ):
+        resp = await run_ai_connection_test(
+            request=AITestRequest(target="reply"),
+            current_user=object(),  # type: ignore[arg-type]
+        )
+    assert resp.success is False
+    assert "sk-env-primary-secret-9999" not in resp.message
+
+    # 空 body 默认 target="primary" 保持兼容
+    with (
+        patch("backend.api.routes.config.get_config_service", return_value=cfg_service),
+        patch.object(
+            cfg_service,
+            "test_ai_connection",
+            AsyncMock(return_value={"success": True, "message": "ok"}),
+        ) as mocked,
+    ):
+        ok_resp = await run_ai_connection_test(request=None, current_user=object())  # type: ignore[arg-type]
+    assert ok_resp.success is True
+    mocked.assert_awaited_once_with(target="primary")
+
+
+def test_reply_ai_corrupt_metadata_blocks_d1_clear_url_and_enabled_semantics(
+    cfg_service: ConfigService,
+):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.api.routes.config import router as config_router
+    from backend.core.auth import get_current_user
+    from tg_signer.security import encrypt_secret
+
+    cfg_path = cfg_service.workdir / ".openai_config.json"
+    # 1. 元数据损坏（allow_private_endpoints 为字符串）且无新 Key -> D1 阻断，不复用旧密文
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "reply_ai": {
+                    "enabled": True,
+                    "provider": "openai",
+                    "base_url": "https://old.example/v1",
+                    "model": "old-model",
+                    "allow_private_endpoints": "false",
+                    "api_key": encrypt_secret("sk-old-reply"),
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="AI_KEY_REQUIRED_ON_BASE_URL_CHANGE"):
+        cfg_service.save_ai_config(
+            reply_ai={
+                "enabled": True,
+                "provider": "openai",
+                "base_url": "https://new.example/v1",
+                "model": "new-model",
+            }
+        )
+
+    # 2. 合法保存自定义 URL -> 清空 base_url="" 不带新 Key 被 D1 阻断；带新 Key 清空为 None
+    assert cfg_service.save_ai_config(
+        reply_ai={
+            "enabled": True,
+            "provider": "openai",
+            "base_url": "https://custom.example/v1",
+            "model": "custom-model",
+            "api_key": "sk-custom-reply-1111",
+            "allow_private_endpoints": False,
+        }
+    )
+    # 局部更新省略 enabled 保留原 True
+    assert cfg_service.save_ai_config(reply_ai={"model": "custom-model-v2"})
+    assert cfg_service.get_reply_ai_config()["enabled"] is True
+    assert cfg_service.get_reply_ai_config()["model"] == "custom-model-v2"
+
+    with pytest.raises(ValueError, match="AI_KEY_REQUIRED_ON_BASE_URL_CHANGE"):
+        cfg_service.save_ai_config(
+            reply_ai={"enabled": True, "provider": "openai", "base_url": ""}
+        )
+    assert cfg_service.save_ai_config(
+        reply_ai={
+            "enabled": True,
+            "provider": "openai",
+            "base_url": "",
+            "api_key": "sk-official-reply-2222",
+        }
+    )
+    assert cfg_service.get_reply_ai_config()["base_url"] is None
+
+    # 3. 首次创建 reply_ai 缺少 enabled -> HTTP 400
+    cfg_path.unlink()
+    app = FastAPI()
+    app.include_router(config_router, prefix="/api/config")
+    app.dependency_overrides[get_current_user] = lambda: object()
+    with (
+        patch("backend.api.routes.config.get_config_service", return_value=cfg_service),
+        patch.object(
+            cfg_service,
+            "test_ai_connection",
+            AsyncMock(return_value={"success": True, "message": "ok"}),
+        ) as mocked_test,
+    ):
+        client = TestClient(app)
+        bad_create = client.post(
+            "/api/config/ai",
+            json={"reply_ai": {"provider": "openai", "api_key": "sk-new"}},
+        )
+        assert bad_create.status_code == 400
+
+        # 真实 HTTP 空 body POST /api/config/ai/test 兼容
+        empty_test = client.post("/api/config/ai/test")
+        assert empty_test.status_code == 200
+        mocked_test.assert_awaited_once_with(target="primary")
+
+        # 4. 损坏 JSON：target=primary 返回 400，target=all 可删除恢复
+        cfg_path.write_text("{corrupt-json", encoding="utf-8")
+        del_primary = client.delete("/api/config/ai?target=primary")
+        assert del_primary.status_code == 400
+        assert cfg_path.exists()
+        del_all = client.delete("/api/config/ai?target=all")
+        assert del_all.status_code == 200
+        assert not cfg_path.exists()
+
+
+def test_save_ai_config_reads_primary_snapshot_inside_lock(
+    cfg_service: ConfigService, monkeypatch: pytest.MonkeyPatch
+):
+    """即使并发方在锁前已轮换主 Key，save_ai_config 也必须使用锁内最新快照而不得写回旧 Key。"""
+    import tg_signer.ai_tools as ai_tools_mod
+    from tg_signer.security import encrypt_secret
+
+    assert cfg_service.save_ai_config(
+        api_key="sk-old-primary-1111",
+        base_url="https://api.openai.com/v1",
+        model="gpt-5-nano",
+        provider="openai",
+    )
+    orig_update = ai_tools_mod.update_ai_config_file
+    rotated = {"done": False}
+
+    def interleaving_update(config_file, updater):
+        if not rotated["done"]:
+            rotated["done"] = True
+            # 在外层进入锁前模拟另一请求已完成主 Key 轮换
+            orig_update(
+                config_file,
+                lambda raw: {
+                    **raw,
+                    "api_key": encrypt_secret("sk-rotated-primary-2222"),
+                },
+            )
+        return orig_update(config_file, updater)
+
+    monkeypatch.setattr(ai_tools_mod, "update_ai_config_file", interleaving_update)
+    assert cfg_service.save_ai_config(
+        api_key=None,
+        base_url="https://api.openai.com/v1",
+        model="gpt-5-mini",
+        provider="openai",
+    )
+    assert cfg_service.get_ai_config()["api_key"] == "sk-rotated-primary-2222"
+    assert cfg_service.get_ai_config()["model"] == "gpt-5-mini"

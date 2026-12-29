@@ -104,6 +104,12 @@ ADDITIVE_AI_GROUP_REPLY_SCHEMAS = {
     "AiGroupReplyPreviewResponse",
     "AiGroupReplyStatusResponse",
 }
+ADDITIVE_REPLY_AI_SCHEMAS = {
+    "AITestRequest",
+    "EffectiveReplyAIConfigResponse",
+    "ReplyAIConfigRequest",
+    "ReplyAIConfigResponse",
+}
 
 
 def _contract_digest(contract):
@@ -123,7 +129,8 @@ def _contract_digest(contract):
             "sign-tasks",
             "3eb963e72e0946726c4e372a9d049aec2a480e50faa1fd57213305821bff4536",
         ),
-        ("config", "1325bafa4f69a639e8d372e3c0daa924e4b91bcb35cdc71b2a747d22255af8b5"),
+        # /api/config/ai/test 新增可选 AITestRequest body，DELETE /api/config/ai 新增可选 target query。
+        ("config", "db81b515fd4f28f339e33e8fd313d3a3caa3ca20bb8015f59ab4a535cf6e2de3"),
         ("plugins", "e05b3ad0ded5e61f16ffcd157f58ea4531d967a5aea70d503a86c55fc10ffe2e"),
         # Phase 1 原生多协议 AI 与 SSRF 守卫仅在既有 3 个 schema 纯新增字段：
         # AIConfigRequest.allow_private_endpoints、AIConfigResponse.allow_private_endpoints、
@@ -131,11 +138,12 @@ def _contract_digest(contract):
         # Phase 2 仅在既有 LoginStartResponse 纯新增可选字段 session_reset_notice；
         # Phase 4 仅在既有 GlobalSettingsRequest / GlobalSettingsResponse 纯新增可选字段
         # apprise_urls / apprise_urls_set；
-        # 群聊回复仅追加 AIConfigResponse.endpoint_fingerprint。
+        # 群聊回复仅追加 AIConfigResponse.endpoint_fingerprint；
+        # 回复专用 AI 仅追加 AIConfigRequest.reply_ai、AIConfigResponse.primary_source / reply_ai / effective_reply_ai。
         # 上述既有 schema 继续纳入稳定契约摘要。
         (
             "components",
-            "2476f3a1be0362c4e68ce61ee5fc47e07cfa8a8fab03fa1ab29549a45fb540f4",
+            "1f6a0ead37d89f1800578456b3c021219ba9cc2bf7a47fca1d35848049d70c20",
         ),
     ],
 )
@@ -154,6 +162,7 @@ def test_batch8_openapi_contract(section, baseline_digest):
             | ADDITIVE_PHASE2_SCHEMAS
             | ADDITIVE_PHASE3_SCHEMAS
             | ADDITIVE_AI_GROUP_REPLY_SCHEMAS
+            | ADDITIVE_REPLY_AI_SCHEMAS
         )
         assert additive_schemas <= schemas.keys()
         contract = {
@@ -285,6 +294,7 @@ ALL_ADDITIVE_SCHEMAS = (
     | ADDITIVE_PASSKEY_SCHEMAS
     | ADDITIVE_PHASE2_SCHEMAS
     | ADDITIVE_PHASE3_SCHEMAS
+    | ADDITIVE_REPLY_AI_SCHEMAS
 )
 
 

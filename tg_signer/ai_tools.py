@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import copy
 import hashlib
 import io
 import json
@@ -8,12 +9,14 @@ import os
 import pathlib
 import re
 import time
-from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, ClassVar, Union
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Union
 from urllib.parse import urlparse, urlunparse
 
 import httpx
 import json_repair
+from filelock import FileLock
 from typing_extensions import Optional, Required, TypedDict
 
 try:
@@ -24,19 +27,21 @@ except Exception:  # pragma: no cover - Pillow is optional at runtime
 if TYPE_CHECKING:
     from openai import AsyncOpenAI  # 在性能弱的机器上导入openai包实在有些慢
 
-from cryptography.fernet import InvalidToken
 
 from tg_signer.ai_protocols import (
     DEFAULT_PROVIDER_BASE_URLS,
     NATIVE_HTTP_AI_PROVIDERS,
+    VALID_AI_PROVIDERS,
     AIResponseTruncatedError,
     allow_private_ai_endpoints,
     normalize_ai_base_url,
     strip_thinking_blocks,
+    validate_ai_endpoint_url,
 )
+from tg_signer.atomic_io import ensure_private_dir, path_write_lock, write_json_atomic
 from tg_signer.context_vars import interactive_debug
 from tg_signer.log_utils import safe_text_preview
-from tg_signer.security import decrypt_secret, encrypt_secret
+from tg_signer.security import encrypt_secret
 from tg_signer.utils import (
     UserInput,
     print_to_user,
@@ -80,11 +85,11 @@ def parse_fallback_providers(raw: Any) -> list[dict]:
     return providers
 
 
-def ai_cfg_signature(cfg: Any) -> tuple[str, str, str, str]:
-    """AI 配置指纹：主节点三元组 + 备用节点列表，用于判断配置是否变化。"""
+def ai_cfg_signature(cfg: Any) -> tuple[str, ...]:
+    """AI 配置指纹：主节点与备用节点关键属性，用于判断配置是否变化。"""
     fallback = parse_fallback_providers(cfg.get("fallback_providers"))
     fallback_sig = "|".join(
-        f"{p.get('base_url') or ''}::{p.get('api_key') or ''}::{p.get('model') or ''}"
+        f"{p.get('provider') or ''}::{p.get('base_url') or ''}::{p.get('api_key') or ''}::{p.get('model') or ''}"
         for p in fallback
     )
     return (
@@ -92,10 +97,28 @@ def ai_cfg_signature(cfg: Any) -> tuple[str, str, str, str]:
         str(cfg.get("base_url") or ""),
         str(cfg.get("model") or ""),
         fallback_sig,
+        str(cfg.get("provider") or ""),
+        str(cfg.get("cloudflare_account_id") or ""),
+        str(bool(cfg.get("allow_private_endpoints", False))),
+        str(bool(cfg.get("_isolated_reply", False))),
     )
 
 
 DEFAULT_MODEL = "gpt-5-nano"
+DEFAULT_REPLY_CLOUDFLARE_MODEL = "@cf/qwen/qwen3.8-27b"
+PRIMARY_AI_CONFIG_KEYS = (
+    "api_key",
+    "base_url",
+    "model",
+    "provider",
+    "cloudflare_account_id",
+    "allow_private_endpoints",
+    "fallback_providers",
+)
+_CF_ACCOUNT_URL_RE = re.compile(
+    r"^https://api\.cloudflare\.com/client/v4/accounts/([a-fA-F0-9]{32})/ai(?:/|$)"
+)
+_CF_ACCOUNT_ID_RE = re.compile(r"^[a-fA-F0-9]{32}$")
 
 
 class _RetryableAIResponseError(RuntimeError):
@@ -415,10 +438,212 @@ class OpenAIConfig(TypedDict, total=False):
     fallback_providers: Optional[list[dict]]
 
 
-# 文件配置的进程级缓存（按 mtime 失效）：AI 动作每次都会走 load_config，
-# 且 ensure_ai_cfg 每次新建 Manager，实例级缓存无效；
-# 按文件路径分键，写盘后 mtime 变化自动失效
-_FILE_CFG_CACHE: dict[str, tuple[float, Optional[dict]]] = {}
+# 文件配置的进程级缓存（按 mtime_ns/size/ino 失效，可识别同秒原子替换）：
+# 缓存原始 JSON 快照，读出时返回深拷贝，避免不同调用方共享嵌套可变 dict。
+_FILE_CFG_CACHE: dict[str, tuple[tuple[int, int, int], dict[str, Any]]] = {}
+
+
+def invalidate_ai_config_cache(
+    config_file: Union[str, pathlib.Path, None] = None,
+) -> None:
+    """显式失效 AI 文件配置缓存。"""
+    if config_file is None:
+        _FILE_CFG_CACHE.clear()
+        return
+    _FILE_CFG_CACHE.pop(str(config_file), None)
+
+
+def update_ai_config_file(
+    config_file: pathlib.Path,
+    updater: Callable[[dict[str, Any]], Optional[dict[str, Any]]],
+) -> None:
+    """在跨进程文件锁与进程内路径锁保护下原子更新 `.openai_config.json`。"""
+    ensure_private_dir(config_file.parent)
+    lock_path = f"{config_file}.lock"
+    try:
+        with path_write_lock(config_file), FileLock(lock_path, timeout=2.0, mode=0o600):
+            if config_file.exists():
+                try:
+                    with open(config_file, "r", encoding="utf-8") as fp:
+                        raw = json.load(fp)
+                except Exception as exc:
+                    raise ValueError(
+                        "AI 配置文件已损坏，请检查 .openai_config.json"
+                    ) from exc
+                if not isinstance(raw, dict):
+                    raise ValueError("AI 配置文件格式无效，根节点必须为对象")
+            else:
+                raw = {}
+            updated = updater(copy.deepcopy(raw))
+            if updated is None or not updated:
+                if config_file.exists():
+                    config_file.unlink()
+            else:
+                write_json_atomic(config_file, updated)
+    finally:
+        invalidate_ai_config_cache(config_file)
+
+
+def delete_ai_config_file_raw(config_file: pathlib.Path) -> None:
+    """在跨进程锁保护下直接删除 `.openai_config.json`（不先解析 JSON，可用于损坏恢复）。"""
+    ensure_private_dir(config_file.parent)
+    lock_path = f"{config_file}.lock"
+    try:
+        with path_write_lock(config_file), FileLock(lock_path, timeout=2.0, mode=0o600):
+            if config_file.exists():
+                config_file.unlink()
+    finally:
+        invalidate_ai_config_cache(config_file)
+
+
+@dataclass(frozen=True)
+class ResolvedReplyAIConfig:
+    source: Literal["primary", "reply"]
+    config: Optional[dict[str, Any]]
+    raw_config: Optional[dict[str, Any]]
+    enabled: bool
+    api_key_decrypt_failed: bool = False
+    error_code: Optional[str] = None
+
+
+def normalize_ai_config_entry(
+    raw: Mapping[str, Any],
+    *,
+    require_encrypted: bool = False,
+    strip_fallbacks: bool = False,
+    default_cf_model: Optional[str] = None,
+) -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]], bool, Optional[str]]:
+    """归一化并独立解密单份 AI 配置（主配置或 reply_ai）。
+
+    返回 ``(usable_config, meta_config, api_key_decrypt_failed, error_code)``。
+    """
+    if not isinstance(raw, Mapping):
+        return None, None, False, "REPLY_AI_INVALID_CONFIG"
+
+    allow_private_raw = raw.get("allow_private_endpoints", False)
+    if require_encrypted and type(allow_private_raw) is not bool:
+        return None, None, False, "REPLY_AI_INVALID_CONFIG"
+    allow_private = bool(allow_private_raw)
+
+    raw_provider = raw.get("provider")
+    raw_base_url = raw.get("base_url")
+    raw_model = raw.get("model")
+    raw_cf_id = raw.get("cloudflare_account_id")
+    if require_encrypted:
+        for field_val in (raw_provider, raw_base_url, raw_model, raw_cf_id):
+            if field_val is not None and not isinstance(field_val, str):
+                return None, None, False, "REPLY_AI_INVALID_CONFIG"
+
+    base_url = str(raw_base_url).strip() or None if raw_base_url is not None else None
+    model = str(raw_model).strip() or None if raw_model is not None else None
+    cf_account_id = str(raw_cf_id).strip() or None if raw_cf_id is not None else None
+    provider = str(raw_provider).strip().lower() if raw_provider else ""
+
+    if not provider:
+        if base_url:
+            cf_match = _CF_ACCOUNT_URL_RE.search(base_url)
+            if cf_match:
+                provider = "cloudflare"
+                if not cf_account_id:
+                    cf_account_id = cf_match.group(1)
+        if not provider and model and model.startswith("@cf/"):
+            provider = "cloudflare"
+        if not provider:
+            provider = "openai"
+
+    meta: dict[str, Any] = {
+        "api_key": None,
+        "base_url": base_url,
+        "model": model,
+        "provider": provider,
+        "cloudflare_account_id": cf_account_id,
+        "allow_private_endpoints": allow_private,
+        "api_key_decrypt_failed": False,
+    }
+    if provider not in VALID_AI_PROVIDERS:
+        return None, meta, False, "INVALID_AI_PROVIDER"
+
+    if provider == "cloudflare":
+        if base_url and not cf_account_id:
+            cf_match = _CF_ACCOUNT_URL_RE.search(base_url)
+            if cf_match:
+                cf_account_id = cf_match.group(1)
+                meta["cloudflare_account_id"] = cf_account_id
+        if cf_account_id and not _CF_ACCOUNT_ID_RE.fullmatch(cf_account_id):
+            err = (
+                "REPLY_AI_INVALID_CONFIG"
+                if require_encrypted
+                else "INVALID_CLOUDFLARE_ACCOUNT_ID"
+            )
+            return None, meta, False, err
+        if not base_url and cf_account_id:
+            base_url = (
+                f"https://api.cloudflare.com/client/v4/accounts/{cf_account_id}/ai"
+            )
+            meta["base_url"] = base_url
+        if require_encrypted and not base_url:
+            return None, meta, False, "REPLY_AI_INVALID_CONFIG"
+        if not model and default_cf_model:
+            model = default_cf_model
+            meta["model"] = model
+
+    from tg_signer import security
+
+    raw_key = raw.get("api_key")
+    if require_encrypted:
+        if not isinstance(raw_key, str) or not raw_key.strip():
+            return None, meta, False, "REPLY_AI_INVALID_CONFIG"
+        if not security.is_encrypted_secret(raw_key):
+            return None, meta, False, "REPLY_AI_INVALID_CONFIG"
+        try:
+            api_key = security.decrypt_secret(raw_key) or ""
+        except Exception:
+            logger.warning("回复专用 AI API Key 解密失败，已阻断回退")
+            meta["api_key_decrypt_failed"] = True
+            return None, meta, True, "AI_KEY_DECRYPT_FAILED"
+        if not api_key.strip():
+            return None, meta, False, "REPLY_AI_INVALID_CONFIG"
+    else:
+        api_key_raw = str(raw_key or "")
+        if not api_key_raw.strip():
+            return None, meta, False, "AI_KEY_MISSING"
+        try:
+            api_key = security.decrypt_secret(api_key_raw) or ""
+        except Exception:
+            logger.warning("存储的 API Key 解密失败，返回 None")
+            meta["api_key_decrypt_failed"] = True
+            return None, meta, True, "AI_KEY_DECRYPT_FAILED"
+        if not api_key.strip():
+            return None, meta, False, "AI_KEY_MISSING"
+
+    usable = {
+        **meta,
+        "api_key": api_key.strip(),
+        "api_key_decrypt_failed": False,
+    }
+    if not strip_fallbacks:
+        fallback_raw = raw.get("fallback_providers")
+        decrypted_fallbacks: list[dict[str, Any]] = []
+        if isinstance(fallback_raw, list):
+            for entry in fallback_raw:
+                if not isinstance(entry, dict):
+                    continue
+                entry_copy = dict(entry)
+                enc_key = entry_copy.get("api_key")
+                if enc_key:
+                    try:
+                        entry_copy["api_key"] = security.decrypt_secret(enc_key) or ""
+                    except Exception:
+                        # 单个备用密钥损坏不应拖垮整个配置
+                        logger.warning(
+                            "备用 AI 节点密钥解密失败，跳过该节点: %s",
+                            entry_copy.get("base_url"),
+                        )
+                        continue
+                decrypted_fallbacks.append(entry_copy)
+        usable["fallback_providers"] = decrypted_fallbacks
+        meta["fallback_providers"] = copy.deepcopy(decrypted_fallbacks)
+    return usable, meta, False, None
 
 
 class OpenAIConfigManager:
@@ -434,61 +659,169 @@ class OpenAIConfigManager:
     def has_config(self) -> bool:
         return bool(self.load_config())
 
-    def load_file_config(self) -> Optional[dict]:
+    def read_raw_file_strict(
+        self,
+    ) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+        """严格读取原始 JSON 快照：区分不存在 `(None, None)` 与损坏 `(None, err)`。"""
         config_file = self.get_config_file()
         cache_key = str(config_file)
         if not config_file.exists():
             _FILE_CFG_CACHE.pop(cache_key, None)
-            return None
+            return None, None
         try:
-            mtime = config_file.stat().st_mtime
+            st = config_file.stat()
+            version = (st.st_mtime_ns, st.st_size, st.st_ino)
         except OSError:
-            mtime = None
+            return None, "AI_CONFIG_CORRUPTED"
         cached = _FILE_CFG_CACHE.get(cache_key)
-        if mtime is not None and cached is not None and cached[0] == mtime:
-            cached_cfg = cached[1]
-            # 返回拷贝，避免不同调用方共享同一可变 dict
-            return dict(cached_cfg) if cached_cfg is not None else None
-        cfg = self._read_and_decrypt(config_file)
-        if mtime is not None:
-            _FILE_CFG_CACHE[cache_key] = (mtime, cfg)
-        return dict(cfg) if cfg is not None else None
+        if cached is not None and cached[0] == version:
+            return copy.deepcopy(cached[1]), None
+        try:
+            with open(config_file, "r", encoding="utf-8") as fp:
+                data = json.load(fp)
+        except (OSError, ValueError, TypeError):
+            logger.warning("读取 AI 配置文件失败（可能已损坏）")
+            return None, "AI_CONFIG_CORRUPTED"
+        if not isinstance(data, dict):
+            logger.warning("AI 配置文件根节点不是对象")
+            return None, "AI_CONFIG_CORRUPTED"
+        _FILE_CFG_CACHE[cache_key] = (version, copy.deepcopy(data))
+        return copy.deepcopy(data), None
+
+    def load_file_config(self) -> Optional[dict]:
+        raw, err = self.read_raw_file_strict()
+        if err or raw is None or "api_key" not in raw:
+            return None
+        usable, _meta, _dec_failed, _err = normalize_ai_config_entry(
+            raw, require_encrypted=False, strip_fallbacks=False
+        )
+        return usable
+
+    def resolve_reply_config(
+        self, *, primary_override: Optional[Mapping[str, Any]] = None
+    ) -> ResolvedReplyAIConfig:
+        """权威解析回复场景生效的 AI 配置，严格遵循 Fail-Closed。"""
+        raw, read_err = self.read_raw_file_strict()
+        if read_err:
+            return ResolvedReplyAIConfig(
+                source="reply",
+                config=None,
+                raw_config=None,
+                enabled=True,
+                error_code=read_err,
+            )
+
+        if raw is None or "reply_ai" not in raw:
+            reply_enabled = False
+        else:
+            reply_raw = raw["reply_ai"]
+            if (
+                not isinstance(reply_raw, dict)
+                or "enabled" not in reply_raw
+                or type(reply_raw["enabled"]) is not bool
+            ):
+                return ResolvedReplyAIConfig(
+                    source="reply",
+                    config=None,
+                    raw_config=None,
+                    enabled=True,
+                    error_code="REPLY_AI_INVALID_CONFIG",
+                )
+            reply_enabled = reply_raw["enabled"]
+
+        if reply_enabled:
+            usable, meta, dec_failed, err = normalize_ai_config_entry(
+                reply_raw,
+                require_encrypted=True,
+                strip_fallbacks=True,
+                default_cf_model=DEFAULT_REPLY_CLOUDFLARE_MODEL,
+            )
+            if usable is None:
+                return ResolvedReplyAIConfig(
+                    source="reply",
+                    config=None,
+                    raw_config=meta,
+                    enabled=True,
+                    api_key_decrypt_failed=dec_failed,
+                    error_code=err or "REPLY_AI_INVALID_CONFIG",
+                )
+            usable["_isolated_reply"] = True
+            return ResolvedReplyAIConfig(
+                source="reply",
+                config=usable,
+                raw_config=usable,
+                enabled=True,
+            )
+
+        # reply_ai 未启用：继承主 AI（保留环境变量优先逻辑）
+        env_cfg = self.load_env_config()
+        if env_cfg is not None:
+            env_dict = dict(env_cfg)
+            return ResolvedReplyAIConfig(
+                source="primary",
+                config=env_dict,
+                raw_config=env_dict,
+                enabled=False,
+            )
+        if primary_override is not None:
+            primary_copy = copy.deepcopy(dict(primary_override))
+            if primary_copy.get("api_key_decrypt_failed"):
+                return ResolvedReplyAIConfig(
+                    source="primary",
+                    config=None,
+                    raw_config=primary_copy,
+                    enabled=False,
+                    api_key_decrypt_failed=True,
+                    error_code="AI_KEY_DECRYPT_FAILED",
+                )
+            if str(primary_copy.get("api_key") or "").strip():
+                return ResolvedReplyAIConfig(
+                    source="primary",
+                    config=primary_copy,
+                    raw_config=primary_copy,
+                    enabled=False,
+                )
+            return ResolvedReplyAIConfig(
+                source="primary",
+                config=None,
+                raw_config=primary_copy,
+                enabled=False,
+                error_code="AI_KEY_MISSING",
+            )
+        if raw is not None and "api_key" in raw:
+            usable, meta, dec_failed, err = normalize_ai_config_entry(
+                raw, require_encrypted=False, strip_fallbacks=False
+            )
+            return ResolvedReplyAIConfig(
+                source="primary",
+                config=usable,
+                raw_config=meta,
+                enabled=False,
+                api_key_decrypt_failed=dec_failed,
+                error_code=err,
+            )
+        return ResolvedReplyAIConfig(
+            source="primary",
+            config=None,
+            raw_config=None,
+            enabled=False,
+        )
+
+    def load_reply_config(self) -> Optional[OpenAIConfig]:
+        """返回回复场景可用的配置；专用配置启用且异常时返回 None（不回退主 AI）。"""
+        cfg = self.resolve_reply_config().config
+        return cfg  # type: ignore[return-value]
 
     @staticmethod
     def _read_and_decrypt(config_file: pathlib.Path) -> Optional[dict]:
         with open(config_file, "r", encoding="utf-8") as fp:
             c = json.load(fp)
-        # 简单验证必需字段
-        if "api_key" in c:
-            # 解密 API key
-            try:
-                c["api_key"] = decrypt_secret(c["api_key"])
-            except InvalidToken:
-                logger.warning("存储的 API Key 解密失败，返回 None")
-                return None
-            # 备用节点同样以密文存储，逐个解密
-            fallback = c.get("fallback_providers")
-            if isinstance(fallback, list):
-                decrypted: list[dict] = []
-                for entry in fallback:
-                    if not isinstance(entry, dict):
-                        continue
-                    entry = dict(entry)
-                    enc_key = entry.get("api_key")
-                    if enc_key:
-                        try:
-                            entry["api_key"] = decrypt_secret(enc_key)
-                        except InvalidToken:
-                            # 单个备用密钥损坏不应拖垮整个配置
-                            logger.warning(
-                                "备用 AI 节点密钥解密失败，跳过该节点: %s",
-                                entry.get("base_url"),
-                            )
-                            continue
-                    decrypted.append(entry)
-                c["fallback_providers"] = decrypted
-            return c
-        return None
+        if not isinstance(c, dict) or "api_key" not in c:
+            return None
+        usable, _meta, _dec_failed, _err = normalize_ai_config_entry(
+            c, require_encrypted=False, strip_fallbacks=False
+        )
+        return usable
 
     def save_config(
         self,
@@ -499,28 +832,48 @@ class OpenAIConfigManager:
     ):
         config_file = self.get_config_file()
         encrypted_key = encrypt_secret(api_key)
-        config: dict = {
-            "api_key": encrypted_key,
-            "base_url": base_url,
-            "model": model,
-        }
-        # 未显式传入时保留磁盘现有的备用节点，避免覆盖
-        if fallback_providers is None:
-            existing = self.load_file_config()
-            fallback_providers = (existing or {}).get("fallback_providers")
-        if fallback_providers:
-            config["fallback_providers"] = [
-                {
-                    "base_url": p.get("base_url"),
-                    "model": p.get("model"),
-                    "api_key": encrypt_secret(str(p.get("api_key") or "")),
-                }
-                for p in fallback_providers
-            ]
-        with open(config_file, "w", encoding="utf-8") as fp:
-            json.dump(config, fp, ensure_ascii=False, indent=2)
-        # 显式失效缓存（兜底同 mtime 边缘场景；常规写盘靠 mtime 变化失效）
-        _FILE_CFG_CACHE.pop(str(config_file), None)
+
+        def _updater(raw: dict[str, Any]) -> dict[str, Any]:
+            # 根据 CLI 传入的新 base_url / model 重新归位主 provider，避免残留旧 CF 元数据，
+            # 同时完整保留独立 reply_ai 与无关字段。
+            old_provider = str(raw.get("provider") or "").strip().lower()
+            inferred = (
+                "cloudflare" if is_cloudflare_vision(model, base_url) else "openai"
+            )
+            raw["api_key"] = encrypted_key
+            raw["base_url"] = base_url
+            raw["model"] = model
+            raw["provider"] = inferred
+            if inferred == "cloudflare":
+                cf_match = (
+                    _CF_ACCOUNT_URL_RE.search(str(base_url).strip())
+                    if base_url
+                    else None
+                )
+                if cf_match:
+                    raw["cloudflare_account_id"] = cf_match.group(1)
+                else:
+                    raw.pop("cloudflare_account_id", None)
+            else:
+                raw.pop("cloudflare_account_id", None)
+            if old_provider and old_provider != inferred:
+                raw.pop("allow_private_endpoints", None)
+            if fallback_providers is not None:
+                if fallback_providers:
+                    raw["fallback_providers"] = [
+                        {
+                            **({k: v for k, v in p.items() if k != "api_key"}),
+                            "base_url": p.get("base_url"),
+                            "model": p.get("model"),
+                            "api_key": encrypt_secret(str(p.get("api_key") or "")),
+                        }
+                        for p in fallback_providers
+                    ]
+                else:
+                    raw.pop("fallback_providers", None)
+            return raw
+
+        update_ai_config_file(config_file, _updater)
 
     @staticmethod
     def load_env_config() -> Optional[OpenAIConfig]:
@@ -901,10 +1254,18 @@ class AITools:
 
     def __init__(self, cfg: OpenAIConfig):
         self.api_key = str(cfg.get("api_key") or "")
-        self.provider, self.default_model, self.base_url = resolve_ai_endpoint(cfg)
+        self._isolated_reply = bool(cfg.get("_isolated_reply", False))
+        self.provider, self.default_model, resolved_base_url = resolve_ai_endpoint(cfg)
+        self._resolved_base_url = resolved_base_url
         if self.provider != "cloudflare":
-            # 默认节点由传输层补齐，保留未显式配置地址的既有语义。
-            self.base_url = cfg.get("base_url") or ""
+            # 隔离回复模式必须显式保留展开后的默认地址，防止 OpenAI SDK 读取 OPENAI_BASE_URL。
+            self.base_url = (
+                resolved_base_url
+                if self._isolated_reply
+                else (cfg.get("base_url") or "")
+            )
+        else:
+            self.base_url = resolved_base_url
         self.cloudflare_account_id = cfg.get("cloudflare_account_id")
         if self.provider == "cloudflare" and not self.cloudflare_account_id:
             account = re.search(r"/accounts/([a-fA-F0-9]{32})/ai", self.base_url)
@@ -916,13 +1277,21 @@ class AITools:
             if cfg.get("allow_private_endpoints") is not None
             else allow_private_ai_endpoints()
         )
-        if self._is_cloudflare_vision() or self.provider in NATIVE_HTTP_AI_PROVIDERS:
+        if (
+            self._isolated_reply
+            or self._is_cloudflare_vision()
+            or self.provider in NATIVE_HTTP_AI_PROVIDERS
+        ):
             self.client = None
         else:
             self.client = get_openai_client(
                 api_key=cfg["api_key"], base_url=cfg.get("base_url")
             )
-        self._fallback_entries = parse_fallback_providers(cfg.get("fallback_providers"))
+        self._fallback_entries = (
+            []
+            if self._isolated_reply
+            else parse_fallback_providers(cfg.get("fallback_providers"))
+        )
 
     def _is_cloudflare_vision(self, model: str | None = None) -> bool:
         target_model = model or getattr(self, "default_model", "")
@@ -960,7 +1329,9 @@ class AITools:
 
         req_timeout = self._ai_timeout() if timeout is None else timeout
         try:
-            async with httpx.AsyncClient(timeout=req_timeout) as client:
+            async with httpx.AsyncClient(
+                timeout=req_timeout, follow_redirects=False
+            ) as client:
                 resp = await client.post(url, json=payload, headers=headers)
         except httpx.TimeoutException as exc:
             safe_exc = _sanitize(str(exc))
@@ -975,6 +1346,12 @@ class AITools:
                 f"Cloudflare network request error: {safe_exc}",
                 category="network",
                 error_type=type(exc).__name__,
+            ) from None
+
+        if 300 <= resp.status_code < 400:
+            raise _CloudflareAPIError(
+                f"Cloudflare API returned redirect status {resp.status_code}",
+                status_code=resp.status_code,
             ) from None
 
         if resp.status_code >= 400:
@@ -2838,6 +3215,88 @@ class AITools:
             },
             {"role": "user", "content": f"{query}"},
         ]
+        max_tokens = read_positive_int_env("AI_VISION_MAX_TOKENS", 512, 16)
+        # 独立回复 AI 严格走受保护单节点传输（显式地址、SSRF 复检、禁重定向、禁 fallback、不读 OPENAI_BASE_URL）
+        if self._isolated_reply:
+            if self._is_cloudflare_vision(model):
+                request_url = validate_ai_endpoint_url(
+                    self._cloudflare_run_url(model),
+                    allow_private=self.allow_private_endpoints,
+                )
+                return await self._cloudflare_vision_query(
+                    None,
+                    "\n".join(item["content"] for item in messages),
+                    model=model,
+                    max_tokens=max_tokens,
+                    request_url=request_url,
+                )
+            from tg_signer.ai_failover import (
+                AIProviderManager,
+                AIProviderResponseError,
+                ProviderConfig,
+            )
+
+            timeout = max(
+                self._ai_timeout(),
+                read_positive_float_env("SIGN_TASK_AI_ACTION_TIMEOUT", 60.0, 10.0),
+            )
+            provider_cfg = ProviderConfig(
+                id="monitor-reply",
+                provider_type=self.provider,
+                base_url=self._resolved_base_url,
+                api_key=self.api_key,
+                model=model,
+                timeout=timeout,
+                allow_private=self.allow_private_endpoints,
+            )
+            token_key = (
+                "max_completion_tokens"
+                if prefers_max_completion_tokens(model)
+                else "max_tokens"
+            )
+            payload: dict[str, Any] = {
+                "model": model,
+                "messages": messages,
+                "temperature": 0.1,
+                token_key: max_tokens,
+            }
+            manager = AIProviderManager(total_deadline=timeout)
+            try:
+                result = await asyncio.wait_for(
+                    manager._call_single_provider(provider_cfg, payload, timeout),
+                    timeout,
+                )
+            except AIProviderResponseError as exc:
+                token_reject = self._is_token_param_rejection_error(exc)
+                if not token_reject:
+                    raise
+                alt_key = (
+                    "max_completion_tokens"
+                    if token_reject == "max_tokens"
+                    else "max_tokens"
+                )
+                payload.pop(token_reject, None)
+                payload[alt_key] = max_tokens
+                result = await asyncio.wait_for(
+                    manager._call_single_provider(provider_cfg, payload, timeout),
+                    timeout,
+                )
+            return str(
+                result.get("choices", [{}])[0].get("message", {}).get("content") or ""
+            ).strip()
+        # 兼容无备用节点的主 AI Cloudflare 纯文本路径
+        if not self._fallback_entries and self._is_cloudflare_vision(model):
+            request_url = validate_ai_endpoint_url(
+                self._cloudflare_run_url(model),
+                allow_private=self.allow_private_endpoints,
+            )
+            return await self._cloudflare_vision_query(
+                None,
+                "\n".join(item["content"] for item in messages),
+                model=model,
+                max_tokens=max_tokens,
+                request_url=request_url,
+            )
         # noinspection PyTypeChecker
         # 统一走受保护调用：超时兜底、瞬时错误重试、参数降级与截断放宽
         completion = await self._create_visual_completion(
@@ -2845,7 +3304,7 @@ class AITools:
             model=model,
             messages=messages,
             temperature=0.1,
-            max_tokens=read_positive_int_env("AI_VISION_MAX_TOKENS", 512, 16),
+            max_tokens=max_tokens,
             expect_json=False,
         )
         return self._completion_text(completion, model)

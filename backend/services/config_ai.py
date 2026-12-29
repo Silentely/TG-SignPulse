@@ -4,13 +4,32 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 
 from backend.services.config_common import (
     TINY_1X1_PNG,
     _logger,
     fallback_provider_id,
 )
+
+
+def _effective_normalized_endpoint(
+    provider: str,
+    base_url: Optional[str],
+    cloudflare_account_id: Optional[str],
+) -> str:
+    """展开 provider 默认地址或 Cloudflare 账号地址后执行规范化，供 D1 比对使用。"""
+    from tg_signer.ai_protocols import DEFAULT_PROVIDER_BASE_URLS, normalize_ai_base_url
+
+    prov = (provider or "openai").strip().lower()
+    url = str(base_url or "").strip()
+    if prov == "cloudflare":
+        cf_id = str(cloudflare_account_id or "").strip()
+        if cf_id:
+            url = f"https://api.cloudflare.com/client/v4/accounts/{cf_id}/ai"
+    elif not url:
+        url = DEFAULT_PROVIDER_BASE_URLS.get(prov, "")
+    return normalize_ai_base_url(url)
 
 
 class AIConfigMixin:
@@ -22,98 +41,86 @@ class AIConfigMixin:
 
     def get_ai_config(self) -> Optional[Dict]:
         """
-        获取 AI 配置，优先解密加密的 API Key，兼容旧版明文。
+        获取主 AI 配置，优先解密加密的 API Key，兼容旧版明文。
 
-        返回值约定：
-        - 整体 None：配置文件不存在或为空
-        - api_key 非空字符串：解密后的明文（或旧版明文）
-        - api_key 为 None 且 api_key_decrypt_failed=True：磁盘有密文但
-          APP_SECRET_KEY 不匹配/损坏，业务路径视为「密钥不可用」
-        - 磁盘上仍以 Fernet 密文存储
-
-        Returns:
-            配置字典，如果不存在则返回 None
+        若磁盘文件仅包含 reply_ai（不含任何主 AI 字段），返回 None。
         """
-        config_file = self._get_ai_config_file()
-        raw = self._read_json_file(config_file)
-        if not raw:
+        from tg_signer.ai_tools import (
+            PRIMARY_AI_CONFIG_KEYS,
+            OpenAIConfigManager,
+            normalize_ai_config_entry,
+        )
+
+        raw, read_err = OpenAIConfigManager(self.workdir).read_raw_file_strict()
+        if read_err or not raw:
+            return None
+        if not any(k in raw for k in PRIMARY_AI_CONFIG_KEYS):
             return None
 
-        api_key = raw.get("api_key", "") or ""
-        decrypt_failed = False
-        if api_key:
-            try:
-                from tg_signer.security import decrypt_secret
+        usable, meta, decrypt_failed, _err = normalize_ai_config_entry(
+            raw, require_encrypted=False, strip_fallbacks=False
+        )
+        target = usable if usable is not None else meta
+        if target is None:
+            return None
+        if decrypt_failed:
+            target = dict(target)
+            target["api_key"] = None
+            target["api_key_decrypt_failed"] = True
+        return target
 
-                api_key = decrypt_secret(api_key) or ""
-            except Exception as exc:
-                _logger.warning(
-                    "AI API Key 解密失败（可能 APP_SECRET_KEY 不匹配），"
-                    "密钥不可用于外发；仅更新 model/base_url 时将保留磁盘密文: %s",
-                    exc,
-                )
-                api_key = None
-                decrypt_failed = True
+    def get_reply_ai_config(self) -> Optional[Dict]:
+        """读取磁盘 reply_ai 原始段（独立解密，不受主 AI 或环境变量影响）。"""
+        from tg_signer.ai_tools import (
+            DEFAULT_REPLY_CLOUDFLARE_MODEL,
+            OpenAIConfigManager,
+            normalize_ai_config_entry,
+        )
 
-        fallback_raw = raw.get("fallback_providers")
-        fallback_providers: list[dict] = []
-        if isinstance(fallback_raw, list):
-            from tg_signer.security import decrypt_secret as _decrypt_secret
+        raw, read_err = OpenAIConfigManager(self.workdir).read_raw_file_strict()
+        if read_err:
+            return {
+                "enabled": True,
+                "api_key": None,
+                "api_key_decrypt_failed": False,
+                "error_code": read_err,
+            }
+        if not raw or "reply_ai" not in raw:
+            return None
+        reply_raw = raw["reply_ai"]
+        if (
+            not isinstance(reply_raw, dict)
+            or "enabled" not in reply_raw
+            or type(reply_raw["enabled"]) is not bool
+        ):
+            return {
+                "enabled": True,
+                "api_key": None,
+                "api_key_decrypt_failed": False,
+                "error_code": "REPLY_AI_INVALID_CONFIG",
+            }
+        enabled_val = reply_raw["enabled"]
+        usable, meta, decrypt_failed, err = normalize_ai_config_entry(
+            reply_raw,
+            require_encrypted=True,
+            strip_fallbacks=True,
+            default_cf_model=DEFAULT_REPLY_CLOUDFLARE_MODEL,
+        )
+        base = usable if usable is not None else (meta or {})
+        result = dict(base)
+        result["enabled"] = enabled_val
+        result["api_key_decrypt_failed"] = decrypt_failed
+        result["error_code"] = err
+        return result
 
-            for entry in fallback_raw:
-                if not isinstance(entry, dict):
-                    continue
-                entry = dict(entry)
-                enc_key = entry.get("api_key")
-                if enc_key:
-                    try:
-                        entry["api_key"] = _decrypt_secret(enc_key) or ""
-                    except Exception as exc:
-                        # 单个备用密钥损坏不应拖垮整份配置
-                        _logger.warning(
-                            "备用 AI 节点密钥解密失败，跳过该节点 (%s): %s",
-                            entry.get("base_url"),
-                            exc,
-                        )
-                        continue
-                fallback_providers.append(entry)
+    def resolve_effective_reply_ai_config(
+        self, *, primary_override: Optional[Dict] = None
+    ):
+        from tg_signer.ai_tools import OpenAIConfigManager
 
-        provider = raw.get("provider")
-        cf_account_id = raw.get("cloudflare_account_id")
-        base_url = raw.get("base_url")
-        model = raw.get("model")
-
-        # 存量配置自适应识别（读时识别 CF URL / 模型自动转新格式，旧配置不失效）
-        if not provider:
-            if base_url:
-                cf_match = re.search(
-                    r"^https://api\.cloudflare\.com/client/v4/accounts/([a-fA-F0-9]{32})/ai(?:/|$)",
-                    str(base_url).strip(),
-                )
-                if cf_match:
-                    provider = "cloudflare"
-                    if not cf_account_id:
-                        cf_account_id = cf_match.group(1)
-            if not provider and model and str(model).strip().startswith("@cf/"):
-                provider = "cloudflare"
-            if not provider:
-                provider = "openai"
-
-        if provider == "cloudflare" and not base_url and cf_account_id:
-            base_url = (
-                f"https://api.cloudflare.com/client/v4/accounts/{cf_account_id}/ai"
-            )
-
-        return {
-            "api_key": api_key,
-            "base_url": base_url,
-            "model": model,
-            "api_key_decrypt_failed": decrypt_failed,
-            "fallback_providers": fallback_providers,
-            "provider": provider,
-            "cloudflare_account_id": cf_account_id,
-            "allow_private_endpoints": bool(raw.get("allow_private_endpoints", False)),
-        }
+        return OpenAIConfigManager(self.workdir).resolve_reply_config(
+            primary_override=primary_override
+        )
 
     @staticmethod
     def _is_masked_secret_placeholder(value: Optional[str]) -> bool:
@@ -121,6 +128,194 @@ class AIConfigMixin:
         if not text:
             return False
         return "****" in text or text.endswith("***")
+
+    @classmethod
+    def _build_reply_ai_disk_entry(
+        cls,
+        incoming: Dict[str, Any],
+        existing_raw: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """校验并构造待写盘的 reply_ai 段，严格隔离于主 AI，遵循 D1 与 SSRF。"""
+        from tg_signer.ai_protocols import (
+            VALID_AI_PROVIDERS,
+            validate_ai_endpoint_url,
+        )
+        from tg_signer.ai_tools import (
+            DEFAULT_REPLY_CLOUDFLARE_MODEL,
+            normalize_ai_config_entry,
+        )
+        from tg_signer.security import encrypt_secret, is_encrypted_secret
+
+        enabled = incoming.get("enabled")
+        if enabled is None:
+            if (
+                existing_raw
+                and "enabled" in existing_raw
+                and type(existing_raw["enabled"]) is bool
+            ):
+                enabled = existing_raw["enabled"]
+            else:
+                raise ValueError("reply_ai.enabled 必须显式指定为布尔值")
+        elif type(enabled) is not bool:
+            raise ValueError("reply_ai.enabled 必须为布尔值")
+
+        existing_meta: Dict[str, Any] = {}
+        existing_err: Optional[str] = None
+        raw_existing_key = str(existing_raw.get("api_key") or "").strip()
+        if existing_raw:
+            _usable, meta, _dec_failed, existing_err = normalize_ai_config_entry(
+                existing_raw,
+                require_encrypted=True,
+                strip_fallbacks=True,
+                default_cf_model=DEFAULT_REPLY_CLOUDFLARE_MODEL,
+            )
+            if isinstance(meta, dict):
+                existing_meta = meta
+
+        existing_provider = existing_meta.get("provider") if existing_meta else None
+        raw_key = str(incoming.get("api_key") or "").strip()
+        normalized_key = "" if cls._is_masked_secret_placeholder(raw_key) else raw_key
+
+        # P0 #5：原回复段存在密文但元数据无法可靠解析时，禁止绕过 D1 复用旧密文。
+        if (
+            raw_existing_key
+            and (
+                not existing_meta
+                or not existing_provider
+                or existing_err in {"REPLY_AI_INVALID_CONFIG", "INVALID_AI_PROVIDER"}
+            )
+            and not normalized_key
+        ):
+            raise ValueError(
+                "AI_KEY_REQUIRED_ON_BASE_URL_CHANGE: "
+                "原回复专用 AI 元数据损坏，无法验证旧端点，禁止复用旧密钥，请重新填写 API Key 或删除后重建"
+            )
+
+        raw_provider = incoming.get("provider")
+        target_provider = (
+            str(raw_provider or existing_provider or "openai").strip().lower()
+        )
+        if target_provider not in VALID_AI_PROVIDERS:
+            raise ValueError(
+                f"不支持的回复 AI 提供商类型: {target_provider}，"
+                f"仅支持 {', '.join(sorted(VALID_AI_PROVIDERS))}"
+            )
+
+        incoming_allow_private = incoming.get("allow_private_endpoints")
+        if (
+            incoming_allow_private is not None
+            and type(incoming_allow_private) is not bool
+        ):
+            raise ValueError("reply_ai.allow_private_endpoints 必须为布尔值")
+        effective_allow_private = (
+            incoming_allow_private
+            if incoming_allow_private is not None
+            else bool(existing_meta.get("allow_private_endpoints", False))
+        )
+
+        target_cf_id: Optional[str] = None
+        base_url: Optional[str] = None
+        raw_model = incoming.get("model")
+        if target_provider == "cloudflare":
+            incoming_cf_id = incoming.get("cloudflare_account_id")
+            if incoming_cf_id is not None:
+                target_cf_id = str(incoming_cf_id).strip() or None
+            elif existing_provider == "cloudflare":
+                target_cf_id = existing_meta.get("cloudflare_account_id")
+            if target_cf_id and not re.fullmatch(r"[a-fA-F0-9]{32}", target_cf_id):
+                raise ValueError(
+                    "回复专用 AI 的 Cloudflare Account ID 必须为 32 位十六进制字符串"
+                )
+            if enabled and not target_cf_id:
+                raise ValueError(
+                    "启用 Cloudflare 回复专用 AI 必须配置 32 位 Account ID"
+                )
+            if target_cf_id:
+                base_url = (
+                    f"https://api.cloudflare.com/client/v4/accounts/{target_cf_id}/ai"
+                )
+            model = (
+                str(raw_model).strip() or None
+                if raw_model is not None
+                else (
+                    existing_meta.get("model")
+                    if existing_provider == "cloudflare"
+                    else None
+                )
+            ) or DEFAULT_REPLY_CLOUDFLARE_MODEL
+        else:
+            raw_url = incoming.get("base_url")
+            if raw_url is not None:
+                base_url = str(raw_url).strip() or None
+            elif existing_provider == target_provider:
+                base_url = existing_meta.get("base_url")
+            if (
+                existing_provider != target_provider
+                and base_url
+                and "api.cloudflare.com" in base_url
+            ):
+                base_url = None
+            model = (
+                str(raw_model).strip() or None
+                if raw_model is not None
+                else existing_meta.get("model")
+            )
+
+        if base_url:
+            validate_ai_endpoint_url(base_url, allow_private=effective_allow_private)
+
+        # D1 守卫：无论 enabled 当前为 true 还是 false，切换 provider / 规范化端点 /
+        # Cloudflare Account ID 时都必须重新提供明文 Key。
+        if raw_existing_key and existing_provider:
+            if existing_provider != target_provider and not normalized_key:
+                raise ValueError(
+                    f"切换回复专用 AI 提供商（{existing_provider} -> {target_provider}）"
+                    "必须重新提供对应的 API Key/Token，禁止复用旧密钥"
+                )
+            old_eff = _effective_normalized_endpoint(
+                existing_provider,
+                existing_meta.get("base_url"),
+                existing_meta.get("cloudflare_account_id"),
+            )
+            new_eff = _effective_normalized_endpoint(
+                target_provider, base_url, target_cf_id
+            )
+            cf_changed = target_provider == "cloudflare" and (
+                str(existing_meta.get("cloudflare_account_id") or "")
+                != str(target_cf_id or "")
+            )
+            if (old_eff != new_eff or cf_changed) and not normalized_key:
+                raise ValueError(
+                    "AI_KEY_REQUIRED_ON_BASE_URL_CHANGE: "
+                    "修改回复专用 AI Base URL 或账户后必须重新填写 API Key，禁止将旧密钥发送到新端点"
+                )
+
+        encrypted_key: Optional[str] = None
+        if normalized_key:
+            try:
+                encrypted_key = encrypt_secret(normalized_key)
+            except Exception as exc:
+                _logger.error("回复专用 AI API Key 加密失败，拒绝保存明文: %s", exc)
+                raise ValueError(
+                    "API Key 加密失败，请检查 APP_SECRET_KEY 配置"
+                ) from exc
+        elif raw_existing_key and is_encrypted_secret(raw_existing_key):
+            encrypted_key = raw_existing_key
+        elif enabled:
+            raise ValueError("启用回复专用 AI 时 API Key 不能为空")
+
+        entry: Dict[str, Any] = {
+            "enabled": enabled,
+            "provider": target_provider,
+            "base_url": base_url,
+            "model": model,
+            "allow_private_endpoints": effective_allow_private,
+        }
+        if target_provider == "cloudflare" and target_cf_id:
+            entry["cloudflare_account_id"] = target_cf_id
+        if encrypted_key:
+            entry["api_key"] = encrypted_key
+        return entry
 
     def save_ai_config(
         self,
@@ -131,163 +326,215 @@ class AIConfigMixin:
         provider: Optional[str] = None,
         cloudflare_account_id: Optional[str] = None,
         allow_private_endpoints: Optional[bool] = None,
+        reply_ai: Optional[Dict[str, Any]] = None,
     ) -> bool:
         """
-        保存 AI 配置，API Key 使用 Fernet 加密存储
+        保存 AI 配置，API Key 使用 Fernet 加密存储。
 
-        Args:
-            api_key: API Key / Token
-            base_url: API Base URL（可选）
-            model: 模型名称（可选）
-            fallback_providers: 备用节点列表（可选）
-            provider: 提供商类型（openai / openai_responses / anthropic / gemini / cloudflare）
-            cloudflare_account_id: Cloudflare Account ID（32 位 hex）
-            allow_private_endpoints: 是否允许内网/本地 AI 网关（默认 False）
-
-        Returns:
-            是否成功保存
+        - 省略 ``reply_ai``（None）时完整保留磁盘原有 ``reply_ai`` 段。
+        - 仅传入 ``reply_ai``（未传主 AI 字段）时允许纯 reply-only 保存（即便主 AI 仅来自环境变量）。
         """
         from tg_signer.ai_protocols import (
             VALID_AI_PROVIDERS,
-            normalize_ai_base_url,
             validate_ai_endpoint_url,
         )
-
-        existing = self.get_ai_config() or {}
-        existing_provider = existing.get("provider") or "openai"
-        target_provider = (provider or existing_provider).strip().lower()
-
-        if target_provider not in VALID_AI_PROVIDERS:
-            raise ValueError(
-                f"不支持的 AI 提供商类型: {target_provider}，"
-                f"仅支持 {', '.join(sorted(VALID_AI_PROVIDERS))}"
-            )
-
-        effective_allow_private = (
-            bool(allow_private_endpoints)
-            if allow_private_endpoints is not None
-            else bool(existing.get("allow_private_endpoints", False))
+        from tg_signer.ai_tools import (
+            PRIMARY_AI_CONFIG_KEYS,
+            normalize_ai_config_entry,
+            update_ai_config_file,
         )
 
-        target_cf_id = cloudflare_account_id
-        if target_provider == "cloudflare":
-            if target_cf_id is not None:
-                target_cf_id = str(target_cf_id).strip()
-            if not target_cf_id:
-                target_cf_id = existing.get("cloudflare_account_id")
-            if target_cf_id and not re.fullmatch(r"[a-fA-F0-9]{32}", target_cf_id):
-                raise ValueError("Cloudflare Account ID 必须为 32 位十六进制字符串")
-            if not target_cf_id:
-                raise ValueError("Cloudflare 提供商必须配置 32 位 Account ID")
-            # P1: 目标为 cloudflare 时，必须严格以 target_cf_id 为准重建 base_url，
-            # 丢弃外部残留的旧端点（如旧 OpenAI URL），防止 Token 错发
-            base_url = (
-                f"https://api.cloudflare.com/client/v4/accounts/{target_cf_id}/ai"
-            )
-            if not model:
-                model = (
-                    existing.get("model") or "@cf/meta/llama-3.2-11b-vision-instruct"
-                )
-        else:
-            if existing_provider != target_provider:
-                # 切换非 Cloudflare 提供商时，若残留为 CF 端点则置空
-                if not base_url or "api.cloudflare.com" in str(base_url):
-                    base_url = None
+        if reply_ai is not None and not isinstance(reply_ai, dict):
+            raise ValueError("reply_ai 必须为对象")
 
-        if base_url:
-            validate_ai_endpoint_url(
-                str(base_url).strip(), allow_private=effective_allow_private
+        has_primary_update = (reply_ai is None) or any(
+            v is not None
+            for v in (
+                api_key,
+                base_url,
+                model,
+                fallback_providers,
+                provider,
+                cloudflare_account_id,
+                allow_private_endpoints,
             )
-        for entry in fallback_providers or []:
-            entry_base = entry.get("base_url") if isinstance(entry, dict) else None
-            if entry_base and "****" not in str(entry_base):
-                validate_ai_endpoint_url(
-                    str(entry_base).strip(), allow_private=effective_allow_private
-                )
-
-        raw_api_key = (api_key or "").strip()
-        normalized_api_key = (
-            "" if self._is_masked_secret_placeholder(raw_api_key) else raw_api_key
         )
-
-        # D1 校验：切换 provider 时强制要求重新提供 key，禁止静默复用旧 provider 密钥
-        if (
-            existing
-            and existing.get("api_key")
-            and existing_provider != target_provider
-            and not normalized_api_key
-        ):
-            raise ValueError(
-                f"切换 AI 提供商（{existing_provider} -> {target_provider}）必须重新提供对应的 API Key/Token，禁止复用旧密钥"
-            )
-
-        # D1 扩展守卫：同 provider 内修改规范化后的 base_url 且未提供新 api_key 时拒绝沿用旧密钥
-        if (
-            existing
-            and (existing.get("api_key") or existing.get("api_key_decrypt_failed"))
-            and existing_provider == target_provider
-            and target_provider != "cloudflare"
-        ):
-            old_norm_url = normalize_ai_base_url(existing.get("base_url"))
-            new_norm_url = normalize_ai_base_url(base_url)
-            if old_norm_url != new_norm_url and not normalized_api_key:
-                raise ValueError(
-                    "AI_KEY_REQUIRED_ON_BASE_URL_CHANGE: "
-                    "修改 AI Base URL 后必须重新填写 API Key，禁止将旧密钥发送到新端点"
-                )
-
-        final_api_key = normalized_api_key or (existing.get("api_key") or "")
 
         config_file = self._get_ai_config_file()
-        existing_raw = self._read_json_file(config_file) or {}
-        raw_disk_key = str(existing_raw.get("api_key") or "").strip()
 
-        # 解密失败且本次未提供新 key：仅在 provider 未变更时保留磁盘密文
-        keep_ciphertext = (
-            existing_provider == target_provider
-            and not normalized_api_key
-            and not final_api_key
-            and bool(existing.get("api_key_decrypt_failed"))
-            and bool(raw_disk_key)
-        )
-        if not final_api_key and not keep_ciphertext:
-            raise ValueError("API Key 不能为空")
-
-        existing_raw["provider"] = target_provider
-        existing_raw["allow_private_endpoints"] = effective_allow_private
-        if target_provider == "cloudflare":
-            if target_cf_id:
-                existing_raw["cloudflare_account_id"] = target_cf_id
-        else:
-            existing_raw.pop("cloudflare_account_id", None)
-
-        if keep_ciphertext:
-            # 密文保持不动，仅写元数据字段
-            existing_raw["base_url"] = base_url if base_url else None
-            existing_raw["model"] = model if model else None
-            if fallback_providers is not None:
-                existing_raw["fallback_providers"] = self._encode_encrypted_fallbacks(
-                    fallback_providers, existing_raw.get("fallback_providers")
+        def _updater(existing_raw: Dict[str, Any]) -> Dict[str, Any]:
+            # 在跨进程文件锁内解析最新主配置快照，防止并发保存回写已轮换或已删除的 Key。
+            existing: Dict[str, Any] = {}
+            if any(k in existing_raw for k in PRIMARY_AI_CONFIG_KEYS):
+                usable, meta, dec_failed, _err = normalize_ai_config_entry(
+                    existing_raw, require_encrypted=False, strip_fallbacks=False
                 )
-            return self._write_json_file(config_file, existing_raw)
+                target = usable if usable is not None else meta
+                if isinstance(target, dict):
+                    existing = dict(target)
+                    if dec_failed:
+                        existing["api_key"] = None
+                        existing["api_key_decrypt_failed"] = True
 
-        # 使用 Fernet 加密，但存储为 api_key 字段以兼容 OpenAIConfigManager
-        try:
-            from tg_signer.security import encrypt_secret
+            if has_primary_update:
+                existing_provider = existing.get("provider") or "openai"
+                target_provider = (provider or existing_provider).strip().lower()
+                if target_provider not in VALID_AI_PROVIDERS:
+                    raise ValueError(
+                        f"不支持的 AI 提供商类型: {target_provider}，"
+                        f"仅支持 {', '.join(sorted(VALID_AI_PROVIDERS))}"
+                    )
 
-            existing_raw["api_key"] = encrypt_secret(str(final_api_key))
-        except Exception as exc:
-            _logger.error("AI API Key 加密失败，拒绝保存明文: %s", exc)
-            raise ValueError("API Key 加密失败，请检查 APP_SECRET_KEY 配置") from exc
+                effective_allow_private = (
+                    bool(allow_private_endpoints)
+                    if allow_private_endpoints is not None
+                    else bool(existing.get("allow_private_endpoints", False))
+                )
 
-        existing_raw["base_url"] = base_url if base_url else None
-        existing_raw["model"] = model if model else None
-        if fallback_providers is not None:
-            existing_raw["fallback_providers"] = self._encode_encrypted_fallbacks(
-                fallback_providers, existing_raw.get("fallback_providers")
-            )
+                target_cf_id = cloudflare_account_id
+                next_base_url = base_url
+                next_model = model
+                if target_provider == "cloudflare":
+                    if target_cf_id is not None:
+                        target_cf_id = str(target_cf_id).strip()
+                    if not target_cf_id:
+                        target_cf_id = existing.get("cloudflare_account_id")
+                    if target_cf_id and not re.fullmatch(
+                        r"[a-fA-F0-9]{32}", target_cf_id
+                    ):
+                        raise ValueError(
+                            "Cloudflare Account ID 必须为 32 位十六进制字符串"
+                        )
+                    if not target_cf_id:
+                        raise ValueError("Cloudflare 提供商必须配置 32 位 Account ID")
+                    next_base_url = f"https://api.cloudflare.com/client/v4/accounts/{target_cf_id}/ai"
+                    if not next_model:
+                        next_model = (
+                            existing.get("model")
+                            or "@cf/meta/llama-3.2-11b-vision-instruct"
+                        )
+                else:
+                    if existing_provider != target_provider:
+                        if not next_base_url or "api.cloudflare.com" in str(
+                            next_base_url
+                        ):
+                            next_base_url = None
 
-        return self._write_json_file(config_file, existing_raw)
+                if next_base_url:
+                    validate_ai_endpoint_url(
+                        str(next_base_url).strip(),
+                        allow_private=effective_allow_private,
+                    )
+                for entry in fallback_providers or []:
+                    entry_base = (
+                        entry.get("base_url") if isinstance(entry, dict) else None
+                    )
+                    if entry_base and "****" not in str(entry_base):
+                        validate_ai_endpoint_url(
+                            str(entry_base).strip(),
+                            allow_private=effective_allow_private,
+                        )
+
+                raw_api_key = (api_key or "").strip()
+                normalized_api_key = (
+                    ""
+                    if self._is_masked_secret_placeholder(raw_api_key)
+                    else raw_api_key
+                )
+
+                if (
+                    existing
+                    and existing.get("api_key")
+                    and existing_provider != target_provider
+                    and not normalized_api_key
+                ):
+                    raise ValueError(
+                        f"切换 AI 提供商（{existing_provider} -> {target_provider}）必须重新提供对应的 API Key/Token，禁止复用旧密钥"
+                    )
+
+                if (
+                    existing
+                    and (
+                        existing.get("api_key")
+                        or existing.get("api_key_decrypt_failed")
+                    )
+                    and existing_provider == target_provider
+                ):
+                    old_eff = _effective_normalized_endpoint(
+                        existing_provider,
+                        existing.get("base_url"),
+                        existing.get("cloudflare_account_id"),
+                    )
+                    new_eff = _effective_normalized_endpoint(
+                        target_provider, next_base_url, target_cf_id
+                    )
+                    cf_changed = target_provider == "cloudflare" and (
+                        str(existing.get("cloudflare_account_id") or "")
+                        != str(target_cf_id or "")
+                    )
+                    if (old_eff != new_eff or cf_changed) and not normalized_api_key:
+                        raise ValueError(
+                            "AI_KEY_REQUIRED_ON_BASE_URL_CHANGE: "
+                            "修改 AI Base URL 或账户后必须重新填写 API Key，禁止将旧密钥发送到新端点"
+                        )
+
+                final_api_key = normalized_api_key or (existing.get("api_key") or "")
+                raw_disk_key = str(existing_raw.get("api_key") or "").strip()
+                keep_ciphertext = (
+                    existing_provider == target_provider
+                    and not normalized_api_key
+                    and not final_api_key
+                    and bool(existing.get("api_key_decrypt_failed"))
+                    and bool(raw_disk_key)
+                )
+                if not final_api_key and not keep_ciphertext:
+                    raise ValueError("API Key 不能为空")
+
+                existing_raw["provider"] = target_provider
+                existing_raw["allow_private_endpoints"] = effective_allow_private
+                if target_provider == "cloudflare":
+                    if target_cf_id:
+                        existing_raw["cloudflare_account_id"] = target_cf_id
+                else:
+                    existing_raw.pop("cloudflare_account_id", None)
+
+                if not keep_ciphertext:
+                    try:
+                        from tg_signer.security import encrypt_secret
+
+                        existing_raw["api_key"] = encrypt_secret(str(final_api_key))
+                    except Exception as exc:
+                        _logger.error("AI API Key 加密失败，拒绝保存明文: %s", exc)
+                        raise ValueError(
+                            "API Key 加密失败，请检查 APP_SECRET_KEY 配置"
+                        ) from exc
+
+                existing_raw["base_url"] = next_base_url if next_base_url else None
+                existing_raw["model"] = next_model if next_model else None
+                if fallback_providers is not None:
+                    existing_raw["fallback_providers"] = (
+                        self._encode_encrypted_fallbacks(
+                            fallback_providers, existing_raw.get("fallback_providers")
+                        )
+                    )
+            elif not any(k in existing_raw for k in PRIMARY_AI_CONFIG_KEYS):
+                # 纯 reply-only 保存且磁盘无主配置：绝不写入空主配置字段
+                pass
+
+            if reply_ai is not None:
+                old_reply_raw = (
+                    existing_raw.get("reply_ai")
+                    if isinstance(existing_raw.get("reply_ai"), dict)
+                    else {}
+                )
+                existing_raw["reply_ai"] = self._build_reply_ai_disk_entry(
+                    reply_ai, old_reply_raw
+                )
+
+            return existing_raw
+
+        update_ai_config_file(config_file, _updater)
+        return True
 
     @staticmethod
     def _encode_encrypted_fallbacks(
@@ -364,31 +611,241 @@ class AIConfigMixin:
             encoded.append(encoded_item)
         return encoded
 
-    def delete_ai_config(self) -> bool:
+    def delete_ai_config(
+        self, target: Literal["primary", "reply", "all"] = "primary"
+    ) -> bool:
         """
-        删除 AI 配置
+        删除指定 AI 配置段，并同步失效文件缓存。
 
-        Returns:
-            是否成功删除
+        - primary：仅删除顶层主 AI 字段，保留已配置的 reply_ai
+        - reply：仅删除 reply_ai 段，保留主 AI
+        - all：在锁内直接删除整个 .openai_config.json（支持清理已损坏文件）
         """
+        from tg_signer.ai_tools import (
+            PRIMARY_AI_CONFIG_KEYS,
+            delete_ai_config_file_raw,
+            update_ai_config_file,
+        )
+
         config_file = self._get_ai_config_file()
-
         if not config_file.exists():
             return True
-
+        if target == "all":
+            try:
+                delete_ai_config_file_raw(config_file)
+                return True
+            except OSError:
+                _logger.warning("删除 AI 配置失败 target=%s", target, exc_info=True)
+                return False
         try:
-            config_file.unlink()
+
+            def _updater(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+                if target == "reply":
+                    raw.pop("reply_ai", None)
+                else:
+                    for key in PRIMARY_AI_CONFIG_KEYS:
+                        raw.pop(key, None)
+                return raw or None
+
+            update_ai_config_file(config_file, _updater)
             return True
         except OSError:
+            _logger.warning("删除 AI 配置失败 target=%s", target, exc_info=True)
             return False
 
-    async def test_ai_connection(self) -> Dict:
+    async def _test_reply_ai_connection(self) -> Dict:
+        """单节点纯文本探测当前生效的回复 AI（严禁发图片或使用备用节点）。"""
+        import time
+
+        from tg_signer.ai_failover import (
+            AIProviderManager,
+            AIProviderResponseError,
+            ProviderConfig,
+        )
+        from tg_signer.ai_protocols import sanitize_ai_error, validate_ai_endpoint_url
+        from tg_signer.ai_tools import (
+            DEFAULT_MODEL,
+            AITools,
+            OpenAIConfigManager,
+            is_cloudflare_vision,
+            is_token_param_rejection_error,
+            prefers_max_completion_tokens,
+            resolve_ai_endpoint,
+        )
+        from tg_signer.security import is_encrypted_secret
+
+        started_at = time.monotonic()
+
+        def _elapsed_ms() -> int:
+            return max(0, int((time.monotonic() - started_at) * 1000))
+
+        resolved = OpenAIConfigManager(self.workdir).resolve_reply_config()
+        cfg = resolved.config
+        if not cfg:
+            error_messages = {
+                "AI_KEY_DECRYPT_FAILED": (
+                    "回复专用 AI 密钥解密失败，请检查 APP_SECRET_KEY 后重新保存"
+                    if resolved.enabled
+                    else "AI 密钥解密失败，请检查 APP_SECRET_KEY 后重新保存"
+                ),
+                "AI_CONFIG_CORRUPTED": "AI 配置文件已损坏，无法读取回复 AI 配置",
+                "REPLY_AI_INVALID_CONFIG": "回复专用 AI 配置无效或不完整，请检查后重新保存",
+            }
+            msg = error_messages.get(resolved.error_code or "", "未配置可用的回复 AI")
+            return {
+                "success": False,
+                "message": msg,
+                "latency_ms": _elapsed_ms(),
+                "error_summary": resolved.error_code or msg,
+            }
+
+        api_key = str(cfg.get("api_key") or "").strip()
+        all_secrets = [api_key]
+
+        def _sanitize_res(res: Dict[str, Any]) -> Dict[str, Any]:
+            return {
+                k: (
+                    sanitize_ai_error(v, secrets=all_secrets, max_length=600)
+                    if isinstance(v, str)
+                    else v
+                )
+                for k, v in res.items()
+            }
+
+        if not api_key or is_encrypted_secret(api_key):
+            return _sanitize_res(
+                {
+                    "success": False,
+                    "message": "回复 AI API Key 不可用，请重新填写并保存",
+                    "latency_ms": _elapsed_ms(),
+                    "error_summary": "API Key 不可用",
+                }
+            )
+
+        provider, model, base_url = resolve_ai_endpoint(cfg)
+        model = model or DEFAULT_MODEL
+        allow_private = bool(cfg.get("allow_private_endpoints", False))
+
+        try:
+            if base_url:
+                validate_ai_endpoint_url(base_url, allow_private=allow_private)
+            if is_cloudflare_vision(model=model, base_url=base_url, provider=provider):
+                ai_tools = AITools(
+                    {
+                        **cfg,
+                        "provider": "cloudflare",
+                        "base_url": base_url,
+                        "model": model,
+                        "allow_private_endpoints": allow_private,
+                        "fallback_providers": [],
+                    }
+                )
+                request_url = validate_ai_endpoint_url(
+                    ai_tools._cloudflare_run_url(model), allow_private=allow_private
+                )
+                answer = await ai_tools._cloudflare_vision_query(
+                    None,
+                    "Say test ok in 2 words",
+                    model=model,
+                    max_tokens=64,
+                    request_url=request_url,
+                )
+                if not answer or not answer.strip():
+                    return _sanitize_res(
+                        {
+                            "success": False,
+                            "message": "连接失败: Cloudflare 响应为空",
+                            "model_used": model,
+                            "latency_ms": _elapsed_ms(),
+                            "error_summary": "Cloudflare 响应为空",
+                        }
+                    )
+                return _sanitize_res(
+                    {
+                        "success": True,
+                        "message": f"连接成功！模型响应: {answer.strip()}",
+                        "model_used": model,
+                        "latency_ms": _elapsed_ms(),
+                        "error_summary": None,
+                    }
+                )
+
+            manager = AIProviderManager(total_deadline=20.0)
+            provider_cfg = ProviderConfig(
+                id="test-reply",
+                base_url=str(base_url or ""),
+                api_key=api_key,
+                model=model,
+                timeout=18.0,
+                provider_type=provider,
+                allow_private=allow_private,
+            )
+            token_key = (
+                "max_completion_tokens"
+                if prefers_max_completion_tokens(model)
+                else "max_tokens"
+            )
+            test_tokens = 64 if token_key == "max_completion_tokens" else 16
+            payload: Dict[str, Any] = {
+                "model": model,
+                "messages": [{"role": "user", "content": "Say 'test ok' in 2 words"}],
+                token_key: test_tokens,
+            }
+            try:
+                result = await manager._call_single_provider(
+                    provider_cfg, payload, 18.0
+                )
+            except AIProviderResponseError as exc:
+                token_reject = is_token_param_rejection_error(exc)
+                if not token_reject:
+                    raise
+                alt_key = (
+                    "max_completion_tokens"
+                    if token_reject == "max_tokens"
+                    else "max_tokens"
+                )
+                payload.pop(token_reject, None)
+                payload[alt_key] = 64 if alt_key == "max_completion_tokens" else 16
+                result = await manager._call_single_provider(
+                    provider_cfg, payload, 18.0
+                )
+
+            content = (
+                result.get("choices", [{}])[0].get("message", {}).get("content", "")
+            )
+            return _sanitize_res(
+                {
+                    "success": True,
+                    "message": f"连接成功！模型响应: {content}",
+                    "model_used": model,
+                    "latency_ms": _elapsed_ms(),
+                    "error_summary": None,
+                }
+            )
+        except Exception as exc:
+            safe_msg = sanitize_ai_error(exc, secrets=all_secrets)
+            return _sanitize_res(
+                {
+                    "success": False,
+                    "message": f"连接失败: {safe_msg}",
+                    "model_used": model,
+                    "latency_ms": _elapsed_ms(),
+                    "error_summary": safe_msg,
+                }
+            )
+
+    async def test_ai_connection(
+        self, target: Literal["primary", "reply"] = "primary"
+    ) -> Dict:
         """
         测试 AI 连接。
 
-        使用 get_ai_config() 拿到的明文 API Key 发起请求；
-        不得把磁盘上的 Fernet 密文直接传给 OpenAI。
+        target="primary" 保持原有主/视觉 AI 探测逻辑；
+        target="reply" 探测当前生效的回复 AI（单节点纯文本，不发图片）。
         """
+        if target == "reply":
+            return await self._test_reply_ai_connection()
+
         import time
 
         started_at = time.monotonic()

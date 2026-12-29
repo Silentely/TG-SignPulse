@@ -33,6 +33,9 @@
           "provider": {
             "title": "Provider",
             "type": "string"
+          },
+          "reply_ai": {
+            "$ref": "#/components/schemas/ReplyAIConfigRequest"
           }
         },
         "title": "AIConfigRequest",
@@ -62,6 +65,9 @@
             "title": "Cloudflare Account Id Masked",
             "type": "string"
           },
+          "effective_reply_ai": {
+            "$ref": "#/components/schemas/EffectiveReplyAIConfigResponse"
+          },
           "endpoint_fingerprint": {
             "default": "",
             "title": "Endpoint Fingerprint",
@@ -82,10 +88,23 @@
             "title": "Model",
             "type": "string"
           },
+          "primary_source": {
+            "default": "none",
+            "enum": [
+              "env",
+              "file",
+              "none"
+            ],
+            "title": "Primary Source",
+            "type": "string"
+          },
           "provider": {
             "default": "openai",
             "title": "Provider",
             "type": "string"
+          },
+          "reply_ai": {
+            "$ref": "#/components/schemas/ReplyAIConfigResponse"
           }
         },
         "required": [
@@ -166,6 +185,21 @@
           "sanitized_context_bytes"
         ],
         "title": "AIDiagnoseResponse",
+        "type": "object"
+      },
+      "AITestRequest": {
+        "properties": {
+          "target": {
+            "default": "primary",
+            "enum": [
+              "primary",
+              "reply"
+            ],
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "title": "AITestRequest",
         "type": "object"
       },
       "AITestResponse": {
@@ -2589,6 +2623,52 @@
           "message"
         ],
         "title": "DisableTOTPResponse",
+        "type": "object"
+      },
+      "EffectiveReplyAIConfigResponse": {
+        "properties": {
+          "api_key_decrypt_failed": {
+            "default": false,
+            "title": "Api Key Decrypt Failed",
+            "type": "boolean"
+          },
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "endpoint_fingerprint": {
+            "default": "",
+            "title": "Endpoint Fingerprint",
+            "type": "string"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "has_config": {
+            "default": false,
+            "title": "Has Config",
+            "type": "boolean"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "source": {
+            "default": "primary",
+            "enum": [
+              "primary",
+              "reply"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "title": "EffectiveReplyAIConfigResponse",
         "type": "object"
       },
       "EnableTOTPRequest": {
@@ -5276,6 +5356,96 @@
           "name"
         ],
         "title": "RenamePasskey",
+        "type": "object"
+      },
+      "ReplyAIConfigRequest": {
+        "properties": {
+          "allow_private_endpoints": {
+            "title": "Allow Private Endpoints",
+            "type": "boolean"
+          },
+          "api_key": {
+            "title": "Api Key",
+            "type": "string"
+          },
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "cloudflare_account_id": {
+            "title": "Cloudflare Account Id",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "title": "ReplyAIConfigRequest",
+        "type": "object"
+      },
+      "ReplyAIConfigResponse": {
+        "properties": {
+          "allow_private_endpoints": {
+            "default": false,
+            "title": "Allow Private Endpoints",
+            "type": "boolean"
+          },
+          "api_key_decrypt_failed": {
+            "default": false,
+            "title": "Api Key Decrypt Failed",
+            "type": "boolean"
+          },
+          "api_key_masked": {
+            "title": "Api Key Masked",
+            "type": "string"
+          },
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "cloudflare_account_id_masked": {
+            "title": "Cloudflare Account Id Masked",
+            "type": "string"
+          },
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "endpoint_fingerprint": {
+            "default": "",
+            "title": "Endpoint Fingerprint",
+            "type": "string"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "has_config": {
+            "default": false,
+            "title": "Has Config",
+            "type": "boolean"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "default": "openai",
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "title": "ReplyAIConfigResponse",
         "type": "object"
       },
       "ResetAuthorizationsResponse": {
@@ -10101,6 +10271,23 @@
     "/api/config/ai": {
       "delete": {
         "operationId": "delete_ai_config_api_config_ai_delete",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "target",
+            "required": false,
+            "schema": {
+              "default": "primary",
+              "enum": [
+                "primary",
+                "reply",
+                "all"
+              ],
+              "title": "Target",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -10111,6 +10298,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [
@@ -10195,6 +10392,15 @@
     "/api/config/ai/test": {
       "post": {
         "operationId": "test_ai_connection_api_config_ai_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AITestRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -10205,6 +10411,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [

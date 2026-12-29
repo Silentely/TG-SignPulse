@@ -344,6 +344,16 @@ def _get_ai_config_safe() -> dict[str, Any] | None:
         return None
 
 
+def _get_reply_ai_config_safe() -> dict[str, Any] | None:
+    try:
+        from backend.services.config import get_config_service
+
+        return get_config_service().get_reply_ai_config()
+    except Exception as exc:
+        logger.debug("健康体检读取回复 AI 配置失败: %s", exc)
+        return None
+
+
 def _scan_corrupt_tasks_for_audit(workdir: Path) -> list[dict[str, str]]:
     corrupt: list[dict[str, str]] = []
     seen: set[tuple[str, str]] = set()
@@ -595,6 +605,37 @@ def run_health_audit() -> dict[str, Any]:
             }
         )
 
+    reply_ai_cfg = _get_reply_ai_config_safe()
+    if reply_ai_cfg and reply_ai_cfg.get("enabled"):
+        if (
+            reply_ai_cfg.get("api_key")
+            and not reply_ai_cfg.get("api_key_decrypt_failed")
+            and not reply_ai_cfg.get("error_code")
+        ):
+            checks.append(
+                {
+                    "id": "reply_ai_config",
+                    "category": "ai",
+                    "status": "ok",
+                    "title": "回复专用 AI 配置",
+                    "detail": f"已启用独立回复模型 {reply_ai_cfg.get('model') or 'default'}",
+                    "action_hint": "",
+                }
+            )
+        else:
+            checks.append(
+                {
+                    "id": "reply_ai_config",
+                    "category": "ai",
+                    "status": "error",
+                    "title": "回复专用 AI 配置",
+                    "detail": (
+                        "回复专用 AI API Key 解密失败或配置无效（已阻断回退主 AI）"
+                    ),
+                    "action_hint": "请在系统设置重新填写并保存回复专用 AI 配置",
+                }
+            )
+
     errors = sum(1 for c in checks if c["status"] == "error")
     warns = sum(1 for c in checks if c["status"] == "warn")
     score = max(0, min(100, 100 - errors * 25 - warns * 10))
@@ -744,11 +785,16 @@ async def run_ai_diagnose(
         except Exception:
             pass
 
+    reply_cfg = _get_reply_ai_config_safe()
+    extra_secrets = [api_key]
+    reply_key = str((reply_cfg or {}).get("api_key") or "").strip()
+    if reply_key:
+        extra_secrets.append(reply_key)
     raw_context = "\n\n".join(sections) or "No diagnostic excerpt provided."
     sanitized_context = sanitize_diagnostic_payload(
         raw_context,
         max_chars=DEFAULT_DIAGNOSTIC_MAX_CHARS,
-        extra_secrets=[api_key],
+        extra_secrets=extra_secrets,
     )
     sanitized_bytes = len(sanitized_context.encode("utf-8"))
 

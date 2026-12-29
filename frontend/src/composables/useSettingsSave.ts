@@ -13,6 +13,8 @@ import {
 } from '../lib/api'
 import {
   maskSecret,
+  snapPrimaryAiState,
+  snapReplyAiState,
   type AiFormState,
   type SettingsSection,
   type TgFormState,
@@ -30,6 +32,11 @@ export function useSettingsSave(options: {
   tgApiHashMasked: Ref<string>
   aiConfig: Ref<AiFormState>
   aiKeyDecryptFailed: Ref<boolean>
+  aiPrimarySource?: Ref<'env' | 'file' | 'none'>
+  replyAiKeyDecryptFailed?: Ref<boolean>
+  replyAiSupported?: Ref<boolean>
+  primaryAiBaseline?: Ref<string>
+  replyAiBaseline?: Ref<string>
   buildGeneralPayload: () => Record<string, unknown>
   buildBotPayload: () => Record<string, unknown>
   buildAdvancedPayload: () => Record<string, unknown>
@@ -58,9 +65,25 @@ export function useSettingsSave(options: {
   const saveAllLoading = ref(false)
   const tgLoading = ref(false)
   const aiLoading = ref(false)
+  const replyAiTestLoading = ref(false)
   const aiRuntimeLoading = ref(false)
   const botTestLoading = ref(false)
   const keepaliveLoading = ref(false)
+
+  const isReplyAiModified = () => {
+    const reply = options.aiConfig.value.reply_ai
+    if (!reply || options.replyAiSupported?.value === false) return false
+    if (options.replyAiBaseline) {
+      return snapReplyAiState(reply) !== options.replyAiBaseline.value
+    }
+    return !!(
+      reply.enabled ||
+      reply.api_key ||
+      reply.cloudflare_account_id ||
+      reply.base_url ||
+      reply.model
+    )
+  }
 
   const hasPrimaryOrFallbackAiInput = () => {
     const ai = options.aiConfig.value
@@ -72,52 +95,110 @@ export function useSettingsSave(options: {
     const hasFallback = (ai.fallback_providers || []).some(
       (p) => (p.base_url || '').trim() || (p.api_key || '').trim() || (p.model || '').trim(),
     )
-    return hasPrimary || hasFallback
+    return hasPrimary || hasFallback || isReplyAiModified()
+  }
+
+  const isPrimaryAiModified = () => {
+    const ai = options.aiConfig.value
+    if (options.primaryAiBaseline) {
+      return snapPrimaryAiState(ai) !== options.primaryAiBaseline.value
+    }
+    return !!(
+      ai.api_key ||
+      ai.cloudflare_account_id ||
+      (ai.fallback_providers || []).some((p) => (p.api_key || '').trim())
+    )
   }
 
   const submitAiConfig = async (token: string) => {
     const ai = options.aiConfig.value
-    // 仅当服务端 AI 配置已成功加载时才提交备用节点，避免用空数组清空已保存的密钥
-    const fallbackPayload =
-      options.aiConfigLoaded?.value === false
-        ? undefined
-        : (ai.fallback_providers || [])
-            // 无 base_url 且无 api_key 的空行不提交
-            .filter((p) => (p.base_url || '').trim() || (p.api_key || '').trim())
-            .map((p) => ({
-              id: p.id,
-              ...(p.provider ? { provider: p.provider } : {}),
-              base_url: p.base_url || undefined,
-              model: p.model || undefined,
-              // 留空表示沿用已保存密钥，不发送该字段
-              api_key: p.api_key || undefined,
-            }))
+    const reply = ai.reply_ai
+    const replyModified = isReplyAiModified()
+    const primaryModified = isPrimaryAiModified()
+    const replyPayload =
+      reply && replyModified
+        ? {
+            enabled: !!reply.enabled,
+            provider: reply.provider || 'openai',
+            cloudflare_account_id:
+              reply.provider === 'cloudflare'
+                ? reply.cloudflare_account_id?.trim() || undefined
+                : undefined,
+            // 非 Cloudflare 明确传空字符串以便后端清除旧自定义代理地址并触发 D1 校验
+            base_url:
+              reply.provider === 'cloudflare' ? undefined : reply.base_url.trim(),
+            model: reply.model.trim() || undefined,
+            api_key: reply.api_key || undefined,
+            allow_private_endpoints: !!reply.allow_private_endpoints,
+          }
+        : undefined
 
-    await saveAIConfig(token, {
-      provider: ai.provider || 'openai',
-      cloudflare_account_id: ai.cloudflare_account_id?.trim() || undefined,
-      base_url: ai.provider === 'cloudflare' ? undefined : ai.base_url || undefined,
-      model: ai.model || undefined,
-      api_key: ai.api_key || undefined,
-      ...(ai.allow_private_endpoints !== undefined
-        ? { allow_private_endpoints: ai.allow_private_endpoints }
-        : {}),
-      fallback_providers: fallbackPayload,
-    })
+    const replyOnlySave = !!replyPayload && !primaryModified
 
-    if (ai.cloudflare_account_id) {
-      ai.cloudflare_account_id_masked = maskSecret(ai.cloudflare_account_id)
-      ai.cloudflare_account_id = ''
+    if (replyOnlySave) {
+      await saveAIConfig(token, { reply_ai: replyPayload })
+    } else {
+      // 仅当服务端 AI 配置已成功加载时才提交备用节点，避免用空数组清空已保存的密钥
+      const fallbackPayload =
+        options.aiConfigLoaded?.value === false
+          ? undefined
+          : (ai.fallback_providers || [])
+              // 无 base_url 且无 api_key 的空行不提交
+              .filter((p) => (p.base_url || '').trim() || (p.api_key || '').trim())
+              .map((p) => ({
+                id: p.id,
+                ...(p.provider ? { provider: p.provider } : {}),
+                base_url: p.base_url || undefined,
+                model: p.model || undefined,
+                // 留空表示沿用已保存密钥，不发送该字段
+                api_key: p.api_key || undefined,
+              }))
+
+      await saveAIConfig(token, {
+        provider: ai.provider || 'openai',
+        cloudflare_account_id: ai.cloudflare_account_id?.trim() || undefined,
+        base_url: ai.provider === 'cloudflare' ? undefined : ai.base_url || undefined,
+        model: ai.model || undefined,
+        api_key: ai.api_key || undefined,
+        ...(ai.allow_private_endpoints !== undefined
+          ? { allow_private_endpoints: ai.allow_private_endpoints }
+          : {}),
+        fallback_providers: fallbackPayload,
+        ...(replyPayload ? { reply_ai: replyPayload } : {}),
+      })
+
+      if (ai.cloudflare_account_id) {
+        ai.cloudflare_account_id_masked = maskSecret(ai.cloudflare_account_id)
+        ai.cloudflare_account_id = ''
+      }
+      if (ai.api_key) {
+        options.aiKeyDecryptFailed.value = false
+        ai.api_key_masked = maskSecret(ai.api_key)
+      }
+      ai.api_key = ''
+      for (const p of ai.fallback_providers || []) {
+        if (p.api_key) {
+          p.api_key_masked = maskSecret(p.api_key)
+          p.api_key = ''
+        }
+      }
+      if (options.primaryAiBaseline) {
+        options.primaryAiBaseline.value = snapPrimaryAiState(ai)
+      }
     }
-    if (ai.api_key) {
-      options.aiKeyDecryptFailed.value = false
-      ai.api_key_masked = maskSecret(ai.api_key)
-    }
-    ai.api_key = ''
-    for (const p of ai.fallback_providers || []) {
-      if (p.api_key) {
-        p.api_key_masked = maskSecret(p.api_key)
-        p.api_key = ''
+
+    if (reply && replyPayload) {
+      if (reply.cloudflare_account_id) {
+        reply.cloudflare_account_id_masked = maskSecret(reply.cloudflare_account_id)
+        reply.cloudflare_account_id = ''
+      }
+      if (reply.api_key) {
+        if (options.replyAiKeyDecryptFailed) options.replyAiKeyDecryptFailed.value = false
+        reply.api_key_masked = maskSecret(reply.api_key)
+      }
+      reply.api_key = ''
+      if (options.replyAiBaseline) {
+        options.replyAiBaseline.value = snapReplyAiState(reply)
       }
     }
   }
@@ -338,6 +419,19 @@ export function useSettingsSave(options: {
       },
     )
 
+  const testReplyAi = () =>
+    runSettingAction(
+      { loading: replyAiTestLoading, fallbackErrorKey: 'settings.testFailed', requireToken: true },
+      async (token) => {
+        const res = await testAIConnection(token, 'reply')
+        if (res.success) {
+          notifySuccess(res.message || t('settings.testSuccess'))
+        } else {
+          notifyError(res.message || t('settings.testFailed'))
+        }
+      },
+    )
+
   return {
     loading,
     botLoading,
@@ -345,6 +439,7 @@ export function useSettingsSave(options: {
     saveAllLoading,
     tgLoading,
     aiLoading,
+    replyAiTestLoading,
     aiRuntimeLoading,
     botTestLoading,
     keepaliveLoading,
@@ -359,5 +454,6 @@ export function useSettingsSave(options: {
     resetTgConfig,
     saveAiConfig,
     testAi,
+    testReplyAi,
   }
 }

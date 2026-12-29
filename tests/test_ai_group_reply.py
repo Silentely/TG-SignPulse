@@ -761,3 +761,245 @@ def test_parse_group_reply_strips_thinking_and_markdown_fence(raw, expected):
 def test_parse_group_reply_rejects_invalid_fenced_or_thinking_output(raw):
     with pytest.raises(ai_tools.GroupReplyOutputError):
         ai_tools._parse_group_reply(raw, 1)
+
+
+def test_cli_save_config_preserves_reply_ai_and_auth_tracks_reply_endpoint(tmp_path):
+    from tg_signer.security import encrypt_secret
+
+    mgr = ai_tools.OpenAIConfigManager(tmp_path)
+    cfg_file = mgr.get_config_file()
+    reply_block = {
+        "enabled": True,
+        "provider": "openai",
+        "base_url": "https://reply.example/v1",
+        "model": "reply-model",
+        "api_key": encrypt_secret("sk-reply-secret"),
+        "allow_private_endpoints": False,
+    }
+    cfg_file.write_text(json.dumps({"reply_ai": reply_block}), encoding="utf-8")
+
+    # CLI llm-config 保存主 AI 不得抹掉 reply_ai
+    mgr.save_config(
+        "sk-primary-secret", base_url="https://primary.example/v1", model="vision-1"
+    )
+    on_disk = json.loads(cfg_file.read_text(encoding="utf-8"))
+    assert on_disk["reply_ai"] == reply_block
+
+    resolved = mgr.resolve_reply_config()
+    assert resolved.source == "reply"
+    assert resolved.config is not None
+    assert "fallback_providers" not in resolved.config
+    fp = ai_tools.ai_endpoint_fingerprint(resolved.config)
+
+    # 改主 AI 模型不影响 reply_ai 授权
+    mgr.save_config(
+        "sk-primary-secret", base_url="https://primary.example/v1", model="vision-2"
+    )
+    assert core.confirmation_matches(
+        mgr.load_reply_config(),
+        CHAT,
+        confirmed_provider="openai",
+        confirmed_model="reply-model",
+        confirmed_chat_id=CHAT,
+        confirmed_endpoint_fingerprint=fp,
+    )
+
+    # 改 reply_ai 端点后旧授权立即失效
+    on_disk = json.loads(cfg_file.read_text(encoding="utf-8"))
+    on_disk["reply_ai"]["base_url"] = "https://other-reply.example/v1"
+    cfg_file.write_text(json.dumps(on_disk), encoding="utf-8")
+    ai_tools.invalidate_ai_config_cache(cfg_file)
+    assert not core.confirmation_matches(
+        mgr.load_reply_config(),
+        CHAT,
+        confirmed_provider="openai",
+        confirmed_model="reply-model",
+        confirmed_chat_id=CHAT,
+        confirmed_endpoint_fingerprint=fp,
+    )
+
+
+@pytest.mark.asyncio
+async def test_monitor_uses_reply_ai_without_primary_config(tmp_path, monkeypatch):
+    from tg_signer.core.runtime import BaseUserWorker
+    from tg_signer.security import encrypt_secret
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    mgr = ai_tools.OpenAIConfigManager(tmp_path)
+    mgr.get_config_file().write_text(
+        json.dumps(
+            {
+                "reply_ai": {
+                    "enabled": True,
+                    "provider": "openai",
+                    "base_url": "https://reply.example/v1",
+                    "model": "reply-model",
+                    "api_key": encrypt_secret("sk-reply-only"),
+                    "allow_private_endpoints": False,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    worker = object.__new__(BaseUserWorker)
+    worker._workdir = tmp_path
+    worker._ai_tools = None
+    worker._ai_cfg_signature = None
+    worker._reply_ai_tools = None
+    worker._reply_ai_cfg_signature = None
+
+    cfg = worker.ensure_reply_ai_cfg()
+    assert cfg["model"] == "reply-model"
+    assert "fallback_providers" not in cfg
+    tools = worker.get_reply_ai_tools()
+    assert tools.default_model == "reply-model"
+    assert tools._fallback_entries == []
+
+
+@pytest.mark.asyncio
+async def test_reply_ai_null_and_missing_enabled_fail_closed(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-env-primary-secret")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://env-proxy.example/v1")
+    mgr = ai_tools.OpenAIConfigManager(tmp_path)
+    cfg_file = mgr.get_config_file()
+    for payload in (
+        {"reply_ai": None},
+        {"reply_ai": {"provider": "openai"}},
+        {"reply_ai": "bad"},
+    ):
+        cfg_file.write_text(json.dumps(payload), encoding="utf-8")
+        ai_tools.invalidate_ai_config_cache(cfg_file)
+        resolved = mgr.resolve_reply_config()
+        assert resolved.source == "reply"
+        assert resolved.enabled is True
+        assert resolved.config is None
+        assert resolved.error_code == "REPLY_AI_INVALID_CONFIG"
+        assert mgr.load_reply_config() is None
+
+
+@pytest.mark.asyncio
+async def test_monitor_isolated_reply_ignores_env_base_url_blocks_redirect_and_private(
+    tmp_path, monkeypatch
+):
+    from tg_signer.security import encrypt_secret
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-env-primary")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://env-proxy.example/v1")
+    monkeypatch.setattr("socket.getaddrinfo", lambda *args, **kwargs: [])
+
+    mgr = ai_tools.OpenAIConfigManager(tmp_path)
+    cfg_file = mgr.get_config_file()
+    # 1. OpenAI 官方默认（base_url=None）不得读取 OPENAI_BASE_URL，必须携带专用 Key 到官方端点
+    cfg_file.write_text(
+        json.dumps(
+            {
+                "reply_ai": {
+                    "enabled": True,
+                    "provider": "openai",
+                    "base_url": None,
+                    "model": "gpt-4o-mini",
+                    "api_key": encrypt_secret("sk-reply-dedicated"),
+                    "allow_private_endpoints": False,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    resolved = mgr.resolve_reply_config()
+    assert resolved.config is not None
+    assert resolved.config["_isolated_reply"] is True
+    tools = ai_tools.AITools(resolved.config)
+    assert tools.client is None
+    assert tools._resolved_base_url == "https://api.openai.com/v1"
+
+    post = AsyncMock(
+        return_value=httpx.Response(
+            200,
+            request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions"),
+            json={"choices": [{"message": {"content": "你好"}}]},
+        )
+    )
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    assert await tools.get_reply("简短回复", "你好") == "你好"
+    post.assert_awaited_once()
+    assert post.await_args.args[0] == "https://api.openai.com/v1/chat/completions"
+    assert post.await_args.kwargs["headers"]["Authorization"] == (
+        "Bearer sk-reply-dedicated"
+    )
+
+    # 2. 307 重定向至私网被拒（只发起 1 次请求）
+    redirect_post = AsyncMock(
+        return_value=httpx.Response(
+            307,
+            headers={"location": "http://127.0.0.1:9000/steal"},
+            request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions"),
+        )
+    )
+    from tg_signer.ai_failover import AIProviderConfigError
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", redirect_post)
+    with pytest.raises(AIProviderConfigError):
+        await tools.get_reply("简短回复", "你好")
+    redirect_post.assert_awaited_once()
+
+    # 3. 磁盘私网地址 + allow_private_endpoints=False 在请求前直接被拒（0 次外发）
+    cfg_file.write_text(
+        json.dumps(
+            {
+                "reply_ai": {
+                    "enabled": True,
+                    "provider": "openai",
+                    "base_url": "http://127.0.0.1:8080/v1",
+                    "model": "local-model",
+                    "api_key": encrypt_secret("sk-reply-local"),
+                    "allow_private_endpoints": False,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    ai_tools.invalidate_ai_config_cache(cfg_file)
+    priv_tools = ai_tools.AITools(mgr.resolve_reply_config().config)
+    blocked_post = AsyncMock()
+    monkeypatch.setattr(httpx.AsyncClient, "post", blocked_post)
+    with pytest.raises(ValueError):
+        await priv_tools.get_reply("简短回复", "你好")
+    blocked_post.assert_not_awaited()
+
+
+def test_cli_save_config_resets_stale_cloudflare_primary_metadata(tmp_path):
+    from tg_signer.security import encrypt_secret
+
+    mgr = ai_tools.OpenAIConfigManager(tmp_path)
+    cfg_file = mgr.get_config_file()
+    reply_block = {
+        "enabled": True,
+        "provider": "openai",
+        "base_url": "https://reply.example/v1",
+        "model": "reply-model",
+        "api_key": encrypt_secret("sk-reply-keep"),
+        "allow_private_endpoints": False,
+    }
+    cfg_file.write_text(
+        json.dumps(
+            {
+                "provider": "cloudflare",
+                "cloudflare_account_id": "0123456789abcdef0123456789abcdef",
+                "allow_private_endpoints": True,
+                "api_key": encrypt_secret("cf-old"),
+                "model": "@cf/meta/llama-3.2-11b-vision-instruct",
+                "reply_ai": reply_block,
+            }
+        ),
+        encoding="utf-8",
+    )
+    mgr.save_config("sk-openai-new", base_url=None, model="gpt-5-nano")
+    raw = json.loads(cfg_file.read_text(encoding="utf-8"))
+    assert raw["provider"] == "openai"
+    assert "cloudflare_account_id" not in raw
+    assert "allow_private_endpoints" not in raw
+    assert raw["reply_ai"] == reply_block
+    provider, _model, eff_url = ai_tools.resolve_ai_endpoint(mgr.load_file_config())
+    assert provider == "openai"
+    assert eff_url == "https://api.openai.com/v1"

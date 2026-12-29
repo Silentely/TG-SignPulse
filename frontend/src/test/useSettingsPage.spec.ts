@@ -278,4 +278,60 @@ describe('useSettingsPage (mount + dirty)', () => {
     expect(result.isDirty.value).toBe(false)
     unmount()
   })
+
+  it('hydrates reply_ai independently for env-only primary and submits reply-only save', async () => {
+    api.getAIConfig.mockResolvedValueOnce({
+      has_config: true,
+      primary_source: 'env',
+      provider: 'openai',
+      model: 'env-vision',
+      base_url: 'https://env.example/v1',
+      api_key_masked: 'env-****1234',
+      reply_ai: {
+        enabled: false,
+        has_config: false,
+        provider: 'openai',
+        base_url: null,
+        model: null,
+        api_key_masked: null,
+        api_key_decrypt_failed: false,
+        allow_private_endpoints: false,
+      },
+    })
+    api.saveAIConfig.mockResolvedValueOnce({ success: true, message: 'ok' })
+    const { result, unmount } = mountComposable(() => useSettingsPage())
+    await vi.waitFor(() => expect(result.pageLoading.value).toBe(false))
+    expect(result.replyAiSupported.value).toBe(true)
+    expect(result.aiPrimarySource.value).toBe('env')
+    expect(result.isDirty.value).toBe(false)
+
+    result.aiConfig.value.reply_ai!.enabled = true
+    result.aiConfig.value.reply_ai!.model = 'deepseek-chat'
+    result.aiConfig.value.reply_ai!.api_key = 'sk-reply-new'
+    expect(result.isDirty.value).toBe(true)
+    await result.saveAiConfig()
+    expect(api.saveAIConfig).toHaveBeenCalledWith('tok', {
+      reply_ai: {
+        enabled: true,
+        provider: 'openai',
+        cloudflare_account_id: undefined,
+        base_url: '',
+        model: 'deepseek-chat',
+        api_key: 'sk-reply-new',
+        allow_private_endpoints: false,
+      },
+    })
+    expect(result.isDirty.value).toBe(false)
+
+    // env 主 AI 下同时改主模型与回复模型时，必须联合提交而非丢弃主修改
+    api.saveAIConfig.mockResolvedValueOnce({ success: true, message: 'ok' })
+    result.aiConfig.value.model = 'gpt-5-mini'
+    result.aiConfig.value.reply_ai!.model = 'deepseek-r1'
+    await result.saveAiConfig()
+    expect(api.saveAIConfig).toHaveBeenLastCalledWith('tok', expect.objectContaining({
+      model: 'gpt-5-mini',
+      reply_ai: expect.objectContaining({ model: 'deepseek-r1' }),
+    }))
+    unmount()
+  })
 })

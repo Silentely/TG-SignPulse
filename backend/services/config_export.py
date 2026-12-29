@@ -9,6 +9,7 @@ from backend.services.config_common import (
     _drop_masked_secret_fields,
     _scrub_export_secrets,
 )
+from backend.services.config_sign_task import strip_group_reply_confirmations
 from backend.utils.names import validate_storage_name
 
 
@@ -102,6 +103,40 @@ class ConfigExportMixin:
                     ai_config["api_key"] = self.AI_KEY_MASK
                     all_configs["_meta"]["ai_api_key_masked"] = True
 
+        reply_ai_cfg = self.get_reply_ai_config()
+        if reply_ai_cfg and not reply_ai_cfg.get("error_code") == "AI_CONFIG_CORRUPTED":
+            from backend.services.config_workflows import (
+                _mask_ai_url,
+                _mask_cf_account_id,
+            )
+
+            reply_export = dict(reply_ai_cfg)
+            reply_export.pop("api_key_decrypt_failed", None)
+            reply_export.pop("error_code", None)
+            raw_file = self._read_json_file(self._get_ai_config_file()) or {}
+            raw_reply = (
+                raw_file.get("reply_ai")
+                if isinstance(raw_file.get("reply_ai"), dict)
+                else {}
+            )
+            r_cf_id = reply_export.get("cloudflare_account_id")
+            if r_cf_id:
+                reply_export["base_url"] = _mask_ai_url(
+                    reply_export.get("base_url"),
+                    r_cf_id,
+                    _mask_cf_account_id(r_cf_id),
+                )
+                reply_export["cloudflare_account_id"] = self.AI_KEY_MASK
+            elif reply_export.get("base_url"):
+                reply_export["base_url"] = _mask_ai_url(reply_export.get("base_url"))
+            if reply_export.get("api_key") or raw_reply.get("api_key"):
+                reply_export["api_key"] = self.AI_KEY_MASK
+                all_configs["_meta"]["reply_ai_api_key_masked"] = True
+            if ai_config is None:
+                ai_config = {"reply_ai": reply_export}
+            else:
+                ai_config["reply_ai"] = reply_export
+
         global_settings = dict(self.get_global_settings())
         # 来源是派生观测值；开关只在文件显式配置时导出，
         # 避免导入时把环境变量/默认推导值固化成文件值。
@@ -193,6 +228,7 @@ class ConfigExportMixin:
 
                 # 脱敏占位不得作为真实凭据落盘：见到 ***MASKED*** 即丢弃该字段
                 config = _drop_masked_secret_fields(config)
+                config = strip_group_reply_confirmations(config)
 
                 try:
                     if self.save_sign_config(
@@ -267,41 +303,137 @@ class ConfigExportMixin:
                 except Exception as e:
                     result["errors"].append(f"Failed to import global settings: {e}")
 
-            # AI 配置：脱敏占位符不得覆盖现有密钥
-            if "ai" in settings_data and settings_data["ai"]:
+            # AI 配置：脱敏占位符不得覆盖现有密钥，且掩码 Key 禁止驱动端点变更（D1）
+            if "ai" in settings_data and isinstance(settings_data["ai"], dict):
+                ai_conf = settings_data["ai"]
                 try:
-                    ai_conf = settings_data["ai"]
                     raw_key = str(ai_conf.get("api_key") or "").strip()
                     if not raw_key:
-                        result["settings_skipped"] += 1
-                        result["warnings"].append("AI config skipped: empty api_key")
+                        if "reply_ai" not in ai_conf:
+                            result["settings_skipped"] += 1
+                            result["warnings"].append(
+                                "AI config skipped: empty api_key"
+                            )
                     elif raw_key in self.SECRET_MASKS:
                         result["settings_skipped"] += 1
                         result["warnings"].append(
                             "AI api_key is masked in export; kept existing key on server"
                         )
-                        # 仍可更新 base_url / model（保留现有 key）
                         existing = self.get_ai_config() or {}
                         keep_key = str(existing.get("api_key") or "").strip()
                         if keep_key:
+                            from backend.services.config_ai import (
+                                _effective_normalized_endpoint,
+                            )
+
+                            existing_provider = existing.get("provider") or "openai"
+                            incoming_url = ai_conf.get("base_url")
+                            old_eff = _effective_normalized_endpoint(
+                                existing_provider,
+                                existing.get("base_url"),
+                                existing.get("cloudflare_account_id"),
+                            )
+                            new_eff = _effective_normalized_endpoint(
+                                existing_provider,
+                                incoming_url or existing.get("base_url"),
+                                existing.get("cloudflare_account_id"),
+                            )
+                            safe_base_url = existing.get("base_url")
+                            if incoming_url and old_eff != new_eff:
+                                result["warnings"].append(
+                                    "AI base_url change skipped because api_key is masked"
+                                )
                             if self.save_ai_config(
                                 keep_key,
-                                ai_conf.get("base_url") or existing.get("base_url"),
+                                safe_base_url,
                                 ai_conf.get("model") or existing.get("model"),
                             ):
                                 result["settings_imported"] += 1
                                 result["warnings"].append(
-                                    "AI base_url/model updated with existing api_key"
+                                    "AI model updated with existing api_key and endpoint"
                                 )
                     else:
                         if self.save_ai_config(
-                            raw_key, ai_conf.get("base_url"), ai_conf.get("model")
+                            raw_key,
+                            ai_conf.get("base_url"),
+                            ai_conf.get("model"),
+                            provider=ai_conf.get("provider"),
+                            cloudflare_account_id=ai_conf.get("cloudflare_account_id"),
+                            allow_private_endpoints=ai_conf.get(
+                                "allow_private_endpoints"
+                            ),
                         ):
                             result["settings_imported"] += 1
                         else:
                             result["errors"].append("Failed to import AI config")
                 except Exception as e:
                     result["errors"].append(f"Failed to import AI config: {e}")
+
+                # 独立导入 reply_ai：掩码或不完整的启用态直接跳过并告警
+                if isinstance(ai_conf.get("reply_ai"), dict):
+                    try:
+                        r_conf = dict(ai_conf["reply_ai"])
+                        r_key = str(r_conf.get("api_key") or "").strip()
+                        r_cf = str(r_conf.get("cloudflare_account_id") or "").strip()
+                        r_url = str(r_conf.get("base_url") or "").strip()
+                        r_enabled = r_conf.get("enabled")
+                        r_allow_private = r_conf.get("allow_private_endpoints")
+                        has_invalid_bool = (
+                            "enabled" not in r_conf
+                            or type(r_enabled) is not bool
+                            or (
+                                "allow_private_endpoints" in r_conf
+                                and r_allow_private is not None
+                                and type(r_allow_private) is not bool
+                            )
+                        )
+                        has_masked_secret = (
+                            (r_key in self.SECRET_MASKS)
+                            or (r_cf in self.SECRET_MASKS)
+                            or ("****" in r_cf)
+                            or ("****" in r_url)
+                        )
+                        if has_invalid_bool:
+                            result["settings_skipped"] += 1
+                            result["warnings"].append(
+                                "Reply AI config skipped: enabled/allow_private_endpoints must be strict booleans"
+                            )
+                        elif has_masked_secret:
+                            result["settings_skipped"] += 1
+                            result["warnings"].append(
+                                "Reply AI config skipped because credentials or endpoint are masked"
+                            )
+                        elif r_enabled is True and not r_key:
+                            result["settings_skipped"] += 1
+                            result["warnings"].append(
+                                "Reply AI config skipped: enabled without usable api_key"
+                            )
+                        else:
+                            reply_payload = {
+                                "enabled": r_enabled,
+                                "provider": r_conf.get("provider"),
+                                "base_url": r_conf.get("base_url"),
+                                "model": r_conf.get("model"),
+                                "api_key": r_key or None,
+                                "cloudflare_account_id": r_conf.get(
+                                    "cloudflare_account_id"
+                                ),
+                                "allow_private_endpoints": (
+                                    r_allow_private
+                                    if type(r_allow_private) is bool
+                                    else False
+                                ),
+                            }
+                            if self.save_ai_config(reply_ai=reply_payload):
+                                result["settings_imported"] += 1
+                            else:
+                                result["errors"].append(
+                                    "Failed to import Reply AI config"
+                                )
+                    except Exception as e:
+                        result["errors"].append(
+                            f"Failed to import Reply AI config: {e}"
+                        )
 
             if "telegram" in settings_data:
                 try:

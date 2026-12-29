@@ -8,8 +8,10 @@ from typing import Any, Literal, Optional
 from fastapi import (
     APIRouter,
     BackgroundTasks,
+    Body,
     Depends,
     HTTPException,
+    Query,
     Response,
     status,
 )
@@ -183,6 +185,41 @@ async def delete_sign_task(
         )
 
 
+class ReplyAIConfigRequest(BaseModel):
+    enabled: Optional[bool] = None
+    provider: Optional[str] = None
+    api_key: Optional[str] = None
+    base_url: Optional[str] = None
+    model: Optional[str] = None
+    cloudflare_account_id: Optional[str] = None
+    allow_private_endpoints: Optional[bool] = None
+
+
+class ReplyAIConfigResponse(BaseModel):
+    enabled: bool = False
+    has_config: bool = False
+    endpoint_fingerprint: str = ""
+    provider: Optional[str] = "openai"
+    base_url: Optional[str] = None
+    model: Optional[str] = None
+    api_key_masked: Optional[str] = None
+    api_key_decrypt_failed: bool = False
+    cloudflare_account_id_masked: Optional[str] = None
+    allow_private_endpoints: bool = False
+    error_code: Optional[str] = None
+
+
+class EffectiveReplyAIConfigResponse(BaseModel):
+    source: Literal["primary", "reply"] = "primary"
+    has_config: bool = False
+    endpoint_fingerprint: str = ""
+    provider: Optional[str] = None
+    base_url: Optional[str] = None
+    model: Optional[str] = None
+    api_key_decrypt_failed: bool = False
+    error_code: Optional[str] = None
+
+
 class AIConfigRequest(BaseModel):
     api_key: Optional[str] = None
     base_url: Optional[str] = None
@@ -192,11 +229,13 @@ class AIConfigRequest(BaseModel):
     provider: Optional[str] = None
     cloudflare_account_id: Optional[str] = None
     allow_private_endpoints: Optional[bool] = None
+    reply_ai: Optional[ReplyAIConfigRequest] = None
 
 
 class AIConfigResponse(BaseModel):
     endpoint_fingerprint: str = ""
     has_config: bool
+    primary_source: Literal["env", "file", "none"] = "none"
     base_url: Optional[str] = None
     model: Optional[str] = None
     api_key_masked: Optional[str] = None
@@ -207,11 +246,17 @@ class AIConfigResponse(BaseModel):
     provider: Optional[str] = "openai"
     cloudflare_account_id_masked: Optional[str] = None
     allow_private_endpoints: bool = False
+    reply_ai: Optional[ReplyAIConfigResponse] = None
+    effective_reply_ai: Optional[EffectiveReplyAIConfigResponse] = None
 
 
 class AIConfigSaveResponse(BaseModel):
     success: bool
     message: str
+
+
+class AITestRequest(BaseModel):
+    target: Literal["primary", "reply"] = "primary"
 
 
 class AITestResponse(BaseModel):
@@ -244,6 +289,15 @@ def save_ai_config(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"不支持的 AI 提供商: {request.provider}",
             )
+        if (
+            request.reply_ai is not None
+            and request.reply_ai.provider is not None
+            and request.reply_ai.provider not in VALID_AI_PROVIDERS
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"不支持的回复 AI 提供商: {request.reply_ai.provider}",
+            )
         if not get_config_service().save_ai_config(
             api_key=request.api_key,
             base_url=request.base_url,
@@ -252,6 +306,11 @@ def save_ai_config(
             provider=request.provider,
             cloudflare_account_id=request.cloudflare_account_id,
             allow_private_endpoints=request.allow_private_endpoints,
+            reply_ai=(
+                request.reply_ai.dict(exclude_unset=False)
+                if request.reply_ai is not None
+                else None
+            ),
         ):
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -276,9 +335,13 @@ def save_ai_config(
 
 
 @router.post("/ai/test", response_model=AITestResponse)
-async def test_ai_connection(current_user: User = Depends(get_current_user)):
+async def test_ai_connection(
+    request: Optional[AITestRequest] = Body(default=None),
+    current_user: User = Depends(get_current_user),
+):
     try:
-        result = await get_config_service().test_ai_connection()
+        target = request.target if isinstance(request, AITestRequest) else "primary"
+        result = await get_config_service().test_ai_connection(target=target)
         return AITestResponse(**result)
     except Exception as e:
         logger.error("AI 连接测试失败: %s", e, exc_info=True)
@@ -288,10 +351,25 @@ async def test_ai_connection(current_user: User = Depends(get_current_user)):
 
 
 @router.delete("/ai", response_model=AIConfigSaveResponse)
-def delete_ai_config(current_user: User = Depends(get_current_user)):
+def delete_ai_config(
+    target: Literal["primary", "reply", "all"] = Query(default="primary"),
+    current_user: User = Depends(get_current_user),
+):
     try:
-        get_config_service().delete_ai_config()
+        resolved_target = target if isinstance(target, str) else "primary"
+        if not get_config_service().delete_ai_config(target=resolved_target):
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="AI_CONFIG_DELETE_FAILED",
+            )
         return AIConfigSaveResponse(success=True, message="AI config deleted")
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{e}（如需直接清理损坏文件请使用 target=all）",
+        )
     except Exception as e:
         logger.error("删除 AI 配置失败: %s", e, exc_info=True)
         raise HTTPException(

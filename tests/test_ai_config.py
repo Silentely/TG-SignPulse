@@ -409,7 +409,7 @@ class TestExportAllConfigs:
         assert exported["settings"]["ai"] is None
 
     def test_import_skips_masked_api_key(self, isolated_env: Path):
-        """导入脱敏密钥不得覆盖服务器已有 api_key"""
+        """导入脱敏密钥不得覆盖服务器已有 api_key，也不得借掩码 Key 修改端点（D1）。"""
         service = ConfigService()
         service.save_ai_config(
             api_key="sk-real-key", base_url="https://api.orig.com", model="gpt-4o"
@@ -428,10 +428,114 @@ class TestExportAllConfigs:
         assert any("masked" in w.lower() for w in result["warnings"])
         stored = service.get_ai_config()
         assert stored is not None
-        # get_ai_config 返回解密后的明文供使用
-        assert stored.get("base_url") == "https://api.new.com"
+        assert stored.get("base_url") == "https://api.orig.com"
         assert stored.get("model") == "gpt-4o-mini"
         assert stored.get("api_key") == "sk-real-key"
+
+    def test_export_and_import_reply_ai_and_strip_confirmations(
+        self, isolated_env: Path
+    ):
+        """导出脱敏 reply_ai；导入掩码/不完整启用态跳过；签到导入清除 confirmed_*。"""
+        service = ConfigService()
+        service.save_ai_config(
+            reply_ai={
+                "enabled": True,
+                "provider": "openai",
+                "base_url": "https://user:pass@reply.example/v1?token=secret123",
+                "model": "reply-model",
+                "api_key": "sk-reply-real-9999",
+            }
+        )
+        exported = json.loads(service.export_all_configs())
+        reply_exp = exported["settings"]["ai"]["reply_ai"]
+        assert reply_exp["api_key"] == "***MASKED***"
+        assert "user:pass" not in reply_exp["base_url"]
+        assert "secret123" not in reply_exp["base_url"]
+        assert "sk-reply-real-9999" not in json.dumps(exported)
+        assert exported["_meta"]["reply_ai_api_key_masked"] is True
+
+        # 导入带掩码/无密钥的启用态 reply_ai 必须跳过，不覆盖现有配置
+        res = service.import_all_configs(json.dumps(exported), overwrite=True)
+        assert res["settings_skipped"] >= 1
+        assert service.get_reply_ai_config()["api_key"] == "sk-reply-real-9999"
+
+        # 业务导入签到任务必须清除 AI_GROUP_REPLY 的确认字段
+        task_payload = {
+            "signs": {
+                "group_task": {
+                    "name": "group_task",
+                    "chats": [
+                        {
+                            "chat_id": -100123,
+                            "actions": [
+                                {
+                                    "action": 12,
+                                    "reply_requirement": "简短",
+                                    "confirmed_provider": "openai",
+                                    "confirmed_model": "reply-model",
+                                    "confirmed_endpoint_fingerprint": "fp",
+                                    "confirmed_chat_id": -100123,
+                                }
+                            ],
+                            "flow": {
+                                "steps": [
+                                    {
+                                        "action_type": "AI_GROUP_REPLY",
+                                        "params": {
+                                            "reply_requirement": "简短",
+                                            "confirmed_provider": "openai",
+                                            "confirmed_model": "reply-model",
+                                            "confirmed_endpoint_fingerprint": "fp",
+                                            "confirmed_chat_id": -100123,
+                                        },
+                                    }
+                                ]
+                            },
+                        }
+                    ],
+                }
+            }
+        }
+        service.import_all_configs(json.dumps(task_payload), overwrite=True)
+        imported_task = service.get_sign_config("group_task")
+        assert imported_task is not None
+        chat = imported_task["chats"][0]
+        assert "confirmed_endpoint_fingerprint" not in chat["actions"][0]
+        assert (
+            "confirmed_endpoint_fingerprint" not in chat["flow"]["steps"][0]["params"]
+        )
+
+    def test_import_rejects_non_boolean_reply_ai_flags(self, isolated_env: Path):
+        """导入非布尔 enabled 或 allow_private_endpoints 必须跳过整段并保持原状。"""
+        service = ConfigService()
+        service.save_ai_config(
+            reply_ai={
+                "enabled": True,
+                "provider": "openai",
+                "base_url": "https://reply.example/v1",
+                "model": "reply-model",
+                "api_key": "sk-reply-keep-1234",
+                "allow_private_endpoints": False,
+            }
+        )
+        for bad_reply in (
+            {"enabled": "true", "provider": "openai", "api_key": "sk-other"},
+            {
+                "enabled": True,
+                "provider": "openai",
+                "api_key": "sk-other",
+                "allow_private_endpoints": "false",
+            },
+        ):
+            res = service.import_all_configs(
+                json.dumps({"settings": {"ai": {"reply_ai": bad_reply}}}),
+                overwrite=True,
+            )
+            assert res["settings_skipped"] >= 1
+            cur = service.get_reply_ai_config()
+            assert cur["enabled"] is True
+            assert cur["allow_private_endpoints"] is False
+            assert cur["api_key"] == "sk-reply-keep-1234"
 
 
 class TestImportAllConfigsValidation:

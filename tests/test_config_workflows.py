@@ -345,6 +345,75 @@ def test_ai_config_reports_effective_defaults(config_client, monkeypatch):
     assert settings["model"] == DEFAULT_MODEL
     assert settings["base_url"] == "https://api.openai.com/v1"
     assert settings["endpoint_fingerprint"] == ai_endpoint_fingerprint(settings)
+    assert settings["effective_reply_ai"]["source"] == "primary"
+    assert (
+        settings["effective_reply_ai"]["endpoint_fingerprint"]
+        == settings["endpoint_fingerprint"]
+    )
+
+
+def test_env_primary_and_disk_reply_ai_fail_closed(config_client, monkeypatch):
+    from tg_signer.security import encrypt_secret
+
+    service = get_config_service()
+    cfg_path = service.workdir / ".openai_config.json"
+    monkeypatch.setenv("OPENAI_API_KEY", "env-primary-secret-1234")
+    monkeypatch.setenv("OPENAI_MODEL", "env-vision-model")
+
+    # 1. 磁盘 reply_ai 启用且有效时，GET 同时展示 env 主 AI 和独立生效的 reply AI
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "api_key": "fernet:default:corrupt-primary-key",
+                "reply_ai": {
+                    "enabled": True,
+                    "provider": "openai",
+                    "base_url": "https://user:pass@reply.example/v1?api_key=leak&tenant=1",
+                    "model": "reply-model",
+                    "api_key": encrypt_secret("reply-secret-5678"),
+                    "allow_private_endpoints": False,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    resp = config_client.get("/api/config/ai")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["primary_source"] == "env"
+    assert data["model"] == "env-vision-model"
+    assert data["reply_ai"]["enabled"] is True
+    assert data["reply_ai"]["has_config"] is True
+    assert "user:pass" not in resp.text
+    assert "api_key=leak" not in resp.text
+    assert "reply-secret-5678" not in resp.text
+    assert data["effective_reply_ai"]["source"] == "reply"
+    assert data["effective_reply_ai"]["has_config"] is True
+    assert data["effective_reply_ai"]["model"] == "reply-model"
+    assert data["effective_reply_ai"]["endpoint_fingerprint"]
+
+    # 2. reply_ai enabled 非布尔值 / 明文 Key / 文件损坏均 Fail-Closed（绝不回退 env）
+    for raw_text in (
+        json.dumps({"reply_ai": {"enabled": "true"}}),
+        json.dumps(
+            {
+                "reply_ai": {
+                    "enabled": True,
+                    "provider": "openai",
+                    "api_key": "sk-plaintext-not-allowed",
+                }
+            }
+        ),
+        "{broken-json",
+    ):
+        cfg_path.write_text(raw_text, encoding="utf-8")
+        from tg_signer.ai_tools import invalidate_ai_config_cache
+
+        invalidate_ai_config_cache(cfg_path)
+        bad = config_client.get("/api/config/ai").json()
+        assert bad["effective_reply_ai"]["source"] == "reply"
+        assert bad["effective_reply_ai"]["has_config"] is False
+        assert bad["effective_reply_ai"]["endpoint_fingerprint"] == ""
 
 
 def test_telegram_panel_keeps_saved_hash_and_masks_it_on_read(config_client):

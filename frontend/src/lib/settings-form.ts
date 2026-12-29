@@ -59,6 +59,62 @@ export type SettingsFormState = {
 
 export type TgFormState = { api_id: string; api_hash: string }
 
+export type ReplyAiFormState = {
+  enabled: boolean
+  provider: 'openai' | 'openai_responses' | 'anthropic' | 'gemini' | 'cloudflare'
+  cloudflare_account_id: string
+  cloudflare_account_id_masked?: string | null
+  base_url: string
+  model: string
+  api_key: string
+  api_key_masked?: string | null
+  allow_private_endpoints: boolean
+}
+
+export function createDefaultReplyAiFormState(): ReplyAiFormState {
+  return {
+    enabled: false,
+    provider: 'openai',
+    cloudflare_account_id: '',
+    cloudflare_account_id_masked: null,
+    base_url: '',
+    model: '',
+    api_key: '',
+    api_key_masked: null,
+    allow_private_endpoints: false,
+  }
+}
+
+export function snapReplyAiState(r?: ReplyAiFormState | null): string {
+  const cur = r ?? createDefaultReplyAiFormState()
+  return JSON.stringify({
+    enabled: !!cur.enabled,
+    provider: cur.provider || 'openai',
+    cloudflare_account_id: cur.cloudflare_account_id || '',
+    base_url: cur.base_url || '',
+    model: cur.model || '',
+    api_key: cur.api_key ? '***set***' : '',
+    allow_private_endpoints: !!cur.allow_private_endpoints,
+  })
+}
+
+export function snapPrimaryAiState(ai: AiFormState): string {
+  return JSON.stringify({
+    provider: ai.provider || 'openai',
+    cloudflare_account_id: ai.cloudflare_account_id || '',
+    base_url: ai.base_url,
+    model: ai.model,
+    api_key: ai.api_key ? '***set***' : '',
+    allow_private_endpoints: !!ai.allow_private_endpoints,
+    fallback_providers: (ai.fallback_providers || []).map((p) => ({
+      provider: p.provider || 'openai',
+      base_url: p.base_url,
+      model: p.model,
+      api_key: p.api_key ? '***set***' : (p.api_key_masked || ''),
+    })),
+  })
+}
+
 export type AiFormState = {
   provider?: 'openai' | 'openai_responses' | 'anthropic' | 'gemini' | 'cloudflare'
   cloudflare_account_id?: string
@@ -77,6 +133,8 @@ export type AiFormState = {
     api_key: string
     api_key_masked?: string | null
   }>
+  /** 可选：回复专用 AI 配置（默认关闭，沿用主 AI） */
+  reply_ai?: ReplyAiFormState
 }
 
 export function emptyToNull(v: string | number | '' | null | undefined): number | null {
@@ -272,18 +330,8 @@ export function snapSection(
       })
     case 'ai':
       return JSON.stringify({
-        provider: ai.provider || 'openai',
-        cloudflare_account_id: ai.cloudflare_account_id || '',
-        base_url: ai.base_url,
-        model: ai.model,
-        api_key: ai.api_key ? '***set***' : '',
-        allow_private_endpoints: !!ai.allow_private_endpoints,
-        fallback_providers: (ai.fallback_providers || []).map((p) => ({
-          provider: p.provider || 'openai',
-          base_url: p.base_url,
-          model: p.model,
-          api_key: p.api_key ? '***set***' : (p.api_key_masked || ''),
-        })),
+        ...JSON.parse(snapPrimaryAiState(ai)),
+        ...(ai.reply_ai ? { reply_ai: JSON.parse(snapReplyAiState(ai.reply_ai)) } : {}),
       })
     case 'runtime':
       return JSON.stringify({

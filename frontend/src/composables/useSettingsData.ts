@@ -19,7 +19,10 @@ import { setPanelTimezone } from '../lib/datetime'
 import { devLog } from '../lib/devLog'
 import {
   applyGlobalSettingsToForm,
+  createDefaultReplyAiFormState,
   createDefaultSettingsFormState,
+  snapPrimaryAiState,
+  snapReplyAiState,
   TIMEZONE_OPTIONS,
   type SettingsFormState,
   type TgFormState,
@@ -59,9 +62,16 @@ export function useSettingsData() {
     api_key: '',
     api_key_masked: null,
     fallback_providers: [],
+    reply_ai: createDefaultReplyAiFormState(),
   })
+  const aiPrimarySource = ref<'env' | 'file' | 'none'>('none')
   /** 服务端 AI Key 解密失败标记（APP_SECRET_KEY 不匹配） */
   const aiKeyDecryptFailed = ref(false)
+  const replyAiKeyDecryptFailed = ref(false)
+  /** 后端是否支持 reply_ai 字段（兼容旧后端） */
+  const replyAiSupported = ref(false)
+  const primaryAiBaseline = ref(snapPrimaryAiState(aiConfig.value))
+  const replyAiBaseline = ref(snapReplyAiState(createDefaultReplyAiFormState()))
   /** 服务端 AI 配置是否已成功加载（决定保存时是否提交备用节点，避免误清空） */
   const aiConfigLoaded = ref(false)
 
@@ -96,9 +106,10 @@ export function useSettingsData() {
   const revealSecrets = ref({
     tgApiHash: false,
     aiKey: false,
+    replyAiKey: false,
     botToken: false,
   })
-  const toggleReveal = (key: 'tgApiHash' | 'aiKey' | 'botToken') => {
+  const toggleReveal = (key: 'tgApiHash' | 'aiKey' | 'replyAiKey' | 'botToken') => {
     revealSecrets.value = {
       ...revealSecrets.value,
       [key]: !revealSecrets.value[key],
@@ -142,6 +153,7 @@ export function useSettingsData() {
       }
 
       if (aiRes && aiRes.has_config) {
+        aiPrimarySource.value = aiRes.primary_source || 'file'
         aiConfig.value.provider = aiRes.provider || 'openai'
         aiConfig.value.cloudflare_account_id = ''
         aiConfig.value.cloudflare_account_id_masked = aiRes.cloudflare_account_id_masked ?? null
@@ -164,11 +176,34 @@ export function useSettingsData() {
         }))
         aiConfigLoaded.value = true
       } else {
+        aiPrimarySource.value = aiRes?.primary_source || 'none'
         aiKeyDecryptFailed.value = false
         aiConfig.value.fallback_providers = []
         // 未成功读取到 AI 配置：标记为未加载，保存时不得提交空备用节点覆盖服务端
         aiConfigLoaded.value = !!aiRes
       }
+
+      replyAiSupported.value = !!(aiRes && 'reply_ai' in aiRes)
+      if (aiRes?.reply_ai) {
+        const r = aiRes.reply_ai
+        aiConfig.value.reply_ai = {
+          enabled: !!r.enabled,
+          provider: r.provider || 'openai',
+          cloudflare_account_id: '',
+          cloudflare_account_id_masked: r.cloudflare_account_id_masked ?? null,
+          base_url: r.base_url || '',
+          model: r.model || '',
+          api_key: '',
+          api_key_masked: r.api_key_masked ?? null,
+          allow_private_endpoints: !!r.allow_private_endpoints,
+        }
+        replyAiKeyDecryptFailed.value = !!r.api_key_decrypt_failed
+      } else {
+        aiConfig.value.reply_ai = createDefaultReplyAiFormState()
+        replyAiKeyDecryptFailed.value = false
+      }
+      primaryAiBaseline.value = snapPrimaryAiState(aiConfig.value)
+      replyAiBaseline.value = snapReplyAiState(aiConfig.value.reply_ai)
 
       // 运行信息互不依赖，并行请求可以减少设置页首屏等待；单项失败仍然降级。
       const [backupResult, runtimeResult, memoryResult, versionResult] = await Promise.allSettled([
@@ -218,7 +253,12 @@ export function useSettingsData() {
     afterTgSaved,
     afterTgReset,
     aiConfig,
+    aiPrimarySource,
     aiKeyDecryptFailed,
+    replyAiKeyDecryptFailed,
+    replyAiSupported,
+    primaryAiBaseline,
+    replyAiBaseline,
     aiConfigLoaded,
     runtimeStatus,
     memoryStats,

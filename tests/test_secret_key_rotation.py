@@ -296,6 +296,30 @@ def test_graceful_pool_close_prepares_sqlite_for_rotation(old_env, monkeypatch):
     assert cli.main(["--dry-run"]) == 0
 
 
+def test_rotation_updates_reply_ai_api_key(old_env, monkeypatch):
+    old_primary = security.encrypt_secret("primary-key")
+    old_reply = security.encrypt_secret("reply-key")
+    settings = Settings.from_environment()
+    _db(settings.resolve_db_path(), old_primary)
+    work = settings.resolve_workdir()
+    work.mkdir(exist_ok=True)
+    cfg = work / ".openai_config.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "api_key": old_primary,
+                "reply_ai": {"enabled": True, "api_key": old_reply},
+            }
+        )
+    )
+    _switch(monkeypatch)
+    assert cli.main(["--apply"]) == 0
+    rotated = json.loads(cfg.read_text())
+    assert rotated["api_key"].startswith("fernet:v2:")
+    assert rotated["reply_ai"]["api_key"].startswith("fernet:v2:")
+    assert security.decrypt_secret(rotated["reply_ai"]["api_key"]) == "reply-key"
+
+
 def test_interrupted_apply_can_resume(old_env, monkeypatch):
     db = Settings.from_environment().resolve_db_path()
     old = security.encrypt_secret("code")

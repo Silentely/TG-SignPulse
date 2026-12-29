@@ -146,6 +146,50 @@ async def _sync_scheduler_after_settings_change() -> None:
         logger.warning("设置变更调度同步失败: %s", exc)
 
 
+def _mask_secret_key(key: str | None) -> str | None:
+    if not key:
+        return None
+    if len(key) <= 8:
+        return "****"
+    return key[:4] + "*" * (len(key) - 8) + key[-4:]
+
+
+def _mask_cf_account_id(cf_id: str | None) -> str | None:
+    if not cf_id:
+        return None
+    cfs = str(cf_id).strip()
+    return cfs[:4] + "*" * (len(cfs) - 8) + cfs[-4:] if len(cfs) > 8 else "****"
+
+
+_SENSITIVE_QUERY_RE = re.compile(
+    r"([?&](?:api[_-]?key|key|token|access[_-]?token|secret)=)([^&#]*)",
+    re.IGNORECASE,
+)
+
+
+def _mask_ai_url(
+    url: Optional[str],
+    cf_id: Optional[str] = None,
+    masked_cf_id: Optional[str] = None,
+) -> Optional[str]:
+    if not url:
+        return url
+    masked_url = re.sub(
+        r"(https?://)([^/@\s]+@)",
+        r"\1****@",
+        str(url),
+    )
+    masked_url = _SENSITIVE_QUERY_RE.sub(r"\1****", masked_url)
+    masked_url = re.sub(
+        r"/accounts/([a-fA-F0-9]{32})(/|$)",
+        lambda m: f"/accounts/{m.group(1)[:4]}****{m.group(1)[-4:]}{m.group(2)}",
+        masked_url,
+    )
+    if cf_id and masked_cf_id:
+        masked_url = masked_url.replace(str(cf_id), masked_cf_id)
+    return masked_url
+
+
 def read_redacted_ai_config() -> dict[str, Any]:
     from tg_signer.ai_tools import (
         OpenAIConfigManager,
@@ -153,43 +197,105 @@ def read_redacted_ai_config() -> dict[str, Any]:
         resolve_ai_endpoint,
     )
 
-    config = OpenAIConfigManager.load_env_config()
-    if config is None:
-        config = get_config_service().get_ai_config()
+    service = get_config_service()
+    env_config = OpenAIConfigManager.load_env_config()
+    if env_config is not None:
+        config = dict(env_config)
+        primary_source = "env"
+    else:
+        config = service.get_ai_config()
+        primary_source = "file" if config else "none"
+
+    disk_reply = service.get_reply_ai_config()
+    if disk_reply is None:
+        reply_ai_summary: dict[str, Any] = {
+            "enabled": False,
+            "has_config": False,
+            "endpoint_fingerprint": "",
+            "provider": "openai",
+            "base_url": None,
+            "model": None,
+            "api_key_masked": None,
+            "api_key_decrypt_failed": False,
+            "cloudflare_account_id_masked": None,
+            "allow_private_endpoints": False,
+            "error_code": None,
+        }
+    else:
+        r_enabled = bool(disk_reply.get("enabled"))
+        r_err = disk_reply.get("error_code")
+        r_decrypt_failed = bool(disk_reply.get("api_key_decrypt_failed"))
+        r_has_usable = bool(
+            disk_reply.get("api_key") and not r_decrypt_failed and not r_err
+        )
+        r_cf_id = disk_reply.get("cloudflare_account_id")
+        r_masked_cf = _mask_cf_account_id(r_cf_id)
+        r_provider, r_model, r_base_url = resolve_ai_endpoint(disk_reply)
+        reply_ai_summary = {
+            "enabled": r_enabled,
+            "has_config": r_has_usable,
+            "endpoint_fingerprint": (
+                ai_endpoint_fingerprint(disk_reply) if r_has_usable else ""
+            ),
+            "provider": r_provider,
+            "base_url": _mask_ai_url(r_base_url, r_cf_id, r_masked_cf),
+            "model": r_model if disk_reply.get("model") else None,
+            "api_key_masked": _mask_secret_key(disk_reply.get("api_key")),
+            "api_key_decrypt_failed": r_decrypt_failed,
+            "cloudflare_account_id_masked": r_masked_cf,
+            "allow_private_endpoints": bool(
+                disk_reply.get("allow_private_endpoints", False)
+            ),
+            "error_code": r_err,
+        }
+
+    resolved_reply = OpenAIConfigManager(service.workdir).resolve_reply_config(
+        primary_override=config
+    )
+    eff_usable = bool(
+        resolved_reply.config and not resolved_reply.api_key_decrypt_failed
+    )
+    eff_src = resolved_reply.config if eff_usable else resolved_reply.raw_config
+    if eff_src:
+        e_cf_id = eff_src.get("cloudflare_account_id")
+        e_masked_cf = _mask_cf_account_id(e_cf_id)
+        e_provider, e_model, e_base_url = resolve_ai_endpoint(eff_src)
+        effective_reply_summary: dict[str, Any] = {
+            "source": resolved_reply.source,
+            "has_config": eff_usable,
+            "endpoint_fingerprint": (
+                ai_endpoint_fingerprint(resolved_reply.config) if eff_usable else ""
+            ),
+            "provider": e_provider,
+            "base_url": _mask_ai_url(e_base_url, e_cf_id, e_masked_cf),
+            "model": e_model,
+            "api_key_decrypt_failed": resolved_reply.api_key_decrypt_failed,
+            "error_code": resolved_reply.error_code,
+        }
+    else:
+        effective_reply_summary = {
+            "source": resolved_reply.source,
+            "has_config": False,
+            "endpoint_fingerprint": "",
+            "provider": None,
+            "base_url": None,
+            "model": None,
+            "api_key_decrypt_failed": resolved_reply.api_key_decrypt_failed,
+            "error_code": resolved_reply.error_code,
+        }
+
     if not config:
         return {
             "has_config": False,
+            "primary_source": "none",
             "endpoint_fingerprint": ai_endpoint_fingerprint({}),
+            "reply_ai": reply_ai_summary,
+            "effective_reply_ai": effective_reply_summary,
         }
 
     provider, model, base_url = resolve_ai_endpoint(config)
-
-    def mask_key(key: str | None) -> str | None:
-        if not key:
-            return None
-        if len(key) <= 8:
-            return "****"
-        return key[:4] + "*" * (len(key) - 8) + key[-4:]
-
     cf_id = config.get("cloudflare_account_id")
-    masked_cf_id = None
-    if cf_id:
-        cfs = str(cf_id).strip()
-        masked_cf_id = (
-            cfs[:4] + "*" * (len(cfs) - 8) + cfs[-4:] if len(cfs) > 8 else "****"
-        )
-
-    def mask_url_account(url: Optional[str]) -> Optional[str]:
-        if not url:
-            return url
-        masked_url = re.sub(
-            r"/accounts/([a-fA-F0-9]{32})(/|$)",
-            lambda m: f"/accounts/{m.group(1)[:4]}****{m.group(1)[-4:]}{m.group(2)}",
-            str(url),
-        )
-        if cf_id and masked_cf_id:
-            masked_url = masked_url.replace(str(cf_id), masked_cf_id)
-        return masked_url
+    masked_cf_id = _mask_cf_account_id(cf_id)
 
     fallbacks = []
     for entry in config.get("fallback_providers") or []:
@@ -197,9 +303,9 @@ def read_redacted_ai_config() -> dict[str, Any]:
         fb_item: dict[str, Any] = {
             "id": entry.get("id")
             or fallback_provider_id(entry.get("base_url"), entry.get("model")),
-            "base_url": mask_url_account(entry.get("base_url")),
+            "base_url": _mask_ai_url(entry.get("base_url"), cf_id, masked_cf_id),
             "model": entry.get("model"),
-            "api_key_masked": mask_key(key),
+            "api_key_masked": _mask_secret_key(key),
         }
         if entry.get("provider"):
             fb_item["provider"] = str(entry.get("provider")).strip().lower()
@@ -207,15 +313,18 @@ def read_redacted_ai_config() -> dict[str, Any]:
 
     return {
         "has_config": True,
+        "primary_source": primary_source,
         "endpoint_fingerprint": ai_endpoint_fingerprint(config),
-        "base_url": mask_url_account(base_url),
+        "base_url": _mask_ai_url(base_url, cf_id, masked_cf_id),
         "model": model,
-        "api_key_masked": mask_key(config.get("api_key")),
+        "api_key_masked": _mask_secret_key(config.get("api_key")),
         "api_key_decrypt_failed": bool(config.get("api_key_decrypt_failed")),
         "fallback_providers": fallbacks,
         "provider": provider,
         "cloudflare_account_id_masked": masked_cf_id,
         "allow_private_endpoints": bool(config.get("allow_private_endpoints", False)),
+        "reply_ai": reply_ai_summary,
+        "effective_reply_ai": effective_reply_summary,
     }
 
 

@@ -275,4 +275,50 @@ describe('AI_GROUP_REPLY', () => {
     expect(wrapper.text()).not.toContain(i18n.global.t('taskForm.waitForReply'))
     wrapper.unmount()
   })
+
+  it('binds consent to effective_reply_ai and renders dedicated reply error states', async () => {
+    const dedicated = {
+      has_config: true,
+      provider: 'openai',
+      model: 'vision-model',
+      endpoint_fingerprint: 'primary-fp',
+      effective_reply_ai: {
+        source: 'reply',
+        has_config: true,
+        provider: 'anthropic',
+        model: 'claude-reply',
+        base_url: 'https://reply.example/v1',
+        endpoint_fingerprint: 'reply-fp',
+      },
+    }
+    vi.mocked(request).mockReset().mockResolvedValueOnce({}).mockResolvedValueOnce(dedicated)
+    const { wrapper, action } = render(false)
+    await flushPromises()
+    expect(wrapper.text()).toContain(i18n.global.t('taskForm.groupSourceReply'))
+    expect(wrapper.text()).toContain('https://reply.example/v1')
+    expect(wrapper.text()).toContain('anthropic / claude-reply')
+    await wrapper.get('input[type=checkbox]').setValue(true)
+    expect(action.confirmedProvider).toBe('anthropic')
+    expect(action.confirmedModel).toBe('claude-reply')
+    expect(action.confirmedEndpointFingerprint).toBe('reply-fp')
+    wrapper.unmount()
+
+    vi.mocked(request).mockReset().mockResolvedValueOnce({}).mockResolvedValueOnce({
+      has_config: true,
+      provider: 'openai',
+      model: 'vision-model',
+      endpoint_fingerprint: 'primary-fp',
+      effective_reply_ai: {
+        source: 'reply',
+        has_config: false,
+        api_key_decrypt_failed: true,
+        error_code: 'AI_KEY_DECRYPT_FAILED',
+      },
+    })
+    const broken = render(false)
+    await flushPromises()
+    expect(broken.wrapper.text()).toContain(i18n.global.t('taskForm.groupReplyAiDecryptFailed'))
+    expect(broken.wrapper.findAll('button').some(btn => btn.text().includes(i18n.global.t('taskForm.groupPreview')))).toBe(false)
+    broken.wrapper.unmount()
+  })
 })

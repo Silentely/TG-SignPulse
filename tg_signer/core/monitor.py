@@ -356,10 +356,18 @@ class UserMonitor(BaseUserWorker[MonitorConfig]):
     async def get_send_text(self, match_cfg: MatchConfig, message: Message) -> str:
         send_text = match_cfg.get_send_text(message.text)
         if match_cfg.ai_reply and match_cfg.ai_prompt:
-            send_text = await self.get_ai_tools().get_reply(
-                match_cfg.ai_prompt,
-                message.text,
-            )
+            try:
+                send_text = await self.get_reply_ai_tools().get_reply(
+                    match_cfg.ai_prompt,
+                    message.text,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "监听 AI 自动回复失败，跳过本次回复 chat_id=%s error=%s",
+                    getattr(message.chat, "id", None),
+                    type(exc).__name__,
+                )
+                return ""
         return send_text
 
     async def run(self, num_of_dialogs=20):
@@ -368,7 +376,7 @@ class UserMonitor(BaseUserWorker[MonitorConfig]):
 
         cfg = self.load_config(self.cfg_cls)
         if cfg.requires_ai:
-            self.ensure_ai_cfg()
+            self.ensure_reply_ai_cfg()
 
         self.app.add_handler(
             MessageHandler(self.on_message, filters.text & filters.chat(cfg.chat_ids)),

@@ -1481,10 +1481,23 @@ class SignerActionsMixin:
         if replay_mode_active.get():
             raise ReplaySideEffectBlockedError("回放模式禁止执行 AI 群聊回复")
         try:
-            config = OpenAIConfigManager(self.workdir).load_config()
+            resolved = OpenAIConfigManager(self.workdir).resolve_reply_config()
         except Exception:
             raise failed("无法读取 AI 配置") from None
-        if not config or not confirmation_matches(
+        config = resolved.config
+        if not config:
+            if resolved.error_code == "AI_KEY_DECRYPT_FAILED":
+                raise failed(
+                    "回复专用 AI 密钥解密失败，请前往设置重新保存"
+                    if resolved.enabled
+                    else "AI 密钥解密失败，请前往设置重新保存"
+                )
+            if resolved.error_code == "AI_CONFIG_CORRUPTED":
+                raise failed("AI 配置文件已损坏，请检查配置")
+            if resolved.enabled:
+                raise failed("回复专用 AI 配置无效或未完成")
+            raise failed("未配置可用的 AI 服务")
+        if not confirmation_matches(
             config,
             chat.chat_id,
             confirmed_provider=action.confirmed_provider,

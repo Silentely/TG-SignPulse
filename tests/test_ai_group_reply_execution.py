@@ -126,8 +126,13 @@ def signer(tmp_path, monkeypatch):
     runner.app.send_message.side_effect = send
     monkeypatch.setattr(
         ai_tools.OpenAIConfigManager,
-        "load_config",
-        lambda self: {"provider": "openai", "model": "test-model", "api_key": "fake"},
+        "resolve_reply_config",
+        lambda self, **_: ai_tools.ResolvedReplyAIConfig(
+            source="primary",
+            config={"provider": "openai", "model": "test-model", "api_key": "fake"},
+            raw_config={"provider": "openai", "model": "test-model", "api_key": "fake"},
+            enabled=False,
+        ),
     )
     monkeypatch.setattr(
         ai_tools,
@@ -348,12 +353,21 @@ async def test_changed_endpoint_blocks_execution_before_read(
     }
     monkeypatch.setattr(
         ai_tools.OpenAIConfigManager,
-        "load_config",
-        lambda self: {
-            **old,
-            "base_url": "https://old.example/v1?tenant=other",
-            "api_key": "second",
-        },
+        "resolve_reply_config",
+        lambda self, **_: ai_tools.ResolvedReplyAIConfig(
+            source="primary",
+            config={
+                **old,
+                "base_url": "https://old.example/v1?tenant=other",
+                "api_key": "second",
+            },
+            raw_config={
+                **old,
+                "base_url": "https://old.example/v1?tenant=other",
+                "api_key": "second",
+            },
+            enabled=False,
+        ),
     )
     chat.actions[0].confirmed_provider = provider
     chat.actions[0].confirmed_endpoint_fingerprint = ai_endpoint_fingerprint(old)

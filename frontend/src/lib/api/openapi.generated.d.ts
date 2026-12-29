@@ -3630,6 +3630,7 @@ export interface components {
             cloudflare_account_id?: string;
             /** Allow Private Endpoints */
             allow_private_endpoints?: boolean;
+            reply_ai?: components["schemas"]["ReplyAIConfigRequest"];
         };
         /** AIConfigResponse */
         AIConfigResponse: {
@@ -3640,6 +3641,12 @@ export interface components {
             endpoint_fingerprint: string;
             /** Has Config */
             has_config: boolean;
+            /**
+             * Primary Source
+             * @default none
+             * @enum {string}
+             */
+            primary_source: "env" | "file" | "none";
             /** Base Url */
             base_url?: string;
             /** Model */
@@ -3665,6 +3672,8 @@ export interface components {
              * @default false
              */
             allow_private_endpoints: boolean;
+            reply_ai?: components["schemas"]["ReplyAIConfigResponse"];
+            effective_reply_ai?: components["schemas"]["EffectiveReplyAIConfigResponse"];
         };
         /** AIConfigSaveResponse */
         AIConfigSaveResponse: {
@@ -3694,6 +3703,15 @@ export interface components {
             suggestions?: string[];
             /** Sanitized Context Bytes */
             sanitized_context_bytes: number;
+        };
+        /** AITestRequest */
+        AITestRequest: {
+            /**
+             * Target
+             * @default primary
+             * @enum {string}
+             */
+            target: "primary" | "reply";
         };
         /** AITestResponse */
         AITestResponse: {
@@ -4928,6 +4946,38 @@ export interface components {
             success: boolean;
             /** Message */
             message: string;
+        };
+        /** EffectiveReplyAIConfigResponse */
+        EffectiveReplyAIConfigResponse: {
+            /**
+             * Source
+             * @default primary
+             * @enum {string}
+             */
+            source: "primary" | "reply";
+            /**
+             * Has Config
+             * @default false
+             */
+            has_config: boolean;
+            /**
+             * Endpoint Fingerprint
+             * @default
+             */
+            endpoint_fingerprint: string;
+            /** Provider */
+            provider?: string;
+            /** Base Url */
+            base_url?: string;
+            /** Model */
+            model?: string;
+            /**
+             * Api Key Decrypt Failed
+             * @default false
+             */
+            api_key_decrypt_failed: boolean;
+            /** Error Code */
+            error_code?: string;
         };
         /** EnableTOTPRequest */
         EnableTOTPRequest: {
@@ -6410,6 +6460,66 @@ export interface components {
         RenamePasskey: {
             /** Name */
             name: string;
+        };
+        /** ReplyAIConfigRequest */
+        ReplyAIConfigRequest: {
+            /** Enabled */
+            enabled?: boolean;
+            /** Provider */
+            provider?: string;
+            /** Api Key */
+            api_key?: string;
+            /** Base Url */
+            base_url?: string;
+            /** Model */
+            model?: string;
+            /** Cloudflare Account Id */
+            cloudflare_account_id?: string;
+            /** Allow Private Endpoints */
+            allow_private_endpoints?: boolean;
+        };
+        /** ReplyAIConfigResponse */
+        ReplyAIConfigResponse: {
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            /**
+             * Has Config
+             * @default false
+             */
+            has_config: boolean;
+            /**
+             * Endpoint Fingerprint
+             * @default
+             */
+            endpoint_fingerprint: string;
+            /**
+             * Provider
+             * @default openai
+             */
+            provider: string;
+            /** Base Url */
+            base_url?: string;
+            /** Model */
+            model?: string;
+            /** Api Key Masked */
+            api_key_masked?: string;
+            /**
+             * Api Key Decrypt Failed
+             * @default false
+             */
+            api_key_decrypt_failed: boolean;
+            /** Cloudflare Account Id Masked */
+            cloudflare_account_id_masked?: string;
+            /**
+             * Allow Private Endpoints
+             * @default false
+             */
+            allow_private_endpoints: boolean;
+            /** Error Code */
+            error_code?: string;
         };
         /**
          * ResetAuthorizationsResponse
@@ -11464,7 +11574,9 @@ export interface operations {
     };
     delete_ai_config_api_config_ai_delete: {
         parameters: {
-            query?: never;
+            query?: {
+                target?: "primary" | "reply" | "all";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11480,6 +11592,15 @@ export interface operations {
                     "application/json": components["schemas"]["AIConfigSaveResponse"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     test_ai_connection_api_config_ai_test_post: {
@@ -11489,7 +11610,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AITestRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -11498,6 +11623,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AITestResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

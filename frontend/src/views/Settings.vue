@@ -23,10 +23,14 @@ const {
   tgHasApiHash,
   tgApiHashMasked,
   aiConfig,
+  aiPrimarySource,
   aiKeyDecryptFailed,
+  replyAiKeyDecryptFailed,
+  replyAiSupported,
   loading,
   tgLoading,
   aiLoading,
+  replyAiTestLoading,
   aiRuntimeLoading,
   dataLoading,
   backupLoading,
@@ -70,6 +74,7 @@ const {
   saveAiConfig,
   saveAiRuntime,
   testAi,
+  testReplyAi,
   handleExport,
   handleImportFile,
   handleBackupExport,
@@ -355,11 +360,16 @@ const dirtyChips = computed<Array<{ section: string; label: string }>>(() => {
           >
             <AiSettings
               v-model:ai-model-value="aiConfig"
-              :reveal="{ aiKey: revealSecrets.aiKey }"
+              :reveal="{ aiKey: revealSecrets.aiKey, replyAiKey: revealSecrets.replyAiKey }"
               :ai-loading="aiLoading"
+              :reply-ai-test-loading="replyAiTestLoading"
+              :primary-source="aiPrimarySource"
+              :reply-ai-supported="replyAiSupported"
               :key-decrypt-failed="aiKeyDecryptFailed"
+              :reply-key-decrypt-failed="replyAiKeyDecryptFailed"
               @save-ai="saveAiConfig"
               @test-ai="testAi"
+              @test-reply-ai="testReplyAi"
               @toggle-reveal="toggleReveal"
             />
           </div>

@@ -75,8 +75,44 @@ export type AIProviderType =
   | 'gemini'
   | 'cloudflare';
 
+export interface ReplyAIConfig {
+  enabled: boolean;
+  has_config: boolean;
+  endpoint_fingerprint?: string;
+  provider?: AIProviderType | null;
+  cloudflare_account_id_masked?: string | null;
+  base_url?: string | null;
+  model?: string | null;
+  api_key_masked?: string | null;
+  api_key_decrypt_failed?: boolean;
+  allow_private_endpoints?: boolean;
+  error_code?: string | null;
+}
+
+export interface EffectiveReplyAIConfig {
+  source: 'primary' | 'reply';
+  has_config: boolean;
+  endpoint_fingerprint?: string;
+  provider?: AIProviderType | null;
+  base_url?: string | null;
+  model?: string | null;
+  api_key_decrypt_failed?: boolean;
+  error_code?: string | null;
+}
+
+export interface ReplyAIConfigPayload {
+  enabled: boolean;
+  provider?: AIProviderType;
+  cloudflare_account_id?: string;
+  api_key?: string;
+  base_url?: string;
+  model?: string;
+  allow_private_endpoints?: boolean;
+}
+
 export interface AIConfig {
   has_config: boolean;
+  primary_source?: 'env' | 'file' | 'none';
   endpoint_fingerprint?: string;
   provider?: AIProviderType;
   cloudflare_account_id_masked?: string | null;
@@ -88,6 +124,10 @@ export interface AIConfig {
   api_key_decrypt_failed?: boolean;
   /** 备用 AI 节点（仅含 URL/模型与掩码后的密钥） */
   fallback_providers?: AIFallbackProvider[];
+  /** 磁盘上的回复专用 AI 配置（脱敏） */
+  reply_ai?: ReplyAIConfig | null;
+  /** 当前权威生效的回复 AI 摘要（供群聊外发授权绑定） */
+  effective_reply_ai?: EffectiveReplyAIConfig | null;
 }
 
 export type AITestResult = ApiSchema<'AITestResponse'>;
@@ -111,6 +151,7 @@ export const saveAIConfig = (
       model?: string | null;
       api_key?: string;
     }>;
+    reply_ai?: ReplyAIConfigPayload;
   }
 ) =>
   request<{ success: boolean; message: string }>("/config/ai", {
@@ -118,10 +159,15 @@ export const saveAIConfig = (
     body: JSON.stringify(config),
   }, token);
 
-export const testAIConnection = (token?: string) =>
-  request<AITestResult>("/config/ai/test", {
-    method: "POST",
-  }, token);
+export const testAIConnection = (token?: string, target?: 'primary' | 'reply') =>
+  request<AITestResult>(
+    "/config/ai/test",
+    {
+      method: "POST",
+      ...(target === 'reply' ? { body: JSON.stringify({ target: 'reply' }) } : {}),
+    },
+    token,
+  );
 
 // ─── 全局设置 ───
 

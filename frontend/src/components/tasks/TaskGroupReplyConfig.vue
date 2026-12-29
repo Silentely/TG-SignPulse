@@ -2,7 +2,7 @@
 import { computed, inject, ref, useId, watch } from 'vue'
 import { TriangleAlert } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
-import { groupReplyConfigKey, groupReplyConsent, useGroupReplyConfig } from '../../composables/useGroupReplyConfig'
+import { groupReplyConfigKey, groupReplyConsent, resolveEffectiveGroupReplyConfig, useGroupReplyConfig } from '../../composables/useGroupReplyConfig'
 import { getGroupReplyStatus, previewGroupReply } from '../../lib/api/group-reply'
 import { getLocalizedErrorMessage, type TaskActionItem } from '../../lib/types'
 
@@ -26,6 +26,18 @@ const last = ref('')
 const statusError = ref(false)
 const daysBadInput = ref(false)
 
+const effectiveConfig = computed(() => resolveEffectiveGroupReplyConfig(config.value))
+const unavailableMessageKey = computed(() => {
+  const eff = effectiveConfig.value
+  if (!eff) return 'taskForm.groupConfigLoadFailed'
+  if (eff.error_code === 'AI_CONFIG_CORRUPTED') return 'taskForm.groupAiConfigCorrupted'
+  if (eff.source === 'reply') {
+    if (eff.api_key_decrypt_failed) return 'taskForm.groupReplyAiDecryptFailed'
+    return 'taskForm.groupReplyAiInvalid'
+  }
+  if (eff.api_key_decrypt_failed) return 'taskForm.groupKeyDecryptFailed'
+  return 'taskForm.groupAiUnconfigured'
+})
 const consent = computed(() => groupReplyConsent(config.value, props.chatId))
 const confirmed = computed(() => !!consent.value && Object.entries(consent.value)
   .every(([key, value]) => props.action[key as keyof TaskActionItem] === value))
@@ -236,12 +248,12 @@ async function generate() {
       </div>
 
       <div
-        v-else-if="!config.has_config || config.api_key_decrypt_failed"
+        v-else-if="!effectiveConfig?.has_config || effectiveConfig.api_key_decrypt_failed"
         class="space-y-2 rounded-[var(--sp-radius)] border border-[var(--sp-warning)]/35 bg-[var(--sp-warning-soft)] px-2.5 py-2 text-[var(--sp-warning-text)]"
       >
         <div class="flex items-start gap-2">
           <TriangleAlert class="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>{{ t(config.api_key_decrypt_failed ? 'taskForm.groupKeyDecryptFailed' : 'taskForm.groupAiUnconfigured') }}</span>
+          <span>{{ t(unavailableMessageKey) }}</span>
         </div>
         <div class="flex flex-wrap items-center gap-3 pl-5">
           <RouterLink
@@ -260,6 +272,14 @@ async function generate() {
 
       <template v-else>
         <div class="space-y-1">
+          <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--sp-text-muted)]">
+            <span class="ui-badge ui-badge-neutral !text-[10px] !py-0">
+              {{ t(effectiveConfig.source === 'reply' ? 'taskForm.groupSourceReply' : 'taskForm.groupSourcePrimary') }}
+            </span>
+            <span v-if="effectiveConfig.base_url" class="font-mono break-all">
+              {{ effectiveConfig.base_url }}
+            </span>
+          </div>
           <label
             class="flex items-start gap-2 rounded-[var(--sp-radius)] border p-2.5 transition-colors"
             :class="!consent
@@ -276,7 +296,7 @@ async function generate() {
               @change="toggle(($event.target as HTMLInputElement).checked)"
             />
             <span class="min-w-0 break-words text-[var(--sp-text-secondary)]">
-              {{ t('taskForm.groupConsent', { provider: config.provider, model: config.model, chat: chatDisplayLabel }) }}
+              {{ t('taskForm.groupConsent', { provider: effectiveConfig.provider, model: effectiveConfig.model, chat: chatDisplayLabel }) }}
             </span>
           </label>
           <p v-if="!chatId" class="text-[11px] text-[var(--sp-text-muted)]">

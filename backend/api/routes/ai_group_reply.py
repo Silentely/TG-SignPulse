@@ -132,11 +132,24 @@ async def preview_ai_group_reply(
         async with acquire_account_lock_with_timeout(account, timeout=10.0):
             if not get_telegram_service().account_exists(account):
                 raise HTTPException(404, "Telegram 账号不存在")
-            config = OpenAIConfigManager(settings.resolve_workdir()).load_config()
+            resolved = OpenAIConfigManager(
+                settings.resolve_workdir()
+            ).resolve_reply_config()
+            config = resolved.config
             if not config:
-                return AiGroupReplyPreviewResponse(
-                    status="failed", reason="未配置 AI 服务"
-                )
+                if resolved.error_code == "AI_KEY_DECRYPT_FAILED":
+                    reason = (
+                        "回复专用 AI 密钥解密失败，请前往设置重新保存"
+                        if resolved.enabled
+                        else "AI 密钥解密失败，请前往设置重新保存"
+                    )
+                elif resolved.error_code == "AI_CONFIG_CORRUPTED":
+                    reason = "AI 配置文件已损坏，请检查配置"
+                elif resolved.enabled:
+                    reason = "回复专用 AI 配置无效或未完成，请前往设置检查"
+                else:
+                    reason = "未配置 AI 服务"
+                return AiGroupReplyPreviewResponse(status="failed", reason=reason)
             if not confirmation_matches(
                 config,
                 payload.chat_id,
