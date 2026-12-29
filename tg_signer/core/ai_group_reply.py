@@ -354,6 +354,36 @@ def _pending_entries(state: dict) -> dict:
     }
 
 
+def queue_pending_reply_notification(
+    workdir: Path, account: str, chat_id: int, snapshot: dict | None, notice: dict
+) -> None:
+    with edit_group_reply_state(workdir, account, chat_id) as state:
+        pending = _pending_entries(state)
+        if not pending or (
+            snapshot is not None and pending != _pending_entries(snapshot)
+        ):
+            return
+        notices = state.setdefault("reply_notifications", {})
+        for key, entry in pending.items():
+            # 旧版本只有发送前的占用标记，无法区分已推送和未送达。
+            if not (
+                entry.get("notification_sent") or entry.get("notification_claimed")
+            ):
+                notice_id = f"{key}:{entry['at']}"
+                notices.setdefault(notice_id, notice)
+
+
+def finish_pending_reply_notification(
+    workdir: Path, account: str, chat_id: int, notice_id: str
+) -> None:
+    with edit_group_reply_state(workdir, account, chat_id) as state:
+        key, started = notice_id.split(":", 1)
+        entry = state["handled"].get(key)
+        if entry and entry["at"] == started:
+            entry["notification_sent"] = True
+        state["reply_notifications"].pop(notice_id, None)
+
+
 async def reconcile_group_reply(
     app, workdir: Path, account_name: str, storage_account: str, chat_id: int
 ) -> tuple[dict, str | None]:
@@ -439,7 +469,8 @@ async def reconcile_group_reply(
         return state, wait_reason(detail)
 
     with edit_group_reply_state(workdir, storage_account, chat_id) as current:
-        if _pending_entries(current) != pending:
+        latest = _pending_entries(current)
+        if latest.keys() != pending.keys() or latest[key]["at"] != entry["at"]:
             return current, "核对期间发送记录已变化，等待下次检查"
         if found is None:
             # 等满后允许回复新消息，旧引用仍受去重保护。

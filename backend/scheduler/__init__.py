@@ -729,6 +729,15 @@ async def _job_run_sign_task(
         )
 
 
+async def _job_flush_group_reply_notifications() -> None:
+    from backend.services.group_reply_notifications import (
+        flush_group_reply_notifications,
+    )
+    from backend.services.sign_tasks import get_sign_task_service
+
+    await flush_group_reply_notifications(get_sign_task_service().workdir)
+
+
 async def _job_maintenance() -> None:
     """清理过期运行记录、工件与内存状态。"""
     logger = logging.getLogger("backend.scheduler")
@@ -1248,6 +1257,14 @@ async def init_scheduler(sync_on_startup: bool = True) -> AsyncIOScheduler:
             _job_maintenance,
             trigger=CronTrigger.from_crontab("0 4 * * *"),
             id="system-maintenance",
+            replace_existing=True,
+            max_instances=1,
+        )
+
+        scheduler.add_job(
+            _job_flush_group_reply_notifications,
+            trigger=CronTrigger.from_crontab("* * * * *"),
+            id="system-group-reply-notifications",
             replace_existing=True,
             max_instances=1,
         )

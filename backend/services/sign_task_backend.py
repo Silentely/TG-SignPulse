@@ -84,6 +84,38 @@ class BackendUserSigner(UserSigner):
 
     use_task_config_snapshot = False
 
+    async def _queue_group_reply_unknown_notification(
+        self, chat_id: int, reason: str, snapshot: dict | None
+    ) -> None:
+        from backend.services.group_reply_notifications import (
+            deliver_group_reply_notifications,
+        )
+        from backend.services.notification_channels import normalize_channel_ids
+        from tg_signer.core.ai_group_reply import queue_pending_reply_notification
+
+        account = getattr(self, "_storage_account_id", None) or self._account
+        try:
+            config = getattr(self, "raw_task_config", None)
+            if not isinstance(config, dict):
+                config = await asyncio.to_thread(read_json_safe, self.config_file)
+            await asyncio.to_thread(
+                queue_pending_reply_notification,
+                self.workdir,
+                account,
+                chat_id,
+                snapshot,
+                {
+                    "account": self._account,
+                    "task": self.task_name,
+                    "reason": reason,
+                    "channels": normalize_channel_ids(config.get("notify_channel_ids"))
+                    or None,
+                },
+            )
+            await deliver_group_reply_notifications(self.workdir, account, chat_id)
+        except Exception as exc:
+            self.log(f"群聊待确认通知处理失败：{type(exc).__name__}", level="WARNING")
+
     async def _notify_group_reply_unsent(self, chat_id: int, reason: str) -> None:
         from backend.services.config import get_config_service
         from backend.services.notification_channels import normalize_channel_ids

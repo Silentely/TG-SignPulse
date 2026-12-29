@@ -412,16 +412,30 @@ async def test_due_notification_only_after_unsent_attempt(signer, chat, monkeypa
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "outcome", ["sent", "crash", "absent", "incomplete", "error", "other"]
+    "outcome", ["sent", "crash", "unnoticed", "absent", "incomplete", "error", "other"]
 )
 async def test_reconcile_before_ai(signer, chat, outcome, monkeypatch):
     from datetime import datetime, timedelta, timezone
 
-    from tg_signer.core.ai_group_reply import edit_group_reply_state
+    from tg_signer.core.ai_group_reply import (
+        edit_group_reply_state,
+        finish_pending_reply_notification,
+        queue_pending_reply_notification,
+    )
 
     notify = AsyncMock()
-    monkeypatch.setattr(signer, "_notify_group_reply_unsent", notify)
-    if outcome == "crash":
+
+    async def queue(chat_id, reason, snapshot):
+        queue_pending_reply_notification(
+            signer.workdir, ACCOUNT, chat_id, snapshot, {"reason": reason}
+        )
+        state = read_group_reply_state(signer.workdir, ACCOUNT, chat_id)
+        for key, notice in state.get("reply_notifications", {}).items():
+            await notify(chat_id, notice["reason"])
+            finish_pending_reply_notification(signer.workdir, ACCOUNT, chat_id, key)
+
+    monkeypatch.setattr(signer, "_queue_group_reply_unknown_notification", queue)
+    if outcome in ("crash", "unnoticed"):
         from tg_signer.core import ai_group_reply
 
         write = ai_group_reply.write_json_atomic
@@ -443,6 +457,11 @@ async def test_reconcile_before_ai(signer, chat, outcome, monkeypatch):
         signer.app.send_message.side_effect = TimeoutError()
         with pytest.raises(RuntimeError):
             await signer.sign_a_chat(chat)
+    if outcome in ("crash", "unnoticed"):
+        notify.assert_not_awaited()
+    else:
+        notify.assert_awaited_once()
+        assert "等待 25 天" in notify.await_args.args[1]
     notify.reset_mock()
     sent_at = datetime.now(timezone.utc) - timedelta(days=1)
     with edit_group_reply_state(signer.workdir, ACCOUNT, CHAT_ID) as state:
@@ -509,12 +528,20 @@ async def test_reconcile_before_ai(signer, chat, outcome, monkeypatch):
 
     assert state["handled"]["44"]["status"] == "pending"
     assert state["last_success_at"] is None
-    notify.assert_awaited_once()
-    reason = notify.await_args.args[1]
+    if outcome == "unnoticed":
+        notify.assert_awaited_once()
+        assert "消息可能已被删除" in notify.await_args.args[1]
+        notify.reset_mock()
+    else:
+        notify.assert_not_awaited()
+    reason = str(signer.log.call_args.args[0])
     assert "等待 25 天" in reason
     assert (sent_at + timedelta(days=25, seconds=-2)).isoformat() in reason
     assert QUOTE not in reason
-    assert reason in str(signer.log.call_args_list)
+    signer.context = UserSignerWorkerContext(sign_chats={}, chat_messages={})
+    await signer.wait_for(chat, chat.actions[0])
+    notify.assert_not_awaited()
+    signer.choice.assert_awaited_once()
     if outcome != "absent":
         return
 

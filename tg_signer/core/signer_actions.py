@@ -1478,7 +1478,9 @@ class SignerActionsMixin:
                     f"AI 群聊回复：已跳过（上次 Telegram 发送结果待核对：{reason}）"
                 )
                 self.log(message, level="WARNING")
-                await self._notify_group_reply_unsent(chat.chat_id, message)
+                await self._notify_group_reply_unknown_once(
+                    chat.chat_id, message, state
+                )
                 return True
             if action.remind_after_days is not None and last is not None:
                 due = datetime.fromisoformat(last.replace("Z", "+00:00")) + timedelta(
@@ -1504,16 +1506,32 @@ class SignerActionsMixin:
         try:
             result = await self._attempt_group_reply(chat, action)
         except (AiGroupReplyActionError, UnknownOperationResult) as exc:
-            if action.remind_after_days is not None or isinstance(
-                exc, UnknownOperationResult
-            ):
+            if isinstance(exc, UnknownOperationResult):
+                await self._notify_group_reply_unknown_once(
+                    chat.chat_id, f"{exc}；若无法核实，按上次尝试时间等待 25 天"
+                )
+            elif action.remind_after_days is not None:
                 await self._notify_group_reply_unsent(chat.chat_id, str(exc))
             raise
-        if result.status == "skipped" and action.remind_after_days is not None:
-            await self._notify_group_reply_unsent(
-                chat.chat_id, f"已跳过：{result.reason}"
-            )
+        if result.status == "skipped":
+            if result.reason == "上次发送结果不明，跳过以防重复":
+                await self._notify_group_reply_unknown_once(chat.chat_id, result.reason)
+            elif action.remind_after_days is not None:
+                await self._notify_group_reply_unsent(
+                    chat.chat_id, f"已跳过：{result.reason}"
+                )
         return True
+
+    async def _notify_group_reply_unknown_once(
+        self, chat_id: int, reason: str, snapshot: dict | None = None
+    ) -> None:
+        self.context.group_reply_pending_notification = True
+        await self._queue_group_reply_unknown_notification(chat_id, reason, snapshot)
+
+    async def _queue_group_reply_unknown_notification(
+        self, chat_id: int, reason: str, snapshot: dict | None
+    ) -> None:
+        """后端负责持久化和投递待确认通知。"""
 
     async def _notify_group_reply_unsent(self, chat_id: int, reason: str) -> None:
         """后端签到任务通过配置的通知渠道发送结果。"""

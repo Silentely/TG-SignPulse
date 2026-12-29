@@ -76,6 +76,7 @@ class UserSignerWorkerContext(BaseModel):
     last_received_text: Optional[str] = None
     workflow_path: Optional[list] = None
     workflow_steps: Optional[int] = None
+    group_reply_pending_notification: bool = False
     pulseflow_side_effect_started: bool = False
     pulseflow_fallback_occurred: bool = False
     pulseflow_fallback_reason: Optional[str] = None
