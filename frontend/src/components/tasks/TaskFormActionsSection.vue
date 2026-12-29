@@ -15,6 +15,7 @@ const props = withDefaults(
   defineProps<{
     account?: string
     chatId?: number
+    threadId?: number
     actions: TaskActionItem[]
     /** 步骤编号展示：listen 为 04，定时为 03 */
     stepNum: string
@@ -120,6 +121,7 @@ const onDrop = (targetIdx: number) => {
         :action="action"
         :account="account"
         :chat-id="chatId"
+        :thread-id="threadId"
         :index="idx"
         :total="actions.length"
         :allow-custom-plugin="props.allowCustomPlugin"

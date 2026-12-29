@@ -26,6 +26,7 @@ const props = withDefaults(defineProps<{
   action: TaskActionItem
   account?: string
   chatId?: number
+  threadId?: number
   index: number
   total: number
   allowCustomPlugin: boolean
@@ -76,9 +77,12 @@ const actionTypeOptions = computed(() => [
   { label: t('taskForm.customPlugin'), value: 'custom_plugin', disabled: props.allowCustomPlugin === false },
 ])
 
+const configuredGroupReplies = new WeakSet<object>()
+
 function selectActionType(value: string | number) {
   const nextType = value as TaskActionType
   if (nextType === props.action.type) return
+  if (props.action.type === 'ai_group_reply') configuredGroupReplies.add(props.action)
   if (props.action.type === 'click_text_button') {
     delete props.action.matchMode
     delete props.action.buttonIndex
@@ -90,7 +94,11 @@ function selectActionType(value: string | number) {
   if (props.action.type === 'poetry_reply' && nextType !== 'poetry_reply') {
     delete props.action.replyMode
   }
-  if (nextType === 'ai_group_reply') props.action.remindAfterDays = 25
+  // 仅首次切换为 AI 群聊回复且尚未配置时给默认提醒天数；切换走再切回应保留用户自定义或留空关闭。
+  if (nextType === 'ai_group_reply' && !configuredGroupReplies.has(props.action)) {
+    props.action.remindAfterDays = 25
+    configuredGroupReplies.add(props.action)
+  }
   props.action.type = nextType
 }
 
@@ -218,7 +226,7 @@ const hasActiveAdvancedOptions = computed(() =>
         <!-- 1. 发送文本 -->
         <TaskDictTextInput v-if="action.type === 'send_text'" v-model="action.value" />
 
-        <TaskGroupReplyConfig v-else-if="action.type === 'ai_group_reply'" :action="action" :account="account" :chat-id="chatId" />
+        <TaskGroupReplyConfig v-else-if="action.type === 'ai_group_reply'" :action="action" :account="account" :chat-id="chatId" :thread-id="threadId" />
 
         <!-- 2. 点击按钮 -->
         <div v-else-if="action.type === 'click_text_button'" class="flex flex-col gap-1 w-full">

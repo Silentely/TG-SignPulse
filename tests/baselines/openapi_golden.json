@@ -891,6 +891,10 @@
             "title": "Confirmed Provider",
             "type": "string"
           },
+          "message_thread_id": {
+            "title": "Message Thread Id",
+            "type": "integer"
+          },
           "reply_requirement": {
             "maxLength": 500,
             "title": "Reply Requirement",

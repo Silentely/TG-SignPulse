@@ -606,6 +606,7 @@
     "groupNever": "No record",
     "groupReminder": "Remind me to participate manually after",
     "groupDays": "days since the last successful post (1–365, blank to disable)",
+    "groupTopicUnavailable": "This target uses a topic (message_thread_id). Topics aren't supported yet, so AI group replies won't run and can't be confirmed or previewed.",
     "groupLoading": "Loading…",
     "groupSettings": "Configure AI in settings",
     "groupConsent": "I agree to send candidate messages from chat {chat} with links and contact details filtered out, plus my instructions, to {provider} / {model} for previews and automatic quoted replies.",

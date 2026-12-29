@@ -60,6 +60,7 @@ const TargetSectionStub = defineComponent({
       <button data-testid="add-target" @click="$emit('add-target')">Add target</button>
       <button data-testid="apply-start" @click="$emit('apply-start-command', '/start REF-xxx')">Apply</button>
       <button data-testid="split-targets" @click="$emit('update:createMode', 'split')">Split</button>
+      <button data-testid="set-thread" @click="$emit('update:messageThreadId', '7')">Set thread</button>
     </div>
   `,
 })
@@ -182,6 +183,164 @@ describe('AI group reply submit validation', () => {
     await wrapper.get('[data-testid="split-targets"]').trigger('click')
     expect(wrapper.vm.validateForSubmit()).toBe(false)
     expect(wrapper.vm.validationSection).toBe('task-section-target')
+    wrapper.unmount()
+  })
+
+  it('lets a newly added target confirm its own AI group reply when editing', async () => {
+    getAIConfig.mockResolvedValueOnce(ai)
+    const task = {
+      ...original,
+      chats: [{
+        chat_id: -42,
+        name: 'A',
+        action_interval: 1,
+        actions: [{
+          action: 12, reply_requirement: '简短', remind_after_days: 25,
+          confirmed_provider: ai.provider, confirmed_model: ai.model,
+          confirmed_endpoint_fingerprint: ai.endpoint_fingerprint, confirmed_chat_id: -42,
+        }],
+      }],
+    }
+    const wrapper = mount(TaskForm, {
+      props: { initialTask: task, lockTaskName: true },
+      global: { stubs: taskFormStubs },
+    })
+    await flushPromises()
+    expect(wrapper.vm.validateForSubmit()).toBe(true)
+
+    await wrapper.get('[data-testid="add-target"]').trigger('click')
+    const targets = wrapper.findComponent(TargetSectionStub)
+    let action = wrapper.findComponent(ActionsSectionStub).props('actions')[0] as TaskActionItem
+    expect(action.type).toBe('ai_group_reply')
+    expect(action.confirmedChatId).toBeUndefined()
+
+    targets.vm.$emit('select-chat', { id: -43, title: 'B', type: 'group' })
+    await flushPromises()
+    action = wrapper.findComponent(ActionsSectionStub).props('actions')[0] as TaskActionItem
+    Object.assign(action, {
+      confirmedProvider: ai.provider, confirmedModel: ai.model,
+      confirmedEndpointFingerprint: ai.endpoint_fingerprint, confirmedChatId: -43,
+    })
+    expect(wrapper.vm.validateForSubmit()).toBe(true)
+
+    // 切回原目标后再保存，新增目标仍应保留自身的动作与独立确认。
+    targets.vm.$emit('update:activeChatIndex', 0)
+    await flushPromises()
+    const patch = wrapper.vm.buildUpdatePatch()
+    const added = patch.chats?.find((chat) => chat.chat_id === -43)
+    expect(added?.actions?.[0]).toMatchObject({ action: 12, confirmed_chat_id: -43 })
+    wrapper.unmount()
+  })
+
+  it('ignores an empty new target draft when building the update patch', async () => {
+    getAIConfig.mockResolvedValueOnce(ai)
+    const task = {
+      ...original,
+      chats: [{
+        chat_id: -42, name: 'A', action_interval: 1,
+        actions: [{ action: 1, text: '/checkin' }],
+      }],
+    }
+    const wrapper = mount(TaskForm, {
+      props: { initialTask: task, lockTaskName: true },
+      global: { stubs: taskFormStubs },
+    })
+    await flushPromises()
+    await wrapper.get('[data-testid="add-target"]').trigger('click')
+    await flushPromises()
+    const chats = wrapper.vm.buildUpdatePatch().chats
+    // 空草稿应被忽略：要么不产生 chats 补丁，要么补丁里不能出现 null。
+    expect(chats?.some((chat) => chat == null) ?? false).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('validates AI group reply nodes inside a preserved flow_graph', async () => {
+    const graph = (fingerprint: string) => ({
+      version: 1,
+      entry_node_id: 'step_0',
+      nodes: {
+        step_0: {
+          node_type: 'action',
+          action_type: 'AI_GROUP_REPLY',
+          params: {
+            reply_requirement: '简短',
+            remind_after_days: 25,
+            confirmed_provider: ai.provider,
+            confirmed_model: ai.model,
+            confirmed_endpoint_fingerprint: fingerprint,
+            confirmed_chat_id: -42,
+          },
+          next_node_id: 'COMPLETE',
+        },
+      },
+    })
+    const mountWith = async (fingerprint: string) => {
+      getAIConfig.mockResolvedValueOnce(ai)
+      const wrapper = mount(TaskForm, {
+        props: {
+          initialTask: {
+            ...original,
+            chats: [{ chat_id: -42, name: 'Group', action_interval: 1, flow_graph: graph(fingerprint) }],
+          },
+          lockTaskName: true,
+        },
+        global: { stubs: taskFormStubs },
+      })
+      await flushPromises()
+      return wrapper
+    }
+    let wrapper = await mountWith('stale-fingerprint')
+    expect(wrapper.vm.validateForSubmit()).toBe(false)
+    wrapper.unmount()
+    wrapper = await mountWith(ai.endpoint_fingerprint)
+    expect(wrapper.vm.validateForSubmit()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('rejects AI group replies on targets with a topic thread', async () => {
+    getAIConfig.mockResolvedValueOnce(ai)
+    const wrapper = mount(TaskForm, {
+      props: {
+        initialTask: {
+          ...original,
+          chats: [{
+            chat_id: -42,
+            name: 'Topic',
+            action_interval: 1,
+            message_thread_id: 7,
+            actions: [{
+              action: 12, reply_requirement: '简短', remind_after_days: 25,
+              confirmed_provider: ai.provider, confirmed_model: ai.model,
+              confirmed_endpoint_fingerprint: ai.endpoint_fingerprint, confirmed_chat_id: -42,
+            }],
+          }],
+        },
+        lockTaskName: true,
+      },
+      global: { stubs: taskFormStubs },
+    })
+    await flushPromises()
+    expect(wrapper.vm.validateForSubmit()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('rejects AI group replies on a new task whose target has a topic thread', async () => {
+    getAIConfig.mockResolvedValueOnce(ai)
+    const { wrapper, targets } = await setupReply()
+    targets.vm.$emit('update:messageThreadId', '7')
+    await flushPromises()
+    expect(wrapper.vm.validateForSubmit()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('disables linear debug when the draft contains AI group reply', async () => {
+    getAIConfig.mockResolvedValueOnce(ai)
+    const wrapper = await mountNewTaskForm()
+    const actions = wrapper.findComponent(ActionsSectionStub).props('actions') as TaskActionItem[]
+    actions[0].type = 'ai_group_reply'
+    await flushPromises()
+    const debug = wrapper.findAll('button').find(button => button.text() === 'taskDebug.title')!
+    expect(debug.attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
 })

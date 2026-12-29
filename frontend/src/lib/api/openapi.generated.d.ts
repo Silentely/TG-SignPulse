@@ -4100,6 +4100,8 @@ export interface components {
             chat_id: number;
             /** Reply Requirement */
             reply_requirement?: string;
+            /** Message Thread Id */
+            message_thread_id?: number;
             /** Confirmed Provider */
             confirmed_provider?: string;
             /** Confirmed Model */

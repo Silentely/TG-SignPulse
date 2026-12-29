@@ -5,7 +5,7 @@ import { groupReplyConfigKey, groupReplyConsent, useGroupReplyConfig } from '../
 import { getGroupReplyStatus, previewGroupReply } from '../../lib/api/group-reply'
 import type { TaskActionItem } from '../../lib/types'
 
-const props = defineProps<{ action: TaskActionItem, account?: string, chatId?: number }>()
+const props = defineProps<{ action: TaskActionItem, account?: string, chatId?: number, threadId?: number }>()
 const { t, locale } = useI18n()
 const { config, loading, refresh } = inject(groupReplyConfigKey, useGroupReplyConfig, true)
 const busy = ref(false)
@@ -16,6 +16,8 @@ const statusError = ref(false)
 const consent = computed(() => groupReplyConsent(config.value, props.chatId))
 const confirmed = computed(() => !!consent.value && Object.entries(consent.value)
   .every(([key, value]) => props.action[key as keyof TaskActionItem] === value))
+// 首版不支持开启话题的群；配置了话题/主题 ID 时禁用确认与预览。
+const unsupportedTopic = computed(() => props.threadId != null && props.threadId !== 0)
 
 function setDays(input: HTMLInputElement) {
   props.action.remindAfterDays = input.value === '' ? undefined : input.valueAsNumber
@@ -29,20 +31,21 @@ function toggle(enabled: boolean) {
 }
 
 watch([loading, confirmed], ([pending, matches]) => {
-  if (!pending && !matches && props.action.confirmedChatId != null) toggle(false)
+  // 话题目标暂不支持该动作，保留已保存的确认字段，避免用户移除话题后无法直接复用。
+  if (!pending && !matches && props.action.confirmedChatId != null && !unsupportedTopic.value) toggle(false)
 }, { immediate: true })
 
-watch([() => props.account, () => props.chatId], ([account, chat], [previousAccount]) => {
-  if (props.action.confirmedChatId != null &&
-      (props.action.confirmedChatId !== chat || previousAccount !== account)) {
+// 确认只对「目标群 + AI 端点」生效，不绑定账号；更换目标群时清除旧确认。
+watch(() => props.chatId, (chat) => {
+  if (props.action.confirmedChatId != null && props.action.confirmedChatId !== chat) {
     toggle(false)
   }
 })
 
-watch([() => props.account, () => props.chatId], async ([account, chat], _, cleanup) => {
+watch([() => props.account, () => props.chatId, () => props.threadId], async ([account, chat], _, cleanup) => {
   last.value = ''
   statusError.value = false
-  if (!account || !chat) return
+  if (!account || !chat || unsupportedTopic.value) return
   let current = true
   cleanup(() => { current = false })
   try {
@@ -58,7 +61,7 @@ const sentAt = computed(() => {
   return last.value ? new Date(last.value).toLocaleString(locale.value) : t('taskForm.groupNever')
 })
 let revision = 0
-watch([() => props.account, () => props.chatId, () => props.action.replyRequirement, confirmed], () => {
+watch([() => props.account, () => props.chatId, () => props.threadId, () => props.action.replyRequirement, confirmed], () => {
   revision++
   preview.value = undefined
   error.value = ''
@@ -66,7 +69,7 @@ watch([() => props.account, () => props.chatId, () => props.action.replyRequirem
 }, { flush: 'sync' })
 
 async function generate() {
-  if (!confirmed.value || !props.account || !props.chatId || busy.value) return
+  if (!confirmed.value || !props.account || !props.chatId || busy.value || unsupportedTopic.value) return
   const id = revision
   busy.value = true
   error.value = ''
@@ -110,21 +113,24 @@ async function generate() {
         @input="setDays($event.target as HTMLInputElement)">
       {{ t('taskForm.groupDays') }}
     </label>
-    <p v-if="loading">{{ t('taskForm.groupLoading') }}</p>
-    <button v-else-if="!config" type="button" class="ui-btn-secondary" @click="refresh">{{ t('taskForm.groupRetry') }}</button>
-    <RouterLink v-else-if="!config.has_config || config.api_key_decrypt_failed" class="underline" :to="{ name: 'settings', query: { section: 'ai' } }">
-      {{ t('taskForm.groupSettings') }}
-    </RouterLink>
-    <label v-else class="flex items-start gap-2 rounded-lg border border-[var(--sp-border)] p-2">
-      <input type="checkbox" class="ui-checkbox mt-1 shrink-0" :disabled="!consent" :checked="confirmed" @change="toggle(($event.target as HTMLInputElement).checked)">
-      <span class="min-w-0 break-all">{{ t('taskForm.groupConsent', { provider: config.provider, model: config.model, chat: chatId || '—' }) }}</span>
-    </label>
-    <div class="flex flex-wrap items-center gap-2">
-      <button type="button" class="ui-btn-secondary" :disabled="!confirmed || !account || busy" @click="generate">
-        {{ t(busy ? 'taskForm.groupLoading' : 'taskForm.groupPreview') }}
-      </button>
-      <span>{{ t(confirmed && account ? 'taskForm.groupNoSend' : 'taskForm.groupConfirmAgain') }}</span>
-    </div>
+    <p v-if="unsupportedTopic" class="text-[var(--sp-warning-text)]" role="alert">{{ t('taskForm.groupTopicUnavailable') }}</p>
+    <template v-else>
+      <p v-if="loading">{{ t('taskForm.groupLoading') }}</p>
+      <button v-else-if="!config" type="button" class="ui-btn-secondary" @click="refresh">{{ t('taskForm.groupRetry') }}</button>
+      <RouterLink v-else-if="!config.has_config || config.api_key_decrypt_failed" class="underline" :to="{ name: 'settings', query: { section: 'ai' } }">
+        {{ t('taskForm.groupSettings') }}
+      </RouterLink>
+      <label v-else class="flex items-start gap-2 rounded-lg border border-[var(--sp-border)] p-2">
+        <input type="checkbox" class="ui-checkbox mt-1 shrink-0" :disabled="!consent" :checked="confirmed" @change="toggle(($event.target as HTMLInputElement).checked)">
+        <span class="min-w-0 break-all">{{ t('taskForm.groupConsent', { provider: config.provider, model: config.model, chat: chatId || '—' }) }}</span>
+      </label>
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" class="ui-btn-secondary" :disabled="!confirmed || !account || busy" @click="generate">
+          {{ t(busy ? 'taskForm.groupLoading' : 'taskForm.groupPreview') }}
+        </button>
+        <span>{{ t(confirmed && account ? 'taskForm.groupNoSend' : 'taskForm.groupConfirmAgain') }}</span>
+      </div>
+    </template>
     <div aria-live="polite" class="min-w-0 whitespace-pre-wrap break-words">
       <p v-if="error" role="alert">{{ error }}</p>
       <template v-if="preview">

@@ -8,6 +8,7 @@ import CustomSelect from '../components/CustomSelect.vue'
 import TaskGroupReplyConfig from '../components/tasks/TaskGroupReplyConfig.vue'
 import { request } from '../lib/api/core'
 import { parseActions, buildActions, actionsToFlowSteps, parseStepsToActions } from '../lib/task-form-utils'
+import type { TaskActionItem } from '../lib/types'
 
 vi.mock('../lib/api/core', () => ({
   request: vi.fn(), withToken: vi.fn(), getAuthToken: () => 'token', LONG_TIMEOUT_MS: 600000,
@@ -65,10 +66,19 @@ describe('AI_GROUP_REPLY', () => {
     expect(wrapper.get('button').element.disabled).toBe(true)
   })
 
-  it('clears all saved confirmation fields on account change', async () => {
+  it('keeps confirmation when only the account changes', async () => {
+    // 确认只绑定「目标群 + AI 端点」，账号属于任务绑定层面的上下文；更换账号不应清除确认。
     const { wrapper, action } = render(true)
     await flushPromises()
     await wrapper.setProps({ account: 'bob' })
+    expect(buildActions([action])).toEqual([{ action: 12, ...params }])
+    expect(wrapper.get('button').element.disabled).toBe(false)
+  })
+
+  it('clears saved confirmation on target chat change', async () => {
+    const { wrapper, action } = render(true)
+    await flushPromises()
+    await wrapper.setProps({ chatId: -43 })
     expect(buildActions([action])).toEqual([{ action: 12, reply_requirement: '简短', remind_after_days: 25 }])
     expect(wrapper.get('button').element.disabled).toBe(true)
   })
@@ -149,5 +159,57 @@ describe('AI_GROUP_REPLY', () => {
     expect(wrapper.text()).toContain('gemini')
     expect(action.confirmedChatId).toBeUndefined()
     expect(wrapper.get('button').element.disabled).toBe(true)
+  })
+
+  it('disables confirmation and preview for topic targets', async () => {
+    const action = reactive(parseActions([{ action: 12, ...params }])[0])
+    const wrapper = mount(TaskGroupReplyConfig, {
+      props: { action, account: 'alice', chatId: -42, threadId: 7 },
+      global: { plugins: [i18n], stubs: { RouterLink: true } },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain(i18n.global.t('taskForm.groupTopicUnavailable'))
+    expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false)
+    expect(wrapper.find('button').exists()).toBe(false)
+  })
+
+  it('preserves a custom or disabled reminder when switching action types', async () => {
+    const action = reactive({ id: 101, type: 'ai_group_reply', value: '', aiPrompt: '', remindAfterDays: 10 } as TaskActionItem)
+    const wrapper = mount(TaskActionStepCard, {
+      props: {
+        action, index: 0, total: 1, allowCustomPlugin: true,
+        availablePlugins: [], pluginInfo: null, isDragged: false, isDragOver: false,
+      },
+      global: { plugins: [i18n], stubs: { CustomSelect: true, TaskGroupReplyConfig: true } },
+    })
+    const select = wrapper.getComponent(CustomSelect)
+    select.vm.$emit('update:modelValue', 'send_text')
+    await flushPromises()
+    expect(action.type).toBe('send_text')
+    select.vm.$emit('update:modelValue', 'ai_group_reply')
+    await flushPromises()
+    expect(action.remindAfterDays).toBe(10)
+
+    // 用户显式清空（关闭提醒）后切换走再切回，也应保持留空。
+    action.remindAfterDays = undefined
+    select.vm.$emit('update:modelValue', 'send_text')
+    await flushPromises()
+    select.vm.$emit('update:modelValue', 'ai_group_reply')
+    await flushPromises()
+    expect(action.remindAfterDays).toBeUndefined()
+  })
+
+  it('applies the 25-day default only when first choosing AI group reply', async () => {
+    const action = reactive({ id: 102, type: 'send_text', value: '', aiPrompt: '' } as TaskActionItem)
+    const wrapper = mount(TaskActionStepCard, {
+      props: {
+        action, index: 0, total: 1, allowCustomPlugin: true,
+        availablePlugins: [], pluginInfo: null, isDragged: false, isDragOver: false,
+      },
+      global: { plugins: [i18n], stubs: { CustomSelect: true, TaskGroupReplyConfig: true } },
+    })
+    wrapper.getComponent(CustomSelect).vm.$emit('update:modelValue', 'ai_group_reply')
+    await flushPromises()
+    expect(action.remindAfterDays).toBe(25)
   })
 })

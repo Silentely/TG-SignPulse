@@ -11,6 +11,7 @@ import type {
   FlowStep,
   FlowActionParams,
 } from './types'
+import type { SignTaskChat } from './api/sign-tasks'
 
 /** 后端动作类型 ID → 前端类型名映射 */
 const ACTION_TYPE_MAP: Record<number, TaskActionType> = {
@@ -249,6 +250,84 @@ export function parseSingleAction(raw: RawTaskAction): TaskActionItem[] {
 /** 解析后端动作列表为前端动作项 */
 export function parseActions(rawActions: RawTaskAction[]): TaskActionItem[] {
   return rawActions.flatMap(parseSingleAction)
+}
+
+const isGroupReplyActionType = (value: unknown): boolean =>
+  String(value).toUpperCase() === 'AI_GROUP_REPLY' || String(value) === '12'
+
+const graphReplyAction = (node: Record<string, unknown>): TaskActionItem | null => {
+  if (!isGroupReplyActionType(node.action_type ?? node.action)) return null
+  const raw = (node.params ?? node.config ?? {}) as FlowActionParams
+  return {
+    id: nextActionId(),
+    type: 'ai_group_reply',
+    value: '',
+    aiPrompt: '',
+    replyRequirement: raw.reply_requirement,
+    remindAfterDays: raw.remind_after_days,
+    confirmedProvider: raw.confirmed_provider,
+    confirmedModel: raw.confirmed_model,
+    confirmedEndpointFingerprint: raw.confirmed_endpoint_fingerprint,
+    confirmedChatId: raw.confirmed_chat_id,
+  }
+}
+
+/** 递归遍历 flow_graph（含 parallel 分支与 subflow），提取 AI 群聊回复节点。 */
+const collectGraphReplyActions = (
+  graph: unknown,
+  out: TaskActionItem[],
+  visited: WeakSet<object>,
+): void => {
+  if (!graph || typeof graph !== 'object' || visited.has(graph)) return
+  visited.add(graph)
+  const nodes = (graph as { nodes?: unknown }).nodes
+  const nodeList = Array.isArray(nodes)
+    ? nodes
+    : nodes && typeof nodes === 'object'
+      ? Object.values(nodes as Record<string, unknown>)
+      : []
+  for (const item of nodeList) {
+    if (!item || typeof item !== 'object') continue
+    const node = item as Record<string, unknown>
+    const action = graphReplyAction(node)
+    if (action) out.push(action)
+    if (node.subflow_graph && typeof node.subflow_graph === 'object') {
+      collectGraphReplyActions(node.subflow_graph, out, visited)
+    }
+    if (Array.isArray(node.branches)) {
+      for (const branch of node.branches) collectGraphReplyActions(branch, out, visited)
+    }
+  }
+}
+
+/**
+ * 从目标会话的 actions / steps / flow_graph 中提取全部「AI 群聊回复」动作项，
+ * 用于保存校验的确认校验（flow_graph 高级流程中的该动作同样纳入检查）。
+ * 返回空数组表示该会话没有 AI 群聊回复动作。
+ */
+export function collectGroupReplyActions(chat: SignTaskChat | undefined): TaskActionItem[] {
+  if (!chat) return []
+  const out: TaskActionItem[] = []
+  const visited = new WeakSet<object>()
+  if (Array.isArray(chat.actions) && chat.actions.length) {
+    out.push(...parseActions(chat.actions).filter((a) => a.type === 'ai_group_reply'))
+  }
+  if (Array.isArray(chat.steps) && chat.steps.length) {
+    const steps = parseStepsToActions(chat.steps)
+    if (steps) out.push(...steps.filter((a) => a.type === 'ai_group_reply'))
+    for (const step of chat.steps) {
+      if (!step || typeof step !== 'object') continue
+      const node = step as unknown as Record<string, unknown>
+      if (node.subflow_graph && typeof node.subflow_graph === 'object') {
+        collectGraphReplyActions(node.subflow_graph, out, visited)
+      }
+      if (Array.isArray(node.branches)) {
+        for (const branch of node.branches) collectGraphReplyActions(branch, out, visited)
+      }
+    }
+  }
+  if (chat.flow_graph) collectGraphReplyActions(chat.flow_graph, out, visited)
+  return out
 }
 
 /** 将单个前端动作项转换为后端动作 */

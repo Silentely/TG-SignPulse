@@ -39,6 +39,8 @@ class AiGroupReplyPreviewRequest(BaseModel):
     account_name: str
     chat_id: int
     reply_requirement: str | None = Field(None, max_length=500, repr=False)
+    # 话题目标与执行保持一致：预览阶段也透传 thread_id，命中不支持的话题时返回 skipped。
+    message_thread_id: StrictInt | None = None
     confirmed_provider: str | None = None
     confirmed_model: str | None = None
     confirmed_endpoint_fingerprint: str | None = None
@@ -53,6 +55,20 @@ class AiGroupReplyPreviewRequest(BaseModel):
         if isinstance(value, float):
             raise ValueError("chat_id 必须为整数")
         return validate_chat_id(value)
+
+    @validator("message_thread_id", pre=True)
+    def validate_message_thread_id(cls, value) -> int | None:
+        if value is None:
+            return None
+        if isinstance(value, bool) or isinstance(value, float):
+            raise ValueError("message_thread_id 必须为整数")
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            raise ValueError("message_thread_id 必须为整数") from None
+        if value <= 0:
+            raise ValueError("message_thread_id 必须为正整数")
+        return value
 
 
 class AiGroupReplyPreviewResponse(BaseModel):
@@ -98,6 +114,7 @@ async def _preview_with_account(
             payload.chat_id,
             ai_tools=AITools(config),
             requirement=payload.reply_requirement,
+            thread_id=payload.message_thread_id,
             account_name=account,
         )
     return AiGroupReplyPreviewResponse(**asdict(result))

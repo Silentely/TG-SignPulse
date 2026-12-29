@@ -23,7 +23,7 @@ import type { ResolvedTaskTarget } from '../../lib/api'
 import type { TaskActionItem } from '../../lib/types'
 import { getErrorCode, getLocalizedErrorMessage } from '../../lib/types'
 import { notifyApiError } from '../../lib/notify'
-import { JOIN_CHAT_DAILY_LIMIT, JOIN_CHAT_MAX_INTERVAL_SECONDS, joinChatValidation, nextActionId } from '../../lib/task-form-utils'
+import { JOIN_CHAT_DAILY_LIMIT, JOIN_CHAT_MAX_INTERVAL_SECONDS, collectGroupReplyActions, joinChatValidation, nextActionId } from '../../lib/task-form-utils'
 import { buildTaskFormPayload, buildTaskMetadataPatch, buildTargetFlowPatch, taskTargetKey } from '../../lib/task-form-payload'
 import { activeJoinReply, joinReplyValidation } from '../../lib/task-join-chat-flow'
 import { buildScheduleCron, parseTaskSchedule } from '../../lib/task-schedule'
@@ -112,6 +112,19 @@ const flowEditorSnapshot = () => JSON.stringify({
   listener,
 })
 
+/** 深拷贝并清除 AI 群聊回复的确认字段，用于新目标会话避免沿用旧群的确认。 */
+const cloneConfirmableActions = (seed: TaskActionItem[]): TaskActionItem[] =>
+  (JSON.parse(JSON.stringify(seed)) as TaskActionItem[]).map((action) => {
+    action.id = nextActionId()
+    if (action.type === 'ai_group_reply') {
+      action.confirmedProvider = undefined
+      action.confirmedModel = undefined
+      action.confirmedEndpointFingerprint = undefined
+      action.confirmedChatId = undefined
+    }
+    return action
+  })
+
 const loadTargetFlow = (draftId: number, raw: SignTaskChat) => {
   // 回填表单触发同步监听，临时关闭写入以避免产生未经编辑的流程草稿。
   flowEditorEnabled.value = false
@@ -137,6 +150,14 @@ watch(() => activeChat.value?.id, (draftId, previousId) => {
   const raw = activeRawTarget.value
   if (draftId !== undefined && raw && canEditTargetFlow.value) {
     loadTargetFlow(draftId, raw)
+  } else if (draftId !== undefined && !raw) {
+    // 编辑已有任务时新增的目标会话：没有原始流程，允许在新目标上编辑并确认动作。
+    const existing = flowEditorDrafts.get(draftId)
+    flowEditorEnabled.value = true
+    Object.assign(listener, existing?.listener ?? createDefaultListenerState())
+    const shared = scheduleMode.value === 'scheduled' || listener.pushChannel === 'continue'
+      ? actions.value : []
+    actions.value = existing?.actions ?? cloneConfirmableActions(shared)
   } else {
     flowEditorEnabled.value = false
   }
@@ -148,6 +169,7 @@ const debugAllowed = computed(() => scheduleMode.value === 'scheduled'
   && (!editingExisting.value || flowEditorEnabled.value)
   && !activeChat.value?.messageThreadId
   && !activeChat.value?.senderFilter
+  && !actions.value.some(action => action.type === 'ai_group_reply')
   && isLinearDebugTarget(activeRawTarget.value))
 const debugTarget = computed(() => {
   const draft = activeChat.value
@@ -520,23 +542,43 @@ const validateForSubmit = (): boolean => {
   }
   // 校验其他会话及未保存的编辑草稿，包括切换到监听后被折叠的动作。
   const checkedTargets = editingExisting.value
-    ? targetChats.value.map(({ id, chatId }) => ({
-        actions: id === activeChat.value?.id && flowEditorEnabled.value
+    ? targetChats.value.map(({ id, chatId, messageThreadId }) => {
+        const chat = originalTargets.get(id)
+        const edited = id === activeChat.value?.id && flowEditorEnabled.value
+        const draft = flowEditorDrafts.get(id)
+        const editable = edited
           ? actions.value
-          : (flowEditorDrafts.get(id)?.actions ?? parseableRawActions(originalTargets.get(id))
-            ?? (originalTargets.has(id) ? [] : currentActions)),
-        chatId,
-        engine: originalTargets.get(id)?.execution_engine,
-      }))
-    : [{ actions: currentActions, chatId: validTargets[0]?.chatId, engine: undefined }]
+          : (draft?.actions
+            ?? (chat ? parseableRawActions(chat) : null)
+            ?? (chat ? [] : cloneConfirmableActions(currentActions)))
+        // 仅对无法被线性编辑器表示、且未在编辑器中改过的 flow_graph 补充校验其 AI 群聊回复节点。
+        const flowReply = chat?.flow_graph && !edited && !draft ? collectGroupReplyActions(chat) : []
+        return {
+          actions: [...editable, ...flowReply],
+          chatId,
+          thread: messageThreadId ? Number(messageThreadId) : undefined,
+          engine: chat?.execution_engine,
+        }
+      })
+    : [{
+        actions: currentActions,
+        chatId: validTargets[0]?.chatId,
+        thread: validTargets[0]?.messageThreadId ? Number(validTargets[0].messageThreadId) : undefined,
+        engine: undefined,
+      }]
   const isClassic = (engine?: string | null) => engine?.trim().toLowerCase() === 'v3'
-  for (const { actions: checkedActions, engine, chatId } of checkedTargets) {
+  for (const { actions: checkedActions, engine, chatId, thread } of checkedTargets) {
     for (const action of checkedActions) {
       if (action.type === 'ai_group_reply') {
         const days = action.remindAfterDays
         if (scheduleMode.value === 'listen') {
           validationSection.value = 'task-section-flow'
           toast.error(t('taskForm.groupListenerUnavailable'))
+          return false
+        }
+        if (thread != null && thread !== 0) {
+          validationSection.value = 'task-section-target'
+          toast.error(t('taskForm.groupTopicUnavailable'))
           return false
         }
         const expected = groupReplyConsent(groupReplyConfig.config.value, chatId)
@@ -657,6 +699,7 @@ onMounted(() => { loadAccounts() })
         v-model:actions="actions"
         :account="selectedAccount"
         :chat-id="activeChat?.chatId"
+        :thread-id="activeChat?.messageThreadId ? Number(activeChat.messageThreadId) : undefined"
         :schedule-mode="scheduleMode"
         :editing-existing="editingExisting"
         :can-edit-target-flow="canEditTargetFlow"

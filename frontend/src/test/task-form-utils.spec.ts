@@ -6,11 +6,13 @@ import {
   buildActions,
   actionsToFlowSteps,
   parseStepsToActions,
+  collectGroupReplyActions,
   nextActionId,
   resetActionIdCounter,
   DEFAULT_REPLY_SUCCESS_PATTERNS,
 } from '../lib/task-form-utils'
 import type { RawTaskAction, TaskActionItem } from '../lib/types'
+import type { SignTaskChat } from '../lib/api/sign-tasks'
 
 it('round-trips an exported exact button position and explicit timeout', () => {
   const [action] = parseStepsToActions([{
@@ -553,5 +555,43 @@ describe('REPLY_BY_POETRY form payload', () => {
     expect(buildActions([form])).toEqual([{ action: 11, ai_prompt: '补全诗句', reply_mode: 'text' }])
     form.replyMode = 'auto'
     expect(buildActions([form])).toEqual([{ action: 11, ai_prompt: '补全诗句' }])
+  })
+})
+
+describe('collectGroupReplyActions', () => {
+  it('collects AI_GROUP_REPLY from actions, steps and nested flow_graph branches', () => {
+    const action = { action: 12, reply_requirement: '简短', confirmed_chat_id: -42 }
+    const chat = {
+      chat_id: -42,
+      name: 'Group',
+      action_interval: 1,
+      actions: [action],
+      steps: [{ step_id: 's', node_type: 'action', action_type: 12, params: { reply_requirement: '步骤' } }],
+      flow_graph: {
+        entry_node_id: 'parallel',
+        nodes: {
+          parallel: {
+            node_type: 'parallel',
+            branches: [{
+              entry_node_id: 'branch',
+              nodes: {
+                branch: { action_type: 'AI_GROUP_REPLY', params: { reply_requirement: '分支' } },
+              },
+            }],
+          },
+        },
+      },
+    } as unknown as SignTaskChat
+    const results = collectGroupReplyActions(chat)
+    expect(results.every((item) => item.type === 'ai_group_reply')).toBe(true)
+    expect(results.map((item) => item.replyRequirement)).toEqual(
+      expect.arrayContaining(['简短', '步骤', '分支']),
+    )
+  })
+
+  it('returns an empty list when the chat has no AI group reply', () => {
+    expect(collectGroupReplyActions({
+      chat_id: 1, name: 'x', action_interval: 1, actions: [{ action: 1, text: 'hi' }],
+    } as unknown as SignTaskChat)).toEqual([])
   })
 })

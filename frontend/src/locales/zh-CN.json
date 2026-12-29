@@ -606,6 +606,7 @@
     "groupNever": "暂无记录",
     "groupReminder": "距上次成功发言满",
     "groupDays": "天提醒手动参与，留空关闭（1–365 天）",
+    "groupTopicUnavailable": "当前目标配置了话题/主题（message_thread_id），首版不支持开启话题的群，AI 群聊回复不会执行，且无法确认或预览。",
     "groupLoading": "加载中…",
     "groupSettings": "前往设置配置 AI 助手",
     "groupConsent": "我同意将群 {chat} 的候选消息文本（已过滤联系方式和链接）及回复要求发送给 {provider} / {model}，用于预览和自动引用回复。",

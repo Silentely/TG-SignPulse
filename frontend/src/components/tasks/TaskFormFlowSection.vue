@@ -139,10 +139,24 @@ export const mergeUpdatedTargetChats = (
   flowDrafts: Map<number, Partial<SignTaskChat>>,
   fallbackChats: SignTaskChat[],
 ): SignTaskChat[] =>
-  targetChats.map((draft, index) => {
+  targetChats.flatMap((draft) => {
     const raw = originalTargets.get(draft.id)
     const initial = initialTargets.get(draft.id)
-    if (!raw || !initial) return fallbackChats[index]!
+    if (!raw || !initial) {
+      // 新增目标：按 chat_id + thread 匹配序列化结果，避免空草稿导致索引错位或写入 null。
+      const threadId = draft.messageThreadId ? Number(draft.messageThreadId) : undefined
+      const base = fallbackChats.find(
+        (chat) => chat.chat_id === draft.chatId && (chat.message_thread_id ?? undefined) === threadId,
+      )
+      if (!base) return []
+      // 已保存自身流程草稿（含独立动作/确认）时优先使用该草稿而不是当前共享动作。
+      const flow = flowDrafts.get(draft.id)
+      if (!flow) return [base]
+      const merged = { ...base }
+      for (const key of ['actions', 'steps', 'flow_graph', 'initial_step_id'] as const) delete merged[key]
+      Object.assign(merged, flow)
+      return [merged]
+    }
     const updated = { ...raw }
     if (draft.chatId !== initial.chatId) updated.chat_id = draft.chatId
     if (draft.resolvedTarget !== initial.resolvedTarget) {
@@ -159,7 +173,7 @@ export const mergeUpdatedTargetChats = (
       for (const key of ['actions', 'steps', 'flow_graph', 'initial_step_id'] as const) delete updated[key]
       Object.assign(updated, flow)
     }
-    return updated
+    return [updated]
   })
 </script>
 
@@ -175,6 +189,7 @@ import { nextActionId } from '../../lib/task-form-utils'
 defineProps<{
     account?: string
     chatId?: number
+    threadId?: number
   scheduleMode: 'scheduled' | 'listen'
   editingExisting: boolean
   canEditTargetFlow: boolean
@@ -219,7 +234,7 @@ const reorderAction = (from: number, to: number) => {
 </script>
 
 <template>
-  <div v-if="editingExisting && !canEditTargetFlow" class="ui-alert-info" data-testid="preserved-flow-summary">
+  <div v-if="editingExisting && !canEditTargetFlow && !flowEditorEnabled" class="ui-alert-info" data-testid="preserved-flow-summary">
     <p>{{ t('taskForm.preservedFlowSummary', { target: preservedTargetLabel }) }}</p>
     <p>{{ t('taskForm.advancedFlowPreserved') }}</p>
   </div>
@@ -259,6 +274,7 @@ const reorderAction = (from: number, to: number) => {
     :actions="actions"
     :account="account"
     :chat-id="chatId"
+    :thread-id="threadId"
     :step-num="scheduleMode === 'listen' ? '04' : '03'"
     :allow-custom-plugin="true"
     :allow-join-chat="scheduleMode !== 'listen'"

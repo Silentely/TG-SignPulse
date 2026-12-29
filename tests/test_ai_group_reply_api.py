@@ -215,6 +215,28 @@ def test_preview_returns_sanitized_history_failure(authenticated_api):
     assert response.json()["reason"] == "无法读取群历史"
     assert "私群原文" not in response.text
     api.ai.choose_group_reply.assert_not_called()
+
+
+def test_preview_skips_when_message_thread_id_is_set(authenticated_api):
+    """配置了话题/主题的预览必须与执行一致地跳过，而不是返回 ready。"""
+    api = authenticated_api
+    response = api.client.post(PREVIEW, json={**CONFIRMATION, "message_thread_id": 7})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "skipped"
+    assert body["candidates_count"] == 0
+    assert api.read_ids == []
+    api.ai.choose_group_reply.assert_not_called()
+
+
+@pytest.mark.parametrize("thread_id", [0, -1, 1.5, True, []])
+def test_preview_rejects_invalid_message_thread_id(authenticated_api, thread_id):
+    api = authenticated_api
+    response = api.client.post(
+        PREVIEW, json={**CONFIRMATION, "message_thread_id": thread_id}
+    )
+    assert response.status_code == 422
+    api.get_client.assert_not_called()
     api.telegram.send_message.assert_not_called()
 
 
