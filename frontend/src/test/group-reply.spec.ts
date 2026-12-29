@@ -139,7 +139,10 @@ describe('AI_GROUP_REPLY', () => {
     expect(request).toHaveBeenLastCalledWith('/sign-tasks/ai-group-reply/preview', {
       method: 'POST', body: JSON.stringify({ account_name: 'alice', chat_id: -42, ...confirmation }),
     }, 'token', 600000)
+    expect(wrapper.text()).toContain(i18n.global.t('taskForm.groupReminderHint'))
     expect(wrapper.text()).toContain('reason')
+    const reasonEl = wrapper.findAll('p').find(node => node.text() === 'reason')
+    expect(reasonEl?.classes()).toContain(status === 'failed' ? 'text-[var(--sp-danger-text)]' : 'text-[var(--sp-text-secondary)]')
     expect(wrapper.text()).toContain('8')
     expect(wrapper.text()).toContain(i18n.global.t('taskForm.group_' + status))
     if (status === 'ready') {

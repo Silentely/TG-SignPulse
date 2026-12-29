@@ -214,6 +214,9 @@ async function generate() {
       <p v-if="daysInvalid" :id="`${fieldId}-days-error`" role="alert" class="text-[11px] text-[var(--sp-danger-text)]">
         {{ t('taskForm.groupDaysInvalid') }}
       </p>
+      <p class="text-[11px] text-[var(--sp-text-muted)]">
+        {{ t('taskForm.groupReminderHint') }}
+      </p>
     </div>
 
     <template v-if="!unsupportedTopic">
@@ -310,7 +313,13 @@ async function generate() {
             {{ t('taskForm.groupResult', { count: preview.candidates_count }) }}
           </span>
         </div>
-        <p v-if="preview.reason" class="text-[var(--sp-text-secondary)] whitespace-pre-wrap">{{ preview.reason }}</p>
+        <p
+          v-if="preview.reason"
+          class="whitespace-pre-wrap"
+          :class="preview.status === 'failed' ? 'text-[var(--sp-danger-text)]' : 'text-[var(--sp-text-secondary)]'"
+        >
+          {{ preview.reason }}
+        </p>
         <blockquote
           v-if="preview.quote_message_id || preview.quote_text"
           class="border-l-2 border-[var(--sp-accent)] bg-[var(--sp-surface-subtle)] px-2.5 py-1.5 rounded-r-[var(--sp-radius-sm)] text-[var(--sp-text-secondary)] whitespace-pre-wrap"

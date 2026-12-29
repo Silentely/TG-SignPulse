@@ -606,6 +606,7 @@
     "groupNever": "暂无记录",
     "groupReminder": "距上次成功发言满",
     "groupDays": "天提醒手动参与，留空关闭（1–365 天）",
+    "groupReminderHint": "兜底保活提醒，不影响上方执行频率：若连续多次跳过或失败，导致距系统记录的上次成功发言满设定天数仍未发言，将发通知提醒你手动参与。",
     "groupTopicUnavailable": "当前目标配置了话题/主题（message_thread_id），首版不支持开启话题的群，AI 群聊回复不会执行，且无法确认或预览。",
     "groupLoading": "加载中…",
     "groupSettings": "前往设置配置 AI 助手",

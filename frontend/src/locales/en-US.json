@@ -606,6 +606,7 @@
     "groupNever": "No record",
     "groupReminder": "Remind me to participate manually after",
     "groupDays": "days since the last successful post (1–365, blank to disable)",
+    "groupReminderHint": "Fallback inactivity alert independent of the schedule above: notifies you to post manually if repeated skips or failures leave the configured days since the last recorded post.",
     "groupTopicUnavailable": "This target uses a topic (message_thread_id). Topics aren't supported yet, so AI group replies won't run and can't be confirmed or previewed.",
     "groupLoading": "Loading…",
     "groupSettings": "Configure AI in settings",

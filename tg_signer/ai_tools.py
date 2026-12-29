@@ -32,11 +32,17 @@ from tg_signer.ai_protocols import (
     AIResponseTruncatedError,
     allow_private_ai_endpoints,
     normalize_ai_base_url,
+    strip_thinking_blocks,
 )
 from tg_signer.context_vars import interactive_debug
 from tg_signer.log_utils import safe_text_preview
 from tg_signer.security import decrypt_secret, encrypt_secret
-from tg_signer.utils import UserInput, print_to_user, read_positive_int_env
+from tg_signer.utils import (
+    UserInput,
+    print_to_user,
+    read_positive_float_env,
+    read_positive_int_env,
+)
 
 
 def parse_fallback_providers(raw: Any) -> list[dict]:
@@ -93,13 +99,56 @@ DEFAULT_MODEL = "gpt-5-nano"
 
 
 class _RetryableAIResponseError(RuntimeError):
-    pass
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        category: str | None = None,
+        error_type: str | None = None,
+        error_codes: tuple[int, ...] = (),
+    ):
+        super().__init__(message)
+        self.category = category
+        self.error_type = error_type
+        self.error_codes = error_codes
 
 
 class _CloudflareAPIError(RuntimeError):
-    def __init__(self, message: str, status_code: int | None = None):
+    def __init__(
+        self,
+        message: str,
+        status_code: int | None = None,
+        *,
+        error_codes: tuple[int, ...] = (),
+    ):
         super().__init__(message)
         self.status_code = status_code
+        self.error_codes = error_codes
+
+
+def _extract_cloudflare_error_codes(raw: Any) -> tuple[int, ...]:
+    """仅提取 Cloudflare 错误对象中的整数 code，绝不保留文本正文。"""
+    data = raw
+    if isinstance(raw, str):
+        try:
+            data = json.loads(raw)
+        except Exception:
+            return ()
+    if not isinstance(data, dict):
+        return ()
+    errors = data.get("errors")
+    if not isinstance(errors, list):
+        return ()
+    codes: list[int] = []
+    for item in errors:
+        if not isinstance(item, dict):
+            continue
+        code = item.get("code")
+        if type(code) is int and code not in codes:
+            codes.append(code)
+            if len(codes) >= 3:
+                break
+    return tuple(codes)
 
 
 def is_cloudflare_vision(
@@ -595,9 +644,21 @@ def _build_cloudflare_run_url(base_url: str, model: str) -> str:
     return urlunparse(parsed._replace(path=path))
 
 
+_MARKDOWN_JSON_FENCE_RE = re.compile(
+    r"^```(?:json)?\s*([\s\S]*?)\s*```$",
+    re.IGNORECASE,
+)
+
+
 def _parse_group_reply(content: str, count: int) -> tuple[int, str] | None:
+    if not isinstance(content, str):
+        raise GroupReplyOutputError("AI 输出异常")
+    cleaned = strip_thinking_blocks(content)
+    fence_match = _MARKDOWN_JSON_FENCE_RE.fullmatch(cleaned)
+    if fence_match:
+        cleaned = fence_match.group(1).strip()
     try:
-        value = json.loads(content)
+        value = json.loads(cleaned)
     except (ValueError, TypeError):
         raise GroupReplyOutputError("AI 输出异常") from None
     if not isinstance(value, dict) or "candidate" not in value:
@@ -883,7 +944,9 @@ class AITools:
                 )
         return _build_cloudflare_run_url(base, model)
 
-    async def _cloudflare_post(self, url: str, payload: dict[str, Any]) -> dict:
+    async def _cloudflare_post(
+        self, url: str, payload: dict[str, Any], *, timeout: float | None = None
+    ) -> dict:
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
@@ -895,14 +958,23 @@ class AITools:
         def _sanitize(msg: Any) -> str:
             return mask_secret_token(str(msg), self.api_key)
 
-        timeout = self._ai_timeout()
+        req_timeout = self._ai_timeout() if timeout is None else timeout
         try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
+            async with httpx.AsyncClient(timeout=req_timeout) as client:
                 resp = await client.post(url, json=payload, headers=headers)
+        except httpx.TimeoutException as exc:
+            safe_exc = _sanitize(str(exc))
+            raise _RetryableAIResponseError(
+                f"Cloudflare request timed out: {safe_exc}",
+                category="timeout",
+                error_type=type(exc).__name__,
+            ) from None
         except httpx.RequestError as exc:
             safe_exc = _sanitize(str(exc))
             raise _RetryableAIResponseError(
-                f"Cloudflare network request error: {safe_exc}"
+                f"Cloudflare network request error: {safe_exc}",
+                category="network",
+                error_type=type(exc).__name__,
             ) from None
 
         if resp.status_code >= 400:
@@ -910,6 +982,7 @@ class AITools:
             raise _CloudflareAPIError(
                 f"Cloudflare API returned status {resp.status_code}: {safe_text}",
                 status_code=resp.status_code,
+                error_codes=_extract_cloudflare_error_codes(resp.text),
             ) from None
 
         try:
@@ -917,39 +990,44 @@ class AITools:
         except Exception:
             safe_text = _sanitize(resp.text[:300])
             raise _RetryableAIResponseError(
-                f"Cloudflare returned invalid JSON: {safe_text}"
+                f"Cloudflare returned invalid JSON: {safe_text}",
+                category="invalid_json",
             ) from None
 
         if not isinstance(body, dict):
             raise _RetryableAIResponseError(
-                f"Cloudflare returned non-dict JSON response: {type(body).__name__}"
+                f"Cloudflare returned non-dict JSON response: {type(body).__name__}",
+                category="invalid_json",
             )
 
         if body.get("success") is False:
             errors = body.get("errors") or body.get("messages") or body
             safe_errors = _sanitize(str(errors))
             raise _RetryableAIResponseError(
-                f"Cloudflare API response success is False: {safe_errors}"
+                f"Cloudflare API response success is False: {safe_errors}",
+                category="api_error",
+                error_codes=_extract_cloudflare_error_codes(body),
             )
 
         return body
 
     async def _cloudflare_post_with_model_agreement(
-        self, url: str, payload: dict[str, Any]
+        self, url: str, payload: dict[str, Any], *, timeout: float | None = None
     ) -> dict:
         """POST to a model, accepting Cloudflare's one-time agreement response."""
+        post_kwargs: dict[str, Any] = {} if timeout is None else {"timeout": timeout}
         try:
-            return await self._cloudflare_post(url, payload)
+            return await self._cloudflare_post(url, payload, **post_kwargs)
         except _CloudflareAPIError as exc:
             error_text = str(exc).lower()
             if exc.status_code != 403 or "model agreement" not in error_text:
                 raise
             try:
-                await self._cloudflare_post(url, {"prompt": "agree"})
+                await self._cloudflare_post(url, {"prompt": "agree"}, **post_kwargs)
             except _CloudflareAPIError as agreement_exc:
                 if "thank you for agreeing" not in str(agreement_exc).lower():
                     raise
-            return await self._cloudflare_post(url, payload)
+            return await self._cloudflare_post(url, payload, **post_kwargs)
 
     async def _cloudflare_vision_query(
         self,
@@ -960,6 +1038,7 @@ class AITools:
         max_tokens: int = 512,
         temperature: float = 0.1,
         request_url: str | None = None,
+        timeout: float | None = None,
     ) -> str:
         url = request_url or self._cloudflare_run_url(model)
         thinking_disabled = disables_cloudflare_thinking(model)
@@ -979,7 +1058,13 @@ class AITools:
         }
         if thinking_disabled:
             payload["chat_template_kwargs"] = {"enable_thinking": False}
-        body = await self._cloudflare_post_with_model_agreement(url, payload)
+        body = (
+            await self._cloudflare_post_with_model_agreement(url, payload)
+            if timeout is None
+            else await self._cloudflare_post_with_model_agreement(
+                url, payload, timeout=timeout
+            )
+        )
         from tg_signer.ai_failover import (
             AIProviderResponseError,
             normalize_ai_response,
@@ -1000,7 +1085,8 @@ class AITools:
         except AIProviderResponseError as exc:
             safe_err = mask_secret_token(str(exc)[:300], self.api_key)
             raise _RetryableAIResponseError(
-                f"Cloudflare vision returned an empty answer: {safe_err}"
+                f"Cloudflare vision returned an empty answer: {safe_err}",
+                category="empty_answer",
             ) from None
 
     async def _call_cloudflare_vision_with_retries(
@@ -2543,6 +2629,10 @@ class AITools:
         from tg_signer.ai_protocols import validate_ai_endpoint_url
 
         model = self.default_model
+        request_timeout = max(
+            self._ai_timeout(),
+            read_positive_float_env("SIGN_TASK_AI_ACTION_TIMEOUT", 60.0, 10.0),
+        )
         if self._is_cloudflare_vision(model):
             request_url = validate_ai_endpoint_url(
                 self._cloudflare_run_url(model),
@@ -2554,6 +2644,7 @@ class AITools:
                 model=model,
                 max_tokens=1024,
                 request_url=request_url,
+                timeout=request_timeout,
             )
         else:
             from tg_signer.ai_failover import (
@@ -2563,7 +2654,7 @@ class AITools:
             )
 
             # 共用受保护的单节点传输层；容灾日志可能包含服务端回显的群聊原文。
-            timeout = self._ai_timeout()
+            timeout = request_timeout
             provider = ProviderConfig(
                 id="group-reply",
                 provider_type=self.provider,

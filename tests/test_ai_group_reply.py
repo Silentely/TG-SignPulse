@@ -593,3 +593,171 @@ async def test_group_reply_uses_validated_endpoint_with_query(monkeypatch, provi
     assert await ai.choose_group_reply(["大家好"]) == (1, "好的")
     post.assert_awaited_once()
     assert post.await_args.args[0] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status_code", "expected_hint", "body", "expected_code"),
+    [
+        (
+            400,
+            "HTTP 400",
+            {
+                "errors": [
+                    {"code": True, "message": "ignored"},
+                    {"code": 7003, "message": "群内敏感文本"},
+                    {"code": "bad", "message": "ignored"},
+                ]
+            },
+            "7003",
+        ),
+        (401, "HTTP 401", {"errors": [{"message": "群内敏感文本"}]}, None),
+        (
+            429,
+            "HTTP 429",
+            {"errors": [{"code": 4290, "message": "群内敏感文本"}]},
+            "4290",
+        ),
+        (500, "HTTP 500", {"errors": [{"message": "群内敏感文本"}]}, None),
+    ],
+)
+async def test_cloudflare_http_errors_report_safe_reason(
+    monkeypatch, caplog, status_code, expected_hint, body, expected_code
+):
+    monkeypatch.setattr("socket.getaddrinfo", lambda *args, **kwargs: [])
+    ai = ai_tools.AITools(
+        {
+            "api_key": "fake",
+            "provider": "cloudflare",
+            "model": "@cf/qwen/qwen3.8-27b",
+            "base_url": "https://example.test/v1",
+        }
+    )
+    post = AsyncMock(
+        return_value=httpx.Response(
+            status_code,
+            request=httpx.Request(
+                "POST", "https://example.test/v1/ai/run/@cf/qwen/qwen3.8-27b"
+            ),
+            json=body,
+        )
+    )
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    caplog.set_level(logging.WARNING)
+    result = await core.run_ai_group_reply(
+        client([message(1, "群内敏感文本")]), CHAT, ai_tools=ai
+    )
+    assert result.status == "failed"
+    assert result.reason.startswith("AI 调用失败")
+    assert expected_hint in result.reason
+    if expected_code:
+        assert expected_code in result.reason
+    assert "True" not in result.reason
+    assert "群内敏感文本" not in result.reason
+    assert "群内敏感文本" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("effect", "expected_parts"),
+    [
+        (httpx.ReadTimeout("群内敏感文本"), ["AI 调用超时"]),
+        (httpx.ConnectError("群内敏感文本"), ["AI 调用失败", "ConnectError"]),
+        (
+            httpx.Response(
+                200,
+                request=httpx.Request(
+                    "POST", "https://example.test/v1/ai/run/@cf/qwen/qwen3.8-27b"
+                ),
+                json={"success": True, "result": {}},
+            ),
+            ["AI 输出异常", "空内容"],
+        ),
+        (
+            httpx.Response(
+                200,
+                request=httpx.Request(
+                    "POST", "https://example.test/v1/ai/run/@cf/qwen/qwen3.8-27b"
+                ),
+                json={
+                    "success": False,
+                    "errors": [{"code": 10000, "message": "群内敏感文本"}],
+                },
+            ),
+            ["AI 调用失败", "业务错误", "10000"],
+        ),
+    ],
+)
+async def test_cloudflare_timeout_empty_and_network_errors(
+    monkeypatch, caplog, effect, expected_parts
+):
+    monkeypatch.setattr("socket.getaddrinfo", lambda *args, **kwargs: [])
+    ai = ai_tools.AITools(
+        {
+            "api_key": "fake",
+            "provider": "cloudflare",
+            "model": "@cf/qwen/qwen3.8-27b",
+            "base_url": "https://example.test/v1",
+        }
+    )
+    if isinstance(effect, Exception):
+        post = AsyncMock(side_effect=effect)
+    else:
+        post = AsyncMock(return_value=effect)
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    caplog.set_level(logging.WARNING)
+    result = await core.run_ai_group_reply(
+        client([message(1, "群内敏感文本")]), CHAT, ai_tools=ai
+    )
+    assert result.status == "failed"
+    for part in expected_parts:
+        assert part in result.reason
+    assert "群内敏感文本" not in result.reason
+    assert "群内敏感文本" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_openai_status_errors_report_safe_reason(monkeypatch, caplog):
+    from tg_signer.ai_failover import AIProviderConfigError, AIProviderResponseError
+
+    ai = ai_tools.AITools({"api_key": "fake", "model": "test-model"})
+    caplog.set_level(logging.WARNING)
+    for exc, expected in [
+        (AIProviderConfigError("群内敏感文本", status_code=403), "HTTP 403"),
+        (AIProviderResponseError("群内敏感文本", status_code=429), "HTTP 429"),
+        (AIProviderConfigError("群内敏感文本"), "端点或配置无效"),
+    ]:
+        monkeypatch.setattr(
+            AIProviderManager, "_call_single_provider", AsyncMock(side_effect=exc)
+        )
+        result = await core.run_ai_group_reply(
+            client([message(1, "群内敏感文本")]), CHAT, ai_tools=ai
+        )
+        assert result.status == "failed"
+        assert expected in result.reason
+        assert "群内敏感文本" not in result.reason
+        assert "群内敏感文本" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ('<think>分析一下</think>\n{"candidate":1,"reply":"你好"}', (1, "你好")),
+        ('```json\n{"candidate":1,"reply":"你好"}\n```', (1, "你好")),
+        ('<thinking>step</thinking>\n```\n{"candidate":null,"reply":""}\n```', None),
+    ],
+)
+def test_parse_group_reply_strips_thinking_and_markdown_fence(raw, expected):
+    assert ai_tools._parse_group_reply(raw, 1) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '```json\n{"candidate":1,"reply":"你好"}\n``` extra',
+        '<think>ok</think>{"candidate":2,"reply":"你好"}',
+    ],
+)
+def test_parse_group_reply_rejects_invalid_fenced_or_thinking_output(raw):
+    with pytest.raises(ai_tools.GroupReplyOutputError):
+        ai_tools._parse_group_reply(raw, 1)

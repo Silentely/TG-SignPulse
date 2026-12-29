@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -14,8 +15,10 @@ from pathlib import Path
 from typing import Any, Literal
 from unicodedata import category, normalize
 
+import httpx
 from filelock import FileLock
 
+from tg_signer.ai_failover import AIProviderConfigError
 from tg_signer.ai_tools import (
     GroupReplyOutputError,
     ai_endpoint_fingerprint,
@@ -32,6 +35,8 @@ from tg_signer.core.gateway.runtime import (
 from tg_signer.core.kurigram_compat import managed_rpc_scope, private_rpc_scope
 from tg_signer.core.operation_receipts import ReplaySideEffectBlockedError
 from tg_signer.utils import read_positive_float_env
+
+logger = logging.getLogger(__name__)
 
 HISTORY_LIMIT = 20
 MAX_REPLY_CHARS = 200
@@ -448,6 +453,66 @@ async def _send_group_reply(
     )
 
 
+def _describe_ai_failure(exc: Exception) -> str:
+    """生成不含异常正文或群聊内容的脱敏失败原因。"""
+    err_category = getattr(exc, "category", None)
+    if (
+        isinstance(exc, (asyncio.TimeoutError, TimeoutError, httpx.TimeoutException))
+        or err_category == "timeout"
+    ):
+        return "AI 调用超时（请求超过时限，可检查网络或在系统设置调大超时时间）"
+    if isinstance(exc, GroupReplyOutputError):
+        return "AI 输出异常（模型未返回约定的 JSON 格式）"
+    if err_category == "empty_answer":
+        return "AI 输出异常（模型返回空内容，请检查模型兼容性或输出上限）"
+
+    raw_status = getattr(exc, "status_code", None)
+    if (
+        raw_status is None
+        and isinstance(exc, httpx.HTTPStatusError)
+        and exc.response is not None
+    ):
+        raw_status = exc.response.status_code
+    status = (
+        raw_status if type(raw_status) is int and 100 <= raw_status <= 599 else None
+    )
+
+    raw_codes = getattr(exc, "error_codes", ()) or ()
+    codes = tuple(code for code in raw_codes if type(code) is int)[:3]
+    cf_suffix = f"，错误码 {', '.join(str(code) for code in codes)}" if codes else ""
+
+    if status is not None:
+        if status == 400:
+            return (
+                f"AI 调用失败（HTTP 400：请求参数或模型输入不被服务端接受{cf_suffix}）"
+            )
+        if status in {401, 403}:
+            return (
+                f"AI 调用失败（HTTP {status}：API Key / Token 无效或缺少权限"
+                f"{cf_suffix}）"
+            )
+        if status == 404:
+            return f"AI 调用失败（HTTP 404：模型名称或接口地址不存在{cf_suffix}）"
+        if status == 429:
+            return f"AI 调用失败（HTTP 429：触发限流或配额已用尽{cf_suffix}）"
+        if 500 <= status < 600:
+            return f"AI 调用失败（HTTP {status}：AI 服务端异常，请稍后重试{cf_suffix}）"
+        return f"AI 调用失败（HTTP {status}{cf_suffix}）"
+
+    if err_category == "api_error":
+        return f"AI 调用失败（AI 服务端返回业务错误{cf_suffix}）"
+    if err_category == "invalid_json":
+        return "AI 调用失败（AI 服务端返回非 JSON 响应）"
+    if err_category == "network" or isinstance(exc, httpx.RequestError):
+        err_type = getattr(exc, "error_type", None)
+        if not isinstance(err_type, str) or not err_type.isidentifier():
+            err_type = type(exc).__name__
+        return f"AI 调用失败（网络连接异常：{err_type}，请检查网络或代理设置）"
+    if isinstance(exc, (AIProviderConfigError, ValueError)):
+        return "AI 调用失败（AI 端点或配置无效，请检查 Base URL、模型或内网端点设置）"
+    return f"AI 调用失败（{type(exc).__name__}）"
+
+
 async def run_ai_group_reply(
     app,
     chat_id: int,
@@ -475,12 +540,14 @@ async def run_ai_group_reply(
             ),
             timeout=timeout,
         )
-    except asyncio.TimeoutError:
-        return GroupReplyResult("failed", "AI 调用超时", candidates_count=count)
-    except GroupReplyOutputError:
-        return GroupReplyResult("failed", "AI 输出异常", candidates_count=count)
-    except Exception:
-        return GroupReplyResult("failed", "AI 调用失败", candidates_count=count)
+    except Exception as exc:
+        reason = _describe_ai_failure(exc)
+        logger.warning(
+            "AI 群聊回复调用失败 | reason=%s exc_type=%s",
+            reason,
+            type(exc).__name__,
+        )
+        return GroupReplyResult("failed", reason, candidates_count=count)
 
     if choice is None:
         return GroupReplyResult(

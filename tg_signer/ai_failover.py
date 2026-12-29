@@ -47,6 +47,10 @@ class AIProviderConfigError(ValueError):
     abort_on_config_error=False 改为继续尝试所有候选。
     """
 
+    def __init__(self, message: str = "", *, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+
 
 class AIProviderResponseError(Exception):
     """单节点瞬时故障（如 200 但响应体非 JSON）。
@@ -54,6 +58,10 @@ class AIProviderResponseError(Exception):
     不继承 ValueError，确保 dispatch_request 会降级到下一候选节点，
     而不是被当作配置异常直接中断整条容灾链。
     """
+
+    def __init__(self, message: str = "", *, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def _cloudflare_content_text(value: Any) -> str:
@@ -287,24 +295,28 @@ class AIProviderManager:
             resp = await client.post(url, headers=headers, json=req_body)
             if 300 <= resp.status_code < 400:
                 raise AIProviderConfigError(
-                    f"AI 端点返回重定向 (HTTP {resp.status_code})，已出于 SSRF 防护拒绝自动跟随"
+                    f"AI 端点返回重定向 (HTTP {resp.status_code})，已出于 SSRF 防护拒绝自动跟随",
+                    status_code=resp.status_code,
                 )
             if resp.status_code in {401, 403}:
                 raise AIProviderConfigError(
                     f"HTTP {resp.status_code} Unauthorized: "
-                    f"{sanitize_ai_error(resp.text, secrets=[provider.api_key])}"
+                    f"{sanitize_ai_error(resp.text, secrets=[provider.api_key])}",
+                    status_code=resp.status_code,
                 )
             if resp.status_code == 404:
                 raise AIProviderConfigError(
                     f"HTTP 404 Model Not Found: "
-                    f"{sanitize_ai_error(resp.text, secrets=[provider.api_key])}"
+                    f"{sanitize_ai_error(resp.text, secrets=[provider.api_key])}",
+                    status_code=resp.status_code,
                 )
             try:
                 resp.raise_for_status()
             except httpx.HTTPStatusError as exc:
                 raise AIProviderResponseError(
                     f"HTTP {resp.status_code}: "
-                    f"{sanitize_ai_error(resp.text or str(exc), secrets=[provider.api_key])}"
+                    f"{sanitize_ai_error(resp.text or str(exc), secrets=[provider.api_key])}",
+                    status_code=resp.status_code,
                 ) from exc
             try:
                 data = resp.json()
