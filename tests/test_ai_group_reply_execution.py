@@ -168,7 +168,8 @@ async def test_reply_once_with_managed_rpc(monkeypatch, signer, chat, engine):
     assert not signer.context.pulseflow_side_effect_started
     assert signer.app.send_message.await_count == 1
     log = str(signer.log.call_args_list)
-    assert "已跳过" in log
+    assert "未满 25 天" in log
+    signer.choice.assert_awaited_once()
     assert QUOTE not in log and REPLY not in log
     assert "回答中文" not in log
     assert chat.name not in log
@@ -376,3 +377,137 @@ async def test_changed_endpoint_blocks_execution_before_read(
     signer.app.get_chat.assert_not_awaited()
     signer.choice.assert_not_awaited()
     signer.app.send_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_due_notification_only_after_unsent_attempt(signer, chat, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from tg_signer.core.ai_group_reply import edit_group_reply_state
+
+    notify = AsyncMock()
+    monkeypatch.setattr(signer, "_notify_group_reply_unsent", notify)
+    await signer.sign_a_chat(chat)
+    await signer.sign_a_chat(chat)
+    notify.assert_not_awaited()
+    signer.choice.assert_awaited_once()
+    with edit_group_reply_state(signer.workdir, ACCOUNT, CHAT_ID) as state:
+        state["last_success_at"] = (
+            datetime.now(timezone.utc) - timedelta(days=26)
+        ).isoformat()
+    signer.choice.return_value = None
+    await signer.sign_a_chat(chat)
+    notify.assert_awaited_once_with(CHAT_ID, "已跳过：AI 判断没有合适话题")
+    signer.choice.side_effect = TimeoutError("private")
+    with pytest.raises(AiGroupReplyActionError):
+        await signer.wait_for(chat, AiGroupReplyAction(**CONFIG))
+    assert notify.await_count == 2
+    assert "超时" in notify.await_args.args[1]
+    assert "private" not in notify.await_args.args[1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "outcome", ["sent", "crash", "absent", "incomplete", "error", "other"]
+)
+async def test_reconcile_before_ai(signer, chat, outcome, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from tg_signer.core.ai_group_reply import edit_group_reply_state
+
+    notify = AsyncMock()
+    monkeypatch.setattr(signer, "_notify_group_reply_unsent", notify)
+    if outcome == "crash":
+        from tg_signer.core import ai_group_reply
+
+        write = ai_group_reply.write_json_atomic
+
+        def interrupt_confirmation(path, state):
+            if state["last_success_message_id"] == 45:
+                raise asyncio.CancelledError()
+            write(path, state)
+
+        signer.app.send_message.return_value = SimpleNamespace(id=45)
+        with monkeypatch.context() as patch:
+            patch.setattr(ai_group_reply, "write_json_atomic", interrupt_confirmation)
+            with pytest.raises(asyncio.CancelledError):
+                await signer.wait_for(chat, chat.actions[0])
+        saved = read_group_reply_state(signer.workdir, ACCOUNT, CHAT_ID)
+        assert saved["handled"]["44"]["status"] == "pending"
+        assert saved["last_success_message_id"] is None
+    else:
+        signer.app.send_message.side_effect = TimeoutError()
+        with pytest.raises(RuntimeError):
+            await signer.sign_a_chat(chat)
+    notify.reset_mock()
+    sent_at = datetime.now(timezone.utc) - timedelta(days=1)
+    with edit_group_reply_state(signer.workdir, ACCOUNT, CHAT_ID) as state:
+        state["handled"]["44"]["at"] = (sent_at - timedelta(seconds=2)).isoformat()
+    signer.original.date = sent_at - timedelta(hours=1)
+    original_history = signer.app.get_chat_history
+
+    async def search(chat_id, *, from_user, min_date, max_date, limit):
+        assert chat_id == CHAT_ID and from_user == "me"
+        assert min_date < sent_at < max_date
+        if outcome in ("sent", "crash"):
+            yield SimpleNamespace(
+                id=45,
+                chat=signer.original.chat,
+                outgoing=True,
+                date=sent_at,
+                reply_to_message_id=44,
+                text=REPLY,
+            )
+
+    signer.app.search_messages = search
+
+    async def history(chat_id, limit=None, *, offset_date=None):
+        if limit == 20:
+            async for item in original_history(chat_id, limit):
+                yield item
+            return
+        assert offset_date == sent_at + timedelta(seconds=298)
+        if outcome == "error":
+            raise TimeoutError(QUOTE)
+        if outcome == "incomplete":
+            return
+        if outcome == "absent":
+            for mid in range(550, 44, -1):
+                yield SimpleNamespace(
+                    id=mid,
+                    chat=signer.original.chat,
+                    date=sent_at,
+                    from_user=SimpleNamespace(is_self=False),
+                )
+        if outcome == "other":
+            yield SimpleNamespace(
+                id=45,
+                chat=signer.original.chat,
+                outgoing=True,
+                date=sent_at,
+                reply_to_message_id=44,
+                text="不同正文",
+            )
+        yield signer.original
+
+    signer.app.get_chat_history = history
+    signer.app.send_message.side_effect = None
+    signer.app.send_message.return_value = SimpleNamespace(id=551, date=sent_at)
+    await signer.wait_for(chat, chat.actions[0])
+    state = read_group_reply_state(signer.workdir, ACCOUNT, CHAT_ID)
+    if outcome == "absent":
+        assert signer.app.send_message.await_count == 2
+        assert state["last_success_message_id"] == 551
+        assert state["last_success_at"] == sent_at.isoformat()
+        notify.assert_not_awaited()
+    else:
+        signer.choice.assert_awaited_once()
+        signer.app.send_message.assert_awaited_once()
+        if outcome in ("sent", "crash"):
+            assert state["last_success_at"] == sent_at.isoformat()
+            assert state["last_success_message_id"] == 45
+            notify.assert_not_awaited()
+        else:
+            assert state["handled"]["44"]["status"] == "pending"
+            notify.assert_awaited_once()
+            assert QUOTE not in str(notify.await_args)

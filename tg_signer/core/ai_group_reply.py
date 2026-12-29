@@ -10,7 +10,7 @@ import re
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 from unicodedata import category, normalize
@@ -236,7 +236,8 @@ async def collect_candidates(
         return await _read_telegram(app, account_name, read)
     except FloodWaitActiveError:
         return GroupReplyResult("failed", "Telegram 账号正在冷却，无法读取群历史")
-    except Exception:
+    except Exception as exc:
+        logger.warning("无法读取群历史 | 异常类型=%s", type(exc).__name__)
         return GroupReplyResult("failed", "无法读取群历史")
 
 
@@ -344,6 +345,110 @@ def _record_pending(state: dict, message_id: int) -> str | None:
     return None
 
 
+def _pending_entries(state: dict) -> dict:
+    return {
+        key: entry
+        for key, entry in state["handled"].items()
+        if entry["status"] == "pending"
+    }
+
+
+async def reconcile_group_reply(
+    app, workdir: Path, account_name: str, storage_account: str, chat_id: int
+) -> tuple[dict, str | None]:
+    """只有完整覆盖待确认发送窗口的历史才可解除发送保护。"""
+    state = read_group_reply_state(workdir, storage_account, chat_id)
+    pending = _pending_entries(state)
+    if not pending:
+        return state, None
+    if len(pending) != 1:
+        return state, "存在多条待确认记录，无法安全重试"
+    key, entry = next(iter(pending.items()))
+    target = int(key)
+    started = datetime.fromisoformat(entry["at"])
+    window_start = started - timedelta(minutes=1)
+    window_end = started + timedelta(minutes=5)
+    if datetime.now(timezone.utc) < window_end:
+        return state, "上次发送仍可能在途，稍后再核对"
+
+    def matches(message):
+        if (
+            not _is_own(message)
+            or getattr(getattr(message, "chat", None), "id", None) != chat_id
+            or getattr(message, "reply_to_message_id", None) != target
+            or not getattr(message, "date", None)
+            or not window_start <= message.date.astimezone(timezone.utc) <= window_end
+        ):
+            return False
+        digest = entry.get("reply_sha256")
+        return (
+            not digest
+            or hashlib.sha256((message.text or "").encode()).hexdigest() == digest
+        )
+
+    async def search_own():
+        async for message in app.search_messages(
+            chat_id,
+            from_user="me",
+            min_date=window_start,
+            max_date=window_end,
+            limit=20,
+        ):
+            if matches(message):
+                return message
+        return None
+
+    async def inspect_history():
+        # 搜索索引可能延迟，必须用群历史确认没有发言。直接从发送窗口末尾翻页。
+        async for message in app.get_chat_history(chat_id, offset_date=window_end):
+            if getattr(
+                getattr(message, "chat", None), "id", None
+            ) != chat_id or getattr(message, "empty", False):
+                return None
+            if not message.date:
+                return None
+            posted = message.date.astimezone(timezone.utc)
+            if posted < window_start:
+                return False
+            if message.id == target:
+                if posted > started:
+                    return None
+                return False
+            if message.id < target:
+                return None
+            if getattr(message, "service", None):
+                continue
+            if not getattr(message, "from_user", None) and not _is_own(message):
+                return None
+            if _is_own(message):
+                return message if matches(message) else None
+        return None
+
+    try:
+        found = await _read_telegram(app, account_name, search_own)
+        if found is None:
+            found = await _read_telegram(app, account_name, inspect_history)
+    except Exception as exc:
+        return state, f"读取 Telegram 群历史失败：{type(exc).__name__}"
+    if found is None:
+        return (
+            state,
+            "群历史未覆盖发送时段或本人发言无法匹配，仍无法确认上次发送结果",
+        )
+
+    with edit_group_reply_state(workdir, storage_account, chat_id) as current:
+        if _pending_entries(current) != pending:
+            return current, "核对期间发送记录已变化，等待下次检查"
+        if found is False:
+            del current["handled"][key]
+        else:
+            sent_at = found.date.astimezone(timezone.utc).isoformat()
+            current["handled"][key] = {"status": "replied", "at": sent_at}
+            current["last_success_at"] = sent_at
+            current["last_success_message_id"] = found.id
+    return current, None
+
+
 async def _send_group_reply(
     app,
     chat_id: int,
@@ -382,14 +487,23 @@ async def _send_group_reply(
             "Telegram 账号正在冷却，无法复核引用消息",
             candidates_count=candidates_count,
         )
-    except Exception:
+    except Exception as exc:
         return GroupReplyResult(
-            "failed", "无法复核引用消息", candidates_count=candidates_count
+            "failed",
+            f"无法复核引用消息：{type(exc).__name__}",
+            candidates_count=candidates_count,
         )
 
     def reserve():
         with edit_group_reply_state(workdir, state_account, chat_id) as state:
-            return _record_pending(state, message_id)
+            if _pending_entries(state):
+                return "上次发送结果不明，跳过以防重复"
+            reason = _record_pending(state, message_id)
+            if not reason:
+                state["handled"][str(message_id)]["reply_sha256"] = hashlib.sha256(
+                    reply.encode()
+                ).hexdigest()
+            return reason
 
     try:
         skip = await asyncio.to_thread(reserve)
@@ -423,16 +537,21 @@ async def _send_group_reply(
             "Telegram 账号正在冷却，已记录防止重复发送",
             candidates_count=candidates_count,
         )
-    except Exception:
+    except Exception as exc:
         return GroupReplyResult(
             "failed",
-            "发送结果不明，已记录防止重复发送",
+            f"发送结果不明，已记录防止重复发送：{type(exc).__name__}",
             candidates_count=candidates_count,
         )
 
     def confirm():
         with edit_group_reply_state(workdir, state_account, chat_id) as state:
-            sent_at = datetime.now(timezone.utc).isoformat()
+            telegram_date = getattr(sent, "date", None)
+            sent_at = (
+                telegram_date.astimezone(timezone.utc)
+                if isinstance(telegram_date, datetime)
+                else datetime.now(timezone.utc)
+            ).isoformat()
             if str(message_id) in state["handled"]:
                 state["handled"][str(message_id)] = {"status": "replied", "at": sent_at}
             state["last_success_at"] = sent_at
@@ -462,6 +581,8 @@ def _describe_ai_failure(exc: Exception) -> str:
     ):
         return "AI 调用超时（请求超过时限，可检查网络或在系统设置调大超时时间）"
     if isinstance(exc, GroupReplyOutputError):
+        if exc.diagnostic:
+            return f"AI 输出异常（{exc.diagnostic}）"
         return "AI 输出异常（模型未返回约定的 JSON 格式）"
     if err_category == "empty_answer":
         return "AI 输出异常（模型返回空内容，请检查模型兼容性或输出上限）"
@@ -499,6 +620,14 @@ def _describe_ai_failure(exc: Exception) -> str:
             return f"AI 调用失败（HTTP {status}：AI 服务端异常，请稍后重试{cf_suffix}）"
         return f"AI 调用失败（HTTP {status}{cf_suffix}）"
 
+    from tg_signer.ai_failover import AIProviderResponseError
+
+    if isinstance(exc, AIProviderResponseError):
+        if isinstance(exc.__cause__, json.JSONDecodeError):
+            return "AI 调用失败（服务端返回非 JSON 响应，请检查接口路径和代理）"
+        if isinstance(exc.__cause__, httpx.RequestError):
+            return _describe_ai_failure(exc.__cause__)
+        return "AI 调用失败（响应缺少有效回复，请检查模型和接口返回格式）"
     if err_category == "api_error":
         return f"AI 调用失败（AI 服务端返回业务错误{cf_suffix}）"
     if err_category == "invalid_json":
@@ -541,7 +670,7 @@ async def run_ai_group_reply(
             timeout=timeout,
         )
     except Exception as exc:
-        reason = _describe_ai_failure(exc)
+        reason = f"{_describe_ai_failure(exc)} | 异常类型={type(exc).__name__} 候选消息数={count}"
         logger.warning(
             "AI 群聊回复调用失败 | reason=%s exc_type=%s",
             reason,

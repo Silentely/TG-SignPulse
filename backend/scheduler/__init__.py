@@ -730,7 +730,7 @@ async def _job_run_sign_task(
 
 
 async def _job_maintenance() -> None:
-    """清理过期运行记录、工件与内存状态，并检查群聊活跃提醒。"""
+    """清理过期运行记录、工件与内存状态。"""
     logger = logging.getLogger("backend.scheduler")
     try:
         from backend.services.sign_tasks import get_sign_task_service
@@ -765,47 +765,6 @@ async def _job_maintenance() -> None:
             logger.info("Maintenance: 已清理 %s 条过期持久运行记录", pruned_runs)
     except Exception as exc:
         logger.warning("Maintenance: 清理持久运行记录失败: %s", exc, exc_info=True)
-
-    await _job_group_reply_reminders()
-
-
-async def _job_group_reply_reminders() -> None:
-    """维护时段落在通知静默窗口内时，仅延后本次提醒检查。"""
-    try:
-        from backend.services.ai_group_reply_reminders import (
-            check_ai_group_reply_reminders,
-        )
-        from backend.services.config import get_config_service
-        from backend.services.push_notifications import is_in_quiet_hours
-        from backend.services.sign_tasks import get_sign_task_service
-        from backend.utils.time import utc_now
-        from backend.utils.time_window import parse_hhmm, resolve_tz
-
-        settings = await asyncio.to_thread(get_config_service().get_global_settings)
-        now = utc_now()
-        if is_in_quiet_hours(settings, now):
-            end = parse_hhmm(settings.get("telegram_bot_quiet_hours_end") or "07:00")
-            if scheduler is not None and end is not None:
-                tz = resolve_tz(settings.get("timezone"))
-                local_now = now.astimezone(tz)
-                run_at = datetime.combine(local_now.date(), end, tz)
-                if run_at <= local_now:
-                    run_at += timedelta(days=1)
-                scheduler.add_job(
-                    _job_group_reply_reminders,
-                    trigger=DateTrigger(run_date=run_at, timezone=tz),
-                    id="system-group-reply-reminders",
-                    replace_existing=True,
-                    max_instances=1,
-                )
-            return
-        sign_service = get_sign_task_service()
-        tasks = await sign_service.alist_tasks()
-        await check_ai_group_reply_reminders(sign_service.workdir, tasks, settings)
-    except Exception as exc:
-        logging.getLogger("backend.scheduler").warning(
-            "Maintenance: 群聊活跃提醒检查失败 (%s)", type(exc).__name__
-        )
 
 
 async def _job_device_keepalive() -> None:

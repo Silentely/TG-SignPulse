@@ -1456,17 +1456,74 @@ class SignerActionsMixin:
     async def _ai_group_reply(
         self, chat: SignChatV3, action: AiGroupReplyAction
     ) -> bool:
-        from tg_signer.ai_tools import AITools, OpenAIConfigManager
+        from tg_signer.core.ai_group_reply import reconcile_group_reply
+        from tg_signer.core.operation_receipts import (
+            ReplaySideEffectBlockedError,
+            UnknownOperationResult,
+            replay_mode_active,
+        )
+
+        if replay_mode_active.get():
+            raise ReplaySideEffectBlockedError("回放模式禁止执行 AI 群聊回复")
+        from datetime import datetime, timedelta, timezone
+
+        account = getattr(self, "_storage_account_id", None) or self._account
+        try:
+            state, reason = await reconcile_group_reply(
+                self.app, self.workdir, self._account, account, chat.chat_id
+            )
+            last = state["last_success_at"]
+            if reason:
+                message = f"上次发送结果待核对，已跳过：{reason}"
+                self.log(message, level="WARNING")
+                await self._notify_group_reply_unsent(chat.chat_id, message)
+                return True
+            if action.remind_after_days is not None and last is not None:
+                due = datetime.fromisoformat(last.replace("Z", "+00:00")) + timedelta(
+                    days=action.remind_after_days
+                )
+                if datetime.now(timezone.utc) < due:
+                    self.log(
+                        f"AI 群聊回复：已跳过（距上次成功发言未满 {action.remind_after_days} 天，最早回复时间 {due.isoformat()}）"
+                    )
+                    return True
+        except (
+            OSError,
+            ValueError,
+            TypeError,
+            RuntimeError,
+            AttributeError,
+            KeyError,
+        ) as exc:
+            message = f"无法核对上次发言记录：{type(exc).__name__}"
+            self.log(message, level="WARNING")
+            await self._notify_group_reply_unsent(chat.chat_id, message)
+            return True
+        try:
+            result = await self._attempt_group_reply(chat, action)
+        except (AiGroupReplyActionError, UnknownOperationResult) as exc:
+            if action.remind_after_days is not None:
+                await self._notify_group_reply_unsent(chat.chat_id, str(exc))
+            raise
+        if result.status == "skipped" and action.remind_after_days is not None:
+            await self._notify_group_reply_unsent(
+                chat.chat_id, f"已跳过：{result.reason}"
+            )
+        return True
+
+    async def _notify_group_reply_unsent(self, chat_id: int, reason: str) -> None:
+        """后端签到任务通过配置的通知渠道发送结果。"""
+
+    async def _attempt_group_reply(self, chat, action):
+        from tg_signer.ai_tools import AITools, OpenAIConfigManager, resolve_ai_endpoint
         from tg_signer.core.ai_group_reply import (
             confirmation_matches,
             run_ai_group_reply,
         )
         from tg_signer.core.kurigram_compat import managed_rpc_scope
         from tg_signer.core.operation_receipts import (
-            ReplaySideEffectBlockedError,
             UnknownOperationResult,
             mark_operation_attempted,
-            replay_mode_active,
         )
 
         send_attempted = False
@@ -1478,8 +1535,6 @@ class SignerActionsMixin:
                 return UnknownOperationResult(message)
             return AiGroupReplyActionError(message)
 
-        if replay_mode_active.get():
-            raise ReplaySideEffectBlockedError("回放模式禁止执行 AI 群聊回复")
         try:
             resolved = OpenAIConfigManager(self.workdir).resolve_reply_config()
         except Exception:
@@ -1527,6 +1582,10 @@ class SignerActionsMixin:
 
             return await self._execute_callback_write(self.app, submit)
 
+        started = time.monotonic()
+        source = "回复专用" if resolved.enabled else "全局"
+        provider, model, _ = resolve_ai_endpoint(config)
+        self.log(f"AI 群聊回复：开始 | 配置={source} 服务商={provider} 模型={model}")
         result = await run_ai_group_reply(
             self.app,
             chat.chat_id,
@@ -1538,16 +1597,19 @@ class SignerActionsMixin:
             storage_account_id=getattr(self, "_storage_account_id", None),
             send=send,
         )
+        self.log(
+            f"AI 群聊回复：结果={result.status} 候选数={result.candidates_count} 总耗时={(time.monotonic() - started) * 1000:.0f}ms"
+        )
         if result.status == "skipped":
             self.log(f"AI 群聊回复：已跳过（{result.reason}）")
-            return True
+            return result
         if result.status != "sent":
             raise failed(result.reason)
         detail = result.reason or (
             f"引用消息 {result.quote_message_id}，回复字数 {len(result.reply_text or '')}"
         )
         self.log(f"AI 群聊回复：已发送（{detail}）")
-        return True
+        return result
 
     async def wait_for(
         self,

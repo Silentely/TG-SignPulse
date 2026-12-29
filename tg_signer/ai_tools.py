@@ -956,6 +956,10 @@ def get_openai_client(
 class GroupReplyOutputError(ValueError):
     """模型未返回可用的编号和回复。"""
 
+    def __init__(self, message: str = "AI 输出异常", *, diagnostic: str = ""):
+        super().__init__(message)
+        self.diagnostic = diagnostic
+
 
 def resolve_ai_endpoint(config: Mapping[str, Any]) -> tuple[str, str, str]:
     """配置展示、外发确认和 AI 客户端共用服务商、模型及主节点解析。"""
@@ -1005,7 +1009,7 @@ _MARKDOWN_JSON_FENCE_RE = re.compile(
 
 def _parse_group_reply(content: str, count: int) -> tuple[int, str] | None:
     if not isinstance(content, str):
-        raise GroupReplyOutputError("AI 输出异常")
+        raise GroupReplyOutputError(diagnostic="返回内容不是文本")
     cleaned = strip_thinking_blocks(content)
     fence_match = _MARKDOWN_JSON_FENCE_RE.fullmatch(cleaned)
     if fence_match:
@@ -1013,9 +1017,9 @@ def _parse_group_reply(content: str, count: int) -> tuple[int, str] | None:
     try:
         value = json.loads(cleaned)
     except (ValueError, TypeError):
-        raise GroupReplyOutputError("AI 输出异常") from None
+        raise GroupReplyOutputError(diagnostic="返回内容不是有效 JSON") from None
     if not isinstance(value, dict) or "candidate" not in value:
-        raise GroupReplyOutputError("AI 输出异常")
+        raise GroupReplyOutputError(diagnostic="JSON 缺少 candidate 字段")
     index = value["candidate"]
     if index is None or index == "" or (type(index) is int and index == 0):
         return None
@@ -1026,7 +1030,7 @@ def _parse_group_reply(content: str, count: int) -> tuple[int, str] | None:
         or not isinstance(reply, str)
         or not reply.strip()
     ):
-        raise GroupReplyOutputError("AI 输出异常")
+        raise GroupReplyOutputError(diagnostic="候选编号越界或 reply 为空")
     return index, reply.strip()
 
 
@@ -3056,7 +3060,9 @@ class AITools:
                     )
                     break
                 except AIResponseTruncatedError:
-                    raise GroupReplyOutputError("AI 输出异常") from None
+                    raise GroupReplyOutputError(
+                        diagnostic="模型输出被截断，请检查输出上限"
+                    ) from None
                 except AIProviderResponseError as exc:
                     # 部分兼容网关不接受 JSON mode，仅向同一个已确认节点降级参数。
                     if stage is stages[-1] or not self._is_param_rejection_error(exc):
@@ -3064,10 +3070,12 @@ class AITools:
             try:
                 choice = result["choices"][0]
                 if choice.get("finish_reason") not in (None, "stop", "end_turn"):
-                    raise GroupReplyOutputError("AI 输出异常")
+                    raise GroupReplyOutputError(diagnostic="模型未正常结束生成")
                 content = choice["message"]["content"]
             except (KeyError, TypeError, IndexError, AttributeError):
-                raise GroupReplyOutputError("AI 输出异常") from None
+                raise GroupReplyOutputError(
+                    diagnostic="响应缺少 choices 或 message 字段"
+                ) from None
 
         return _parse_group_reply(content, len(candidates))
 

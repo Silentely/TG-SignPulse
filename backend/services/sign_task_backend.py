@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import logging
 from typing import Callable, List, Optional, Tuple
@@ -82,6 +83,35 @@ class BackendUserSigner(UserSigner):
     """
 
     use_task_config_snapshot = False
+
+    async def _notify_group_reply_unsent(self, chat_id: int, reason: str) -> None:
+        from backend.services.config import get_config_service
+        from backend.services.notification_channels import normalize_channel_ids
+        from backend.services.push_notifications import dispatch_matrix_notification
+
+        try:
+            settings = await asyncio.to_thread(get_config_service().get_global_settings)
+            config = getattr(self, "raw_task_config", None)
+            if not isinstance(config, dict):
+                config = await asyncio.to_thread(read_json_safe, self.config_file)
+            delivered = await dispatch_matrix_notification(
+                settings,
+                title="AI 群聊回复未确认发送",
+                fields=[
+                    ("账号", self._account),
+                    ("任务", self.task_name),
+                    ("群", str(chat_id)),
+                    ("原因", reason),
+                ],
+                channel_ids=normalize_channel_ids(config.get("notify_channel_ids"))
+                or None,
+            )
+            if not delivered:
+                self.log(
+                    "群聊回复通知未送达，请检查静默时段和通知渠道", level="WARNING"
+                )
+        except Exception as exc:
+            self.log(f"群聊回复通知失败：{type(exc).__name__}", level="WARNING")
 
     def load_config(self, cfg_cls=None):
         if not self.use_task_config_snapshot:
