@@ -1,26 +1,56 @@
 <script setup lang="ts">
-import { computed, inject, ref, watch } from 'vue'
+import { computed, inject, ref, useId, watch } from 'vue'
+import { TriangleAlert } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
 import { groupReplyConfigKey, groupReplyConsent, useGroupReplyConfig } from '../../composables/useGroupReplyConfig'
 import { getGroupReplyStatus, previewGroupReply } from '../../lib/api/group-reply'
-import type { TaskActionItem } from '../../lib/types'
+import { getLocalizedErrorMessage, type TaskActionItem } from '../../lib/types'
 
-const props = defineProps<{ action: TaskActionItem, account?: string, chatId?: number, threadId?: number }>()
+const props = defineProps<{
+  action: TaskActionItem
+  account?: string
+  chatId?: number
+  chatName?: string
+  threadId?: number
+  hasPrecedingMessageAction?: boolean
+  multiTargetBlocked?: boolean
+}>()
+
 const { t, locale } = useI18n()
 const { config, loading, refresh } = inject(groupReplyConfigKey, useGroupReplyConfig, true)
+const fieldId = useId()
 const busy = ref(false)
 const error = ref('')
 const preview = ref<Awaited<ReturnType<typeof previewGroupReply>>>()
 const last = ref('')
 const statusError = ref(false)
+const daysBadInput = ref(false)
+
 const consent = computed(() => groupReplyConsent(config.value, props.chatId))
 const confirmed = computed(() => !!consent.value && Object.entries(consent.value)
   .every(([key, value]) => props.action[key as keyof TaskActionItem] === value))
 // 首版不支持开启话题的群；配置了话题/主题 ID 时禁用确认与预览。
 const unsupportedTopic = computed(() => props.threadId != null && props.threadId !== 0)
+const chatDisplayLabel = computed(() => {
+  if (!props.chatId) return '—'
+  return props.chatName ? `${props.chatName} (${props.chatId})` : String(props.chatId)
+})
+const requirementLength = computed(() => props.action.replyRequirement?.length ?? 0)
+const requirementInvalid = computed(() => requirementLength.value > 500)
+const daysInvalid = computed(() => {
+  if (daysBadInput.value) return true
+  const days = props.action.remindAfterDays
+  return days != null && (!Number.isInteger(days) || days < 1 || days > 365)
+})
+const previewBadgeClass = computed(() => {
+  if (preview.value?.status === 'ready') return 'ui-badge-success'
+  if (preview.value?.status === 'skipped') return 'ui-badge-warn'
+  return 'ui-badge-error'
+})
 
 function setDays(input: HTMLInputElement) {
-  props.action.remindAfterDays = input.value === '' ? undefined : input.valueAsNumber
+  daysBadInput.value = input.validity.badInput
+  props.action.remindAfterDays = input.value === '' && !input.validity.badInput ? undefined : input.valueAsNumber
 }
 
 function toggle(enabled: boolean) {
@@ -92,7 +122,9 @@ async function generate() {
       toggle(false)
       await refresh()
       error.value = t('taskForm.groupConfirmAgain')
-    } else error.value = t('taskForm.groupError')
+    } else {
+      error.value = getLocalizedErrorMessage(e, t, t('taskForm.groupError'))
+    }
   } finally {
     if (id === revision) busy.value = false
   }
@@ -101,44 +133,197 @@ async function generate() {
 
 <template>
   <div class="grid min-w-0 gap-3 text-xs leading-relaxed break-words">
-    <p>{{ t('taskForm.groupScope') }}</p>
+    <p class="text-[var(--sp-text-muted)]">{{ t('taskForm.groupScope') }}</p>
+
+    <div
+      v-if="unsupportedTopic"
+      role="alert"
+      class="flex items-start gap-2 rounded-[var(--sp-radius)] border border-[var(--sp-warning)]/35 bg-[var(--sp-warning-soft)] px-2.5 py-2 text-[var(--sp-warning-text)]"
+    >
+      <TriangleAlert class="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>{{ t('taskForm.groupTopicUnavailable') }}</span>
+    </div>
+
+    <div
+      v-if="multiTargetBlocked"
+      role="alert"
+      class="flex items-start gap-2 rounded-[var(--sp-radius)] border border-[var(--sp-warning)]/35 bg-[var(--sp-warning-soft)] px-2.5 py-2 text-[var(--sp-warning-text)]"
+    >
+      <TriangleAlert class="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>{{ t('taskForm.groupSingleTarget') }}</span>
+    </div>
+
+    <div
+      v-if="hasPrecedingMessageAction && !unsupportedTopic"
+      role="status"
+      class="flex items-start gap-2 rounded-[var(--sp-radius)] border border-[var(--sp-warning)]/35 bg-[var(--sp-warning-soft)] px-2.5 py-2 text-[var(--sp-warning-text)]"
+    >
+      <TriangleAlert class="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>{{ t('taskForm.groupOrderWarning') }}</span>
+    </div>
+
     <label class="grid gap-1">
-      {{ t('taskForm.groupRequirement') }}
-      <textarea v-model="action.replyRequirement" maxlength="500" rows="2" class="ui-input !h-auto w-full" :placeholder="t('taskForm.groupExample')" />
+      <span class="flex items-center justify-between gap-2">
+        <span class="font-medium text-[var(--sp-text)]">{{ t('taskForm.groupRequirement') }}</span>
+        <span
+          class="font-mono text-[10px] tabular-nums"
+          :class="requirementInvalid ? 'text-[var(--sp-danger-text)]' : 'text-[var(--sp-text-muted)]'"
+        >
+          {{ requirementLength }} / 500
+        </span>
+      </span>
+      <textarea
+        v-model="action.replyRequirement"
+        maxlength="500"
+        rows="2"
+        :disabled="unsupportedTopic"
+        :aria-invalid="requirementInvalid"
+        class="ui-input !min-h-[3.75rem] !h-auto !py-1.5 !px-2 !text-xs w-full"
+        :placeholder="t('taskForm.groupExample')"
+      />
     </label>
-    <p>{{ t('taskForm.groupLast') }} · {{ sentAt }}</p>
-    <label class="flex flex-wrap items-center gap-2">
-      {{ t('taskForm.groupReminder') }}
-      <input type="number" class="ui-input !w-24" min="1" max="365" :value="action.remindAfterDays"
-        @input="setDays($event.target as HTMLInputElement)">
-      {{ t('taskForm.groupDays') }}
-    </label>
-    <p v-if="unsupportedTopic" class="text-[var(--sp-warning-text)]" role="alert">{{ t('taskForm.groupTopicUnavailable') }}</p>
-    <template v-else>
-      <p v-if="loading">{{ t('taskForm.groupLoading') }}</p>
-      <button v-else-if="!config" type="button" class="ui-btn-secondary" @click="refresh">{{ t('taskForm.groupRetry') }}</button>
-      <RouterLink v-else-if="!config.has_config || config.api_key_decrypt_failed" class="underline" :to="{ name: 'settings', query: { section: 'ai' } }">
-        {{ t('taskForm.groupSettings') }}
-      </RouterLink>
-      <label v-else class="flex items-start gap-2 rounded-lg border border-[var(--sp-border)] p-2">
-        <input type="checkbox" class="ui-checkbox mt-1 shrink-0" :disabled="!consent" :checked="confirmed" @change="toggle(($event.target as HTMLInputElement).checked)">
-        <span class="min-w-0 break-all">{{ t('taskForm.groupConsent', { provider: config.provider, model: config.model, chat: chatId || '—' }) }}</span>
+
+    <p class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--sp-text-muted)]">
+      <span>{{ t('taskForm.groupLast') }}</span>
+      <span aria-hidden="true">·</span>
+      <span
+        class="font-mono tabular-nums"
+        :class="statusError ? 'text-[var(--sp-danger-text)]' : 'text-[var(--sp-text-secondary)]'"
+      >
+        {{ sentAt }}
+      </span>
+    </p>
+
+    <div class="grid gap-1">
+      <label class="flex flex-wrap items-center gap-2 text-[var(--sp-text-secondary)]">
+        <span>{{ t('taskForm.groupReminder') }}</span>
+        <input
+          type="number"
+          min="1"
+          max="365"
+          step="1"
+          :value="action.remindAfterDays ?? ''"
+          :disabled="unsupportedTopic"
+          :aria-invalid="daysInvalid"
+          :aria-describedby="daysInvalid ? `${fieldId}-days-error` : undefined"
+          class="ui-input !h-8 !w-20 !px-2 !text-xs font-mono tabular-nums"
+          @input="setDays($event.target as HTMLInputElement)"
+        />
+        <span>{{ t('taskForm.groupDays') }}</span>
       </label>
-      <div class="flex flex-wrap items-center gap-2">
-        <button type="button" class="ui-btn-secondary" :disabled="!confirmed || !account || busy" @click="generate">
-          {{ t(busy ? 'taskForm.groupLoading' : 'taskForm.groupPreview') }}
-        </button>
-        <span>{{ t(confirmed && account ? 'taskForm.groupNoSend' : 'taskForm.groupConfirmAgain') }}</span>
+      <p v-if="daysInvalid" :id="`${fieldId}-days-error`" role="alert" class="text-[11px] text-[var(--sp-danger-text)]">
+        {{ t('taskForm.groupDaysInvalid') }}
+      </p>
+    </div>
+
+    <template v-if="!unsupportedTopic">
+      <div
+        v-if="loading"
+        class="flex items-center gap-2 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface)] px-2.5 py-2 text-[var(--sp-text-muted)]"
+      >
+        <span class="ui-spinner !w-3.5 !h-3.5 !border-2" aria-hidden="true" />
+        <span>{{ t('taskForm.groupLoading') }}</span>
       </div>
-    </template>
-    <div aria-live="polite" class="min-w-0 whitespace-pre-wrap break-words">
-      <p v-if="error" role="alert">{{ error }}</p>
-      <template v-if="preview">
-        <strong>{{ t('taskForm.groupResult', { count: preview.candidates_count }) }} · {{ t(`taskForm.group_${preview.status}`) }}</strong>
-        <p>{{ preview.reason }}</p>
-        <blockquote v-if="preview.quote_message_id || preview.quote_text" class="my-2 border-l-2 pl-2">#{{ preview.quote_message_id }} {{ preview.quote_text }}</blockquote>
-        <p>{{ preview.reply_text }}</p>
+
+      <div v-else-if="!config" class="ui-alert-error flex flex-wrap items-center justify-between gap-2" role="alert">
+        <span>{{ t('taskForm.groupConfigLoadFailed') }}</span>
+        <button type="button" class="ui-btn-secondary !px-2.5 !py-1 !text-xs cursor-pointer shrink-0" @click="refresh">
+          {{ t('taskForm.groupRetry') }}
+        </button>
+      </div>
+
+      <div
+        v-else-if="!config.has_config || config.api_key_decrypt_failed"
+        class="space-y-2 rounded-[var(--sp-radius)] border border-[var(--sp-warning)]/35 bg-[var(--sp-warning-soft)] px-2.5 py-2 text-[var(--sp-warning-text)]"
+      >
+        <div class="flex items-start gap-2">
+          <TriangleAlert class="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{{ t(config.api_key_decrypt_failed ? 'taskForm.groupKeyDecryptFailed' : 'taskForm.groupAiUnconfigured') }}</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-3 pl-5">
+          <RouterLink
+            class="font-medium text-[var(--sp-accent-text)] hover:underline"
+            :to="{ name: 'settings', query: { section: 'ai' } }"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {{ t('taskForm.groupSettings') }}
+          </RouterLink>
+          <button type="button" class="text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)] hover:underline cursor-pointer" @click="refresh">
+            {{ t('taskForm.groupRetry') }}
+          </button>
+        </div>
+      </div>
+
+      <template v-else>
+        <div class="space-y-1">
+          <label
+            class="flex items-start gap-2 rounded-[var(--sp-radius)] border p-2.5 transition-colors"
+            :class="!consent
+              ? 'border-[var(--sp-border)] bg-[var(--sp-surface)] opacity-75 cursor-not-allowed'
+              : confirmed
+                ? 'border-[var(--sp-accent)]/45 bg-[var(--sp-accent-soft)]/50 cursor-pointer'
+                : 'border-[var(--sp-border)] bg-[var(--sp-surface)] hover:border-[var(--sp-border-strong)] cursor-pointer'"
+          >
+            <input
+              type="checkbox"
+              class="ui-checkbox mt-0.5 shrink-0"
+              :disabled="!consent"
+              :checked="confirmed"
+              @change="toggle(($event.target as HTMLInputElement).checked)"
+            />
+            <span class="min-w-0 break-words text-[var(--sp-text-secondary)]">
+              {{ t('taskForm.groupConsent', { provider: config.provider, model: config.model, chat: chatDisplayLabel }) }}
+            </span>
+          </label>
+          <p v-if="!chatId" class="text-[11px] text-[var(--sp-text-muted)]">
+            {{ t('taskForm.groupSelectTargetFirst') }}
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            class="ui-btn-secondary !px-3 !py-1.5 !text-xs inline-flex items-center gap-1.5 cursor-pointer"
+            :disabled="!confirmed || !account || busy"
+            @click="generate"
+          >
+            <span v-if="busy" class="ui-spinner !w-3.5 !h-3.5 !border-2" aria-hidden="true" />
+            <span>{{ t(busy ? 'taskForm.groupLoading' : 'taskForm.groupPreview') }}</span>
+          </button>
+          <span class="text-[11px] text-[var(--sp-text-muted)]">
+            {{ t(confirmed && account ? 'taskForm.groupNoSend' : 'taskForm.groupConfirmAgain') }}
+          </span>
+        </div>
       </template>
+    </template>
+
+    <div aria-live="polite" class="min-w-0 break-words space-y-2">
+      <div v-if="error" role="alert" class="ui-alert-error whitespace-pre-wrap">{{ error }}</div>
+      <div
+        v-if="preview"
+        class="rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface)] p-3 space-y-2"
+      >
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="ui-badge" :class="previewBadgeClass">{{ t(`taskForm.group_${preview.status}`) }}</span>
+          <span class="font-mono text-[11px] tabular-nums text-[var(--sp-text-muted)]">
+            {{ t('taskForm.groupResult', { count: preview.candidates_count }) }}
+          </span>
+        </div>
+        <p v-if="preview.reason" class="text-[var(--sp-text-secondary)] whitespace-pre-wrap">{{ preview.reason }}</p>
+        <blockquote
+          v-if="preview.quote_message_id || preview.quote_text"
+          class="border-l-2 border-[var(--sp-accent)] bg-[var(--sp-surface-subtle)] px-2.5 py-1.5 rounded-r-[var(--sp-radius-sm)] text-[var(--sp-text-secondary)] whitespace-pre-wrap"
+        >
+          #{{ preview.quote_message_id }} {{ preview.quote_text }}
+        </blockquote>
+        <div v-if="preview.reply_text" class="space-y-1 border-t border-[var(--sp-border-subtle)] pt-2">
+          <span class="text-[10px] font-medium uppercase tracking-wider text-[var(--sp-text-muted)]">
+            {{ t('taskForm.groupPreviewReplyLabel') }}
+          </span>
+          <p class="text-[var(--sp-text)] whitespace-pre-wrap">{{ preview.reply_text }}</p>
+        </div>
+      </div>
     </div>
   </div>
 </template>

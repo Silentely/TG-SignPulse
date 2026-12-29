@@ -15,7 +15,9 @@ const props = withDefaults(
   defineProps<{
     account?: string
     chatId?: number
+    chatName?: string
     threadId?: number
+    multiTargetBlocked?: boolean
     actions: TaskActionItem[]
     /** 步骤编号展示：listen 为 04，定时为 03 */
     stepNum: string
@@ -98,6 +100,13 @@ const onDragLeave = () => {
   dragOverIdx.value = null
 }
 
+const MESSAGE_SENDING_ACTIONS = new Set([
+  'send_text', 'send_dice', 'vision_send', 'calc_send', 'poetry_reply', 'bot_cmd',
+])
+
+const hasPrecedingMessageAction = (idx: number) =>
+  props.actions.slice(0, idx).some((item) => MESSAGE_SENDING_ACTIONS.has(item.type))
+
 const onDrop = (targetIdx: number) => {
   if (draggedIdx.value !== null && draggedIdx.value !== targetIdx) {
     emit('reorder', draggedIdx.value, targetIdx)
@@ -121,7 +130,10 @@ const onDrop = (targetIdx: number) => {
         :action="action"
         :account="account"
         :chat-id="chatId"
+        :chat-name="chatName"
         :thread-id="threadId"
+        :multi-target-blocked="multiTargetBlocked"
+        :has-preceding-message-action="action.type === 'ai_group_reply' && hasPrecedingMessageAction(idx)"
         :index="idx"
         :total="actions.length"
         :allow-custom-plugin="props.allowCustomPlugin"

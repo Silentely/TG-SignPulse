@@ -49,7 +49,7 @@ describe('字典选择器', () => {
     expect(wrapper.findAll('span').map(tag => tag.text())).toEqual([
       'chat · 随机', 'chat · 随机', 'gone · 轮询 · 已删除，请重新选择',
     ])
-    expect(wrapper.get('.text-red-500').text()).toContain('gone')
+    expect(wrapper.get('.ui-badge-error').text()).toContain('gone')
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
     wrapper.unmount()
   })
@@ -59,7 +59,7 @@ describe('字典选择器', () => {
     const wrapper = render('{dict:checkin:round_robin}')
     await flushPromises()
     expect(wrapper.get('span').text()).toBe('checkin · 轮询')
-    expect(wrapper.find('.text-red-500').exists()).toBe(false)
+    expect(wrapper.find('.ui-badge-error').exists()).toBe(false)
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
     wrapper.unmount()
   })
@@ -84,12 +84,51 @@ describe('字典选择器', () => {
     }
   })
 
-  it('空列表提供创建入口', async () => {
+  it('空列表提供创建入口且可直接选择内置预设', async () => {
     vi.mocked(listDataDicts).mockResolvedValue([])
     const wrapper = render()
     await wrapper.get('button').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('前往设置创建字典')
+    expect(wrapper.text()).toContain('内置预设（免配置可用）')
+    await wrapper.get('input[value=checkin]').setValue()
+    await wrapper.get('.ui-btn-primary').trigger('click')
+    expect(wrapper.emitted('update:modelValue')).toEqual([['{dict:checkin}']])
+    wrapper.unmount()
+  })
+
+  it('无备注字典不显示多余中点，全空态隐藏插入按钮', async () => {
+    vi.mocked(listDataDicts).mockResolvedValue([{ name: 'plain_dict', count: 3 }])
+    vi.mocked(listBuiltinDataDicts).mockResolvedValue([])
+    let wrapper = render()
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role=dialog]').text()).toContain('plain_dict')
+    expect(wrapper.get('[role=dialog]').text()).not.toContain('plain_dict ·')
+    wrapper.unmount()
+
+    vi.mocked(listDataDicts).mockResolvedValue([])
+    vi.mocked(listBuiltinDataDicts).mockResolvedValue([])
+    wrapper = render()
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role=dialog]').text()).toContain('暂无自定义字典')
+    expect(wrapper.get('[role=dialog] a').attributes('target')).toBe('_blank')
+    expect(wrapper.find('[role=dialog] button.ui-btn-primary').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('加载失败时展示错误提示并支持重试恢复', async () => {
+    vi.mocked(listDataDicts).mockRejectedValueOnce(new Error('network'))
+    const wrapper = render()
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role=alert]').text()).toContain('无法加载字典，请重试')
+    const retryBtn = wrapper.findAll('[role=dialog] button').find(btn => btn.text() === '重试')!
+    await retryBtn.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role=alert]').exists()).toBe(false)
+    expect(wrapper.get('[role=dialog]').text()).toContain('chat')
     wrapper.unmount()
   })
 })

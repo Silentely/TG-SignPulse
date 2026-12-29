@@ -212,4 +212,64 @@ describe('AI_GROUP_REPLY', () => {
     await flushPromises()
     expect(action.remindAfterDays).toBe(25)
   })
+
+  it.each([
+    [{ has_config: false }, 'groupAiUnconfigured'],
+    [{ has_config: true, api_key_decrypt_failed: true }, 'groupKeyDecryptFailed'],
+  ] as const)('hides preview button and differentiates unavailable AI state %o', async (aiState, key) => {
+    vi.mocked(request).mockReset().mockResolvedValueOnce({}).mockResolvedValueOnce(aiState)
+    const { wrapper } = render(false)
+    await flushPromises()
+    expect(wrapper.text()).toContain(i18n.global.t(`taskForm.${key}`))
+    expect(wrapper.findAll('button').some(btn => btn.text().includes(i18n.global.t('taskForm.groupPreview')))).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('validates reminder days inline and shows order/multi-target warnings', async () => {
+    const action = reactive(parseActions([{ action: 12, ...params }])[0])
+    const wrapper = mount(TaskGroupReplyConfig, {
+      props: {
+        action, account: 'alice', chatId: -42, chatName: 'Tech Group',
+        hasPrecedingMessageAction: true, multiTargetBlocked: true,
+      },
+      global: { plugins: [i18n], stubs: { RouterLink: true } },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Tech Group (-42)')
+    expect(wrapper.text()).toContain(i18n.global.t('taskForm.groupOrderWarning'))
+    expect(wrapper.text()).toContain(i18n.global.t('taskForm.groupSingleTarget'))
+    const daysInput = wrapper.get('input[type="number"]')
+    await daysInput.setValue('0')
+    expect(daysInput.attributes('aria-invalid')).toBe('true')
+    expect(wrapper.text()).toContain(i18n.global.t('taskForm.groupDaysInvalid'))
+    await daysInput.setValue('15')
+    expect(daysInput.attributes('aria-invalid')).toBe('false')
+    wrapper.unmount()
+  })
+
+  it('groups AI group reply under AI Reply and hides macros and reply rules in advanced drawer', async () => {
+    const action = reactive({ id: 103, type: 'ai_group_reply', value: '', aiPrompt: '' } as TaskActionItem)
+    const wrapper = mount(TaskActionStepCard, {
+      props: {
+        action, index: 0, total: 1, allowCustomPlugin: true,
+        availablePlugins: [], pluginInfo: null, isDragged: false, isDragOver: false,
+      },
+      global: { plugins: [i18n], stubs: { CustomSelect: true, TaskGroupReplyConfig: true } },
+    })
+    const opts = wrapper.getComponent(CustomSelect).props('options') as Array<{ value: string; group?: boolean; indent?: boolean }>
+    const groupIdx = opts.findIndex(o => o.value === '_ai_reply')
+    const replyIdx = opts.findIndex(o => o.value === 'ai_group_reply')
+    const poetryIdx = opts.findIndex(o => o.value === 'poetry_reply')
+    expect(groupIdx).toBeGreaterThan(-1)
+    expect(opts[groupIdx].group).toBe(true)
+    expect(replyIdx).toBe(groupIdx + 1)
+    expect(opts[replyIdx].indent).toBe(true)
+    expect(poetryIdx).toBe(replyIdx + 1)
+    expect(opts[poetryIdx].indent).toBe(true)
+
+    await wrapper.findAll('button').find(btn => btn.attributes('title')?.includes('高级'))!.trigger('click')
+    expect(wrapper.text()).not.toContain('{{ date }}')
+    expect(wrapper.text()).not.toContain(i18n.global.t('taskForm.waitForReply'))
+    wrapper.unmount()
+  })
 })

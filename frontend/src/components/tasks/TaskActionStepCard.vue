@@ -26,7 +26,10 @@ const props = withDefaults(defineProps<{
   action: TaskActionItem
   account?: string
   chatId?: number
+  chatName?: string
   threadId?: number
+  hasPrecedingMessageAction?: boolean
+  multiTargetBlocked?: boolean
   index: number
   total: number
   allowCustomPlugin: boolean
@@ -66,13 +69,14 @@ const actionTypeOptions = computed(() => [
   { label: t('taskForm.joinChat'), value: 'join_chat', disabled: props.allowJoinChat === false },
   { label: t('taskForm.botCmd'), value: 'bot_cmd', disabled: props.debugMode },
   { label: t('taskForm.delay'), value: 'delay' },
-  { label: t('taskForm.aiVision'), value: '_ai_vision', disabled: true },
+  { label: t('taskForm.aiVision'), value: '_ai_vision', group: true, disabled: true },
   { label: t('taskForm.visionSend'), value: 'vision_send', indent: true },
   { label: t('taskForm.visionClick'), value: 'vision_click', indent: true },
-  { label: t('taskForm.aiCalc'), value: '_ai_calc', disabled: true },
+  { label: t('taskForm.aiCalc'), value: '_ai_calc', group: true, disabled: true },
   { label: t('taskForm.calcSend'), value: 'calc_send', indent: true },
   { label: t('taskForm.calcClick'), value: 'calc_click', indent: true },
-  ...(props.allowAiGroupReply ? [{ label: t('taskForm.groupReply'), value: 'ai_group_reply', disabled: props.debugMode }] : []),
+  { label: t('taskForm.aiReply'), value: '_ai_reply', group: true, disabled: true },
+  ...(props.allowAiGroupReply ? [{ label: t('taskForm.groupReply'), value: 'ai_group_reply', indent: true, disabled: props.debugMode }] : []),
   { label: t('taskForm.poetryReply'), value: 'poetry_reply', indent: true },
   { label: t('taskForm.customPlugin'), value: 'custom_plugin', disabled: props.allowCustomPlugin === false },
 ])
@@ -173,6 +177,10 @@ const insertMacro = (macro: string) => {
   }
 }
 
+const supportsMacroInsert = computed(() =>
+  ['send_text', 'click_text_button', 'join_chat', 'vision_send', 'vision_click', 'calc_send', 'calc_click', 'poetry_reply'].includes(props.action.type),
+)
+
 const hasActiveAdvancedOptions = computed(() =>
   expandedAdvanced.value ||
   Boolean(props.action.continue_on_error) ||
@@ -209,10 +217,18 @@ const hasActiveAdvancedOptions = computed(() =>
       </div>
 
       <!-- 动作类型下拉 -->
-      <div class="shrink-0 w-[120px] sm:w-[140px] pt-0.5">
+      <div
+        class="shrink-0 pt-0.5"
+        :class="['join_chat', 'ai_group_reply'].includes(action.type)
+          ? 'w-[148px] sm:w-[184px]'
+          : (debugMode || action.type === 'send_text')
+            ? 'w-[148px] sm:w-[152px]'
+            : 'w-[132px] sm:w-[152px]'"
+      >
         <CustomSelect
           :model-value="action.type"
           :options="actionTypeOptions"
+          :min-dropdown-width="200"
           className="w-full"
           @update:model-value="selectActionType"
         />
@@ -221,12 +237,21 @@ const hasActiveAdvancedOptions = computed(() =>
       <!-- 动作具体输入/配置区 -->
       <div
         class="flex-1 min-w-0"
-        :class="{ 'order-last basis-full': ['join_chat', 'ai_group_reply'].includes(action.type), 'order-last basis-full sm:order-none sm:basis-auto': (debugMode || action.type === 'send_text') && action.type !== 'join_chat' }"
+        :class="{ 'order-last basis-full': ['join_chat', 'ai_group_reply'].includes(action.type), 'order-last basis-full sm:order-none sm:basis-0': (debugMode || action.type === 'send_text') && !['join_chat', 'ai_group_reply'].includes(action.type) }"
       >
         <!-- 1. 发送文本 -->
         <TaskDictTextInput v-if="action.type === 'send_text'" v-model="action.value" />
 
-        <TaskGroupReplyConfig v-else-if="action.type === 'ai_group_reply'" :action="action" :account="account" :chat-id="chatId" :thread-id="threadId" />
+        <TaskGroupReplyConfig
+          v-else-if="action.type === 'ai_group_reply'"
+          :action="action"
+          :account="account"
+          :chat-id="chatId"
+          :chat-name="chatName"
+          :thread-id="threadId"
+          :has-preceding-message-action="hasPrecedingMessageAction"
+          :multi-target-blocked="multiTargetBlocked"
+        />
 
         <!-- 2. 点击按钮 -->
         <div v-else-if="action.type === 'click_text_button'" class="flex flex-col gap-1 w-full">
@@ -348,7 +373,13 @@ const hasActiveAdvancedOptions = computed(() =>
       </div>
 
       <!-- 操作按钮：高级设置/上移/下移/删除 -->
-      <div class="flex items-center gap-0.5 shrink-0 pt-0.5" :class="{ 'ml-auto': ['join_chat', 'ai_group_reply'].includes(action.type) }">
+      <div
+        class="flex items-center gap-0.5 shrink-0 pt-0.5"
+        :class="{
+          'ml-auto': ['join_chat', 'ai_group_reply'].includes(action.type),
+          'ml-auto sm:ml-0': (debugMode || action.type === 'send_text') && !['join_chat', 'ai_group_reply'].includes(action.type),
+        }"
+      >
         <button
           v-if="action.type !== 'delay'"
           type="button"
@@ -494,10 +525,10 @@ const hasActiveAdvancedOptions = computed(() =>
       </div>
 
       <!-- 等待机器人回复确认 -->
-      <TaskActionReplyRules :action="action" />
+      <TaskActionReplyRules v-if="action.type !== 'ai_group_reply'" :action="action" />
 
       <!-- 宏变量快速填入 -->
-      <div v-if="!activeJoinReply(action) && !action.debugButtonSource" class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--sp-border)]">
+      <div v-if="supportsMacroInsert && !activeJoinReply(action) && !action.debugButtonSource" class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--sp-border)]">
         <span class="text-[11px] text-[var(--sp-text-muted)] flex items-center gap-1">
           <Sparkles class="w-3 h-3 text-[var(--sp-warning)]" />
           {{ t('taskForm.macroHelper') }}:

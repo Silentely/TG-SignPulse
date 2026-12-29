@@ -6,10 +6,11 @@ import { useI18n } from '../composables/useI18n'
 const props = defineProps<{
   id?: string
   modelValue: string | number
-  options: { label: string, value: string | number, disabled?: boolean, indent?: boolean }[]
+  options: { label: string, value: string | number, disabled?: boolean, group?: boolean, indent?: boolean }[]
   placeholder?: string
   disabled?: boolean
   className?: string
+  minDropdownWidth?: number
   /** 无障碍标签 */
   ariaLabel?: string
 }>()
@@ -23,7 +24,7 @@ const activeIndex = ref(-1)
 const dropdownStyle = ref<Record<string, string>>({})
 
 const selectableOptions = computed(() =>
-  props.options.filter((o) => !o.disabled)
+  props.options.filter((o) => !o.disabled && !o.group)
 )
 
 // listbox 关联 id：触发按钮焦点不动、方向键漫游时，
@@ -71,21 +72,23 @@ const updateDropdownPosition = () => {
   const dropdownH = 240
   const spaceBelow = window.innerHeight - rect.bottom
   const spaceAbove = rect.top
+  const width = Math.min(Math.max(rect.width, props.minDropdownWidth ?? 120), Math.max(120, window.innerWidth - 16))
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
 
   if (spaceBelow < dropdownH && spaceAbove > spaceBelow) {
     dropdownStyle.value = {
       position: 'fixed',
-      left: rect.left + 'px',
+      left: left + 'px',
       bottom: window.innerHeight - rect.top + 4 + 'px',
-      width: Math.max(rect.width, 120) + 'px',
+      width: width + 'px',
       zIndex: '180',
     }
   } else {
     dropdownStyle.value = {
       position: 'fixed',
-      left: rect.left + 'px',
+      left: left + 'px',
       top: rect.bottom + 4 + 'px',
-      width: Math.max(rect.width, 120) + 'px',
+      width: width + 'px',
       zIndex: '180',
     }
   }
@@ -207,19 +210,20 @@ const hasValue = computed(() => {
             type="button"
             role="option"
             :aria-selected="modelValue === opt.value"
-            :disabled="opt.disabled"
+            :disabled="opt.disabled || opt.group"
+            :title="opt.label"
             class="ui-dropdown-item"
             :class="[
-              opt.disabled ? 'ui-dropdown-group' : '',
-              modelValue === opt.value && !opt.disabled ? 'ui-dropdown-item-active' : '',
-              !opt.disabled && selectableOptions[activeIndex]?.value === opt.value ? 'ui-dropdown-item-focus' : '',
+              opt.group ? 'ui-dropdown-group' : opt.disabled ? 'opacity-45 cursor-not-allowed' : '',
+              modelValue === opt.value && !opt.disabled && !opt.group ? 'ui-dropdown-item-active' : '',
+              !opt.disabled && !opt.group && selectableOptions[activeIndex]?.value === opt.value ? 'ui-dropdown-item-focus' : '',
               opt.indent ? '!pl-6' : '',
             ]"
             @mousedown.prevent
-            @click="!opt.disabled && select(opt.value)"
+            @click="!opt.disabled && !opt.group && select(opt.value)"
           >
             <span class="truncate">{{ opt.label }}</span>
-            <Check v-if="modelValue === opt.value && !opt.disabled" class="w-3.5 h-3.5 shrink-0 text-[var(--sp-accent)]" />
+            <Check v-if="modelValue === opt.value && !opt.disabled && !opt.group" class="w-3.5 h-3.5 shrink-0 text-[var(--sp-accent)]" />
           </button>
           <div v-if="!options.length" class="px-3 py-2.5 text-xs text-[var(--sp-text-muted)] text-center">{{ t('common.noOptions') }}</div>
         </div>

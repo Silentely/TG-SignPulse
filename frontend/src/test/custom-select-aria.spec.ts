@@ -108,4 +108,31 @@ describe('Select aria-activedescendant', () => {
     expect(wrapper.emitted('update:modelValue')).toEqual([[['b']]])
     wrapper.unmount()
   })
+
+  it('CustomSelect 区分分组头与普通禁用项并阻止选中', async () => {
+    const wrapper = mount(CustomSelect, {
+      props: {
+        modelValue: 'a',
+        options: [
+          { label: '分组标题', value: '_group', group: true, disabled: true },
+          { label: '甲', value: 'a' },
+          { label: '不可选项', value: 'disabled_item', disabled: true },
+        ],
+      },
+      attachTo: document.body,
+    })
+    await wrapper.find('button.ui-select-trigger').trigger('click')
+    const opts = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+    expect(opts[0].classList.contains('ui-dropdown-group')).toBe(true)
+    expect(opts[0].disabled).toBe(true)
+    expect(opts[2].classList.contains('ui-dropdown-group')).toBe(false)
+    expect(opts[2].classList.contains('opacity-45')).toBe(true)
+    expect(opts[2].disabled).toBe(true)
+
+    opts[0].click()
+    opts[2].click()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    wrapper.unmount()
+  })
 })

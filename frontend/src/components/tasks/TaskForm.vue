@@ -514,6 +514,9 @@ const buildUpdatePatch = (): UpdateSignTaskRequest => {
 }
 const groupReplyConfig = useGroupReplyConfig()
 provide(groupReplyConfigKey, groupReplyConfig)
+const groupReplyMultiTargetBlocked = computed(
+  () => !editingExisting.value && targetChats.value.filter(({ chatId }) => Number.isFinite(chatId) && chatId !== 0).length > 1,
+)
 
 const validationSection = ref('task-section-basic')
 const validateForSubmit = (): boolean => {
@@ -699,7 +702,9 @@ onMounted(() => { loadAccounts() })
         v-model:actions="actions"
         :account="selectedAccount"
         :chat-id="activeChat?.chatId"
+        :chat-name="activeChat?.chatName"
         :thread-id="activeChat?.messageThreadId ? Number(activeChat.messageThreadId) : undefined"
+        :multi-target-blocked="groupReplyMultiTargetBlocked"
         :schedule-mode="scheduleMode"
         :editing-existing="editingExisting"
         :can-edit-target-flow="canEditTargetFlow"

@@ -187,9 +187,11 @@ import { useI18n } from '../../composables/useI18n'
 import { nextActionId } from '../../lib/task-form-utils'
 
 defineProps<{
-    account?: string
-    chatId?: number
-    threadId?: number
+  account?: string
+  chatId?: number
+  chatName?: string
+  threadId?: number
+  multiTargetBlocked?: boolean
   scheduleMode: 'scheduled' | 'listen'
   editingExisting: boolean
   canEditTargetFlow: boolean
@@ -274,7 +276,9 @@ const reorderAction = (from: number, to: number) => {
     :actions="actions"
     :account="account"
     :chat-id="chatId"
+    :chat-name="chatName"
     :thread-id="threadId"
+    :multi-target-blocked="multiTargetBlocked"
     :step-num="scheduleMode === 'listen' ? '04' : '03'"
     :allow-custom-plugin="true"
     :allow-join-chat="scheduleMode !== 'listen'"
