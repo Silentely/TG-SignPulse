@@ -90,8 +90,10 @@ describe('motion components', () => {
       props: { value: 92, suffix: '%' },
     })
     expect(wrapper.text()).toBe('92%')
+    expect(wrapper.attributes('aria-label')).toBe('92%')
     await wrapper.setProps({ value: 5, prefix: '#', suffix: '/10' })
     expect(wrapper.text()).toBe('#5/10')
+    expect(wrapper.attributes('aria-label')).toBe('#5/10')
   })
 
   it('MotionCopyButton transitions to copied state, resets, and cleans timer on unmount', async () => {

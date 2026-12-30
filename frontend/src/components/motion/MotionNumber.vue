@@ -49,7 +49,7 @@ const scaledTimings = computed(() => {
   }
 })
 
-const formattedFallback = computed(() => {
+const formattedValue = computed(() => {
   const safeVal = Number.isFinite(props.value) ? props.value : 0
   let numStr: string
   try {
@@ -65,6 +65,8 @@ const formattedFallback = computed(() => {
   <NumberFlow
     v-if="canAnimate"
     class="sp-tabular inline-block align-baseline"
+    role="img"
+    :aria-label="formattedValue"
     :value="Number.isFinite(value) ? value : 0"
     :format="format"
     :locales="locales"
@@ -75,5 +77,7 @@ const formattedFallback = computed(() => {
     :spin-timing="scaledTimings.spinTiming"
     :opacity-timing="scaledTimings.opacityTiming"
   />
-  <span v-else class="sp-tabular inline-block align-baseline">{{ formattedFallback }}</span>
+  <span v-else class="sp-tabular inline-block align-baseline" role="img" :aria-label="formattedValue">
+    {{ formattedValue }}
+  </span>
 </template>

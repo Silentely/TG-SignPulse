@@ -3,6 +3,9 @@ import { test, expect, loginViaUI } from './fixtures';
 test.describe('SSE Real-time Event Stream & Dashboard Live Updates', () => {
 
   test.beforeEach(async ({ page }) => {
+    // Each live counter starts with an empty history.
+    await page.route('**/api/accounts/logs/recent?**', (route) => route.fulfill({ json: [] }));
+
     // Intercept ticket issuance to ensure instant ticket resolution
     await page.route('**/api/events/ticket', async (route) => {
       await route.fulfill({
@@ -98,13 +101,7 @@ test.describe('SSE Real-time Event Stream & Dashboard Live Updates', () => {
     });
 
     const successStatCard = page.locator('button.sp-telemetry-cell').filter({ hasText: /(近期成功|Recent Success)/i });
-    const successStatValue = successStatCard.locator('span.sp-tabular');
-    await expect(successStatValue).toBeVisible();
-
-    // Read baseline count (e.g. 0)
-    await expect(successStatValue).not.toHaveText('...');
-    const initialText = await successStatValue.innerText();
-    const initialSuccess = parseInt(initialText, 10) || 0;
+    await expect(successStatCard.getByRole('img', { name: '0', exact: true })).toBeVisible();
 
     const testAccount = 'sse_auto_bot';
     const testTask = 'channel_daily_checkin';
@@ -131,7 +128,7 @@ test.describe('SSE Real-time Event Stream & Dashboard Live Updates', () => {
     });
 
     await test.step('Verify success KPI stat counter increments by +1 in real time', async () => {
-      await expect(successStatValue).toHaveText(String(initialSuccess + 1));
+      await expect(successStatCard.getByRole('img', { name: '1', exact: true })).toBeVisible();
     });
   });
 
@@ -141,12 +138,7 @@ test.describe('SSE Real-time Event Stream & Dashboard Live Updates', () => {
     });
 
     const failureStatCard = page.locator('button.sp-telemetry-cell').filter({ hasText: /(近期失败|Recent Failure)/i });
-    const failureStatValue = failureStatCard.locator('span.sp-tabular');
-    await expect(failureStatValue).toBeVisible();
-
-    await expect(failureStatValue).not.toHaveText('...');
-    const initialText = await failureStatValue.innerText();
-    const initialFailure = parseInt(initialText, 10) || 0;
+    await expect(failureStatCard.getByRole('img', { name: '0', exact: true })).toBeVisible();
 
     const testFailAccount = 'sse_fail_bot';
     const testFailTask = 'channel_boost_task';
@@ -173,7 +165,7 @@ test.describe('SSE Real-time Event Stream & Dashboard Live Updates', () => {
     });
 
     await test.step('Verify failure KPI stat counter increments by +1 in real time', async () => {
-      await expect(failureStatValue).toHaveText(String(initialFailure + 1));
+      await expect(failureStatCard.getByRole('img', { name: '1', exact: true })).toBeVisible();
     });
   });
 
