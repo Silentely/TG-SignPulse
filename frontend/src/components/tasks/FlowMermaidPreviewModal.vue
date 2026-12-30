@@ -1,18 +1,16 @@
 <script setup lang="ts">
 import { ref, watch, onUnmounted } from 'vue'
 import Modal from '../Modal.vue'
+import MotionCopyButton from '../motion/MotionCopyButton.vue'
 import { useI18n } from '../../composables/useI18n'
 import { useTheme } from '../../composables/useTheme'
-import { copyToClipboard } from '../../lib/clipboard'
 import { sanitizeMermaidSvg } from '../../lib/svg-sanitize'
 import type { PreviewFlowResponse } from '../../lib/types'
 import {
   AlertCircle,
   AlertTriangle,
-  Check,
   CheckCircle2,
   Code2,
-  Copy,
   GitFork,
   Network,
   RefreshCw,
@@ -41,10 +39,8 @@ const renderedSvg = ref<string>('')
 const rendering = ref(false)
 const renderError = ref<string | null>(null)
 const zoom = ref(1)
-const copied = ref(false)
 
 let renderSeq = 0
-let copiedTimer: number | undefined
 
 const MIN_ZOOM = 0.5
 const MAX_ZOOM = 2.0
@@ -58,19 +54,6 @@ const zoomOut = () => {
 }
 const resetZoom = () => {
   zoom.value = 1
-}
-
-const handleCopySource = async () => {
-  const code = props.previewData?.mermaid
-  if (!code) return
-  const ok = await copyToClipboard(String(code))
-  if (!ok) return
-  copied.value = true
-  if (copiedTimer !== undefined) window.clearTimeout(copiedTimer)
-  copiedTimer = window.setTimeout(() => {
-    copied.value = false
-    copiedTimer = undefined
-  }, 1500)
 }
 
 const renderMermaidDiagram = async (code: string, dark: boolean) => {
@@ -150,9 +133,6 @@ watch(
 
 onUnmounted(() => {
   renderSeq++
-  if (copiedTimer !== undefined) {
-    window.clearTimeout(copiedTimer)
-  }
 })
 </script>
 
@@ -319,15 +299,12 @@ onUnmounted(() => {
                   <RotateCcw class="w-3.5 h-3.5" />
                 </button>
               </template>
-              <button
-                type="button"
-                class="ui-btn-secondary !px-2.5 !py-1 !text-[11px] inline-flex items-center gap-1 cursor-pointer"
-                @click="handleCopySource"
-              >
-                <Check v-if="copied" class="w-3 h-3 text-[var(--sp-success)]" />
-                <Copy v-else class="w-3 h-3" />
-                <span>{{ copied ? t('flow.copiedSource') : t('flow.copySource') }}</span>
-              </button>
+              <MotionCopyButton
+                :text="String(previewData.mermaid || '')"
+                :label="t('flow.copySource')"
+                :copied-label="t('flow.copiedSource')"
+                :reset-ms="1500"
+              />
             </div>
           </div>
 

@@ -16,6 +16,8 @@ import CustomSelect from '../CustomSelect.vue'
 import TaskActionPluginConfig from './TaskActionPluginConfig.vue'
 import TaskActionReplyRules from './TaskActionReplyRules.vue'
 import TaskJoinChatConfig from './TaskJoinChatConfig.vue'
+import SortableStepItem from './SortableStepItem.vue'
+import MotionCollapse from '../motion/MotionCollapse.vue'
 import type { TaskActionItem, TaskActionType } from '../../lib/types'
 import { activeJoinReply } from '../../lib/task-join-chat-flow'
 import type { PluginInfo } from '../../lib/api'
@@ -39,8 +41,7 @@ const props = withDefaults(defineProps<{
   firstMovableIndex?: number
   availablePlugins: PluginInfo[]
   pluginInfo: PluginInfo | null
-  isDragged: boolean
-  isDragOver: boolean
+  dragInstructionsId?: string
 }>(), {
   allowJoinChat: true,
   allowAiGroupReply: true,
@@ -50,10 +51,6 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   (e: 'move', idx: number, delta: number): void
   (e: 'remove', idx: number): void
-  (e: 'dragstart', idx: number, event: DragEvent): void
-  (e: 'dragover', idx: number, event: DragEvent): void
-  (e: 'dragleave'): void
-  (e: 'drop', idx: number): void
   (e: 'debug-plugin', action: TaskActionItem): void
 }>()
 
@@ -61,6 +58,7 @@ const { t } = useI18n()
 
 const expandedAdvanced = ref(false)
 const expandedJevGoals = ref<Record<string, boolean>>({})
+const handleElRef = ref<HTMLElement | null>(null)
 
 const actionTypeOptions = computed(() => [
   { label: t('taskForm.sendText'), value: 'send_text' },
@@ -191,30 +189,38 @@ const hasActiveAdvancedOptions = computed(() =>
 </script>
 
 <template>
-  <div
-    class="border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] rounded-[var(--sp-radius)] transition-all hover:border-[var(--sp-border-strong)]"
-    :class="{
-      'opacity-40 border-dashed !border-[var(--sp-accent)]': isDragged,
-      '!border-[var(--sp-accent)] ring-1 ring-[var(--sp-accent)]': isDragOver && !isDragged,
-    }"
-    @dragover="emit('dragover', index, $event)"
-    @dragleave="emit('dragleave')"
-    @drop="emit('drop', index)"
+  <SortableStepItem
+    :id="action.id"
+    :index="index"
+    :handle="handleElRef"
+    :key="dragInstructionsId && !debugMode ? 'sortable' : 'static'"
+    :enabled="Boolean(dragInstructionsId) && !debugMode"
+    v-slot="{ isDragging: isDndDragging, isDropTarget: isDndDropTarget }"
   >
+    <div
+      class="border border-[var(--sp-border)] bg-[var(--sp-surface-subtle)] rounded-[var(--sp-radius)] transition-[border-color,box-shadow,opacity,background-color] duration-150 hover:border-[var(--sp-border-strong)]"
+      :class="{
+        'opacity-85 shadow-[var(--sp-shadow-lg)] !border-[var(--sp-accent)] ring-1 ring-[var(--sp-accent)]/40 z-20 relative bg-[var(--sp-surface)]': isDndDragging,
+        '!border-[var(--sp-accent)] ring-1 ring-[var(--sp-accent)]': isDndDropTarget && !isDndDragging,
+      }"
+    >
     <div
       class="flex items-start gap-2 p-2 sm:p-3"
       :class="{ 'flex-wrap': ['join_chat', 'ai_group_reply'].includes(action.type) || debugMode || action.type === 'send_text' }"
     >
-      <!-- 拖拽把手 -->
-      <div
-        v-if="!debugMode"
-        class="shrink-0 pt-2 cursor-grab active:cursor-grabbing text-[var(--sp-text-muted)] hover:text-[var(--sp-accent)] transition-colors"
-        draggable="true"
-        title="拖拽以重新排序"
-        @dragstart="emit('dragstart', index, $event)"
+      <!-- 拖拽把手（@dnd-kit/vue） -->
+      <button
+        v-if="dragInstructionsId && !debugMode"
+        ref="handleElRef"
+        type="button"
+        class="sp-drag-handle shrink-0 mt-1.5 p-0.5 rounded-sm cursor-grab active:cursor-grabbing text-[var(--sp-text-muted)] hover:text-[var(--sp-accent)] transition-colors touch-none select-none"
+        :title="t('taskForm.dragToReorder')"
+        :aria-label="t('taskForm.dragToReorder')"
+        :aria-roledescription="t('taskForm.dragRoleDescription')"
+        :aria-describedby="dragInstructionsId"
       >
         <GripVertical class="w-4 h-4" />
-      </div>
+      </button>
 
       <!-- 动作类型下拉 -->
       <div
@@ -422,11 +428,9 @@ const hasActiveAdvancedOptions = computed(() =>
       </div>
     </div>
 
-    <!-- 高级管道配置抽屉：语义辅助、容错继续、条件跳过、回复确认与宏变量 -->
-    <div
-      v-if="expandedAdvanced && action.type !== 'delay'"
-      class="border-t border-[var(--sp-border)] p-2.5 sm:px-3 sm:py-2.5 bg-[var(--sp-surface)] flex flex-col gap-2 text-xs"
-    >
+    <!-- 高级管道配置抽屉：语义辅助、容错继续、条件跳过、回复确认与宏变量（MotionCollapse 平滑让位） -->
+    <MotionCollapse :open="expandedAdvanced && action.type !== 'delay'">
+      <div class="border-t border-[var(--sp-border)] p-2.5 sm:px-3 sm:py-2.5 bg-[var(--sp-surface)] flex flex-col gap-2 text-xs">
       <div v-if="action.type === 'click_text_button' && !action.debugButtonSource" class="flex flex-col gap-2">
         <label class="flex items-center gap-2 cursor-pointer">
           <input
@@ -544,6 +548,8 @@ const hasActiveAdvancedOptions = computed(() =>
           {{ m.label }}
         </button>
       </div>
+      </div>
+    </MotionCollapse>
     </div>
-  </div>
+  </SortableStepItem>
 </template>

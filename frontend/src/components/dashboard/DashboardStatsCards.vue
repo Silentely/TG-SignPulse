@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { Users, Zap, ShieldAlert, CheckCircle2, AlertTriangle } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
 import type { JevDashboardStatus } from '../../lib/api/semantic'
+import MotionNumber from '../motion/MotionNumber.vue'
 
 export interface DashboardStatItem {
   key: string
@@ -10,11 +12,28 @@ export interface DashboardStatItem {
   value: string
 }
 
-defineProps<{
+const parseStatValue = (raw: string): { num: number; suffix?: string } | null => {
+  const trimmed = raw.trim()
+  const ratioMatch = trimmed.match(/^(\d+(?:\.\d+)?)\s*(\/\s*\d+)$/)
+  if (ratioMatch) {
+    return { num: Number(ratioMatch[1]), suffix: ratioMatch[2].replace(/\s+/g, '') }
+  }
+  if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+    return { num: Number(trimmed) }
+  }
+  return null
+}
+
+const props = defineProps<{
   stats: DashboardStatItem[]
   refreshing: boolean
   jevStatus: JevDashboardStatus
 }>()
+
+const displayStats = computed(() => props.stats.map((stat) => ({
+  ...stat,
+  numericValue: parseStatValue(stat.value),
+})))
 
 const { t } = useI18n()
 const router = useRouter()
@@ -50,7 +69,7 @@ const router = useRouter()
   <!-- 标志性遥测状态条：一体化高密度仪表栏（替代四个孤立 KPI 卡片） -->
   <div class="sp-telemetry-strip grid grid-cols-2 lg:grid-cols-4 gap-px !bg-[var(--sp-border)]">
     <button
-      v-for="stat in stats"
+      v-for="stat in displayStats"
       :key="stat.key"
       type="button"
       class="sp-telemetry-cell px-4 sm:px-5 py-4 flex flex-col justify-between min-h-[88px] text-left cursor-pointer focus-visible:z-10"
@@ -82,7 +101,14 @@ const router = useRouter()
         class="text-2xl sm:text-[28px] font-mono font-semibold sp-tabular text-[var(--sp-text)] mt-2.5 tracking-tight leading-none transition-opacity duration-300"
         :class="refreshing ? 'opacity-50' : 'opacity-100'"
         :title="t(stat.hintKey)"
-      >{{ stat.value }}</span>
+      >
+        <MotionNumber
+          v-if="stat.numericValue"
+          :value="stat.numericValue.num"
+          :suffix="stat.numericValue.suffix"
+        />
+        <template v-else>{{ stat.value }}</template>
+      </span>
     </button>
   </div>
 </template>

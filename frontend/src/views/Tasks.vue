@@ -71,7 +71,7 @@ const showTemplateMenu = ref(false)
 // Esc 关闭空态模板菜单：列表非空时由 TaskListToolbar 的 useEscClose 统一处理，
 // 这里仅在空态（TaskListToolbar 未挂载）时监听，避免双监听互相反转为重新打开。
 const closeTemplateMenuOnEsc = (e: KeyboardEvent) => {
-  if (e.key !== 'Escape') return
+  if (e.key !== 'Escape' || e.defaultPrevented) return
   if (!showTemplateMenu.value) return
   e.stopPropagation()
   showTemplateMenu.value = false
@@ -293,7 +293,7 @@ const closeRunMenu = () => {
 // Esc 关闭运行账号菜单：键盘用户打开多账号运行菜单后可用 Esc 退出；
 // 挂在 runMenuTask 变化上，任何置 null 的路径都会自动清理监听
 const closeRunMenuOnEsc = (e: KeyboardEvent) => {
-  if (e.key !== 'Escape') return
+  if (e.key !== 'Escape' || e.defaultPrevented) return
   if (!runMenuTask.value) return
   e.stopPropagation()
   closeRunMenu()

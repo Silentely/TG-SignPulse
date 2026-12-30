@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, toRef, watch, onUnmounted } from 'vue'
-import { Copy, Download, RefreshCw } from '@lucide/vue'
+import { Download, RefreshCw } from '@lucide/vue'
 import { useRouter } from 'vue-router'
 import Modal from '../Modal.vue'
+import MotionCopyButton from '../motion/MotionCopyButton.vue'
 import ProfilePasskeys from './ProfilePasskeys.vue'
 import { changePassword, changeUsername, getTOTPStatus, setupTOTP, fetchTOTPQRCode, enableTOTP, disableTOTP, regenerateRecoveryCodes } from '../../lib/api'
 import { peekPasskeyEnabled, refreshPasskeyStatus } from '../../lib/passkey-status'
-import { copyToClipboard } from '../../lib/clipboard'
 import { downloadBlob } from '../../lib/download'
 import { useI18n } from '../../composables/useI18n'
 import { useToast } from '../../composables/useToast'
@@ -114,14 +114,12 @@ const totpCode = ref('')
 const totpSecret = ref('')
 const recoveryCodes = ref<string[]>([])
 const recoveryRemaining = ref(0)
-const recoveryCopied = ref(false)
 const showRegenerate = ref(false)
 const regeneratePassword = ref('')
 
 const resetRecoveryState = () => {
   recoveryCodes.value = []
   recoveryRemaining.value = 0
-  recoveryCopied.value = false
   showRegenerate.value = false
   regeneratePassword.value = ''
 }
@@ -237,7 +235,6 @@ const handleEnableTOTP = async () => {
     totpEnabled.value = true
     recoveryCodes.value = Array.isArray(res.recovery_codes) ? res.recovery_codes : []
     recoveryRemaining.value = recoveryCodes.value.length
-    recoveryCopied.value = false
     successMessage.value = t('profile.totpEnableSuccess')
     toast.success(t('profile.totpEnableSuccess'))
     totpCode.value = ''
@@ -271,14 +268,6 @@ const handleDisableTOTP = async () => {
   }
 }
 
-const handleCopyRecoveryCodes = async () => {
-  if (!recoveryCodes.value.length) return
-  const copied = await copyToClipboard(recoveryCodes.value.join('\n'))
-  recoveryCopied.value = copied
-  if (copied) toast.success(t('profile.recoveryCodesCopied'))
-  else toast.error(t('profile.recoveryCodesCopyFailed'))
-}
-
 const handleDownloadRecoveryCodes = () => {
   if (!recoveryCodes.value.length) return
   const content = [
@@ -296,7 +285,6 @@ const handleDownloadRecoveryCodes = () => {
 
 const dismissRecoveryCodes = () => {
   recoveryCodes.value = []
-  recoveryCopied.value = false
 }
 
 const handleRegenerateRecoveryCodes = async () => {
@@ -311,7 +299,6 @@ const handleRegenerateRecoveryCodes = async () => {
     if (!recoveryGuard.isCurrent(seq)) return
     recoveryCodes.value = Array.isArray(res.recovery_codes) ? res.recovery_codes : []
     recoveryRemaining.value = res.recovery_codes_remaining ?? recoveryCodes.value.length
-    recoveryCopied.value = false
     showRegenerate.value = false
     regeneratePassword.value = ''
     successMessage.value = t('profile.recoveryCodesRegenerated')
@@ -510,15 +497,16 @@ onUnmounted(() => {
             >{{ code }}</code>
           </div>
           <div class="flex flex-wrap gap-1.5 pt-0.5">
-            <button
-              type="button"
+            <MotionCopyButton
               data-testid="copy-recovery-codes"
-              class="ui-btn-secondary !px-2.5 !py-1.5 !text-xs cursor-pointer inline-flex items-center gap-1"
-              @click="handleCopyRecoveryCodes"
-            >
-              <Copy class="w-3 h-3" />
-              {{ recoveryCopied ? t('profile.recoveryCodesCopied') : t('profile.copyRecoveryCodes') }}
-            </button>
+              :text="recoveryCodes.join('\n')"
+              :label="t('profile.copyRecoveryCodes')"
+              :copied-label="t('profile.recoveryCodesCopied')"
+              show-toast
+              :toast-success-text="t('profile.recoveryCodesCopied')"
+              :toast-error-text="t('profile.recoveryCodesCopyFailed')"
+              class="!px-2.5 !py-1.5 !text-xs"
+            />
             <button
               type="button"
               data-testid="download-recovery-codes"

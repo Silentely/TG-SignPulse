@@ -1,5 +1,4 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import Layout from '../views/Layout.vue'
 import { useAuthStore } from '../stores/auth'
 import { resolveAuthRedirect } from '../lib/auth-guard'
 
@@ -8,7 +7,7 @@ const router = createRouter({
   routes: [
     {
       path: '/',
-      component: Layout,
+      component: () => import('../views/Layout.vue'),
       redirect: '/dashboard',
       children: [
         { path: 'dashboard', name: 'dashboard', component: () => import('../views/Dashboard.vue') },

@@ -5,7 +5,9 @@ import GeneralSettings from '../components/settings/GeneralSettings.vue'
 import TelegramApiSettings from '../components/settings/TelegramApiSettings.vue'
 import TaskRuntimeSettings from '../components/settings/TaskRuntimeSettings.vue'
 import PageRetry from '../components/PageRetry.vue'
+import LiquidGlassSurface from '../components/motion/LiquidGlassSurface.vue'
 import { useSettingsPage } from '../composables/useSettingsPage'
+import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 
 const AiSettings = defineAsyncComponent(() => import('../components/settings/AiSettings.vue').then((m) => m.default))
 const JevSettings = defineAsyncComponent(() => import('../components/settings/JevSettings.vue').then((m) => m.default))
@@ -101,6 +103,7 @@ try {
 
 type SettingsGroup = 'all' | 'general' | 'ai' | 'notify' | 'data' | 'system'
 const activeGroup = ref<SettingsGroup>('all')
+const groupTabsNavRef = ref<HTMLElement | null>(null)
 const highlightedSection = ref('')
 let highlightTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -112,6 +115,11 @@ const groupTabs = computed<Array<{ id: SettingsGroup; label: string }>>(() => [
   { id: 'data', label: t('settings.groupData') },
   { id: 'system', label: t('settings.groupSystem') },
 ])
+
+const { setIndicatorRef: setGroupIndicatorRef, indicatorStyle: groupIndicatorStyle } = useSlidingIndicator(
+  groupTabsNavRef,
+  () => [activeGroup.value, groupTabs.value.map((item) => item.label).join('|')],
+)
 
 const showGroup = (group: Exclude<SettingsGroup, 'all'>) =>
   activeGroup.value === 'all' || activeGroup.value === group
@@ -197,16 +205,27 @@ const dirtyChips = computed<Array<{ section: string; label: string }>>(() => {
       class="sticky top-[52px] z-20 -mx-1 px-1 mb-4 space-y-2"
     >
       <div class="py-2 bg-[var(--sp-bg)]/95 backdrop-blur-md border-b border-[var(--sp-border-subtle)]">
-        <nav class="flex items-center gap-1.5 overflow-x-auto custom-scrollbar" :aria-label="t('nav.settings')">
+        <nav
+          ref="groupTabsNavRef"
+          class="relative flex items-center gap-1.5 overflow-x-auto custom-scrollbar"
+          :aria-label="t('nav.settings')"
+        >
+          <span
+            :ref="setGroupIndicatorRef"
+            aria-hidden="true"
+            class="sp-tab-indicator pointer-events-none absolute top-0 bottom-0 left-0 rounded-[var(--sp-radius)]"
+            :style="groupIndicatorStyle"
+          />
           <button
             v-for="tab in groupTabs"
             :key="tab.id"
             type="button"
-            class="px-3 py-1.5 rounded-[var(--sp-radius)] text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border"
+            class="relative z-[1] px-3 py-1.5 rounded-[var(--sp-radius)] text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border"
+            :data-slide-active="activeGroup === tab.id ? 'true' : undefined"
             :aria-pressed="activeGroup === tab.id"
             :class="
               activeGroup === tab.id
-                ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)] border-[var(--sp-accent)]'
+                ? 'sp-slide-tab-active border-transparent'
                 : 'bg-[var(--sp-surface)] text-[var(--sp-text-secondary)] border-[var(--sp-border)] hover:border-[var(--sp-border-strong)] hover:text-[var(--sp-text)]'
             "
             @click="activeGroup = tab.id"
@@ -216,47 +235,52 @@ const dirtyChips = computed<Array<{ section: string; label: string }>>(() => {
         </nav>
       </div>
 
-      <div
-        v-if="isDirty"
-        class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs border border-[var(--sp-warning)]/40 bg-[var(--sp-warning-soft)] rounded-[var(--sp-radius)] backdrop-blur-md text-[var(--sp-text)] shadow-[var(--sp-shadow-sm)]"
-        role="status"
-      >
-        <div class="min-w-0 flex-1">
-          <div class="font-medium text-[var(--sp-warning-text)]">{{ t('settings.unsavedBanner') }}</div>
-          <div v-if="dirtyChips.length" class="mt-1 flex items-center gap-1.5 flex-wrap">
-            <span class="text-[10px] text-[var(--sp-text-secondary)]">{{ t('settings.dirtySections') }}:</span>
+      <Transition name="sp-banner">
+        <LiquidGlassSurface
+          v-if="isDirty"
+          intensity="medium"
+          :bevel-scale="12"
+          radius-class="rounded-[var(--sp-radius)]"
+          class="sp-dirty-glass-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs !border-[var(--sp-warning)]/45 text-[var(--sp-text)]"
+          role="status"
+        >
+          <div class="min-w-0 flex-1">
+            <div class="font-medium text-[var(--sp-warning-text)]">{{ t('settings.unsavedBanner') }}</div>
+            <div v-if="dirtyChips.length" class="mt-1 flex items-center gap-1.5 flex-wrap">
+              <span class="text-[10px] text-[var(--sp-text-secondary)]">{{ t('settings.dirtySections') }}:</span>
+              <button
+                v-for="chip in dirtyChips"
+                :key="`${chip.section}-${chip.label}`"
+                type="button"
+                class="px-1.5 py-0.5 rounded-[var(--sp-radius-sm)] text-[10px] font-medium bg-[var(--sp-surface)]/80 border border-[var(--sp-warning)]/35 text-[var(--sp-text)] hover:border-[var(--sp-accent)] cursor-pointer"
+                :title="chip.section ? t('settings.dirtyJumpHint') : undefined"
+                @click="chip.section && scrollToSection(chip.section)"
+              >
+                {{ chip.label }}
+              </button>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
             <button
-              v-for="chip in dirtyChips"
-              :key="`${chip.section}-${chip.label}`"
+              v-if="discardAllChanges"
               type="button"
-              class="px-1.5 py-0.5 rounded-[var(--sp-radius-sm)] text-[10px] font-medium bg-[var(--sp-surface)]/80 border border-[var(--sp-warning)]/35 text-[var(--sp-text)] hover:border-[var(--sp-accent)] cursor-pointer"
-              :title="chip.section ? t('settings.dirtyJumpHint') : undefined"
-              @click="chip.section && scrollToSection(chip.section)"
+              class="ui-btn-secondary !px-3 !py-1.5 !text-xs cursor-pointer"
+              :disabled="saveAllLoading || loading || botLoading || advancedLoading || tgLoading || aiLoading || aiRuntimeLoading"
+              @click="discardAllChanges()"
             >
-              {{ chip.label }}
+              {{ t('settings.discardAllChanges') }}
+            </button>
+            <button
+              type="button"
+              class="ui-btn-primary !px-3 !py-1.5 !text-xs cursor-pointer"
+              :disabled="saveAllLoading || loading || botLoading || advancedLoading || tgLoading || aiLoading || aiRuntimeLoading"
+              @click="saveAllSettings"
+            >
+              {{ saveAllLoading ? t('common.saving') : t('settings.saveAll') }}
             </button>
           </div>
-        </div>
-        <div class="flex items-center gap-2 shrink-0">
-          <button
-            v-if="discardAllChanges"
-            type="button"
-            class="ui-btn-secondary !px-3 !py-1.5 !text-xs cursor-pointer"
-            :disabled="saveAllLoading || loading || botLoading || advancedLoading || tgLoading || aiLoading || aiRuntimeLoading"
-            @click="discardAllChanges()"
-          >
-            {{ t('settings.discardAllChanges') }}
-          </button>
-          <button
-            type="button"
-            class="ui-btn-primary !px-3 !py-1.5 !text-xs cursor-pointer"
-            :disabled="saveAllLoading || loading || botLoading || advancedLoading || tgLoading || aiLoading || aiRuntimeLoading"
-            @click="saveAllSettings"
-          >
-            {{ saveAllLoading ? t('common.saving') : t('settings.saveAll') }}
-          </button>
-        </div>
-      </div>
+        </LiquidGlassSurface>
+      </Transition>
     </div>
 
     <div v-if="pageLoading" class="grid grid-cols-1 lg:grid-cols-2 gap-6" aria-busy="true">
@@ -456,3 +480,30 @@ const dirtyChips = computed<Array<{ section: string; label: string }>>(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.sp-dirty-glass-banner {
+  background: color-mix(in srgb, var(--sp-surface-elevated) 84%, var(--sp-warning) 16%);
+}
+.sp-banner-enter-active {
+  transition: opacity 200ms var(--sp-ease-out), transform 220ms var(--sp-ease-out);
+}
+.sp-banner-leave-active {
+  transition: opacity 130ms var(--sp-ease-in), transform 130ms var(--sp-ease-in);
+}
+.sp-banner-enter-from,
+.sp-banner-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -6px, 0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sp-banner-enter-active,
+  .sp-banner-leave-active {
+    transition: none;
+  }
+  .sp-banner-enter-from,
+  .sp-banner-leave-to {
+    transform: none;
+  }
+}
+</style>

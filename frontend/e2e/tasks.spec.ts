@@ -111,6 +111,45 @@ test.describe('Tasks Management & Creation Flow', () => {
     });
   });
 
+  test('should reorder steps with the keyboard and cancel a drag without closing the editor', async ({ page }) => {
+    await page.goto('/tasks');
+    await page.getByRole('button', { name: /^(新建任务|New Task|添加任务)$/i }).first().click();
+    const modal = page.getByRole('dialog');
+    const addAction = modal.getByRole('button', { name: /^(添加动作|Add Action)$/i });
+    const handles = modal.getByRole('button', { name: /^(拖拽以重新排序|Drag to reorder)$/i });
+    const steps = modal.getByRole('textbox', { name: /^(动作文本|Action text)$/i });
+
+    await expect(modal).toBeVisible();
+    const existingSteps = await handles.count();
+    for (let i = existingSteps; i < 2; i++) await addAction.click();
+    await expect(steps).toHaveCount(2);
+    await steps.nth(0).fill('/first');
+    await steps.nth(1).fill('/second');
+
+    await handles.first().focus();
+    await page.keyboard.press('Space');
+    await page.keyboard.press('ArrowDown');
+    await expect(steps.first()).toHaveValue('/second');
+    await page.keyboard.press('Escape');
+    await expect(modal).toBeVisible();
+    await expect(steps.first()).toHaveValue('/first');
+
+    await expect(handles.first()).toBeFocused();
+    await expect(page.getByText(/已取消排序，第 1 步保留在原位|Reordering canceled.*1/i)).toHaveCount(1);
+    await page.keyboard.press('Space');
+    await page.keyboard.press('ArrowDown');
+    await expect(steps.first()).toHaveValue('/second');
+    await page.keyboard.press('Space');
+    await expect(steps.nth(1)).toHaveValue('/first');
+    await expect(handles.nth(1)).toBeFocused();
+    await expect(page.getByText(/已将步骤放置到第 2 位|Dropped.*2/i)).toHaveCount(1);
+    await addAction.click();
+    await expect(steps).toHaveCount(3);
+    await expect(steps.first()).toHaveValue('/second');
+    await expect(steps.nth(1)).toHaveValue('/first');
+    await expect(modal).toBeVisible();
+  });
+
   test('should render task card with actions, toggle enable state, and open clone modal', async ({ page }) => {
     let isCronEnabled = true;
 

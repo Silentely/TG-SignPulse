@@ -28,6 +28,25 @@ test.describe('Navigation, Layout & Responsive Viewport', () => {
     }
   });
 
+  test('should remember desktop sidebar collapse and keep navigation and profile accessible', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name === 'mobile', 'The collapse control is desktop-only');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+
+    const toggle = page.getByTestId('sidebar-collapse-btn');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+    await page.getByRole('link', { name: /^(账号管理|Accounts)$/i }).click();
+    await expect(page).toHaveURL(/\/accounts$/);
+    await page.reload();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByRole('button', { name: /^(个人中心|Profile)$/i })).toBeVisible();
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  });
+
   test('should adapt layout and support drawer navigation in mobile viewport', async ({ page }) => {
     // Check mobile menu hamburger button exists
     const menuBtn = page.getByRole('button', { name: /(打开菜单|Open menu|Menu)/i });

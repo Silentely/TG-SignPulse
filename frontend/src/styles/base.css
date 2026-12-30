@@ -90,3 +90,20 @@ select option {
   outline: 2px solid var(--sp-border-focus);
   outline-offset: 2px;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .sp-motion-safe,
+  .sp-motion-split-char,
+  .sp-ambient-layer,
+  .sp-progress-shimmer::after,
+  .sp-list-move,
+  .sp-list-enter-active,
+  .sp-list-leave-active {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

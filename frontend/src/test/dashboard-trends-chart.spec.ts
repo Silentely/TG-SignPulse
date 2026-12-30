@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { ref } from 'vue'
 import DashboardTrendsChart from '../components/dashboard/DashboardTrendsChart.vue'
 import * as api from '../lib/api'
 
@@ -14,6 +15,7 @@ vi.mock('../lib/api/core', () => ({
 vi.mock('../composables/useI18n', () => ({
   useI18n: () => ({
     t: (key: string) => key,
+    locale: ref('zh'),
   }),
 }))
 
@@ -48,7 +50,7 @@ describe('DashboardTrendsChart', () => {
     expect(wrapper.text()).toContain('dashboard.trendsTitle')
     expect(wrapper.text()).toContain('10') // total_runs
     expect(wrapper.text()).toContain('90%') // overall_success_rate
-    expect(wrapper.find('svg').exists()).toBe(true)
+    expect(wrapper.find('svg[role="img"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('timeout: 1')
   })
 
@@ -67,7 +69,7 @@ describe('DashboardTrendsChart', () => {
     await retryBtn.trigger('click')
     await flushPromises()
 
-    expect(wrapper.find('svg').exists()).toBe(true)
+    expect(wrapper.find('svg[role="img"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('90%')
   })
 })

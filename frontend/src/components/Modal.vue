@@ -216,8 +216,8 @@ useEscClose(
 )
 
 const onKeydown = (e: KeyboardEvent) => {
-  // 嵌套弹窗场景：仅栈顶弹窗接管 Tab 焦点循环与快捷提交
-  if (!props.isOpen || !isTopModalToken(currentToken.value)) return
+  // 嵌套弹窗场景：仅栈顶弹窗接管 Tab 焦点循环与快捷提交；尊重捕获阶段（如拖拽取消/投放）已消费的按键
+  if (!props.isOpen || !isTopModalToken(currentToken.value) || e.defaultPrevented) return
 
   if (!e.isComposing && (e.metaKey || e.ctrlKey) && e.key === 'Enter' && !props.busy) {
     emit('shortcut-submit')
@@ -383,26 +383,26 @@ onUnmounted(() => {
 <style scoped>
 .modal-enter-active,
 .modal-drawer-enter-active {
-  transition: opacity 0.16s ease-out;
+  transition: opacity var(--sp-dur-fast) var(--sp-ease-out);
 }
 .modal-leave-active,
 .modal-drawer-leave-active {
-  transition: opacity 0.12s ease-in;
+  transition: opacity 120ms var(--sp-ease-in);
 }
 .modal-enter-active > div:last-child {
-  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease-out;
+  transition: transform var(--sp-dur-base) var(--sp-ease-out), opacity 180ms var(--sp-ease-out);
   will-change: transform, opacity;
 }
 .modal-leave-active > div:last-child {
-  transition: transform 0.12s ease-in, opacity 0.12s ease-in;
+  transition: transform 120ms var(--sp-ease-in), opacity 120ms var(--sp-ease-in);
   will-change: transform, opacity;
 }
 .modal-drawer-enter-active > div:last-child {
-  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease-out;
+  transition: transform var(--sp-dur-layout) var(--sp-ease-layout), opacity 180ms var(--sp-ease-out);
   will-change: transform, opacity;
 }
 .modal-drawer-leave-active > div:last-child {
-  transition: transform 0.14s ease-in, opacity 0.12s ease-in;
+  transition: transform 150ms var(--sp-ease-in), opacity 120ms var(--sp-ease-in);
   will-change: transform, opacity;
 }
 .modal-enter-from,

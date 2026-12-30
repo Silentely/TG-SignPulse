@@ -105,7 +105,7 @@ const failureCategoryLabel = (cat?: string) => mapFailureCategoryLabel(cat, t)
       <p class="ui-empty-desc">{{ t('logs.emptyHint') }}</p>
     </div>
     <div v-else class="text-xs overflow-x-auto">
-      <div class="min-w-[640px] space-y-0.5">
+      <TransitionGroup name="sp-list" tag="div" class="min-w-[640px] space-y-0.5">
         <div
           v-for="log in logs"
           :key="logKey(log)"
@@ -147,7 +147,7 @@ const failureCategoryLabel = (cat?: string) => mapFailureCategoryLabel(cat, t)
             {{ log.text }}
           </span>
         </div>
-      </div>
+      </TransitionGroup>
     </div>
   </div>
 

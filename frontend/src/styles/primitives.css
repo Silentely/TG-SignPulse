@@ -6,10 +6,10 @@
   border: 1px solid var(--sp-border);
   border-radius: var(--sp-radius-card);
   box-shadow: var(--sp-shadow-sm);
-  transition: border-color 0.15s var(--sp-ease),
-              box-shadow 0.15s var(--sp-ease),
-              transform 0.15s var(--sp-ease),
-              background-color 0.15s var(--sp-ease);
+  transition: border-color var(--sp-dur-fast) var(--sp-ease-snappy),
+              box-shadow var(--sp-dur-base) var(--sp-ease-out),
+              transform var(--sp-dur-base) var(--sp-ease-out),
+              background-color var(--sp-dur-fast) var(--sp-ease-snappy);
 }
 
 /* 侧边栏（控制台外壳：亮 #ECEFEF / 暗 #0F171A） */
@@ -107,7 +107,7 @@
   padding: 0.5rem 1rem;
   font-size: 0.875rem;
   font-weight: 500;
-  transition: background-color 0.15s var(--sp-ease), opacity 0.15s var(--sp-ease), transform 0.1s var(--sp-ease), box-shadow 0.15s var(--sp-ease);
+  transition: background-color var(--sp-dur-fast) var(--sp-ease-snappy), opacity var(--sp-dur-fast) var(--sp-ease-snappy), transform 110ms var(--sp-ease-snappy), box-shadow var(--sp-dur-base) var(--sp-ease-out);
 }
 .ui-btn-primary:hover:not(:disabled) {
   background: var(--sp-accent-hover);
@@ -118,7 +118,7 @@
   cursor: not-allowed;
 }
 .ui-btn-primary:active:not(:disabled) {
-  transform: scale(0.985);
+  transform: scale(0.98);
 }
 
 /* 次要按钮 */
@@ -134,7 +134,7 @@
   padding: 0.5rem 1rem;
   font-size: 0.875rem;
   font-weight: 500;
-  transition: background-color 0.15s var(--sp-ease), border-color 0.15s var(--sp-ease), opacity 0.15s var(--sp-ease), transform 0.1s var(--sp-ease);
+  transition: background-color var(--sp-dur-fast) var(--sp-ease-snappy), border-color var(--sp-dur-fast) var(--sp-ease-snappy), opacity var(--sp-dur-fast) var(--sp-ease-snappy), transform 110ms var(--sp-ease-snappy);
 }
 .ui-btn-secondary:hover:not(:disabled) {
   background: var(--sp-surface-elevated);
@@ -145,7 +145,7 @@
   cursor: not-allowed;
 }
 .ui-btn-secondary:active:not(:disabled) {
-  transform: scale(0.985);
+  transform: scale(0.98);
 }
 
 /* 危险按钮 */
@@ -850,7 +850,7 @@ textarea.ui-input {
   padding: 0.5rem 0.75rem;
 }
 
-/* 开关 */
+/* 开关（Animate UI 弹簧回弹 + 按压拉伸微交互，保持全站 9 处开关 class/ARIA 零破坏） */
 .ui-switch {
   position: relative;
   display: inline-flex;
@@ -859,11 +859,21 @@ textarea.ui-input {
   flex-shrink: 0;
   align-items: center;
   border-radius: 999px;
-  transition: background-color 0.15s var(--sp-ease);
+  cursor: pointer;
   background: var(--sp-border-strong);
+  box-shadow: inset 0 1px 2px rgba(15, 28, 30, 0.14);
+  transition:
+    background-color 220ms var(--sp-ease-layout),
+    box-shadow 220ms var(--sp-ease-layout),
+    opacity 150ms var(--sp-ease-snappy);
+}
+.ui-switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 .ui-switch-on {
   background: var(--sp-accent) !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.16), 0 0 0 2px color-mix(in srgb, var(--sp-accent) 16%, transparent);
 }
 .ui-switch-knob {
   display: inline-block;
@@ -872,11 +882,126 @@ textarea.ui-input {
   transform: translateX(0.25rem);
   border-radius: 999px;
   background: #FFFFFF;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
-  transition: transform 0.15s var(--sp-ease);
+  box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.24), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  transition:
+    transform 280ms var(--sp-ease-spring),
+    width 160ms var(--sp-ease-snappy),
+    background-color 180ms var(--sp-ease-snappy);
+  will-change: transform, width;
 }
 .ui-switch-on .ui-switch-knob {
-  transform: translateX(1rem);
+  transform: translateX(1.125rem);
+}
+.ui-switch:active:not(:disabled) .ui-switch-knob {
+  width: 1.0625rem;
+}
+.ui-switch-on:active:not(:disabled) .ui-switch-knob {
+  transform: translateX(0.9375rem);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-switch,
+  .ui-switch-knob {
+    transition-duration: 0.01ms;
+    will-change: auto;
+  }
+  .ui-switch:active:not(:disabled) .ui-switch-knob {
+    width: 0.875rem;
+  }
+  .ui-switch-on:active:not(:disabled) .ui-switch-knob {
+    transform: translateX(1.125rem);
+  }
+}
+
+/* 拖拽把手：未分层规则覆盖 base.css 的 button { touch-action: manipulation } */
+.sp-drag-handle {
+  touch-action: none;
+}
+
+/* 共享滑动指示块（非 scoped 确保 Tailwind v4 下暗色选择器稳定生效，任意过渡帧对比度 ≥ 4.5:1） */
+.sp-segment-indicator {
+  background: var(--sp-surface);
+  border: 1px solid color-mix(in srgb, var(--sp-accent) 32%, var(--sp-border-strong));
+  box-shadow: var(--sp-shadow-sm);
+}
+.dark .sp-segment-indicator {
+  background: color-mix(in srgb, var(--sp-accent) 34%, var(--sp-surface-elevated));
+  border-color: color-mix(in srgb, var(--sp-accent-text) 38%, transparent);
+}
+.sp-tab-indicator {
+  background: color-mix(in srgb, var(--sp-accent) 10%, var(--sp-surface));
+  border: 1px solid color-mix(in srgb, var(--sp-accent) 38%, transparent);
+  box-shadow: var(--sp-shadow-sm);
+}
+.dark .sp-tab-indicator {
+  background: color-mix(in srgb, var(--sp-accent) 36%, var(--sp-surface-elevated));
+  border-color: color-mix(in srgb, var(--sp-accent-text) 40%, transparent);
+}
+.sp-slide-tab-active {
+  color: var(--sp-accent-text);
+}
+.dark .sp-slide-tab-active {
+  color: #EDF4F5;
+}
+
+/* 共享微交互动效原语：图标弹入 / FLIP 列表让位 / 错误轻抖 */
+.sp-icon-pop-enter-active {
+  transition: transform 220ms var(--sp-ease-spring), opacity 160ms var(--sp-ease-out);
+}
+.sp-icon-pop-leave-active {
+  transition: transform 110ms var(--sp-ease-in), opacity 100ms var(--sp-ease-in);
+}
+.sp-icon-pop-enter-from,
+.sp-icon-pop-leave-to {
+  opacity: 0;
+  transform: scale(0.55);
+}
+
+.sp-list-move {
+  transition: transform 260ms var(--sp-ease-layout);
+}
+.sp-list-enter-active {
+  transition: transform 240ms var(--sp-ease-out), opacity 200ms var(--sp-ease-out);
+}
+.sp-list-leave-active {
+  transition: transform 150ms var(--sp-ease-in), opacity 140ms var(--sp-ease-in);
+}
+.sp-list-enter-from {
+  opacity: 0;
+  transform: translate3d(0, -6px, 0);
+}
+.sp-list-leave-to {
+  opacity: 0;
+  transform: translate3d(0, 4px, 0) scale(0.98);
+}
+
+.sp-shake-x {
+  animation: sp-shake-x 260ms var(--sp-ease-snappy);
+}
+@keyframes sp-shake-x {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  20% {
+    transform: translate3d(-4px, 0, 0);
+  }
+  50% {
+    transform: translate3d(4px, 0, 0);
+  }
+  80% {
+    transform: translate3d(-2px, 0, 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sp-icon-pop-enter-active,
+  .sp-icon-pop-leave-active,
+  .sp-list-move,
+  .sp-list-enter-active,
+  .sp-list-leave-active {
+    transition-duration: 0.01ms;
+  }
+  .sp-shake-x {
+    animation: none;
+  }
 }
 
 /* 表单分区卡 */

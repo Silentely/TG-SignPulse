@@ -27,7 +27,7 @@ export function useEscClose(
   const isActive = () => (typeof active === 'function' ? active() : active.value)
 
   const onKeydown = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape') return
+    if (e.key !== 'Escape' || e.defaultPrevented) return
     if (!isActive()) return
     if (options.canClose && !options.canClose()) return
     // Esc 无需要保留的浏览器默认行为，统一阻止以防输入法等消费该键

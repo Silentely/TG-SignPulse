@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
-import { Check, Copy, Download, LogOut, RefreshCw, ShieldCheck, Trash2 } from '@lucide/vue'
+import { Download, LogOut, RefreshCw, ShieldCheck, Trash2 } from '@lucide/vue'
 import Modal from '../Modal.vue'
+import MotionCopyButton from '../motion/MotionCopyButton.vue'
 import {
   listAccountDevices,
   listAccountOfficialMessages,
@@ -15,7 +16,6 @@ import { useI18n } from '../../composables/useI18n'
 import { useAuthStore } from '../../stores/auth'
 import { useConfirm } from '../../composables/useConfirm'
 import { formatDateTime } from '../../lib/datetime'
-import { copyToClipboard } from '../../lib/clipboard'
 import { getLocalizedErrorMessage } from '../../lib/types'
 import { useLatestResponseGuard } from '../../lib/latest-response'
 
@@ -35,8 +35,6 @@ const { confirm } = useConfirm()
 // 关闭弹窗或切换账号后，仍在途的响应不得回写列表
 const devicesGuard = useLatestResponseGuard()
 const officialGuard = useLatestResponseGuard()
-// 「已复制」恢复定时器句柄：卸载时必须清理，避免回调写已销毁组件
-let copyResetTimer: ReturnType<typeof setTimeout> | null = null
 const devices = ref<AccountDeviceInfo[]>([])
 const officialMessages = ref<OfficialMessageInfo[]>([])
 const loading = ref(false)
@@ -51,7 +49,6 @@ const exportedModalOpen = ref(false)
 const exportedSessionString = ref("")
 const exportedDcId = ref<number | null>(null)
 const exportedUserId = ref<number | null>(null)
-const copied = ref(false)
 
 const handleExportSession = async () => {
   const ok = await confirm({
@@ -76,18 +73,6 @@ const handleExportSession = async () => {
     error.value = getLocalizedErrorMessage(e, t, t("accounts.exportStandaloneSessionFailed"))
   } finally {
     exportingSession.value = false
-  }
-}
-
-const copySessionString = async () => {
-  if (!exportedSessionString.value) return
-  if (copyResetTimer !== null) clearTimeout(copyResetTimer)
-  copied.value = await copyToClipboard(exportedSessionString.value)
-  if (copied.value) {
-    copyResetTimer = setTimeout(() => {
-      copied.value = false
-      copyResetTimer = null
-    }, 2000)
   }
 }
 
@@ -240,7 +225,6 @@ watch(
       terminatingHash.value = ''
       exportedModalOpen.value = false
       exportedSessionString.value = ''
-      copied.value = false
     }
   },
   { immediate: true },
@@ -249,10 +233,6 @@ watch(
 onUnmounted(() => {
   devicesGuard.invalidate()
   officialGuard.invalidate()
-  if (copyResetTimer !== null) {
-    clearTimeout(copyResetTimer)
-    copyResetTimer = null
-  }
 })
 </script>
 
@@ -509,15 +489,13 @@ onUnmounted(() => {
           {{ t("accounts.downloadSessionFile") }}
         </button>
         <div class="flex items-center gap-2">
-          <button
-            type="button"
-            class="ui-btn-primary !px-3 !py-1.5 !text-xs inline-flex items-center gap-1.5"
-            @click="copySessionString"
-          >
-            <Check v-if="copied" class="w-3.5 h-3.5 text-[var(--sp-accent-fg)]" />
-            <Copy v-else class="w-3.5 h-3.5" />
-            {{ copied ? t("common.copied") : t("common.copy") }}
-          </button>
+          <MotionCopyButton
+            :text="exportedSessionString"
+            variant="primary"
+            :label="t('common.copy')"
+            :copied-label="t('common.copied')"
+            :reset-ms="2000"
+          />
           <button
             type="button"
             class="ui-btn-secondary !px-3 !py-1.5 !text-xs"

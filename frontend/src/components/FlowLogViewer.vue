@@ -1,15 +1,12 @@
 <script setup lang="ts">
-import { computed, onUnmounted } from 'vue'
-import { Copy, Check } from '@lucide/vue'
-import { ref } from 'vue'
+import { computed } from 'vue'
+import MotionCopyButton from './motion/MotionCopyButton.vue'
 import {
   buildTaskLogViewModel,
   formatLastTargetMessage,
   normalizeFlowLogLines,
 } from '../lib/task-log-format'
 import { useI18n } from '../composables/useI18n'
-import { useToast } from '../composables/useToast'
-import { copyToClipboard } from '../lib/clipboard'
 
 const props = withDefaults(
   defineProps<{
@@ -34,17 +31,6 @@ const props = withDefaults(
 )
 
 const { t } = useI18n()
-const toast = useToast()
-const copied = ref(false)
-/** 复制成功提示延时句柄：卸载时清理，避免操作已卸载组件 */
-let copiedTimer: number | undefined
-
-onUnmounted(() => {
-  if (copiedTimer !== undefined) {
-    window.clearTimeout(copiedTimer)
-    copiedTimer = undefined
-  }
-})
 
 const viewModel = computed(() =>
   buildTaskLogViewModel(props.lines || [], props.lastTargetMessage || undefined)
@@ -72,25 +58,6 @@ const copyText = computed(() => {
   }
   return parts.join('\n\n').trim()
 })
-
-const copyLogs = async () => {
-  const text = copyText.value
-  if (!text) return
-  try {
-    const ok = await copyToClipboard(text)
-    if (!ok) throw new Error('copy failed')
-    copied.value = true
-    toast.success(t('logs.copied'))
-    // 重入时先清旧定时器：否则上一次复制到点会把本次的对勾提前复位
-    if (copiedTimer !== undefined) window.clearTimeout(copiedTimer)
-    copiedTimer = window.setTimeout(() => {
-      copied.value = false
-      copiedTimer = undefined
-    }, 1500)
-  } catch {
-    toast.error(t('logs.copyFailed'))
-  }
-}
 
 /** 实时/原始行着色（Abyssal 集成终端固定深色表面状态色） */
 function lineTone(text: string): string {
@@ -138,16 +105,17 @@ function lineTone(text: string): string {
     <div v-if="viewModel.blocks.length > 0 || (lines && lines.length > 0)">
       <div class="flex items-center justify-between mb-1.5">
         <div class="ui-section-label">{{ t('taskLogs.logDetail') }}</div>
-        <button
+        <MotionCopyButton
           v-if="showCopy && copyText"
-          type="button"
-          class="ui-btn-secondary !px-2 !py-1 !text-[11px] !gap-1 cursor-pointer"
-          @click="copyLogs"
-        >
-          <Check v-if="copied" class="w-3 h-3 text-[var(--sp-success)]" />
-          <Copy v-else class="w-3 h-3" />
-          {{ copied ? t('logs.copied') : t('logs.copy') }}
-        </button>
+          :text="copyText"
+          :label="t('logs.copy')"
+          :copied-label="t('logs.copied')"
+          show-toast
+          :toast-success-text="t('logs.copied')"
+          :toast-error-text="t('logs.copyFailed')"
+          :reset-ms="1500"
+          class="!px-2 !py-1 !text-[11px]"
+        />
       </div>
 
       <div

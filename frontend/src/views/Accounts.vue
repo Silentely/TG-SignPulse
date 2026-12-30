@@ -29,6 +29,8 @@ import OfficialMessagesModal from '../components/accounts/OfficialMessagesModal.
 import AccountCleanupModal from '../components/accounts/AccountCleanupModal.vue'
 import PageRetry from '../components/PageRetry.vue'
 import FilterEmptyState from '../components/FilterEmptyState.vue'
+import MotionNumber from '../components/motion/MotionNumber.vue'
+import MotionProgressBar from '../components/motion/MotionProgressBar.vue'
 import { devLog } from '../lib/devLog'
 import { AVATAR_FETCH_CONCURRENCY, mapPool } from '../lib/async-pool'
 import { AvatarUrlCache } from '../lib/avatar-cache'
@@ -403,7 +405,7 @@ const goTasks = (name: string) => {
     <div v-else class="space-y-4 pb-20">
       <div class="ui-card flex flex-col sm:flex-row sm:items-center gap-3 p-3">
         <div class="text-xs text-[var(--sp-text-muted)] shrink-0">
-          {{ t('accounts.total') }}：<span class="font-mono text-[var(--sp-text)] font-semibold">{{ filteredAccounts.length }}</span>
+          {{ t('accounts.total') }}：<span class="font-mono text-[var(--sp-text)] font-semibold"><MotionNumber :value="filteredAccounts.length" /></span>
           <span v-if="searchQuery.trim()" class="text-[var(--sp-text-muted)]"> / {{ accounts.length }}</span>
         </div>
         <div class="relative flex-1 min-w-0 max-w-md">
@@ -446,23 +448,15 @@ const goTasks = (name: string) => {
                 }) }}
               </template>
             </span>
-            <div
-              class="hidden sm:block w-full h-1.5 rounded-full bg-[var(--sp-accent-soft)] overflow-hidden"
-              role="progressbar"
-              :aria-valuenow="batchProgressPct"
-              aria-valuemin="0"
-              aria-valuemax="100"
-              :aria-label="t('accounts.batchCheckProgress', {
+            <MotionProgressBar
+              class="hidden sm:block"
+              :value="batchProgressPct"
+              :active="batchChecking"
+              :label="t('accounts.batchCheckProgress', {
                 done: batchJob.progress?.done ?? 0,
                 total: batchJob.progress?.total ?? accounts.length,
               })"
-            >
-              <div
-                class="h-full bg-[var(--sp-accent)] transition-all duration-300"
-                :style="{ width: `${batchProgressPct}%` }"
-                aria-hidden="true"
-              />
-            </div>
+            />
           </div>
           <button
             v-if="batchChecking && batchJob?.job_id"

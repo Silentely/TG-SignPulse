@@ -59,6 +59,13 @@ export default defineConfig({
           ) {
             return 'vendor-vue'
           }
+          if (
+            id.includes('/node_modules/motion-dom/') ||
+            id.includes('/node_modules/motion-utils/') ||
+            id.includes('/node_modules/bezier-easing/')
+          ) {
+            return 'vendor-motion'
+          }
         },
       },
     },

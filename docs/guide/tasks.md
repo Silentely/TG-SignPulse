@@ -23,6 +23,8 @@
   <img src="/screenshots/task-editor.png" alt="任务动作流编排与参数配置" style="border-radius: 8px; border: 1px solid var(--vp-c-divider); max-width: 720px;">
 </p>
 
+任务编辑器支持拖动步骤把手调整动作顺序。使用键盘时，将焦点移到把手，按空格或回车拿起步骤，按方向键移动，再按空格或回车放下，按 Esc 取消。也可以使用步骤上的上移和下移按钮。
+
 ## 运行状态与可视
 
 手动/定时触发后，运行状态保存在服务端内存，面板可实时查看：

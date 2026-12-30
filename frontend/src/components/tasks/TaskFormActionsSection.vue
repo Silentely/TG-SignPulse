@@ -2,10 +2,14 @@
 /**
  * 任务表单：动作序列编辑区块（支持拖拽排序、高级管道容错、自适应冷却调度与插件在线调试）。
  */
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, useId } from 'vue'
+import { Accessibility } from '@dnd-kit/dom'
 import { Plus } from '@lucide/vue'
+import { DragDropProvider, type DragDropProviderProps, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/vue'
+import { isSortable } from '@dnd-kit/vue/sortable'
 import TaskActionStepCard from './TaskActionStepCard.vue'
 import TaskActionPluginDebugModal from './TaskActionPluginDebugModal.vue'
+import MotionCollapse from '../motion/MotionCollapse.vue'
 import type { TaskActionItem } from '../../lib/types'
 import { useI18n } from '../../composables/useI18n'
 import { getPlugins, type PluginInfo } from '../../lib/api'
@@ -47,10 +51,9 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const dragInstructionsId = useId()
 
 const availablePlugins = ref<PluginInfo[]>([])
-const draggedIdx = ref<number | null>(null)
-const dragOverIdx = ref<number | null>(null)
 
 // 动作插件在线调试状态
 const isActionDebugModalOpen = ref(false)
@@ -83,23 +86,6 @@ const openDebugModalForAction = (action: TaskActionItem) => {
   isActionDebugModalOpen.value = true
 }
 
-const onDragStart = (idx: number, e: DragEvent) => {
-  draggedIdx.value = idx
-  if (e.dataTransfer) {
-    e.dataTransfer.effectAllowed = 'move'
-    e.dataTransfer.setData('text/plain', String(idx))
-  }
-}
-
-const onDragOver = (idx: number, e: DragEvent) => {
-  e.preventDefault()
-  dragOverIdx.value = idx
-}
-
-const onDragLeave = () => {
-  dragOverIdx.value = null
-}
-
 const MESSAGE_SENDING_ACTIONS = new Set([
   'send_text', 'send_dice', 'vision_send', 'calc_send', 'poetry_reply', 'bot_cmd',
 ])
@@ -107,12 +93,34 @@ const MESSAGE_SENDING_ACTIONS = new Set([
 const hasPrecedingMessageAction = (idx: number) =>
   props.actions.slice(0, idx).some((item) => MESSAGE_SENDING_ACTIONS.has(item.type))
 
-const onDrop = (targetIdx: number) => {
-  if (draggedIdx.value !== null && draggedIdx.value !== targetIdx) {
-    emit('reorder', draggedIdx.value, targetIdx)
+const accessibility = Accessibility.configure({
+  announcements: {
+    dragstart: ({ operation: { source } }: DragStartEvent) => {
+      if (isSortable(source)) return t('taskForm.dragPickedUp', { pos: source.initialIndex + 1 })
+    },
+    dragover: ({ operation: { source, target } }: DragOverEvent) => {
+      if (isSortable(source) && isSortable(target) && source.index !== target.index) {
+        return t('taskForm.dragMoved', { from: source.initialIndex + 1, to: target.index + 1 })
+      }
+    },
+    dragend: ({ operation: { source }, canceled }: DragEndEvent) => {
+      if (!isSortable(source)) return
+      return canceled
+        ? t('taskForm.dragCanceled', { pos: source.initialIndex + 1 })
+        : t('taskForm.dragDropped', { pos: source.index + 1 })
+    },
+  },
+})
+
+const dndPlugins: DragDropProviderProps['plugins'] = (defaults) =>
+  defaults.map((plugin) => (plugin === Accessibility ? accessibility : plugin))
+
+const onDndDragEnd = ({ canceled, operation: { source } }: DragEndEvent) => {
+  if (canceled || !isSortable(source)) return
+  const { initialIndex, index, id } = source
+  if (initialIndex !== index && props.actions[initialIndex]?.id === id && props.actions[index]) {
+    emit('reorder', initialIndex, index)
   }
-  draggedIdx.value = null
-  dragOverIdx.value = null
 }
 </script>
 
@@ -124,33 +132,31 @@ const onDrop = (targetIdx: number) => {
     </div>
 
     <div class="space-y-2">
-      <TaskActionStepCard
-        v-for="(action, idx) in actions"
-        :key="action.id"
-        :action="action"
-        :account="account"
-        :chat-id="chatId"
-        :chat-name="chatName"
-        :thread-id="threadId"
-        :multi-target-blocked="multiTargetBlocked"
-        :has-preceding-message-action="action.type === 'ai_group_reply' && hasPrecedingMessageAction(idx)"
-        :index="idx"
-        :total="actions.length"
-        :allow-custom-plugin="props.allowCustomPlugin"
-        :allow-join-chat="props.allowJoinChat"
-        :allow-ai-group-reply="props.allowAiGroupReply"
-        :available-plugins="availablePlugins"
-        :plugin-info="getPluginInfo(action.value)"
-        :is-dragged="draggedIdx === idx"
-        :is-drag-over="dragOverIdx === idx"
-        @move="(i, delta) => emit('move', i, delta)"
-        @remove="(i) => emit('remove', i)"
-        @dragstart="onDragStart"
-        @dragover="onDragOver"
-        @dragleave="onDragLeave"
-        @drop="onDrop"
-        @debug-plugin="openDebugModalForAction"
-      />
+      <span :id="dragInstructionsId" hidden>{{ t('taskForm.dragInstructions') }}</span>
+      <DragDropProvider :plugins="dndPlugins" @drag-end="onDndDragEnd">
+        <TaskActionStepCard
+          v-for="(action, idx) in actions"
+          :key="action.id"
+          :action="action"
+          :account="account"
+          :chat-id="chatId"
+          :chat-name="chatName"
+          :thread-id="threadId"
+          :multi-target-blocked="multiTargetBlocked"
+          :has-preceding-message-action="action.type === 'ai_group_reply' && hasPrecedingMessageAction(idx)"
+          :index="idx"
+          :drag-instructions-id="dragInstructionsId"
+          :total="actions.length"
+          :allow-custom-plugin="props.allowCustomPlugin"
+          :allow-join-chat="props.allowJoinChat"
+          :allow-ai-group-reply="props.allowAiGroupReply"
+          :available-plugins="availablePlugins"
+          :plugin-info="getPluginInfo(action.value)"
+          @move="(i, delta) => emit('move', i, delta)"
+          @remove="(i) => emit('remove', i)"
+          @debug-plugin="openDebugModalForAction"
+        />
+      </DragDropProvider>
 
       <!-- 添加动作按钮 -->
       <button
@@ -181,41 +187,43 @@ const onDrop = (targetIdx: number) => {
         />
       </div>
 
-      <div v-if="adaptiveScheduleEnabled" class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-        <div class="flex flex-col gap-1">
-          <span class="text-[11px] font-medium text-[var(--sp-text-secondary)]">
-            {{ t('taskForm.paddingSeconds') }}
-          </span>
-          <input
-            type="number"
-            min="0"
-            max="86400"
-            :value="adaptiveSchedulePaddingSeconds ?? 30"
-            :placeholder="t('taskForm.paddingSecondsPlaceholder')"
-            class="ui-input !h-8 !text-xs !px-2 w-full"
-            @input="emit('update:adaptiveSchedulePaddingSeconds', Number(($event.target as HTMLInputElement).value) || 0)"
-          />
-          <span class="text-[10px] text-[var(--sp-text-muted)]">
-            {{ t('taskForm.paddingSecondsHint') }}
-          </span>
-        </div>
+      <MotionCollapse :open="Boolean(adaptiveScheduleEnabled)">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+          <div class="flex flex-col gap-1">
+            <span class="text-[11px] font-medium text-[var(--sp-text-secondary)]">
+              {{ t('taskForm.paddingSeconds') }}
+            </span>
+            <input
+              type="number"
+              min="0"
+              max="86400"
+              :value="adaptiveSchedulePaddingSeconds ?? 30"
+              :placeholder="t('taskForm.paddingSecondsPlaceholder')"
+              class="ui-input !h-8 !text-xs !px-2 w-full"
+              @input="emit('update:adaptiveSchedulePaddingSeconds', Number(($event.target as HTMLInputElement).value) || 0)"
+            />
+            <span class="text-[10px] text-[var(--sp-text-muted)]">
+              {{ t('taskForm.paddingSecondsHint') }}
+            </span>
+          </div>
 
-        <div class="flex flex-col gap-1">
-          <span class="text-[11px] font-medium text-[var(--sp-text-secondary)]">
-            {{ t('taskForm.customPatterns') }}
-          </span>
-          <input
-            type="text"
-            :value="(adaptiveSchedulePatterns || []).join(', ')"
-            :placeholder="t('taskForm.customPatternsPlaceholder')"
-            class="ui-input !h-8 !text-xs !px-2 w-full"
-            @input="emit('update:adaptiveSchedulePatterns', ($event.target as HTMLInputElement).value.split(',').map(s => s.trim()).filter(Boolean))"
-          />
-          <span class="text-[10px] text-[var(--sp-text-muted)]">
-            {{ t('taskForm.customPatternsHint') }}
-          </span>
+          <div class="flex flex-col gap-1">
+            <span class="text-[11px] font-medium text-[var(--sp-text-secondary)]">
+              {{ t('taskForm.customPatterns') }}
+            </span>
+            <input
+              type="text"
+              :value="(adaptiveSchedulePatterns || []).join(', ')"
+              :placeholder="t('taskForm.customPatternsPlaceholder')"
+              class="ui-input !h-8 !text-xs !px-2 w-full"
+              @input="emit('update:adaptiveSchedulePatterns', ($event.target as HTMLInputElement).value.split(',').map(s => s.trim()).filter(Boolean))"
+            />
+            <span class="text-[10px] text-[var(--sp-text-muted)]">
+              {{ t('taskForm.customPatternsHint') }}
+            </span>
+          </div>
         </div>
-      </div>
+      </MotionCollapse>
     </div>
   </div>
 

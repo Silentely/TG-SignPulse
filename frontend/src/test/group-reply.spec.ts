@@ -195,7 +195,7 @@ describe('AI_GROUP_REPLY', () => {
     const wrapper = mount(TaskActionStepCard, {
       props: {
         action, index: 0, total: 1, allowCustomPlugin: true,
-        availablePlugins: [], pluginInfo: null, isDragged: false, isDragOver: false,
+        availablePlugins: [], pluginInfo: null,
       },
       global: { plugins: [i18n], stubs: { CustomSelect: true, TaskGroupReplyConfig: true } },
     })
@@ -221,7 +221,7 @@ describe('AI_GROUP_REPLY', () => {
     const wrapper = mount(TaskActionStepCard, {
       props: {
         action, index: 0, total: 1, allowCustomPlugin: true,
-        availablePlugins: [], pluginInfo: null, isDragged: false, isDragOver: false,
+        availablePlugins: [], pluginInfo: null,
       },
       global: { plugins: [i18n], stubs: { CustomSelect: true, TaskGroupReplyConfig: true } },
     })
@@ -269,7 +269,7 @@ describe('AI_GROUP_REPLY', () => {
     const wrapper = mount(TaskActionStepCard, {
       props: {
         action, index: 0, total: 1, allowCustomPlugin: true,
-        availablePlugins: [], pluginInfo: null, isDragged: false, isDragOver: false,
+        availablePlugins: [], pluginInfo: null,
       },
       global: { plugins: [i18n], stubs: { CustomSelect: true, TaskGroupReplyConfig: true } },
     })

@@ -17,13 +17,18 @@ import {
   X,
   Search,
   ArrowUpCircle,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from '@lucide/vue'
 import Github from '../components/icons/GithubIcon.vue'
 import SignPulseMark from '../components/icons/SignPulseMark.vue'
+import LiquidGlassSurface from '../components/motion/LiquidGlassSurface.vue'
+import MotionSplitText from '../components/motion/MotionSplitText.vue'
 import { hasOpenModal } from '../components/Modal.vue'
 import CommandPalette from '../components/CommandPalette.vue'
 import { useTheme } from '../composables/useTheme'
 import { useI18n } from '../composables/useI18n'
+import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 import {
   useSettingsVersionCheck,
   normalizeVersionTag,
@@ -31,6 +36,7 @@ import {
 import { useAccountsStore } from '../stores/accounts'
 import { useActiveRunsStore } from '../stores/activeRuns'
 import { lockBodyScroll, unlockBodyScroll } from '../lib/body-scroll-lock'
+import { storageGet, storageSet } from '../lib/safe-storage'
 import UserProfileModal from '../components/settings/UserProfileModal.vue'
 import { devLog } from '../lib/devLog'
 import { createViewPrefetcher } from '../lib/view-prefetch'
@@ -43,8 +49,15 @@ const { locale, toggleLanguage, t } = useI18n()
 const accountsStore = useAccountsStore()
 const activeRunsStore = useActiveRunsStore()
 const isMobileMenuOpen = ref(false)
+const isSidebarCollapsed = ref(storageGet('sidebar-collapsed') === '1')
 const showProfileModal = ref(false)
 const commandPaletteRef = ref<InstanceType<typeof CommandPalette> | null>(null)
+const navListRef = ref<HTMLElement | null>(null)
+
+const toggleSidebarCollapse = () => {
+  isSidebarCollapsed.value = !isSidebarCollapsed.value
+  storageSet('sidebar-collapsed', isSidebarCollapsed.value ? '1' : '0')
+}
 const {
   appVersion,
   latestVersion,
@@ -87,7 +100,7 @@ const goSettingsAbout = () => {
 }
 
 const onKeydown = (e: KeyboardEvent) => {
-  if (e.key === 'Escape' && isMobileMenuOpen.value && !hasOpenModal()) {
+  if (e.key === 'Escape' && !e.defaultPrevented && isMobileMenuOpen.value && !hasOpenModal()) {
     isMobileMenuOpen.value = false
   }
 }
@@ -188,6 +201,12 @@ const navGroups = [
 ]
 
 const currentNav = computed(() => navigation.find(n => n.name === route.name))
+const isRailCompact = computed(() => isSidebarCollapsed.value && !isMobileView.value)
+const { setIndicatorRef: setNavIndicatorRef, indicatorStyle: navIndicatorStyle } = useSlidingIndicator(
+  navListRef,
+  () => [route.name, isRailCompact.value, locale.value],
+  'vertical',
+)
 const currentTitle = computed(() => {
   if (!currentNav.value) return 'TG-SignPulse'
   return t(currentNav.value.labelKey)
@@ -222,14 +241,20 @@ const handleNavClick = () => {
     />
 
     <aside
-      class="ui-sidebar fixed inset-y-0 left-0 z-50 flex flex-col transition-transform duration-300 ease-in-out w-60"
-      :class="isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'"
+      class="ui-sidebar fixed inset-y-0 left-0 z-50 flex flex-col transition-[transform,width] duration-[280ms] ease-[var(--sp-ease-layout)] motion-reduce:transition-none"
+      :class="[
+        isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0',
+        isRailCompact ? 'w-60 lg:w-[68px]' : 'w-60',
+      ]"
       :aria-hidden="sidebarHidden ? 'true' : undefined"
       :inert="sidebarHidden || undefined"
     >
-      <div class="flex items-center h-[52px] px-3.5 border-b border-[var(--sp-border)] gap-2.5 shrink-0">
+      <div
+        class="flex items-center h-[52px] border-b border-[var(--sp-border)] shrink-0"
+        :class="isRailCompact ? 'px-3 lg:justify-center lg:px-0' : 'px-3.5 gap-2.5'"
+      >
         <SignPulseMark size="sm" />
-        <div class="min-w-0 flex-1">
+        <div v-show="!isRailCompact" class="min-w-0 flex-1 overflow-hidden">
           <div class="font-mono font-semibold tracking-wide text-[var(--sp-text)] text-[12.5px] leading-none">TG-SignPulse</div>
           <div v-if="sidebarVersion" class="text-[10px] text-[var(--sp-text-muted)] mt-1 tracking-wide truncate">
             <button
@@ -252,17 +277,35 @@ const handleNavClick = () => {
         </button>
       </div>
 
-      <nav class="flex-1 py-3 flex flex-col gap-4 px-2.5 overflow-y-auto custom-scrollbar" :aria-label="t('nav.mainNav')">
-        <div v-for="group in navGroups" :key="group.key" class="flex flex-col gap-0.5">
-          <div class="sp-rail-group-label mb-1">{{ t(group.labelKey) }}</div>
+      <nav
+        ref="navListRef"
+        class="relative flex-1 py-3 flex flex-col gap-4 overflow-y-auto custom-scrollbar"
+        :class="isRailCompact ? 'px-2' : 'px-2.5'"
+        :aria-label="t('nav.mainNav')"
+      >
+        <span
+          v-show="!isRailCompact"
+          :ref="setNavIndicatorRef"
+          aria-hidden="true"
+          class="ui-nav-slide-indicator pointer-events-none hidden lg:block absolute left-2.5 right-2.5 top-0 rounded-[var(--sp-radius)]"
+          :style="navIndicatorStyle"
+        />
+        <div v-for="group in navGroups" :key="group.key" class="relative z-[1] flex flex-col gap-0.5">
+          <div v-show="!isRailCompact" class="sp-rail-group-label mb-1">{{ t(group.labelKey) }}</div>
           <router-link
             v-for="nav in group.items"
             :key="nav.id"
             :to="{ name: nav.name }"
-            class="flex items-center h-9 px-2.5 transition-colors whitespace-nowrap rounded-[var(--sp-radius)] border border-transparent focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sp-border-focus)]"
-            :class="route.name === nav.name
-              ? 'ui-nav-active font-medium'
-              : 'text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)] hover:bg-[var(--sp-surface-muted)]'"
+            class="relative flex items-center h-9 transition-colors whitespace-nowrap rounded-[var(--sp-radius)] border border-transparent focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sp-border-focus)]"
+            :class="[
+              isRailCompact ? 'lg:justify-center lg:px-0 px-2.5' : 'px-2.5',
+              route.name === nav.name
+                ? (isRailCompact || isMobileView ? 'ui-nav-active font-medium' : 'ui-nav-active-text font-medium')
+                : 'text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)] hover:bg-[var(--sp-surface-muted)]',
+            ]"
+            :title="isRailCompact ? t(nav.labelKey) : undefined"
+            :aria-label="isRailCompact ? t(nav.labelKey) : undefined"
+            :data-slide-active="route.name === nav.name ? 'true' : undefined"
             :aria-current="route.name === nav.name ? 'page' : undefined"
             @click="handleNavClick"
             @mouseenter="prefetchView(nav.name)"
@@ -275,39 +318,60 @@ const handleNavClick = () => {
               :class="route.name === nav.name ? 'opacity-100 text-[var(--sp-accent-text)]' : 'opacity-75'"
               stroke-width="1.75"
             />
-            <span class="ml-2.5 text-[13px] tracking-[0.005em] flex-1 truncate">{{ t(nav.labelKey) }}</span>
+            <span v-show="!isRailCompact" class="ml-2.5 text-[13px] tracking-[0.005em] flex-1 truncate">{{ t(nav.labelKey) }}</span>
             <span
               v-if="nav.name === 'accounts' && unhealthyAccountsCount > 0"
-              class="ml-auto px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)] border border-[var(--sp-danger)]/30 leading-none"
+              :class="isRailCompact
+                ? 'absolute top-1 right-1 w-2 h-2 rounded-full bg-[var(--sp-danger)] ring-2 ring-[var(--sp-shell)]'
+                : 'ml-auto px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)] border border-[var(--sp-danger)]/30 leading-none'"
             >
-              {{ unhealthyAccountsCount }}
+              <template v-if="!isRailCompact">{{ unhealthyAccountsCount }}</template>
             </span>
             <span
               v-else-if="nav.name === 'tasks' && activeRunsCount > 0"
-              class="ml-auto inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-[var(--sp-accent-soft)] text-[var(--sp-accent-text)] border border-[var(--sp-accent)]/30 leading-none"
+              :class="isRailCompact
+                ? 'absolute top-1.5 right-1.5'
+                : 'ml-auto inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-[var(--sp-accent-soft)] text-[var(--sp-accent-text)] border border-[var(--sp-accent)]/30 leading-none'"
             >
               <span class="ui-pulse-dot !w-1.5 !h-1.5" aria-hidden="true" />
-              {{ activeRunsCount }}
+              <template v-if="!isRailCompact">{{ activeRunsCount }}</template>
             </span>
           </router-link>
         </div>
       </nav>
 
-      <div class="border-t border-[var(--sp-border)] p-2.5 shrink-0">
+      <div class="border-t border-[var(--sp-border)] p-2.5 shrink-0 flex flex-col gap-1">
         <button
           type="button"
           data-testid="user-profile-btn"
-          class="flex items-center w-full h-9 px-2.5 transition-colors whitespace-nowrap rounded-[var(--sp-radius)] text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)] hover:bg-[var(--sp-surface-muted)] cursor-pointer"
+          class="flex items-center w-full h-9 transition-colors whitespace-nowrap rounded-[var(--sp-radius)] text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)] hover:bg-[var(--sp-surface-muted)] cursor-pointer"
+          :class="isRailCompact ? 'lg:justify-center lg:px-0 px-2.5' : 'px-2.5'"
+          :title="isRailCompact ? t('nav.profile') : undefined"
           @click="showProfileModal = true; isMobileMenuOpen = false"
         >
           <UserCircle class="w-4 h-4 shrink-0 opacity-75" stroke-width="1.75" />
-          <span class="ml-2.5 text-[13px] tracking-[0.005em] font-medium">{{ t('nav.profile') }}</span>
+          <span v-show="!isRailCompact" class="ml-2.5 text-[13px] tracking-[0.005em] font-medium">{{ t('nav.profile') }}</span>
+        </button>
+        <button
+          type="button"
+          data-testid="sidebar-collapse-btn"
+          class="hidden lg:flex items-center w-full h-8 transition-colors whitespace-nowrap rounded-[var(--sp-radius)] text-[var(--sp-text-muted)] hover:text-[var(--sp-text)] hover:bg-[var(--sp-surface-muted)] cursor-pointer"
+          :class="isRailCompact ? 'justify-center px-0' : 'px-2.5'"
+          :title="isRailCompact ? t('nav.expandSidebar') : t('nav.collapseSidebar')"
+          :aria-label="isRailCompact ? t('nav.expandSidebar') : t('nav.collapseSidebar')"
+          :aria-expanded="!isRailCompact"
+          @click="toggleSidebarCollapse"
+        >
+          <PanelLeftOpen v-if="isRailCompact" class="w-4 h-4 shrink-0" stroke-width="1.75" />
+          <PanelLeftClose v-else class="w-4 h-4 shrink-0" stroke-width="1.75" />
+          <span v-show="!isRailCompact" class="ml-2.5 text-xs">{{ t('nav.collapseSidebar') }}</span>
         </button>
       </div>
     </aside>
 
     <main
-      class="flex-1 w-full pl-0 lg:pl-60 flex flex-col min-h-screen transition-all duration-300 max-w-[100vw]"
+      class="flex-1 w-full pl-0 flex flex-col min-h-screen transition-[padding] duration-[280ms] ease-[var(--sp-ease-layout)] motion-reduce:transition-none max-w-[100vw]"
+      :class="isRailCompact ? 'lg:pl-[68px]' : 'lg:pl-60'"
       :inert="isMobileMenuOpen || undefined"
     >
       <header class="ui-header-glass sticky top-0 z-30 h-[52px] flex items-center justify-between px-4 sm:px-6 lg:px-8 shrink-0">
@@ -322,15 +386,24 @@ const handleNavClick = () => {
           >
             <Menu class="w-5 h-5" />
           </button>
-          <h1 class="text-sm sm:text-[15px] font-semibold text-[var(--sp-text)] tracking-tight truncate">
-            {{ currentTitle }}
-          </h1>
+          <MotionSplitText
+            :key="currentTitle"
+            :text="currentTitle"
+            as="h1"
+            :stagger-ms="12"
+            :max-total-delay-ms="160"
+            :blur="false"
+            class="text-sm sm:text-[15px] font-semibold text-[var(--sp-text)] tracking-tight truncate"
+          />
         </div>
         <div class="flex items-center gap-2">
-          <div
+          <LiquidGlassSurface
             v-if="hasVisibleUpdate"
             data-testid="topbar-update-pill"
-            class="hidden md:inline-flex items-center gap-1.5 h-8 pl-2.5 pr-1.5 rounded-full border border-[var(--sp-accent)]/35 bg-[var(--sp-accent-soft)] text-[var(--sp-accent-text)] text-xs"
+            intensity="subtle"
+            :bevel-scale="10"
+            radius-class="rounded-full"
+            class="hidden md:inline-flex items-center gap-1.5 h-8 pl-2.5 pr-1.5 !border-[var(--sp-accent)]/35 text-[var(--sp-accent-text)] text-xs"
           >
             <button
               type="button"
@@ -358,7 +431,7 @@ const handleNavClick = () => {
             >
               <X class="w-3 h-3" />
             </button>
-          </div>
+          </LiquidGlassSurface>
           <button
             type="button"
             class="hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[var(--sp-radius-md)] border border-[var(--sp-border-subtle)] bg-[var(--sp-surface)]/80 hover:border-[var(--sp-border-strong)] text-xs text-[var(--sp-text-muted)] hover:text-[var(--sp-text)] transition-colors cursor-pointer"
@@ -369,7 +442,12 @@ const handleNavClick = () => {
             <Search class="w-3.5 h-3.5 shrink-0" />
             <kbd class="px-1.5 py-0.5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] text-[10px] font-mono leading-none">{{ commandShortcutLabel }}</kbd>
           </button>
-          <div class="flex items-center gap-0.5 p-0.5 rounded-[var(--sp-radius-md)] border border-[var(--sp-border-subtle)] bg-[var(--sp-surface)]/80">
+          <LiquidGlassSurface
+            intensity="subtle"
+            :bevel-scale="10"
+            radius-class="rounded-[var(--sp-radius-md)]"
+            class="flex items-center gap-0.5 p-0.5"
+          >
             <button
               type="button"
               class="ui-icon-btn sm:!hidden cursor-pointer"
@@ -407,7 +485,7 @@ const handleNavClick = () => {
               <Moon v-if="!isDark" class="w-4 h-4" />
               <Sun v-else class="w-4 h-4" />
             </button>
-          </div>
+          </LiquidGlassSurface>
         </div>
       </header>
 
@@ -432,21 +510,60 @@ const handleNavClick = () => {
   animation: none;
   mix-blend-mode: normal;
 }
+.ui-nav-slide-indicator {
+  background: var(--sp-surface);
+  border: 1px solid color-mix(in srgb, var(--sp-accent) 26%, var(--sp-border));
+  box-shadow: var(--sp-shadow-sm);
+}
+.dark .ui-nav-slide-indicator {
+  background: var(--sp-accent-soft);
+  border-color: color-mix(in srgb, var(--sp-accent-text) 28%, transparent);
+}
+.ui-nav-slide-indicator::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 0.4rem;
+  bottom: 0.4rem;
+  width: 3px;
+  border-radius: 0 999px 999px 0;
+  background: var(--sp-accent);
+}
+.dark .ui-nav-slide-indicator::before {
+  background: var(--sp-accent-text);
+}
+.ui-nav-active-text {
+  color: var(--sp-accent-text);
+}
+.dark .ui-nav-active-text {
+  color: #EDF4F5;
+}
 </style>
 <style scoped>
 .fade-enter-active {
-  transition: opacity 0.12s ease-out, transform 0.12s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity var(--sp-dur-fast) var(--sp-ease-out), transform 180ms var(--sp-ease-out);
   will-change: opacity, transform;
 }
 .fade-leave-active {
-  transition: opacity 0.08s ease-in, transform 0.08s ease-in;
+  transition: opacity 90ms var(--sp-ease-in), transform 90ms var(--sp-ease-in);
 }
 .fade-enter-from {
   opacity: 0;
-  transform: translateY(3px);
+  transform: translateY(4px);
 }
 .fade-leave-to {
   opacity: 0;
   transform: translateY(-2px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .fade-enter-active,
+  .fade-leave-active {
+    transition: none;
+    will-change: auto;
+  }
+  .fade-enter-from,
+  .fade-leave-to {
+    transform: none;
+  }
 }
 </style>

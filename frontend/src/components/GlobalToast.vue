@@ -2,6 +2,7 @@
 import { X, CheckCircle2, AlertCircle, AlertTriangle, Info } from '@lucide/vue'
 import { useToast, type ToastItem } from '../composables/useToast'
 import { useI18n } from '../composables/useI18n'
+import LiquidGlassSurface from './motion/LiquidGlassSurface.vue'
 
 const { toasts, dismiss, pause, resume } = useToast()
 const { t } = useI18n()
@@ -15,31 +16,27 @@ const handleAction = (toast: ToastItem) => {
 <template>
   <Teleport to="body">
     <div class="fixed bottom-20 left-4 right-4 sm:left-auto sm:bottom-20 sm:right-6 z-[200] flex flex-col gap-2 pointer-events-none sm:max-w-sm w-auto sm:w-[24rem]">
-      <TransitionGroup
-        enter-active-class="transition duration-200 ease-out motion-reduce:transition-none"
-        enter-from-class="opacity-0 translate-y-2 scale-95 motion-reduce:translate-y-0 motion-reduce:scale-100"
-        enter-to-class="opacity-100 translate-y-0 scale-100"
-        leave-active-class="transition duration-150 ease-in motion-reduce:transition-none"
-        leave-from-class="opacity-100 translate-y-0 scale-100"
-        leave-to-class="opacity-0 translate-y-2 scale-95 motion-reduce:translate-y-0 motion-reduce:scale-100"
-      >
-        <div
+      <TransitionGroup name="sp-toast" move-class="sp-list-move">
+        <LiquidGlassSurface
           v-for="toast in toasts"
           :key="toast.id"
+          intensity="medium"
+          :bevel-scale="12"
+          radius-class="rounded-[var(--sp-radius-md)]"
           :role="toast.type === 'error' ? 'alert' : 'status'"
           :aria-live="toast.type === 'error' ? 'assertive' : 'polite'"
           aria-atomic="true"
-          class="pointer-events-auto flex items-start gap-2.5 px-3.5 py-3 text-sm rounded-[var(--sp-radius-md)] shadow-[var(--sp-shadow-lg)] border backdrop-blur-md"
+          class="pointer-events-auto flex items-start gap-2.5 px-3.5 py-3 text-sm text-[var(--sp-text)]"
           @mouseenter="pause(toast.id)"
           @mouseleave="resume(toast.id)"
           @touchstart="pause(toast.id)"
           @touchend="resume(toast.id)"
           @touchcancel="resume(toast.id)"
           :class="{
-            'bg-[var(--sp-surface-elevated)]/95 border-[var(--sp-border)] text-[var(--sp-text)]': toast.type === 'info',
-            'bg-[var(--sp-surface-elevated)]/95 border-[var(--sp-success)]/35 text-[var(--sp-text)]': toast.type === 'success',
-            'bg-[var(--sp-surface-elevated)]/95 border-[var(--sp-danger)]/40 text-[var(--sp-text)]': toast.type === 'error',
-            'bg-[var(--sp-surface-elevated)]/95 border-[var(--sp-warning)]/40 text-[var(--sp-text)]': toast.type === 'warning',
+            '!border-[var(--sp-border)]': toast.type === 'info',
+            '!border-[var(--sp-success)]/40': toast.type === 'success',
+            '!border-[var(--sp-danger)]/45': toast.type === 'error',
+            '!border-[var(--sp-warning)]/45': toast.type === 'warning',
           }"
         >
           <CheckCircle2
@@ -85,8 +82,37 @@ const handleAction = (toast: ToastItem) => {
           >
             <X class="w-3.5 h-3.5" />
           </button>
-        </div>
+        </LiquidGlassSurface>
       </TransitionGroup>
     </div>
   </Teleport>
 </template>
+
+<style scoped>
+.sp-toast-enter-active {
+  transition: transform 240ms var(--sp-ease-spring), opacity 180ms var(--sp-ease-out);
+}
+.sp-toast-leave-active {
+  transition: transform 150ms var(--sp-ease-in), opacity 140ms var(--sp-ease-in);
+}
+.sp-toast-enter-from,
+.sp-toast-leave-to {
+  opacity: 0;
+  transform: translate3d(0, 8px, 0) scale(0.96);
+}
+.sp-toast-enter-to,
+.sp-toast-leave-from {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sp-toast-enter-active,
+  .sp-toast-leave-active {
+    transition-duration: 0.01ms;
+  }
+  .sp-toast-enter-from,
+  .sp-toast-leave-to {
+    transform: none;
+  }
+}
+</style>

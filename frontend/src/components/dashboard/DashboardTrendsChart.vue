@@ -8,10 +8,19 @@ import { getHistoryTrends, type TrendsResponse } from '../../lib/api'
 import { withToken } from '../../lib/api/core'
 import { useLatestResponseGuard } from '../../lib/latest-response'
 import { useI18n } from '../../composables/useI18n'
+import { useSlidingIndicator } from '../../composables/useSlidingIndicator'
+import MotionNumber from '../motion/MotionNumber.vue'
+import MotionProgressRing from '../motion/MotionProgressRing.vue'
+import LiquidGlassSurface from '../motion/LiquidGlassSurface.vue'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const selectedDays = ref<number>(7)
+const daysSwitchRef = ref<HTMLElement | null>(null)
+const { setIndicatorRef: setDaysIndicatorRef, indicatorStyle: daysIndicatorStyle } = useSlidingIndicator(
+  daysSwitchRef,
+  () => [selectedDays.value, locale.value],
+)
 const loading = ref<boolean>(true)
 const loadError = ref<boolean>(false)
 const trendsData = ref<TrendsResponse | null>(null)
@@ -97,6 +106,10 @@ const hoveredPoint = computed(() => {
   if (hoveredIndex.value === null) return null
   return points.value[hoveredIndex.value] || null
 })
+
+const overallSuccessRatePct = computed(() =>
+  trendsData.value ? Math.round(trendsData.value.overall_success_rate * 100) : 100,
+)
 </script>
 
 <template>
@@ -110,16 +123,26 @@ const hoveredPoint = computed(() => {
         <span class="text-sm font-medium text-[var(--sp-text)]">{{ t('dashboard.trendsTitle') }}</span>
       </div>
 
-      <!-- 7天 / 30天 切换 -->
-      <div class="inline-flex items-center bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] p-0.5 rounded-[var(--sp-radius-sm)] text-xs">
+      <!-- 7天 / 30天 切换（Motion 共享滑动指示块） -->
+      <div
+        ref="daysSwitchRef"
+        class="relative inline-flex items-center bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] p-0.5 rounded-[var(--sp-radius-sm)] text-xs"
+      >
+        <span
+          :ref="setDaysIndicatorRef"
+          aria-hidden="true"
+          class="sp-segment-indicator pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-[calc(var(--sp-radius-sm)-1px)] z-0"
+          :style="daysIndicatorStyle"
+        />
         <button
           v-for="days in daysOptions"
           :key="days"
           type="button"
-          class="px-2.5 py-1 rounded-[var(--sp-radius-sm)] font-medium transition-colors cursor-pointer"
+          class="relative z-[1] px-2.5 py-1 rounded-[var(--sp-radius-sm)] font-medium transition-colors cursor-pointer whitespace-nowrap"
           :class="selectedDays === days
-            ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)]'
-            : 'text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+            ? 'sp-slide-tab-active'
+            : 'text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)]'"
+          :data-slide-active="selectedDays === days ? 'true' : undefined"
           :aria-pressed="selectedDays === days"
           @click="selectedDays = days"
         >
@@ -128,18 +151,29 @@ const hoveredPoint = computed(() => {
       </div>
     </div>
 
-    <!-- 指标汇总一览 -->
+    <!-- 指标汇总一览（NumberFlow 逐位滚动 + 精密成功率进度环） -->
     <div class="grid grid-cols-3 divide-x divide-[var(--sp-border)] border-y border-[var(--sp-border-subtle)] py-2.5">
       <div class="pr-3 min-w-0">
         <span class="text-[11px] text-[var(--sp-text-muted)] block mb-0.5 truncate" :title="t('dashboard.trendsTotalRuns')">{{ t('dashboard.trendsTotalRuns') }}</span>
         <span class="text-lg sm:text-xl font-mono font-semibold sp-tabular text-[var(--sp-text)]">
-          {{ trendsData?.total_runs ?? 0 }}
+          <MotionNumber :value="trendsData?.total_runs ?? 0" />
         </span>
       </div>
-      <div class="px-3 min-w-0">
-        <span class="text-[11px] text-[var(--sp-text-muted)] block mb-0.5 truncate" :title="t('dashboard.trendsSuccessRate')">{{ t('dashboard.trendsSuccessRate') }}</span>
-        <span class="text-lg sm:text-xl font-mono font-semibold sp-tabular text-[var(--sp-success-text)]">
-          {{ trendsData ? Math.round(trendsData.overall_success_rate * 100) : 100 }}%
+      <div class="px-3 min-w-0 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <span class="text-[11px] text-[var(--sp-text-muted)] block mb-0.5 truncate" :title="t('dashboard.trendsSuccessRate')">{{ t('dashboard.trendsSuccessRate') }}</span>
+          <span class="text-lg sm:text-xl font-mono font-semibold sp-tabular text-[var(--sp-success-text)]">
+            <MotionNumber :value="overallSuccessRatePct" suffix="%" />
+          </span>
+        </div>
+        <span class="hidden sm:inline-flex shrink-0">
+          <MotionProgressRing
+            :value="overallSuccessRatePct"
+            :size="36"
+            :stroke-width="3.2"
+            :tone="overallSuccessRatePct >= 80 ? 'success' : overallSuccessRatePct >= 50 ? 'warning' : 'danger'"
+            :aria-label="t('dashboard.trendsSuccessRate')"
+          />
         </span>
       </div>
       <div class="pl-3 min-w-0">
@@ -148,7 +182,7 @@ const hoveredPoint = computed(() => {
           class="text-lg sm:text-xl font-mono font-semibold sp-tabular"
           :class="(trendsData?.total_failed ?? 0) > 0 ? 'text-[var(--sp-danger-text)]' : 'text-[var(--sp-text)]'"
         >
-          {{ trendsData?.total_failed ?? 0 }}
+          <MotionNumber :value="trendsData?.total_failed ?? 0" />
         </span>
       </div>
     </div>
@@ -177,17 +211,23 @@ const hoveredPoint = computed(() => {
     </div>
 
     <div v-else class="relative w-full overflow-hidden">
-      <!-- 悬停信息浮层 -->
-      <div
-        v-if="hoveredPoint"
-        class="absolute top-1 left-1/2 -translate-x-1/2 bg-[var(--sp-surface-elevated)] text-[var(--sp-text)] text-[11px] px-3 py-1.5 rounded-[var(--sp-radius)] shadow-[var(--sp-shadow-md)] backdrop-blur-xs flex items-center gap-3 pointer-events-none z-10 font-mono border border-[var(--sp-border-strong)]"
-      >
-        <span class="text-[var(--sp-text-muted)]">{{ hoveredPoint.date }}</span>
-        <span>{{ t('dashboard.trendsExecCount') }}: <b>{{ hoveredPoint.total }}</b></span>
-        <span class="text-[var(--sp-success-text)]">{{ t('dashboard.trendsSuccessCount') }}: <b>{{ hoveredPoint.success }}</b></span>
-        <span v-if="hoveredPoint.failed > 0" class="text-[var(--sp-danger-text)]">{{ t('dashboard.trendsFailedCount') }}: <b>{{ hoveredPoint.failed }}</b></span>
-        <span class="text-[var(--sp-info-text)]">{{ t('dashboard.trendsRateLabel') }}: <b>{{ Math.round(hoveredPoint.success_rate * 100) }}%</b></span>
-      </div>
+      <!-- 悬停信息浮层（Liquid Glass 边缘折射） -->
+      <Transition name="sp-tooltip">
+        <LiquidGlassSurface
+          v-if="hoveredPoint"
+          intensity="medium"
+          :bevel-scale="14"
+          :interactive="false"
+          radius-class="rounded-[var(--sp-radius)]"
+          class="sp-trends-tooltip !absolute top-1 text-[var(--sp-text)] text-[11px] px-3 py-1.5 flex w-max max-w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 pointer-events-none z-10 font-mono"
+        >
+          <span class="text-[var(--sp-text-muted)]">{{ hoveredPoint.date }}</span>
+          <span>{{ t('dashboard.trendsExecCount') }}: <b>{{ hoveredPoint.total }}</b></span>
+          <span class="text-[var(--sp-success-text)]">{{ t('dashboard.trendsSuccessCount') }}: <b>{{ hoveredPoint.success }}</b></span>
+          <span v-if="hoveredPoint.failed > 0" class="text-[var(--sp-danger-text)]">{{ t('dashboard.trendsFailedCount') }}: <b>{{ hoveredPoint.failed }}</b></span>
+          <span class="text-[var(--sp-info-text)]">{{ t('dashboard.trendsRateLabel') }}: <b>{{ Math.round(hoveredPoint.success_rate * 100) }}%</b></span>
+        </LiquidGlassSurface>
+      </Transition>
 
       <!-- SVG 主体 -->
       <svg
@@ -240,7 +280,7 @@ const hoveredPoint = computed(() => {
             :y="p.barY"
             :width="(selectedDays === 30 ? 6 : 12)"
             :height="p.barH"
-            class="transition-all duration-200 cursor-pointer"
+            class="sp-chart-bar cursor-pointer"
             :style="{
               fill: hoveredIndex === idx ? 'var(--sp-accent)' : 'var(--sp-link)',
               opacity: hoveredIndex === idx ? 0.95 : 0.42,
@@ -251,7 +291,7 @@ const hoveredPoint = computed(() => {
 
           <!-- X 轴日期文字 -->
           <text
-            v-if="selectedDays === 7 || idx % 4 === 0 || idx === points.length - 1"
+            v-if="selectedDays === 7 || (idx % 4 === 0 && idx < points.length - 3) || idx === points.length - 1"
             :x="p.x"
             :y="svgHeight - 8"
             text-anchor="middle"
@@ -266,8 +306,8 @@ const hoveredPoint = computed(() => {
         <path
           :d="ratePathD"
           fill="none"
-          class="transition-all duration-300"
-          style="stroke: var(--sp-success)"
+          class="sp-chart-line"
+          style="stroke: var(--sp-success);"
           stroke-width="2"
           stroke-linejoin="round"
           stroke-linecap="round"
@@ -315,3 +355,43 @@ const hoveredPoint = computed(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.sp-chart-bar {
+  transition:
+    y 260ms var(--sp-ease-layout),
+    height 260ms var(--sp-ease-layout),
+    fill 160ms var(--sp-ease-snappy),
+    opacity 160ms var(--sp-ease-snappy);
+}
+.sp-chart-line {
+  transition: d 320ms var(--sp-ease-layout);
+}
+.sp-trends-tooltip {
+  left: 50%;
+  transform: translate3d(-50%, 0, 0);
+}
+.sp-tooltip-enter-active {
+  transition: opacity 160ms var(--sp-ease-out), transform 180ms var(--sp-ease-out);
+}
+.sp-tooltip-leave-active {
+  transition: opacity 100ms var(--sp-ease-in), transform 100ms var(--sp-ease-in);
+}
+.sp-tooltip-enter-from,
+.sp-tooltip-leave-to {
+  opacity: 0;
+  transform: translate3d(-50%, -4px, 0) scale(0.97);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sp-chart-bar,
+  .sp-chart-line,
+  .sp-tooltip-enter-active,
+  .sp-tooltip-leave-active {
+    transition: none;
+  }
+  .sp-tooltip-enter-from,
+  .sp-tooltip-leave-to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+</style>

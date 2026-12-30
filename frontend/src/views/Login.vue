@@ -4,6 +4,9 @@ import { useRouter } from 'vue-router'
 import { Globe, Moon, Sun, Eye, EyeOff, Clock, Send, Sparkles, Check, KeyRound } from '@lucide/vue'
 import Github from '../components/icons/GithubIcon.vue'
 import SignPulseMark from '../components/icons/SignPulseMark.vue'
+import PulseAmbientBackdrop from '../components/motion/PulseAmbientBackdrop.vue'
+import MotionSplitText from '../components/motion/MotionSplitText.vue'
+import MotionActionButton, { type ActionButtonState } from '../components/motion/MotionActionButton.vue'
 import { login, loginPasskeyOptions, verifyPasskeyLogin } from '../lib/api'
 import { peekPasskeyEnabled, refreshPasskeyStatus } from '../lib/passkey-status'
 import { useAuthStore } from '../stores/auth'
@@ -31,6 +34,19 @@ const passkeyLoading = ref(false)
 const passkeyMessage = ref('')
 const passkeyError = ref('')
 const passkeyAbort = new AbortController()
+const submitState = ref<Exclude<ActionButtonState, 'loading'>>('idle')
+let submitStateTimer: number | undefined
+let disposed = false
+
+const setTransientSubmitState = (next: 'success' | 'error') => {
+  if (disposed) return
+  submitState.value = next
+  if (submitStateTimer !== undefined) window.clearTimeout(submitStateTimer)
+  submitStateTimer = window.setTimeout(() => {
+    if (!disposed && submitState.value === next) submitState.value = 'idle'
+    submitStateTimer = undefined
+  }, next === 'success' ? 900 : 650)
+}
 
 const usernameInput = ref<HTMLInputElement | null>(null)
 const normalizedTotp = computed(() => normalizeSecondFactor(totpCode.value))
@@ -76,7 +92,14 @@ onMounted(() => {
   }
 })
 
-onBeforeUnmount(() => passkeyAbort.abort())
+onBeforeUnmount(() => {
+  disposed = true
+  passkeyAbort.abort()
+  if (submitStateTimer !== undefined) {
+    window.clearTimeout(submitStateTimer)
+    submitStateTimer = undefined
+  }
+})
 
 watch(
   () => authStore.isAuthenticated,
@@ -161,6 +184,7 @@ const handleLogin = async () => {
   if (showTotp.value && !normalizedTotp.value) return
   try {
     loading.value = true
+    submitState.value = 'idle'
     errorMsg.value = ''
     passkeyError.value = ''
     passkeyMessage.value = ''
@@ -172,26 +196,34 @@ const handleLogin = async () => {
       payload.totp_code = normalizedTotp.value
     }
     const res = await login(payload)
+    if (disposed) return
     if ('requires_totp' in res && res.requires_totp) {
+      submitState.value = 'idle'
       await promptTotp()
       return
     }
     if ('access_token' in res && res.access_token) {
+      submitState.value = 'success'
       await completeLogin(res.access_token)
       return
     }
+    submitState.value = 'idle'
   } catch (e: unknown) {
+    if (disposed) return
     const code = getErrorCode(e) || ''
     const detail = getLocalizedErrorMessage(e, t)
     // 兼容旧版后端的挑战错误码；新版缺少验证码走正常响应分支。
     if (code === 'TOTP_INVALID' || code === 'TOTP_REQUIRED_OR_INVALID') {
       errorMsg.value = totpCode.value ? t('login.totpInvalid') : ''
+      if (totpCode.value) setTransientSubmitState('error')
+      else submitState.value = 'idle'
       await promptTotp()
     } else {
       errorMsg.value = mapLoginError(code || detail)
+      setTransientSubmitState('error')
     }
   } finally {
-    loading.value = false
+    if (!disposed) loading.value = false
   }
 }
 
@@ -202,11 +234,8 @@ const openGithub = () => {
 
 <template>
   <div class="relative min-h-screen flex flex-col items-center justify-center bg-[var(--sp-bg)] text-[var(--sp-text)] font-sans px-4 py-8 sm:py-10 overflow-x-clip">
-    <!-- 顶部低饱和深海青微光，克制不喧宾夺主 -->
-    <div
-      class="pointer-events-none absolute inset-x-0 top-0 h-72 bg-[radial-gradient(ellipse_55%_60%_at_50%_0%,var(--sp-accent-soft),transparent_72%)]"
-      aria-hidden="true"
-    />
+    <!-- 低速信号青遥测底图（React Bits 风格，极克制不抢戏） -->
+    <PulseAmbientBackdrop intensity="login" />
 
     <div class="relative w-full max-w-[420px] md:max-w-[840px] ui-card shadow-[var(--sp-shadow-md)] overflow-hidden grid grid-cols-1 md:grid-cols-12">
       <!-- 桌面端左侧：TG-SignPulse 自动签到流水线与节拍微预览（移动端隐藏以保持 390×844 聚焦） -->
@@ -217,7 +246,7 @@ const openGithub = () => {
           <div class="flex items-center gap-2.5">
             <SignPulseMark size="md" />
             <div class="min-w-0">
-              <h1 class="font-mono font-semibold text-sm tracking-wide text-[var(--sp-text)]">TG-SignPulse</h1>
+              <MotionSplitText text="TG-SignPulse" as="h1" :stagger-ms="18" :max-total-delay-ms="220" class="font-mono font-semibold text-sm tracking-wide text-[var(--sp-text)]" />
               <div class="text-[11px] text-[var(--sp-accent-text)] font-medium mt-0.5 truncate">
                 {{ t('login.brandTagline') }}
               </div>
@@ -236,19 +265,19 @@ const openGithub = () => {
             </div>
 
             <ol class="space-y-2.5 text-[11px] text-[var(--sp-text-secondary)]">
-              <li class="flex items-center gap-2.5">
+              <li class="sp-login-step flex items-center gap-2.5" style="animation-delay: 80ms">
                 <span class="w-5 h-5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] flex items-center justify-center shrink-0">
                   <Clock class="w-3 h-3 text-[var(--sp-accent-text)]" />
                 </span>
                 <span class="truncate">{{ t('login.previewStepSchedule') }}</span>
               </li>
-              <li class="flex items-center gap-2.5">
+              <li class="sp-login-step flex items-center gap-2.5" style="animation-delay: 140ms">
                 <span class="w-5 h-5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] flex items-center justify-center shrink-0">
                   <Send class="w-3 h-3 text-[var(--sp-link)]" />
                 </span>
                 <span class="truncate">{{ t('login.previewStepCommand') }}</span>
               </li>
-              <li class="flex items-center gap-2.5">
+              <li class="sp-login-step flex items-center gap-2.5" style="animation-delay: 200ms">
                 <span class="w-5 h-5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] flex items-center justify-center shrink-0">
                   <Sparkles class="w-3 h-3 text-[var(--sp-success-text)]" />
                 </span>
@@ -297,9 +326,14 @@ const openGithub = () => {
             <h1 class="text-lg font-semibold text-[var(--sp-text)] tracking-tight md:hidden font-mono">
               TG-SignPulse
             </h1>
-            <h2 class="hidden md:block text-lg font-semibold text-[var(--sp-text)] tracking-tight">
-              {{ t('login.formTitle') }}
-            </h2>
+            <MotionSplitText
+              :text="t('login.formTitle')"
+              as="h2"
+              :stagger-ms="16"
+              :max-total-delay-ms="200"
+              :blur="false"
+              class="hidden md:block text-lg font-semibold text-[var(--sp-text)] tracking-tight"
+            />
             <p class="text-xs text-[var(--sp-text-muted)] mt-1.5 leading-relaxed md:hidden">
               {{ t('login.subtitle') }}
             </p>
@@ -380,14 +414,15 @@ const openGithub = () => {
               {{ errorMsg }}
             </div>
 
-            <button
+            <MotionActionButton
               type="submit"
+              variant="primary"
+              :state="loading ? 'loading' : submitState"
               :disabled="loading || passkeyLoading || !username.trim() || !password || (showTotp && !normalizedTotp)"
-              class="ui-btn-primary w-full mt-2 py-2.5 cursor-pointer"
+              class="w-full mt-2 py-2.5"
             >
-              <span v-if="loading" class="ui-spinner !w-4 !h-4 !border-2" />
               {{ loading ? t('login.authenticating') : showTotp ? t('login.verifyAndSignIn') : t('login.nextStep') }}
-            </button>
+            </MotionActionButton>
             <button
               v-if="showTotp"
               type="button"
@@ -459,3 +494,24 @@ const openGithub = () => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.sp-login-step {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+  animation: sp-login-step-in 320ms var(--sp-ease-out) forwards;
+}
+@keyframes sp-login-step-in {
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sp-login-step {
+    opacity: 1;
+    transform: none;
+    animation: none;
+  }
+}
+</style>

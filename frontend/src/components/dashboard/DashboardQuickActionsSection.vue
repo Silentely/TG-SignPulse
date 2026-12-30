@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   Users,
@@ -16,8 +16,10 @@ import type { JevDashboardStatus } from '../../lib/api/semantic'
 import { getRunbookDiagnosis, type RunbookDiagnosis } from '../../lib/api/ops'
 import { getAuthToken } from '../../lib/api/core'
 import { failureCategoryLabel, formatPhaseDetail, stateLabel } from '../../lib/run-status'
+import { useLatestResponseGuard } from '../../lib/latest-response'
 import { useI18n } from '../../composables/useI18n'
 import ToneBadge from '../ToneBadge.vue'
+import MotionActionButton, { type ActionButtonState } from '../motion/MotionActionButton.vue'
 
 const props = defineProps<{
   jevStatus: JevDashboardStatus
@@ -38,6 +40,26 @@ const router = useRouter()
 const runbookResult = ref<{ diagnosis: RunbookDiagnosis; recentLog: DashboardLog | null } | null>(null)
 const runbookLoading = ref(false)
 const runbookError = ref('')
+const runbookBtnState = ref<Exclude<ActionButtonState, 'loading'>>('idle')
+const runbookGuard = useLatestResponseGuard()
+let runbookStateTimer: number | undefined
+
+const setTransientRunbookState = (next: 'success' | 'error') => {
+  runbookBtnState.value = next
+  if (runbookStateTimer !== undefined) window.clearTimeout(runbookStateTimer)
+  runbookStateTimer = window.setTimeout(() => {
+    runbookBtnState.value = 'idle'
+    runbookStateTimer = undefined
+  }, next === 'success' ? 1200 : 750)
+}
+
+onUnmounted(() => {
+  runbookGuard.invalidate()
+  if (runbookStateTimer !== undefined) {
+    window.clearTimeout(runbookStateTimer)
+    runbookStateTimer = undefined
+  }
+})
 
 const runbookDetails = computed(() => {
   if (!runbookResult.value) return null
@@ -70,6 +92,7 @@ const runbookDetails = computed(() => {
 })
 
 const loadRunbookDiagnosis = async () => {
+  if (runbookLoading.value) return
   const active = props.activeRuns[0]
   const recent = active
     ? props.logs.find((item) => item.account === active.account_name && item.task === active.task_name)
@@ -81,19 +104,28 @@ const loadRunbookDiagnosis = async () => {
       : null
   if (!source || !source.account || !source.task) {
     runbookError.value = t('dashboard.runbookNoSource')
+    setTransientRunbookState('error')
     return
   }
   const token = getAuthToken()
   if (!token) return
+  const seq = runbookGuard.next()
   runbookLoading.value = true
+  runbookBtnState.value = 'idle'
   runbookError.value = ''
   try {
     const diagnosis = await getRunbookDiagnosis(token, source.account, source.task)
+    if (!runbookGuard.isCurrent(seq)) return
     runbookResult.value = { diagnosis, recentLog: recent ?? null }
+    setTransientRunbookState('success')
   } catch {
+    if (!runbookGuard.isCurrent(seq)) return
     runbookError.value = t('dashboard.runbookLoadFailed')
+    setTransientRunbookState('error')
   } finally {
-    runbookLoading.value = false
+    if (runbookGuard.isCurrent(seq)) {
+      runbookLoading.value = false
+    }
   }
 }
 </script>
@@ -171,9 +203,15 @@ const loadRunbookDiagnosis = async () => {
           <span class="ui-section-icon"><Stethoscope class="w-3.5 h-3.5" /></span>
           <span class="text-xs font-semibold text-[var(--sp-text)] truncate">{{ t('dashboard.runbookTitle') }}</span>
         </div>
-        <button type="button" class="ui-btn-secondary !px-2.5 !py-1 !text-xs cursor-pointer shrink-0" :disabled="runbookLoading" @click="loadRunbookDiagnosis">
+        <MotionActionButton
+          variant="secondary"
+          :state="runbookLoading ? 'loading' : runbookBtnState"
+          class="!px-2.5 !py-1 !text-xs shrink-0"
+          :disabled="runbookLoading"
+          @click="loadRunbookDiagnosis"
+        >
           {{ runbookLoading ? t('common.loading') : t('dashboard.runbookDiagnose') }}
-        </button>
+        </MotionActionButton>
       </div>
       <p v-if="runbookError" class="text-xs text-[var(--sp-danger-text)]" role="status">{{ runbookError }}</p>
       <div v-else-if="runbookDetails" class="text-xs text-[var(--sp-text-muted)] space-y-2">

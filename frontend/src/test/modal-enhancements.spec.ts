@@ -141,4 +141,33 @@ describe('Modal enhancements', () => {
     inner.unmount()
     outer.unmount()
   })
+
+  it('ignores defaultPrevented Escape, Ctrl+Enter, and Tab events during drag interactions', async () => {
+    const wrapper = mount(Modal, {
+      props: { title: 'Drag Modal', isOpen: true },
+      slots: { default: '<button type="button" id="drag-btn">Drag</button>' },
+      attachTo: document.body,
+    })
+    await nextTick()
+
+    const dragBtn = document.body.querySelector<HTMLButtonElement>('#drag-btn')!
+    dragBtn.focus()
+
+    for (const init of [
+      { key: 'Escape' },
+      { key: 'Enter', ctrlKey: true },
+      { key: 'Tab' },
+    ]) {
+      const ev = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+      ev.preventDefault()
+      window.dispatchEvent(ev)
+    }
+    await nextTick()
+
+    expect(wrapper.emitted('close')).toBeFalsy()
+    expect(wrapper.emitted('shortcut-submit')).toBeFalsy()
+    expect(document.activeElement).toBe(dragBtn)
+
+    wrapper.unmount()
+  })
 })

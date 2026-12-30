@@ -60,6 +60,16 @@ describe('useEscClose', () => {
     wrapper.unmount()
   })
 
+  it('已调用 preventDefault 的 Esc 事件不触发关闭（如键盘拖拽取消）', () => {
+    const onEsc = vi.fn()
+    const wrapper = mount(makeHost(() => true, onEsc))
+    const ev = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    ev.preventDefault()
+    window.dispatchEvent(ev)
+    expect(onEsc).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('不擅自阻断事件：window 上的其它监听器（如下层弹窗）仍会收到 Esc', () => {
     // window 是冒泡路径最后一环，且同节点监听器不受 stopPropagation 影响；
     // 下层弹窗靠自己的 canClose 守卫退出，而不是依赖事件被吞掉

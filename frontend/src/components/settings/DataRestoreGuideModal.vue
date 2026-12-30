@@ -3,10 +3,10 @@
  * 灾难恢复指引弹窗：提供 Docker 与宿主机环境下的停服解压恢复命令与一键复制。
  */
 import { ref, computed } from 'vue'
-import { AlertTriangle, Copy } from '@lucide/vue'
+import { AlertTriangle } from '@lucide/vue'
 import Modal from '../Modal.vue'
+import MotionCopyButton from '../motion/MotionCopyButton.vue'
 import { useI18n } from '../../composables/useI18n'
-import { useToast } from '../../composables/useToast'
 
 const props = defineProps<{
   open: boolean
@@ -18,7 +18,6 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const toast = useToast()
 
 const restoreEnvTab = ref<'docker' | 'host'>('docker')
 
@@ -29,15 +28,6 @@ const restoreCommand = computed(() => {
   }
   return `# 1. 停止后台服务进程\npkill -f "backend.main"\n\n# 2. 解压覆盖到数据目录\ntar -xzf tg-signpulse-backup-*.tar.gz -C "${dataDir}"\n\n# 3. 重新拉起后台服务\nnohup python3 -m backend.main > run.log 2>&1 &`
 })
-
-const copyRestoreCommand = async () => {
-  try {
-    await navigator.clipboard.writeText(restoreCommand.value)
-    toast.success(t('common.copied'))
-  } catch {
-    toast.error(t('common.copyFailed'))
-  }
-}
 </script>
 
 <template>
@@ -87,14 +77,17 @@ const copyRestoreCommand = async () => {
 
       <!-- 命令展示区 -->
       <div class="relative bg-[var(--sp-terminal-bg)] border border-[var(--sp-terminal-border)] rounded-[var(--sp-radius-lg)] p-3 text-[var(--sp-terminal-text)] font-mono text-xs overflow-x-auto">
-        <button
-          type="button"
-          class="absolute top-2.5 right-2.5 p-1 rounded bg-[var(--sp-terminal-surface)] border border-[var(--sp-terminal-border)] text-[var(--sp-terminal-muted)] hover:text-[var(--sp-terminal-text)] transition-colors cursor-pointer"
+        <MotionCopyButton
+          :text="restoreCommand"
+          variant="terminal"
+          icon-only
+          show-toast
+          :toast-success-text="t('common.copied')"
+          :toast-error-text="t('common.copyFailed')"
           :title="t('common.copy')"
-          @click="copyRestoreCommand"
-        >
-          <Copy class="w-3.5 h-3.5" />
-        </button>
+          :aria-label="t('common.copy')"
+          class="!absolute top-2.5 right-2.5"
+        />
         <pre class="whitespace-pre-wrap leading-relaxed">{{ restoreCommand }}</pre>
       </div>
     </div>

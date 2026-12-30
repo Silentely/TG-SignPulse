@@ -284,8 +284,6 @@ function outcomeAction() {
           :allow-custom-plugin="false"
           :available-plugins="[]"
           :plugin-info="null"
-          :is-dragged="false"
-          :is-drag-over="false"
           debug-mode
           @move="move"
           @remove="remove"
