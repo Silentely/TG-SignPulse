@@ -1391,6 +1391,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sign-tasks/ai-group-reply/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Ai Group Reply */
+        post: operations["confirm_ai_group_reply_api_sign_tasks_ai_group_reply_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sign-tasks/ai-group-reply/status": {
         parameters: {
             query?: never;
@@ -4125,6 +4142,25 @@ export interface components {
             /** Reply To Index */
             reply_to_index?: number;
         };
+        /** AiGroupReplyConfirmRequest */
+        AiGroupReplyConfirmRequest: {
+            /** Account Name */
+            account_name: string;
+            /** Chat Id */
+            chat_id: number;
+            /** Draft Token */
+            draft_token: string;
+        };
+        /** AiGroupReplyConfirmResponse */
+        AiGroupReplyConfirmResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "sent" | "skipped" | "failed";
+            /** Reason */
+            reason: string;
+        };
         /** AiGroupReplyPreviewRequest */
         AiGroupReplyPreviewRequest: {
             /** Account Name */
@@ -4133,6 +4169,11 @@ export interface components {
             chat_id: number;
             /** Reply Requirement */
             reply_requirement?: string;
+            /**
+             * Remind After Days
+             * @default 25
+             */
+            remind_after_days: number;
             /** Message Thread Id */
             message_thread_id?: number;
             /** Confirmed Provider */
@@ -4168,6 +4209,8 @@ export interface components {
             temperature?: number;
             /** Candidates */
             candidates?: components["schemas"]["AiGroupReplyCandidateItem"][];
+            /** Draft Token */
+            draft_token?: string;
         };
         /** AiGroupReplyStatusResponse */
         AiGroupReplyStatusResponse: {
@@ -10626,6 +10669,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AiGroupReplyPreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_ai_group_reply_api_sign_tasks_ai_group_reply_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiGroupReplyConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiGroupReplyConfirmResponse"];
                 };
             };
             /** @description Validation Error */

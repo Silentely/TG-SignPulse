@@ -575,6 +575,7 @@ async def _send_group_reply(
     storage_account_id: str | None = None,
     temperature: float | None = None,
     candidate_infos: list[GroupReplyCandidateInfo] | None = None,
+    remind_after_days: int | None = None,
 ) -> GroupReplyResult:
     message_id = candidate.message_id
     state_account = storage_account_id or account_name
@@ -623,6 +624,13 @@ async def _send_group_reply(
         with edit_group_reply_state(workdir, state_account, chat_id) as state:
             if _pending_entries(state):
                 return "上次发送结果不明，跳过以防重复"
+            if remind_after_days is not None and state["last_success_at"]:
+                last = datetime.fromisoformat(
+                    state["last_success_at"].replace("Z", "+00:00")
+                )
+                due = last + timedelta(days=remind_after_days)
+                if datetime.now(timezone.utc) < due:
+                    return f"距上次成功发言未满 {remind_after_days} 天，最早回复时间 {due.isoformat()}"
             reason = _record_pending(state, message_id)
             if not reason:
                 state["handled"][str(message_id)]["reply_sha256"] = hashlib.sha256(
@@ -686,6 +694,41 @@ async def _send_group_reply(
         quote_message_id=message_id,
         quote_text=candidate.text,
         reply_text=reply,
+    )
+
+
+async def send_group_reply_draft(
+    app,
+    chat_id: int,
+    candidate: Candidate,
+    reply: str,
+    *,
+    workdir: Path,
+    account_name: str,
+    storage_account_id: str,
+    remind_after_days: int | None,
+    send: Callable[[int, str], Awaitable[Any]],
+) -> GroupReplyResult:
+    """核对已预览的文本，并沿用自动回复的发送回执和去重状态。"""
+    error = validate_reply(reply)
+    if error:
+        return GroupReplyResult("failed", f"AI 回复未通过校验（{error}）")
+    _, pending = await reconcile_group_reply(
+        app, workdir, account_name, storage_account_id, chat_id
+    )
+    if pending:
+        return GroupReplyResult("skipped", f"上次 Telegram 发送结果待核对：{pending}")
+    return await _send_group_reply(
+        app,
+        chat_id,
+        candidate,
+        reply,
+        0,
+        workdir=workdir,
+        account_name=account_name,
+        storage_account_id=storage_account_id,
+        remind_after_days=remind_after_days,
+        send=send,
     )
 
 
@@ -769,6 +812,7 @@ async def run_ai_group_reply(
     workdir: Path | None = None,
     account_name: str | None = None,
     storage_account_id: str | None = None,
+    remind_after_days: int | None = None,
     send: Callable[[int, str], Awaitable[Any]] | None = None,
 ) -> GroupReplyResult:
     candidates = await collect_candidates(
@@ -862,6 +906,7 @@ async def run_ai_group_reply(
         workdir=workdir,
         account_name=account_name,
         storage_account_id=storage_account_id,
+        remind_after_days=remind_after_days,
         send=send,
         temperature=temperature,
         candidate_infos=candidate_infos,

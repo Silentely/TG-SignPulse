@@ -1628,6 +1628,7 @@ class SignerActionsMixin:
             workdir=self.workdir,
             account_name=self._account,
             storage_account_id=getattr(self, "_storage_account_id", None),
+            remind_after_days=action.remind_after_days,
             send=send,
         )
         temp_label = (

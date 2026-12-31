@@ -935,6 +935,54 @@
         "title": "AiGroupReplyCandidateItem",
         "type": "object"
       },
+      "AiGroupReplyConfirmRequest": {
+        "properties": {
+          "account_name": {
+            "title": "Account Name",
+            "type": "string"
+          },
+          "chat_id": {
+            "title": "Chat Id",
+            "type": "integer"
+          },
+          "draft_token": {
+            "maxLength": 43,
+            "minLength": 43,
+            "title": "Draft Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_name",
+          "chat_id",
+          "draft_token"
+        ],
+        "title": "AiGroupReplyConfirmRequest",
+        "type": "object"
+      },
+      "AiGroupReplyConfirmResponse": {
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "sent",
+              "skipped",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "reason"
+        ],
+        "title": "AiGroupReplyConfirmResponse",
+        "type": "object"
+      },
       "AiGroupReplyPreviewRequest": {
         "properties": {
           "account_name": {
@@ -965,6 +1013,13 @@
             "title": "Message Thread Id",
             "type": "integer"
           },
+          "remind_after_days": {
+            "default": 25,
+            "maximum": 365.0,
+            "minimum": 1.0,
+            "title": "Remind After Days",
+            "type": "integer"
+          },
           "reply_requirement": {
             "maxLength": 500,
             "title": "Reply Requirement",
@@ -991,6 +1046,10 @@
             "default": 0,
             "title": "Candidates Count",
             "type": "integer"
+          },
+          "draft_token": {
+            "title": "Draft Token",
+            "type": "string"
           },
           "quote_message_id": {
             "title": "Quote Message Id",
@@ -15931,6 +15990,52 @@
           }
         ],
         "summary": "Create Sign Task",
+        "tags": [
+          "sign-tasks"
+        ]
+      }
+    },
+    "/api/sign-tasks/ai-group-reply/confirm": {
+      "post": {
+        "operationId": "confirm_ai_group_reply_api_sign_tasks_ai_group_reply_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiGroupReplyConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGroupReplyConfirmResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Confirm Ai Group Reply",
         "tags": [
           "sign-tasks"
         ]

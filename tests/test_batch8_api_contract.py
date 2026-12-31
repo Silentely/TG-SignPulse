@@ -96,10 +96,13 @@ ADDITIVE_PHASE3_SCHEMAS = {
     "TemplateExportOut",
 }
 ADDITIVE_AI_GROUP_REPLY_PATHS = {
+    "/api/sign-tasks/ai-group-reply/confirm",
     "/api/sign-tasks/ai-group-reply/preview",
     "/api/sign-tasks/ai-group-reply/status",
 }
 ADDITIVE_AI_GROUP_REPLY_SCHEMAS = {
+    "AiGroupReplyConfirmRequest",
+    "AiGroupReplyConfirmResponse",
     "AiGroupReplyCandidateItem",
     "AiGroupReplyPreviewRequest",
     "AiGroupReplyPreviewResponse",

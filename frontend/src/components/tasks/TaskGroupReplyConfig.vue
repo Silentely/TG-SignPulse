@@ -3,7 +3,7 @@ import { computed, inject, ref, useId, watch } from 'vue'
 import { TriangleAlert } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
 import { groupReplyConfigKey, groupReplyConsent, resolveEffectiveGroupReplyConfig, useGroupReplyConfig } from '../../composables/useGroupReplyConfig'
-import { getGroupReplyStatus, previewGroupReply } from '../../lib/api/group-reply'
+import { confirmGroupReply, getGroupReplyStatus, previewGroupReply } from '../../lib/api/group-reply'
 import { getLocalizedErrorMessage, type TaskActionItem } from '../../lib/types'
 
 const props = defineProps<{
@@ -20,8 +20,10 @@ const { t, locale } = useI18n()
 const { config, loading, refresh } = inject(groupReplyConfigKey, useGroupReplyConfig, true)
 const fieldId = useId()
 const busy = ref(false)
+const sending = ref(false)
 const error = ref('')
 const preview = ref<Awaited<ReturnType<typeof previewGroupReply>>>()
+const sendResult = ref<Awaited<ReturnType<typeof confirmGroupReply>>>()
 const last = ref('')
 const statusError = ref(false)
 const daysBadInput = ref(false)
@@ -110,25 +112,29 @@ const sentAt = computed(() => {
   return last.value ? new Date(last.value).toLocaleString(locale.value) : t('taskForm.groupNever')
 })
 let revision = 0
-watch([() => props.account, () => props.chatId, () => props.threadId, () => props.action.replyRequirement, confirmed], () => {
+watch([() => props.account, () => props.chatId, () => props.threadId, () => props.action.replyRequirement, () => props.action.remindAfterDays, () => props.multiTargetBlocked, confirmed], () => {
   revision++
   preview.value = undefined
+  sendResult.value = undefined
   error.value = ''
   busy.value = false
+  sending.value = false
 }, { flush: 'sync' })
 
 async function generate() {
-  if (!confirmed.value || !props.account || !props.chatId || busy.value || unsupportedTopic.value) return
+  if (!confirmed.value || !props.account || !props.chatId || busy.value || sending.value || unsupportedTopic.value || daysInvalid.value) return
   const id = revision
   busy.value = true
   error.value = ''
   preview.value = undefined
+  sendResult.value = undefined
   const action = props.action
   try {
     const result = await previewGroupReply({
       account_name: props.account,
       chat_id: props.chatId,
       reply_requirement: action.replyRequirement,
+      remind_after_days: action.remindAfterDays ?? null,
       confirmed_provider: action.confirmedProvider,
       confirmed_model: action.confirmedModel,
       confirmed_endpoint_fingerprint: action.confirmedEndpointFingerprint,
@@ -146,6 +152,50 @@ async function generate() {
     }
   } finally {
     if (id === revision) busy.value = false
+  }
+}
+
+async function sendDraft() {
+  const draft = preview.value
+  const account = props.account
+  const chat = props.chatId
+  if (draft?.status !== 'ready' || !draft.draft_token || !account || !chat || !confirmed.value || sending.value || unsupportedTopic.value || props.multiTargetBlocked || daysInvalid.value) return
+
+  const id = revision
+  const token = draft.draft_token
+  sending.value = true
+  error.value = ''
+  draft.draft_token = undefined
+  try {
+    const result = await confirmGroupReply({ account_name: account, chat_id: chat, draft_token: token })
+    if (id !== revision) return
+    sendResult.value = result
+    if (result.status === 'sent') {
+      try {
+        const status = await getGroupReplyStatus(account, chat)
+        if (id === revision) {
+          last.value = status.last_success_at ?? ''
+          statusError.value = false
+        }
+      } catch {
+        if (id === revision) statusError.value = true
+      }
+    }
+  } catch (e) {
+    if (id !== revision) return
+    const status = (e as { status?: number }).status
+    if (status === 400) {
+      toggle(false)
+      const confirmationRevision = revision
+      await refresh()
+      if (confirmationRevision === revision) error.value = t('taskForm.groupConfirmAgain')
+    } else if (status === 409) {
+      error.value = t('taskForm.groupDraftUnavailable')
+    } else {
+      error.value = getLocalizedErrorMessage(e, t, t('taskForm.groupError'))
+    }
+  } finally {
+    if (id === revision) sending.value = false
   }
 }
 </script>
@@ -315,7 +365,7 @@ async function generate() {
           <button
             type="button"
             class="ui-btn-secondary !px-3 !py-1.5 !text-xs inline-flex items-center gap-1.5 cursor-pointer"
-            :disabled="!confirmed || !account || busy"
+            :disabled="!confirmed || !account || busy || sending || daysInvalid"
             @click="generate"
           >
             <span v-if="busy" class="ui-spinner !w-3.5 !h-3.5 !border-2" aria-hidden="true" />
@@ -364,6 +414,24 @@ async function generate() {
             {{ t('taskForm.groupPreviewReplyLabel') }}
           </span>
           <p class="text-[var(--sp-text)] whitespace-pre-wrap">{{ preview.reply_text }}</p>
+        </div>
+        <div v-if="preview.draft_token || sending || sendResult" class="flex flex-wrap items-center gap-2">
+          <button
+            v-if="preview.draft_token || (sending && !sendResult)"
+            type="button"
+            class="ui-btn-primary !px-3 !py-1.5 !text-xs"
+            :disabled="sending || !confirmed || multiTargetBlocked || daysInvalid"
+            @click="sendDraft"
+          >
+            {{ t(sending ? 'taskForm.groupSending' : 'taskForm.groupConfirmSend', { chat: chatDisplayLabel }) }}
+          </button>
+          <div v-if="sendResult" role="status" class="flex flex-wrap items-center gap-2">
+            <span
+              class="ui-badge"
+              :class="sendResult.status === 'sent' ? 'ui-badge-success' : sendResult.status === 'skipped' ? 'ui-badge-warn' : 'ui-badge-error'"
+            >{{ t(`taskForm.group_${sendResult.status}`) }}</span>
+            <span v-if="sendResult.reason" class="text-[var(--sp-text-secondary)]">{{ sendResult.reason }}</span>
+          </div>
         </div>
         <details
           v-if="preview.candidates?.length"

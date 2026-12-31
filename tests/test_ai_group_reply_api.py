@@ -12,6 +12,7 @@ from tg_signer.ai_tools import ai_endpoint_fingerprint
 from tg_signer.core.ai_group_reply import edit_group_reply_state
 
 PREVIEW = "/api/sign-tasks/ai-group-reply/preview"
+CONFIRM = "/api/sign-tasks/ai-group-reply/confirm"
 STATUS = "/api/sign-tasks/ai-group-reply/status"
 ACCOUNT = "test"
 STORAGE_ID = "account-storage-id"
@@ -55,6 +56,10 @@ def reply_api(monkeypatch, tmp_path):
     telegram = AsyncMock()
     telegram.__aenter__.return_value = telegram
     telegram.get_chat.return_value = chat
+    telegram.get_messages.return_value = SimpleNamespace(
+        id=2, chat=chat, text="候选 2", from_user=SimpleNamespace(is_bot=False)
+    )
+    telegram.send_message.return_value = SimpleNamespace(id=99)
     telegram.get_chat_history = history
     get_client = Mock(return_value=telegram)
     ai = SimpleNamespace(
@@ -75,6 +80,9 @@ def reply_api(monkeypatch, tmp_path):
         )
 
     monkeypatch.setattr(ai_group_reply, "get_settings", lambda: settings)
+    monkeypatch.setattr(
+        ai_group_reply, "_drafts", ai_group_reply.TTLCache(maxsize=8, ttl=300)
+    )
     monkeypatch.setattr(
         ai_group_reply, "get_account_storage_id", lambda account: STORAGE_ID
     )
@@ -108,6 +116,7 @@ def reply_api(monkeypatch, tmp_path):
 
 def test_preview_and_status_require_login(reply_api):
     assert reply_api.client.post(PREVIEW, json=CONFIRMATION).status_code == 401
+    assert reply_api.client.post(CONFIRM, json={}).status_code == 401
     assert reply_api.client.get(STATUS).status_code == 401
     reply_api.get_client.assert_not_called()
 
@@ -115,7 +124,7 @@ def test_preview_and_status_require_login(reply_api):
 @pytest.fixture
 def authenticated_api(reply_api):
     reply_api.app.dependency_overrides[ai_group_reply.get_current_user] = lambda: (
-        object()
+        SimpleNamespace(id=1, token_epoch=1)
     )
     return reply_api
 
@@ -127,7 +136,9 @@ def test_preview_reads_only_latest_twenty_and_never_sends(authenticated_api, tmp
     )
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
-    assert response.json() == {
+    data = response.json()
+    assert len(data.pop("draft_token")) == 43
+    assert data == {
         "status": "ready",
         "reason": "",
         "quote_message_id": 2,
@@ -154,6 +165,121 @@ def test_preview_reads_only_latest_twenty_and_never_sends(authenticated_api, tmp
     assert api.get_client.call_args.kwargs["no_updates"] is True
     api.telegram.send_message.assert_not_called()
     assert list(tmp_path.iterdir()) == []
+
+
+def _draft_payload(api, **overrides):
+    preview = api.client.post(PREVIEW, json={**CONFIRMATION, **overrides})
+    assert preview.status_code == 200
+    return {
+        "account_name": ACCOUNT,
+        "chat_id": CHAT_ID,
+        "draft_token": preview.json()["draft_token"],
+    }
+
+
+def test_confirm_sends_exact_preview_once_and_updates_shared_status(authenticated_api):
+    api = authenticated_api
+    draft = _draft_payload(api)
+    response = api.client.post(CONFIRM, json={**draft, "reply_text": "客户端注入"})
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == {"status": "sent", "reason": ""}
+    api.ai.choose_group_reply.assert_awaited_once()
+    api.telegram.send_message.assert_awaited_once_with(
+        CHAT_ID,
+        "预览回复",
+        reply_to_message_id=2,
+        parse_mode=ai_group_reply.ParseMode.DISABLED,
+    )
+    assert api.client.post(CONFIRM, json=draft).status_code == 409
+    status = api.client.get(
+        STATUS, params={"account_name": ACCOUNT, "chat_id": CHAT_ID}
+    )
+    assert status.json()["last_success_message_id"] == 99
+    assert status.json()["handled_count"] == 1
+    second_draft = _draft_payload(api, remind_after_days=None)
+    assert api.client.post(CONFIRM, json=second_draft).json()["status"] == "skipped"
+    api.telegram.send_message.assert_awaited_once()
+
+
+def test_confirm_requires_original_subject_target_and_provider(
+    authenticated_api, monkeypatch
+):
+    api = authenticated_api
+    draft = _draft_payload(api)
+    user = SimpleNamespace(id=2, token_epoch=1)
+    api.app.dependency_overrides[ai_group_reply.get_current_user] = lambda: user
+    assert api.client.post(CONFIRM, json=draft).status_code == 409
+    user.id = 1
+    user.token_epoch = 2
+    assert api.client.post(CONFIRM, json=draft).status_code == 409
+    user.token_epoch = 1
+    assert api.client.post(CONFIRM, json={**draft, "chat_id": -999}).status_code == 409
+    assert (
+        api.client.post(CONFIRM, json={**draft, "account_name": "other"}).status_code
+        == 409
+    )
+    monkeypatch.setenv("OPENAI_MODEL", "different-model")
+    response = api.client.post(CONFIRM, json=draft)
+    assert response.status_code == 400
+    assert response.json()["detail"] == "AI_GROUP_REPLY_CONFIRMATION_REQUIRED"
+    api.get_client.assert_called_once()
+    api.ai.choose_group_reply.assert_awaited_once()
+    api.telegram.send_message.assert_not_called()
+
+
+def test_confirm_rejects_expired_draft(authenticated_api, monkeypatch):
+    from backend.utils import cache
+
+    elapsed = 0.0
+    monkeypatch.setattr(cache, "time", SimpleNamespace(monotonic=lambda: elapsed))
+    api = authenticated_api
+    draft = _draft_payload(api)
+    elapsed = 300.0
+    response = api.client.post(CONFIRM, json=draft)
+    assert response.status_code == 409
+    assert response.json()["detail"] == "AI_GROUP_REPLY_DRAFT_UNAVAILABLE"
+    api.get_client.assert_called_once()
+    api.telegram.send_message.assert_not_called()
+
+
+def test_confirm_declines_stale_quote_and_interval(authenticated_api, tmp_path):
+    from datetime import datetime, timezone
+
+    api = authenticated_api
+    draft = _draft_payload(api)
+    original = api.telegram.get_messages.return_value
+    original.text = "原文已编辑"
+    response = api.client.post(CONFIRM, json=draft)
+    assert response.json() == {"status": "skipped", "reason": "引用消息已不可回复"}
+    original.text = "候选 2"
+    with edit_group_reply_state(tmp_path, STORAGE_ID, CHAT_ID) as state:
+        state["last_success_at"] = datetime.now(timezone.utc).isoformat()
+    response = api.client.post(CONFIRM, json=_draft_payload(api, remind_after_days=7))
+    assert response.json()["status"] == "skipped"
+    assert "未满 7 天" in response.json()["reason"]
+    api.telegram.send_message.assert_not_called()
+
+
+def test_confirm_preserves_uncertain_send_receipt_and_rejects_replay(
+    authenticated_api, tmp_path
+):
+    from tg_signer.core.ai_group_reply import read_group_reply_state
+
+    api = authenticated_api
+    draft = _draft_payload(api)
+    api.telegram.send_message.side_effect = TimeoutError("私群内容")
+    response = api.client.post(CONFIRM, json=draft)
+    assert response.json()["status"] == "failed"
+    assert "私群内容" not in response.text
+    assert (
+        read_group_reply_state(tmp_path, STORAGE_ID, CHAT_ID)["handled"]["2"]["status"]
+        == "pending"
+    )
+    assert api.client.post(CONFIRM, json=draft).status_code == 409
+    next_draft = _draft_payload(api, remind_after_days=None)
+    assert api.client.post(CONFIRM, json=next_draft).json()["status"] == "skipped"
+    api.telegram.send_message.assert_awaited_once()
 
 
 def test_preview_accepts_confirmation_from_effective_config_api(

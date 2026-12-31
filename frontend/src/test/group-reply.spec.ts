@@ -142,11 +142,9 @@ describe('AI_GROUP_REPLY', () => {
     })
     await wrapper.get('button').trigger('click')
     await flushPromises()
-    const { remind_after_days, ...confirmation } = params
-    expect(remind_after_days).toBe(25)
     expect(request).toHaveBeenCalledTimes(3)
     expect(request).toHaveBeenLastCalledWith('/sign-tasks/ai-group-reply/preview', {
-      method: 'POST', body: JSON.stringify({ account_name: 'alice', chat_id: -42, ...confirmation }),
+      method: 'POST', body: JSON.stringify({ account_name: 'alice', chat_id: -42, ...params }),
     }, 'token', 600000)
     expect(wrapper.text()).toContain(i18n.global.t('taskForm.groupReminderHint'))
     expect(wrapper.text()).toContain('reason')
@@ -165,6 +163,43 @@ describe('AI_GROUP_REPLY', () => {
     }
     await wrapper.get('textarea').setValue('new')
     expect(wrapper.text()).not.toContain('reason')
+  })
+
+  it('sends only after explicit confirmation and refreshes the last sent time', async () => {
+    const { wrapper } = render(true)
+    await flushPromises()
+    vi.mocked(request).mockResolvedValueOnce({
+      status: 'ready', reason: '', candidates_count: 1, quote_message_id: 45,
+      quote_text: 'original', reply_text: 'answer', draft_token: 'draft-token',
+    })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenCalledTimes(3)
+    const updated = '2026-09-02T12:00:00+00:00'
+    vi.mocked(request).mockResolvedValueOnce({ status: 'sent', reason: '' }).mockResolvedValueOnce({ last_success_at: updated })
+    const confirm = wrapper.findAll('button').find(node => node.text() === i18n.global.t('taskForm.groupConfirmSend', { chat: '-42' }))
+    expect(confirm).toBeDefined()
+    await confirm!.trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenNthCalledWith(4, '/sign-tasks/ai-group-reply/confirm', {
+      method: 'POST', body: JSON.stringify({ account_name: 'alice', chat_id: -42, draft_token: 'draft-token' }),
+    }, 'token', 600000)
+    expect(request).toHaveBeenCalledTimes(5)
+    expect(wrapper.text()).toContain(i18n.global.t('taskForm.group_sent'))
+    expect(wrapper.text()).toContain(new Date(updated).toLocaleString('zh'))
+    expect(wrapper.findAll('button').some(node => node.text() === confirm!.text())).toBe(false)
+  })
+
+  it('discards a draft after changing the reply interval', async () => {
+    const { wrapper } = render(true)
+    await flushPromises()
+    vi.mocked(request).mockResolvedValueOnce({ status: 'ready', reason: '', candidates_count: 1, draft_token: 'draft-token' })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('button')).toHaveLength(2)
+    await wrapper.get('input[type=number]').setValue(7)
+    expect(wrapper.findAll('button')).toHaveLength(1)
+    expect(request).toHaveBeenCalledTimes(3)
   })
 
   it('refreshes configuration after a confirmation mismatch', async () => {

@@ -1,7 +1,8 @@
-"""AI 群聊回复的预览和最近成功发送状态。"""
+"""AI 群聊回复的预览、草稿确认和最近成功发送状态。"""
 
 import asyncio
-from dataclasses import asdict
+import secrets
+from dataclasses import asdict, dataclass, field
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -9,6 +10,7 @@ from pydantic import BaseModel, Field, StrictInt, validator
 
 from backend.core.auth import get_current_user
 from backend.core.config import get_settings
+from backend.models.user import User
 from backend.services.sign_task_chats import validate_chat_id
 from backend.services.sign_task_runner import _runner_resolve_credentials
 from backend.services.sign_tasks import get_sign_task_service
@@ -17,16 +19,19 @@ from backend.utils.account_locks import (
     AccountLockTimeout,
     acquire_account_lock_with_timeout,
 )
+from backend.utils.cache import TTLCache
 from backend.utils.names import validate_storage_name
 from backend.utils.tg_session import get_account_storage_id
 from tg_signer.ai_tools import AITools, OpenAIConfigManager
-from tg_signer.compat import errors
+from tg_signer.compat import ParseMode, errors
 from tg_signer.context_vars import interactive_debug
 from tg_signer.core import get_client
 from tg_signer.core.ai_group_reply import (
+    Candidate,
     confirmation_matches,
     read_group_reply_state,
     run_ai_group_reply,
+    send_group_reply_draft,
 )
 from tg_signer.core.gateway.rate_limit import FloodWaitActiveError
 from tg_signer.core.gateway.runtime import get_gateway_runtime
@@ -35,16 +40,9 @@ from tg_signer.utils import read_positive_float_env
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
 
-class AiGroupReplyPreviewRequest(BaseModel):
+class AiGroupReplyTarget(BaseModel):
     account_name: str
     chat_id: int
-    reply_requirement: str | None = Field(None, max_length=500, repr=False)
-    # 话题目标与执行保持一致：预览阶段也透传 thread_id，命中不支持的话题时返回 skipped。
-    message_thread_id: StrictInt | None = None
-    confirmed_provider: str | None = None
-    confirmed_model: str | None = None
-    confirmed_endpoint_fingerprint: str | None = None
-    confirmed_chat_id: StrictInt | None = None
 
     @validator("account_name")
     def validate_account_name(cls, value: str) -> str:
@@ -55,6 +53,23 @@ class AiGroupReplyPreviewRequest(BaseModel):
         if isinstance(value, float):
             raise ValueError("chat_id 必须为整数")
         return validate_chat_id(value)
+
+
+class AiGroupReplyPreviewRequest(AiGroupReplyTarget):
+    reply_requirement: str | None = Field(None, max_length=500, repr=False)
+    remind_after_days: int | None = Field(25, ge=1, le=365)
+    # 话题目标与执行保持一致：预览阶段也透传 thread_id，命中不支持的话题时返回 skipped。
+    message_thread_id: StrictInt | None = None
+    confirmed_provider: str | None = None
+    confirmed_model: str | None = None
+    confirmed_endpoint_fingerprint: str | None = None
+    confirmed_chat_id: StrictInt | None = None
+
+    @validator("remind_after_days", pre=True)
+    def validate_reminder_interval(cls, value) -> int | None:
+        if value is not None and type(value) is not int:
+            raise ValueError("remind_after_days 必须为整数")
+        return value
 
     @validator("message_thread_id", pre=True)
     def validate_message_thread_id(cls, value) -> int | None:
@@ -91,6 +106,16 @@ class AiGroupReplyPreviewResponse(BaseModel):
     candidates: list[AiGroupReplyCandidateItem] = Field(
         default_factory=list, repr=False
     )
+    draft_token: str | None = Field(None, repr=False)
+
+
+class AiGroupReplyConfirmRequest(AiGroupReplyTarget):
+    draft_token: str = Field(..., min_length=43, max_length=43, repr=False)
+
+
+class AiGroupReplyConfirmResponse(BaseModel):
+    status: Literal["sent", "skipped", "failed"]
+    reason: str
 
 
 class AiGroupReplyStatusResponse(BaseModel):
@@ -101,17 +126,34 @@ class AiGroupReplyStatusResponse(BaseModel):
     handled_count: int
 
 
-async def _preview_with_account(
-    payload: AiGroupReplyPreviewRequest, settings, config
-) -> AiGroupReplyPreviewResponse:
-    account = payload.account_name
+@dataclass(frozen=True)
+class _GroupReplyDraft:
+    storage_account_id: str
+    confirmed_provider: str | None
+    confirmed_model: str | None
+    endpoint_fingerprint: str | None
+    remind_after_days: int | None
+    candidate: Candidate = field(repr=False)
+    reply: str = field(repr=False)
+
+
+_drafts = TTLCache[_GroupReplyDraft](maxsize=256, ttl=300.0)
+
+
+def _draft_key(user: User, target: AiGroupReplyTarget, token: str) -> str:
+    return (
+        f"{user.id}|{user.token_epoch}|{target.account_name}|{target.chat_id}|{token}"
+    )
+
+
+async def _group_reply_client(account: str, settings):
     state = {
         "svc": get_sign_task_service(),
         "account_name": account,
         "settings": settings,
     }
     await _runner_resolve_credentials(state)
-    client = get_client(
+    return get_client(
         account,
         proxy=state["proxy_dict"],
         workdir=state["session_dir"],
@@ -121,7 +163,13 @@ async def _preview_with_account(
         api_hash=state["api_hash"],
         no_updates=True,
     )
-    async with client:
+
+
+async def _preview_with_account(
+    payload: AiGroupReplyPreviewRequest, settings, config
+) -> AiGroupReplyPreviewResponse:
+    account = payload.account_name
+    async with await _group_reply_client(account, settings) as client:
         result = await run_ai_group_reply(
             client,
             payload.chat_id,
@@ -135,7 +183,9 @@ async def _preview_with_account(
 
 @router.post("/preview", response_model=AiGroupReplyPreviewResponse)
 async def preview_ai_group_reply(
-    payload: AiGroupReplyPreviewRequest, response: Response
+    payload: AiGroupReplyPreviewRequest,
+    response: Response,
+    user: User = Depends(get_current_user),
 ):
     response.headers["Cache-Control"] = "no-store"
     settings = get_settings()
@@ -176,12 +226,35 @@ async def preview_ai_group_reply(
             rate_limiter.ensure_not_cooling_down(account)
             token = interactive_debug.set(True)
             try:
-                return await asyncio.wait_for(
+                preview = await asyncio.wait_for(
                     _preview_with_account(payload, settings, config),
                     timeout=read_positive_float_env(
                         "SIGN_TASK_AI_ACTION_TIMEOUT", 60.0, 10.0
                     ),
                 )
+                if (
+                    preview.status == "ready"
+                    and preview.quote_message_id is not None
+                    and preview.quote_text
+                    and preview.reply_text
+                ):
+                    draft_token = secrets.token_urlsafe(32)
+                    _drafts.set(
+                        _draft_key(user, payload, draft_token),
+                        _GroupReplyDraft(
+                            storage_account_id=get_account_storage_id(account),
+                            confirmed_provider=payload.confirmed_provider,
+                            confirmed_model=payload.confirmed_model,
+                            endpoint_fingerprint=payload.confirmed_endpoint_fingerprint,
+                            remind_after_days=payload.remind_after_days,
+                            candidate=Candidate(
+                                preview.quote_message_id, preview.quote_text
+                            ),
+                            reply=preview.reply_text,
+                        ),
+                    )
+                    preview.draft_token = draft_token
+                return preview
             finally:
                 interactive_debug.reset(token)
     except HTTPException:
@@ -198,6 +271,96 @@ async def preview_ai_group_reply(
     except Exception:
         reason = "无法读取群历史或初始化 AI 服务"
     return AiGroupReplyPreviewResponse(status="failed", reason=reason)
+
+
+async def _send_draft_with_account(payload, draft, settings, rate_limiter):
+    account = payload.account_name
+    async with await _group_reply_client(account, settings) as client:
+
+        async def send(message_id: int, text: str):
+            async def submit():
+                return await client.send_message(
+                    payload.chat_id,
+                    text,
+                    reply_to_message_id=message_id,
+                    parse_mode=ParseMode.DISABLED,
+                )
+
+            return await rate_limiter.execute_unbound(
+                account, submit, allow_retry=False, max_attempts=1
+            )
+
+        return await send_group_reply_draft(
+            client,
+            payload.chat_id,
+            draft.candidate,
+            draft.reply,
+            workdir=settings.resolve_workdir(),
+            account_name=account,
+            storage_account_id=draft.storage_account_id,
+            remind_after_days=draft.remind_after_days,
+            send=send,
+        )
+
+
+@router.post("/confirm", response_model=AiGroupReplyConfirmResponse)
+async def confirm_ai_group_reply(
+    payload: AiGroupReplyConfirmRequest,
+    response: Response,
+    user: User = Depends(get_current_user),
+):
+    response.headers["Cache-Control"] = "no-store"
+    settings = get_settings()
+    account = payload.account_name
+    key = _draft_key(user, payload, payload.draft_token)
+    rate_limiter = get_gateway_runtime().rate_limiter
+    try:
+        async with acquire_account_lock_with_timeout(account, timeout=10.0):
+            draft = _drafts.get(key)
+            if (
+                draft is None
+                or not get_telegram_service().account_exists(account)
+                or get_account_storage_id(account) != draft.storage_account_id
+            ):
+                raise HTTPException(409, "AI_GROUP_REPLY_DRAFT_UNAVAILABLE")
+            config = (
+                OpenAIConfigManager(settings.resolve_workdir())
+                .resolve_reply_config()
+                .config
+            )
+            if not confirmation_matches(
+                config,
+                payload.chat_id,
+                confirmed_provider=draft.confirmed_provider,
+                confirmed_model=draft.confirmed_model,
+                confirmed_chat_id=payload.chat_id,
+                confirmed_endpoint_fingerprint=draft.endpoint_fingerprint,
+            ):
+                raise HTTPException(400, "AI_GROUP_REPLY_CONFIRMATION_REQUIRED")
+            rate_limiter.ensure_not_cooling_down(account)
+            if _drafts.pop(key) is None:
+                raise HTTPException(409, "AI_GROUP_REPLY_DRAFT_UNAVAILABLE")
+            result = await asyncio.wait_for(
+                _send_draft_with_account(payload, draft, settings, rate_limiter),
+                timeout=30.0,
+            )
+            return AiGroupReplyConfirmResponse(
+                status=result.status, reason=result.reason
+            )
+    except HTTPException:
+        raise
+    except AccountLockTimeout:
+        reason = "Telegram 账号正在使用，请稍后重试"
+    except FloodWaitActiveError:
+        reason = "Telegram 账号正在冷却，请稍后重试"
+    except errors.FloodWait as exc:
+        rate_limiter.record_flood_wait(account, max(1, int(exc.value or 1)))
+        reason = "Telegram 账号正在冷却，请稍后重试"
+    except asyncio.TimeoutError:
+        reason = "确认发送超时，请核对群聊与回复状态"
+    except Exception:
+        reason = "无法确认发送，请核对群聊与回复状态"
+    return AiGroupReplyConfirmResponse(status="failed", reason=reason)
 
 
 @router.get("/status", response_model=AiGroupReplyStatusResponse)
