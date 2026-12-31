@@ -311,6 +311,16 @@ async def stop_execution_worker(
     return result
 
 
+async def pause_execution_worker(*, timeout: float) -> None:
+    if _worker is not None:
+        await _worker.pause(timeout=timeout)
+
+
+def resume_execution_worker() -> None:
+    if _worker is not None:
+        _worker.resume()
+
+
 def enqueue_task_run(
     *,
     account_name: str,

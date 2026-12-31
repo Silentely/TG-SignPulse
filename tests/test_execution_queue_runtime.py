@@ -48,6 +48,151 @@ def _reset_runtime_singletons():
     execution_queue_runtime.reset_execution_queue_runtime()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["success", "rollback", "timeout"])
+async def test_online_restore_drains_and_resumes_queue_worker(
+    queue_factory, tmp_path, monkeypatch, outcome
+):
+    from backend.services import backup_restore as restore
+
+    started = asyncio.Event()
+    finish_job = asyncio.Event()
+
+    async def handle_job(job):
+        started.set()
+        await finish_job.wait()
+        return BusinessResult.CONFIRMED
+
+    monkeypatch.setattr(execution_queue_runtime, "handle_claimed_job", handle_job)
+    worker = execution_queue_runtime.start_execution_worker(
+        session_factory=queue_factory
+    )
+    execution_queue_runtime.enqueue_task_run(
+        account_name="acc1",
+        task_name="daily",
+        trigger_source=TriggerSource.SCHEDULED,
+        idempotency_key="restore-test",
+    )
+    data = tmp_path / "data"
+    data.mkdir()
+    marker = data / "marker"
+    marker.write_text("old", encoding="utf-8")
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    (stage / "marker").write_text("new", encoding="utf-8")
+
+    pause_entered = asyncio.Event()
+    paused = []
+    real_pause = worker.pause
+
+    async def pause(*, timeout):
+        pause_entered.set()
+        await real_pause(timeout=0.1 if outcome == "timeout" else timeout)
+        paused.append(True)
+
+    monkeypatch.setattr(worker, "pause", pause)
+
+    async def stop_services():
+        assert paused and worker.worker_health()["active_jobs"] == 0
+
+    reopened = []
+
+    async def start_services():
+        reopened.append(marker.read_text(encoding="utf-8"))
+        if outcome == "rollback" and reopened[-1] == "new":
+            raise RuntimeError("cannot reopen restored data")
+
+    monkeypatch.setattr(restore, "_stop_restore_services", stop_services)
+    monkeypatch.setattr(restore, "_start_restore_services", start_services)
+
+    restoring = None
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        restoring = asyncio.create_task(restore._activate_staged_restore(data, stage))
+        await asyncio.wait_for(pause_entered.wait(), timeout=5)
+        assert marker.read_text(encoding="utf-8") == "old"
+        if outcome == "timeout":
+            with pytest.raises(restore.RestoreConflict, match="执行队列仍有任务"):
+                await restoring
+            assert worker.worker_health()["active_jobs"] == 1
+            assert reopened == []
+        else:
+            finish_job.set()
+            if outcome == "rollback":
+                with pytest.raises(RuntimeError, match="cannot reopen restored data"):
+                    await restoring
+                assert reopened == ["new", "old"]
+            else:
+                await restoring
+                assert reopened == ["new"]
+
+        assert marker.read_text(encoding="utf-8") == (
+            "new" if outcome == "success" else "old"
+        )
+        assert not restore.restore_in_progress()
+
+        started.clear()
+        finish_job.set()
+        execution_queue_runtime.enqueue_task_run(
+            account_name="acc1",
+            task_name="next",
+            trigger_source=TriggerSource.SCHEDULED,
+            idempotency_key="after-restore-test",
+        )
+        await asyncio.wait_for(started.wait(), timeout=5)
+        assert execution_queue_runtime.start_execution_worker() is worker
+    finally:
+        finish_job.set()
+        if restoring is not None and not restoring.done():
+            await asyncio.gather(restoring, return_exceptions=True)
+        await execution_queue_runtime.stop_execution_worker(timeout=2, drain=True)
+
+
+@pytest.mark.asyncio
+async def test_pause_waits_for_database_thread_after_heartbeat_cancel(
+    queue_factory, monkeypatch
+):
+    queue = ExecutionQueue(queue_factory)
+    loop = asyncio.get_running_loop()
+    heartbeat_started = asyncio.Event()
+    finish_heartbeat = threading.Event()
+    real_heartbeat = queue.heartbeat
+
+    def heartbeat(**kwargs):
+        loop.call_soon_threadsafe(heartbeat_started.set)
+        assert finish_heartbeat.wait(timeout=5)
+        return real_heartbeat(**kwargs)
+
+    async def handle_job(job):
+        await heartbeat_started.wait()
+        return BusinessResult.CONFIRMED
+
+    monkeypatch.setattr(queue, "heartbeat", heartbeat)
+    worker = ExecutionWorker(queue, handle_job, heartbeat_interval_seconds=0.02)
+    admitted = queue.admit(
+        TriggerRequest(
+            account_name="acc1",
+            task_name="daily",
+            trigger_source=TriggerSource.SCHEDULED,
+            idempotency_key="heartbeat-thread-pause",
+        )
+    )
+    worker.start()
+    try:
+        await asyncio.wait_for(heartbeat_started.wait(), timeout=5)
+        job_task = worker._supervisor.get(f"job:{admitted.job_id}")
+        if job_task is not None:
+            await asyncio.wait_for(asyncio.shield(job_task), timeout=5)
+        with pytest.raises(asyncio.TimeoutError):
+            await worker.pause(timeout=0.2)
+        assert worker.worker_health()["active_jobs"] == 0
+        finish_heartbeat.set()
+        await worker.pause(timeout=5)
+    finally:
+        finish_heartbeat.set()
+        await worker.stop()
+
+
 def _fake_service(result=None):
     service = MagicMock()
     service.get_task.return_value = {

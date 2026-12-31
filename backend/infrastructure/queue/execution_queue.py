@@ -525,6 +525,11 @@ class ExecutionWorker:
         self._supervisor = TaskSupervisor(name=f"queue_worker:{self.worker_id}")
         self._classifier = ErrorClassifier()
         self._stop_event = asyncio.Event()
+        self._poll_paused = False
+        self._poll_idle = asyncio.Event()
+        self._poll_idle.set()
+        self._job_tasks: set[asyncio.Task[Any]] = set()
+        self._db_calls: set[asyncio.Task[Any]] = set()
         self._loop_task: Optional[asyncio.Task[Any]] = None
         self._last_heartbeat_at: float = 0.0
         self._processed_count: int = 0
@@ -548,6 +553,29 @@ class ExecutionWorker:
     def is_running(self) -> bool:
         """消费循环是否仍在运行（用于生产接线判断是否可安全入队）。"""
         return self._loop_task is not None and not self._loop_task.done()
+
+    async def pause(self, *, timeout: float) -> None:
+        """Pause queue polling and wait for in-flight jobs without cancelling them."""
+        self._poll_paused = True
+
+        async def wait_until_idle() -> None:
+            await self._poll_idle.wait()
+            while self._job_tasks or self._db_calls:
+                await asyncio.sleep(0.05)
+
+        await asyncio.wait_for(wait_until_idle(), timeout=timeout)
+
+    def resume(self) -> None:
+        self._poll_paused = False
+
+    async def _run_db_call(
+        self, fn: Callable[..., Any], *args: Any, **kwargs: Any
+    ) -> Any:
+        # 取消协程无法中断正在执行的 SQL，保留句柄直到线程操作真正结束。
+        task = asyncio.create_task(asyncio.to_thread(fn, *args, **kwargs))
+        self._db_calls.add(task)
+        task.add_done_callback(self._db_calls.discard)
+        return await asyncio.shield(task)
 
     async def drain(self, *, timeout: float = 15.0) -> Dict[str, int]:
         """停止领取新作业，但在途作业获得 ``timeout`` 秒自然完成。
@@ -610,7 +638,7 @@ class ExecutionWorker:
 
     async def run_once(self) -> bool:
         """Attempt to claim and execute a single job synchronously (helpful for tests)."""
-        job = await asyncio.to_thread(self._queue.claim_next, self.worker_id)
+        job = await self._run_db_call(self._queue.claim_next, self.worker_id)
         if job is None:
             return False
         await self._execute_claimed(job)
@@ -620,25 +648,34 @@ class ExecutionWorker:
         last_reclaim = 0.0
         while not self._stop_event.is_set():
             try:
-                now = time.monotonic()
-                if now - last_reclaim >= self._reclaim_interval:
-                    await asyncio.to_thread(self._queue.reclaim_expired_leases)
-                    last_reclaim = now
+                if not self._poll_paused:
+                    self._poll_idle.clear()
+                    try:
+                        now = time.monotonic()
+                        if now - last_reclaim >= self._reclaim_interval:
+                            await self._run_db_call(self._queue.reclaim_expired_leases)
+                            last_reclaim = now
 
-                if self._supervisor.active_count() < self._max_concurrency:
-                    job = await asyncio.to_thread(
-                        self._queue.claim_next, self.worker_id
-                    )
-                    if job is not None:
-                        self._supervisor.spawn(
-                            self._execute_claimed(job),
-                            name=f"job:{job.job_id}",
-                            group=job.account_name,
-                            # 租约过期后同一 job 可能被重新领取；替换旧任务可让
-                            # 已被 fencing 淘汰的旧执行器尽快停止，避免同名任务冲突。
-                            replace_existing=True,
-                        )
-                        continue
+                        if (
+                            not self._poll_paused
+                            and self._supervisor.active_count() < self._max_concurrency
+                        ):
+                            job = await self._run_db_call(
+                                self._queue.claim_next, self.worker_id
+                            )
+                            if job is not None:
+                                task = self._supervisor.spawn(
+                                    self._execute_claimed(job),
+                                    name=f"job:{job.job_id}",
+                                    group=job.account_name,
+                                    # 重领时取消旧执行器，并继续跟踪它直到退出。
+                                    replace_existing=True,
+                                    on_done=self._job_tasks.discard,
+                                )
+                                self._job_tasks.add(task)
+                                continue
+                    finally:
+                        self._poll_idle.set()
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -661,7 +698,7 @@ class ExecutionWorker:
                 pass
 
     async def _execute_claimed(self, job: ClaimedJob) -> None:
-        started = await asyncio.to_thread(
+        started = await self._run_db_call(
             self._queue.mark_running,
             job_id=job.job_id,
             worker_id=self.worker_id,
@@ -696,7 +733,7 @@ class ExecutionWorker:
                     )
                     return
                 except asyncio.TimeoutError:
-                    alive = await asyncio.to_thread(
+                    alive = await self._run_db_call(
                         self._queue.heartbeat,
                         job_id=job.job_id,
                         worker_id=self.worker_id,
@@ -730,7 +767,7 @@ class ExecutionWorker:
             if not fenced_out:
                 if self._stop_event.is_set():
                     # 停机/重领：作业尚未完成，放回队列供下次启动继续执行。
-                    await asyncio.to_thread(
+                    await self._run_db_call(
                         self._queue.fail,
                         job_id=job.job_id,
                         worker_id=self.worker_id,
@@ -742,7 +779,7 @@ class ExecutionWorker:
                 else:
                     # 用户/服务主动取消：置为 cancelled，不自动重试，
                     # 避免取消后再次触发外部 Telegram 操作。
-                    await asyncio.to_thread(
+                    await self._run_db_call(
                         self._queue.cancel_owned,
                         job_id=job.job_id,
                         worker_id=self.worker_id,
@@ -753,7 +790,7 @@ class ExecutionWorker:
         except Exception as exc:
             cls_info = self._classifier.classify(exc)
             retry_delay = cls_info.retry_after_seconds or 1.0
-            await asyncio.to_thread(
+            await self._run_db_call(
                 self._queue.fail,
                 job_id=job.job_id,
                 worker_id=self.worker_id,
@@ -777,7 +814,7 @@ class ExecutionWorker:
             result if isinstance(result, BusinessResult) else BusinessResult.CONFIRMED
         )
         commit_task = asyncio.create_task(
-            asyncio.to_thread(
+            self._run_db_call(
                 self._queue.complete,
                 job_id=job.job_id,
                 worker_id=self.worker_id,

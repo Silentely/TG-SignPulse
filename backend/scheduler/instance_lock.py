@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 
 logger = logging.getLogger("backend.scheduler.lock")
+SCHEDULER_LOCK_FILENAME = ".scheduler.lock"
 
 _lock = None
 _held = False
@@ -23,7 +24,7 @@ def _lock_path() -> Path:
 
     base = get_settings().resolve_base_dir()
     base.mkdir(parents=True, exist_ok=True)
-    return base / ".scheduler.lock"
+    return base / SCHEDULER_LOCK_FILENAME
 
 
 def try_acquire_scheduler_lock() -> bool:

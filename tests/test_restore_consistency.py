@@ -264,3 +264,37 @@ async def test_parent_rename_restore_path_preserved(
     assert events == [("stop", True), ("start", True)]
     assert not list(tmp_path.glob(".data.restore-old-*"))
     assert not ops.restore_in_progress()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("archive_contains_lock", [False, True])
+async def test_restore_preserves_held_scheduler_lock(
+    tmp_path, monkeypatch, archive_contains_lock
+):
+    from filelock import FileLock, Timeout
+
+    from backend.scheduler.instance_lock import SCHEDULER_LOCK_FILENAME
+    from backend.services import backup_restore as ops
+
+    data = tmp_path / "data"
+    data.mkdir()
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    (stage / "config.json").write_text("{}", encoding="utf-8")
+    if archive_contains_lock:
+        (stage / SCHEDULER_LOCK_FILENAME).write_text("archived", encoding="utf-8")
+    lock_path = data / SCHEDULER_LOCK_FILENAME
+
+    async def no_op():
+        pass
+
+    monkeypatch.setattr(ops, "_stop_restore_services", no_op)
+    monkeypatch.setattr(ops, "_start_restore_services", no_op)
+    with FileLock(str(lock_path)):
+        inode = lock_path.stat().st_ino
+        await ops._activate_staged_restore(data, stage)
+        assert lock_path.stat().st_ino == inode
+        with pytest.raises(Timeout):
+            FileLock(str(lock_path)).acquire(timeout=0)
+
+    assert (data / "config.json").is_file()

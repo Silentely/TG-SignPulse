@@ -14,7 +14,7 @@ from typing import BinaryIO
 
 from filelock import FileLock, Timeout
 
-from backend.scheduler.instance_lock import has_scheduler_lock
+from backend.scheduler.instance_lock import SCHEDULER_LOCK_FILENAME, has_scheduler_lock
 from backend.services.backup_manifest import DATA_TEMP_DIR, LOCAL_SECRET_KEY_FILE
 
 logger = logging.getLogger("backend.ops")
@@ -64,6 +64,7 @@ async def _stop_restore_services() -> None:
     from backend.services.semantic.runtime import get_active_semantic_runtime
     from backend.services.sign_tasks import get_sign_task_service
     from tg_signer.core.client import close_cached_clients
+    from tg_signer.core.durable_executor import aclose_durable_executor
     from tg_signer.core.plugin_host import cleanup_all_worker_processes
 
     signs = get_sign_task_service()
@@ -78,6 +79,7 @@ async def _stop_restore_services() -> None:
     if semantic is not None:
         await semantic.close()
     await close_cached_clients()
+    await aclose_durable_executor()
     cleanup_all_worker_processes()
     challenges.clear()
     get_engine().dispose()
@@ -128,7 +130,11 @@ async def _start_restore_services() -> None:
 
 def _can_rename_parent(data_dir: Path) -> bool:
     try:
-        if os.path.ismount(str(data_dir)) or (data_dir / DATA_TEMP_DIR).is_dir():
+        if (
+            os.path.ismount(str(data_dir))
+            or (data_dir / DATA_TEMP_DIR).is_dir()
+            or (data_dir / SCHEDULER_LOCK_FILENAME).exists()
+        ):
             return False
         if not os.access(str(data_dir.parent), os.W_OK):
             return False
@@ -177,16 +183,23 @@ def _keep_local_secret_key(data_dir: Path, staging_dir: Path) -> None:
 
 
 async def _activate_staged_restore(data_dir: Path, staging_dir: Path) -> None:
+    from backend.services.execution_queue_runtime import (
+        pause_execution_worker,
+        resume_execution_worker,
+    )
+
     global _restore_maintenance
     ensure_single_process_restore()
-    use_parent = _can_rename_parent(data_dir)
+    use_parent = (
+        _can_rename_parent(data_dir)
+        and not (staging_dir / SCHEDULER_LOCK_FILENAME).exists()
+    )
     parent_dir = data_dir.parent if use_parent else data_dir
     old = parent_dir / f".{data_dir.name}.restore-old-{uuid.uuid4().hex}"
     failed = parent_dir / f".{data_dir.name}.restore-failed-{uuid.uuid4().hex}"
     local_paths = {LOCAL_SECRET_KEY_FILE, DATA_TEMP_DIR}
-    # 恢复到 data_dir 自身时，.restore.lock 就落在 data_dir 内；切换目录时必须
-    # 一并排除，否则归档内的同名条目会替换正在持有的锁文件，使并发恢复绕过互斥。
-    restore_reserved = {".restore.lock", *local_paths}
+    # 保持锁文件所在的 inode，恢复操作及调度主实例的排他锁才能继续生效。
+    restore_reserved = {".restore.lock", SCHEDULER_LOCK_FILENAME, *local_paths}
     exclude = {old.name, failed.name, staging_dir.name, *restore_reserved}
     moved_old = False
     moved_new = False
@@ -201,6 +214,12 @@ async def _activate_staged_restore(data_dir: Path, staging_dir: Path) -> None:
                     "Timed out waiting for active requests before restore"
                 )
             await asyncio.sleep(0.05)
+        try:
+            await pause_execution_worker(timeout=15.0)
+        except asyncio.TimeoutError as exc:
+            raise RestoreConflict(
+                "执行队列仍有任务在运行，无法在线恢复，请稍后重试"
+            ) from exc
         healthy = False
         await _stop_restore_services()
         if use_parent:
@@ -242,6 +261,7 @@ async def _activate_staged_restore(data_dir: Path, staging_dir: Path) -> None:
     finally:
         # If rollback itself fails, retain both directories and keep maintenance on.
         if healthy:
+            resume_execution_worker()
             _restore_maintenance = False
 
 
