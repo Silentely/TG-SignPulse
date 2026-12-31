@@ -28,6 +28,11 @@ if TYPE_CHECKING:
     from openai import AsyncOpenAI  # 在性能弱的机器上导入openai包实在有些慢
 
 
+from tg_signer.ai_call import (
+    ai_failure_code,
+    bounded_ai_action,
+    run_ai_attempt,
+)
 from tg_signer.ai_protocols import (
     DEFAULT_PROVIDER_BASE_URLS,
     NATIVE_HTTP_AI_PROVIDERS,
@@ -1292,7 +1297,7 @@ class AITools:
             self.client = None
         else:
             self.client = get_openai_client(
-                api_key=cfg["api_key"], base_url=cfg.get("base_url")
+                api_key=cfg["api_key"], base_url=cfg.get("base_url"), max_retries=0
             )
         self._fallback_entries = (
             []
@@ -1323,6 +1328,17 @@ class AITools:
     async def _cloudflare_post(
         self, url: str, payload: dict[str, Any], *, timeout: float | None = None
     ) -> dict:
+        model = urlparse(url).path.split("/run/", 1)[-1].lstrip("/")
+        return await run_ai_attempt(
+            "cloudflare",
+            model,
+            self._ai_timeout() if timeout is None else timeout,
+            lambda budget: self._cloudflare_post_request(url, payload, timeout=budget),
+        )
+
+    async def _cloudflare_post_request(
+        self, url: str, payload: dict[str, Any], *, timeout: float
+    ) -> dict:
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
@@ -1334,10 +1350,9 @@ class AITools:
         def _sanitize(msg: Any) -> str:
             return mask_secret_token(str(msg), self.api_key)
 
-        req_timeout = self._ai_timeout() if timeout is None else timeout
         try:
             async with httpx.AsyncClient(
-                timeout=req_timeout, follow_redirects=False
+                timeout=timeout, follow_redirects=False
             ) as client:
                 resp = await client.post(url, json=payload, headers=headers)
         except httpx.TimeoutException as exc:
@@ -1506,12 +1521,11 @@ class AITools:
                 if can_retry and attempt < attempts:
                     delay = self._vision_retry_delay(attempt)
                     logger.warning(
-                        "Cloudflare 视觉请求瞬时错误，%g 秒后重试 (%d/%d): %s: %s",
+                        "Cloudflare 视觉请求瞬时错误，%g 秒后重试 (%d/%d): %s",
                         delay,
                         attempt,
                         attempts,
-                        type(exc).__name__,
-                        mask_secret_token(safe_text_preview(exc, 200), self.api_key),
+                        ai_failure_code(exc),
                     )
                     await asyncio.sleep(delay)
                     continue
@@ -1552,10 +1566,7 @@ class AITools:
                 type(self)._cloudflare_translation_cache[source] = clean_trans
                 return clean_trans
         except Exception as exc:
-            safe_exc = mask_secret_token(str(exc), self.api_key)
-            logger.warning(
-                "Cloudflare option translation failed for %r: %s", source, safe_exc
-            )
+            logger.warning("Cloudflare 选项翻译失败 | reason=%s", ai_failure_code(exc))
         return source
 
     async def _ensure_cloudflare_options_translated(
@@ -2461,6 +2472,7 @@ class AITools:
             stages.append(bare)
         return stages
 
+    @bounded_ai_action
     async def _create_visual_completion(
         self,
         *,
@@ -2492,7 +2504,7 @@ class AITools:
                 raise
             logger.warning(
                 "AI 主节点失败，进入备用节点故障转移: %s",
-                safe_text_preview(primary_exc, 200),
+                ai_failure_code(primary_exc),
             )
             return await self._dispatch_fallback_completion(
                 primary_exc=primary_exc,
@@ -2538,9 +2550,7 @@ class AITools:
             max_tokens=max_tokens,
             expect_json=expect_json,
         )
-        manager = AIProviderManager(
-            total_deadline=max(timeout, timeout * len(providers))
-        )
+        manager = AIProviderManager(total_deadline=timeout * len(providers))
         last_error: Exception = primary_exc
         for stage in stages:
             payload = {k: v for k, v in stage.items() if k != "model"}
@@ -2551,10 +2561,16 @@ class AITools:
                 return as_attribute_object(data)
             except AIAllProvidersFailedError as exc:
                 last_error = exc
-                continue
+                providers = [
+                    provider
+                    for provider, error in exc.failures
+                    if self._is_param_rejection_error(error)
+                ]
+                if not providers:
+                    break
         raise RuntimeError(
-            f"AI 主节点与全部备用节点均失败: {last_error}"
-        ) from primary_exc
+            f"AI 主节点与全部备用节点均失败: {ai_failure_code(primary_exc)} | {last_error}"
+        ) from last_error
 
     async def _run_native_protocol_completion(
         self,
@@ -2746,9 +2762,13 @@ class AITools:
                 kwargs = stages[stage_index]
                 _start = time.monotonic()
                 try:
-                    result = await asyncio.wait_for(
-                        client.chat.completions.create(**kwargs),
-                        timeout=self._ai_timeout(),
+                    result = await run_ai_attempt(
+                        "primary-openai",
+                        model,
+                        self._ai_timeout(),
+                        lambda _, params=kwargs: client.chat.completions.create(
+                            **params
+                        ),
                     )
                 except Exception as exc:
                     if (
@@ -2766,7 +2786,7 @@ class AITools:
                                 "AI 模型 %s 再次拒绝 token 参数 %s，已达互换上限，终止互换以防死循环: %s",
                                 model,
                                 token_reject,
-                                safe_text_preview(exc, 200),
+                                ai_failure_code(exc),
                             )
                         else:
                             alt_key = (
@@ -2787,7 +2807,7 @@ class AITools:
                                     model,
                                     token_reject,
                                     alt_key,
-                                    safe_text_preview(exc, 200),
+                                    ai_failure_code(exc),
                                 )
                                 continue
 
@@ -2801,7 +2821,7 @@ class AITools:
                             logger.warning(
                                 "AI 模型 %s 不支持 temperature 参数，自动移除 temperature 重试: %s",
                                 model,
-                                safe_text_preview(exc, 200),
+                                ai_failure_code(exc),
                             )
                             continue
 
@@ -2815,7 +2835,7 @@ class AITools:
                             stage_index + 1,
                             len(stages),
                             model,
-                            safe_text_preview(exc, 200),
+                            ai_failure_code(exc),
                         )
                         continue
 
@@ -2830,7 +2850,7 @@ class AITools:
                             attempt,
                             attempts,
                             type(exc).__name__,
-                            safe_text_preview(exc, 200),
+                            ai_failure_code(exc),
                         )
                         await asyncio.sleep(delay)
                         break
@@ -2891,6 +2911,7 @@ class AITools:
                 return parsed["answer"].strip()
         return content
 
+    @bounded_ai_action
     async def choose_option_by_image(
         self,
         image: bytes,
@@ -2938,6 +2959,7 @@ class AITools:
         result = robust_json_loads(message.content, fallback={})
         return self._coerce_option_index(result, options)
 
+    @bounded_ai_action
     async def choose_options_by_image(
         self,
         image: bytes,
@@ -3024,6 +3046,7 @@ class AITools:
             dict(base),
         ]
 
+    @bounded_ai_action
     async def choose_group_reply(
         self,
         candidates: list[str],
@@ -3076,7 +3099,8 @@ class AITools:
             read_positive_float_env("SIGN_TASK_AI_ACTION_TIMEOUT", 60.0, 10.0),
         )
         if self._is_cloudflare_vision(model):
-            request_url = validate_ai_endpoint_url(
+            request_url = await asyncio.to_thread(
+                validate_ai_endpoint_url,
                 self._cloudflare_run_url(model),
                 allow_private=self.allow_private_endpoints,
             )
@@ -3119,8 +3143,13 @@ class AITools:
             manager = AIProviderManager()
             for stage in stages:
                 try:
-                    result = await asyncio.wait_for(
-                        manager._call_single_provider(provider, stage, timeout), timeout
+                    result = await run_ai_attempt(
+                        provider.id,
+                        model,
+                        timeout,
+                        lambda budget, stage=stage: manager._call_single_provider(
+                            provider, stage, budget
+                        ),
                     )
                     break
                 except AIResponseTruncatedError:
@@ -3143,6 +3172,7 @@ class AITools:
 
         return _parse_group_reply(content, len(candidates))
 
+    @bounded_ai_action
     async def choose_options_by_text(
         self,
         query: str,
@@ -3203,6 +3233,7 @@ class AITools:
             f"Could not parse option by text for query: {safe_text_preview(query, 100)}"
         )
 
+    @bounded_ai_action
     async def extract_text_by_image(
         self,
         image: bytes,
@@ -3244,6 +3275,7 @@ class AITools:
         )
         return self._completion_text(completion, model)
 
+    @bounded_ai_action
     async def calculate_problem(
         self,
         query: str,
@@ -3271,6 +3303,7 @@ class AITools:
         )
         return self._completion_text(completion, model)
 
+    @bounded_ai_action
     async def get_reply(
         self,
         prompt: str,
@@ -3291,7 +3324,8 @@ class AITools:
         # 独立回复 AI 严格走受保护单节点传输（显式地址、SSRF 复检、禁重定向、禁 fallback、不读 OPENAI_BASE_URL）
         if self._isolated_reply:
             if self._is_cloudflare_vision(model):
-                request_url = validate_ai_endpoint_url(
+                request_url = await asyncio.to_thread(
+                    validate_ai_endpoint_url,
                     self._cloudflare_run_url(model),
                     allow_private=self.allow_private_endpoints,
                 )
@@ -3334,9 +3368,13 @@ class AITools:
             }
             manager = AIProviderManager(total_deadline=timeout)
             try:
-                result = await asyncio.wait_for(
-                    manager._call_single_provider(provider_cfg, payload, timeout),
+                result = await run_ai_attempt(
+                    provider_cfg.id,
+                    model,
                     timeout,
+                    lambda budget: manager._call_single_provider(
+                        provider_cfg, payload, budget
+                    ),
                 )
             except AIProviderResponseError as exc:
                 token_reject = self._is_token_param_rejection_error(exc)
@@ -3349,16 +3387,21 @@ class AITools:
                 )
                 payload.pop(token_reject, None)
                 payload[alt_key] = max_tokens
-                result = await asyncio.wait_for(
-                    manager._call_single_provider(provider_cfg, payload, timeout),
+                result = await run_ai_attempt(
+                    provider_cfg.id,
+                    model,
                     timeout,
+                    lambda budget: manager._call_single_provider(
+                        provider_cfg, payload, budget
+                    ),
                 )
             return str(
                 result.get("choices", [{}])[0].get("message", {}).get("content") or ""
             ).strip()
         # 兼容无备用节点的主 AI Cloudflare 纯文本路径
         if not self._fallback_entries and self._is_cloudflare_vision(model):
-            request_url = validate_ai_endpoint_url(
+            request_url = await asyncio.to_thread(
+                validate_ai_endpoint_url,
                 self._cloudflare_run_url(model),
                 allow_private=self.allow_private_endpoints,
             )

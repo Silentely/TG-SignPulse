@@ -266,6 +266,34 @@ def test_classify_ai_error_chinese_logs():
     assert classify_failure(error="识图失败", success=False) == FailureCategory.AI_ERROR
 
 
+def test_ai_attempts_do_not_override_terminal_failure_reason():
+    attempts = (
+        " | attempts=2 | node=primary-openai reason=AI_TIMEOUT → node=backup reason=OK"
+    )
+    assert (
+        classify_failure(
+            error="未找到按钮",
+            output=f"AI 响应 | method=choose_option{attempts}",
+            success=False,
+        )
+        == FailureCategory.BUTTON_NOT_FOUND
+    )
+    assert (
+        classify_failure(
+            output=f"AI 调用失败 | reason=HTTP_401{attempts}",
+            success=False,
+        )
+        == FailureCategory.AI_ERROR
+    )
+    assert (
+        classify_failure(
+            error="AI 动作总时限耗尽 (AI_BUDGET_EXHAUSTED)",
+            success=False,
+        )
+        == FailureCategory.AI_TIMEOUT
+    )
+
+
 def test_classify_session_invalid_chinese_variants():
     """runner / tg_signer 常见中文失效文案。"""
     assert (

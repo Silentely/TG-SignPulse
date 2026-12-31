@@ -14,10 +14,12 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Dict, List, Optional
 
 import httpx
 
+from tg_signer.ai_call import ai_failure_code, remaining_ai_time, run_ai_attempt
 from tg_signer.ai_protocols import (
     DEFAULT_PROVIDER_BASE_URLS,
     AIResponseTruncatedError,
@@ -37,6 +39,15 @@ logger = logging.getLogger("tg_signer.ai_failover")
 
 class AIAllProvidersFailedError(Exception):
     """所有可用 AI 节点均失败或预算耗尽"""
+
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        failures: tuple[tuple["ProviderConfig", Exception], ...] = (),
+    ) -> None:
+        super().__init__(message)
+        self.failures = failures
 
 
 class AIProviderConfigError(ValueError):
@@ -244,7 +255,8 @@ class AIProviderManager:
             provider_type, ""
         )
         try:
-            validated_base = validate_ai_endpoint_url(
+            validated_base = await asyncio.to_thread(
+                validate_ai_endpoint_url,
                 raw_base,
                 allow_private=bool(getattr(provider, "allow_private", False)),
             )
@@ -367,6 +379,7 @@ class AIProviderManager:
         """
         start_time = time.monotonic()
         errors: List[str] = []
+        failures: list[tuple[ProviderConfig, Exception]] = []
         from tg_signer.runtime import get_runtime_context
         from tg_signer.runtime.diagnostics import Latency
 
@@ -377,21 +390,13 @@ class AIProviderManager:
 
         for provider in providers:
             elapsed = time.monotonic() - start_time
-            remaining_time = self.total_deadline - elapsed
-            if remaining_time <= 0.2:
-                logger.warning(
-                    "AI 请求剩余全局预算耗尽 (%.2fs)，终止故障转移", remaining_time
-                )
+            remaining_time = remaining_ai_time(self.total_deadline - elapsed)
+            if remaining_time <= 0:
+                errors.append("AI_BUDGET_EXHAUSTED")
                 break
 
             # 子预算必须严格不超过剩余全局预算，避免单个慢节点拖穿总期限
-            sub_budget = min(provider.timeout, max(0.1, remaining_time - 0.2))
-            logger.info(
-                "正在尝试 AI 节点 %s (子预算 %.1fs, 剩余 %.1fs)",
-                provider.id,
-                sub_budget,
-                remaining_time,
-            )
+            sub_budget = min(provider.timeout, remaining_time)
 
             # 让提供方配置的模型名参与请求，避免按节点选模型成为空操作
             call_payload = dict(payload)
@@ -400,47 +405,30 @@ class AIProviderManager:
 
             started_attempt = time.monotonic()
             try:
-                result = await asyncio.wait_for(
-                    self._call_single_provider(
-                        provider, call_payload, timeout=sub_budget
-                    ),
-                    timeout=sub_budget,
+                result = await run_ai_attempt(
+                    provider.id,
+                    provider.model,
+                    sub_budget,
+                    partial(self._call_single_provider, provider, call_payload),
                 )
                 return result
             except AIResponseTruncatedError:
                 # 输出截断必须直接向上抛出，交由调用方翻倍 max_tokens 重试或中止当前步骤，
                 # 禁止吞掉截断错误去解析残缺 JSON。
                 raise
-            except (TimeoutError, asyncio.TimeoutError) as e:
-                logger.warning("AI 节点 %s 响应超时: %s", provider.id, e)
-                errors.append(f"{provider.id}: timeout")
-            except AIProviderConfigError as e:
-                if abort_on_config_error:
-                    logger.error("AI 节点 %s 配置异常，中断容灾: %s", provider.id, e)
-                    raise
-                logger.warning(
-                    "AI 节点 %s 配置异常，跳过并尝试下一节点: %s", provider.id, e
-                )
-                errors.append(f"{provider.id}: config error")
-            except ValueError as e:
-                # 兼容直接抛 ValueError 的旧调用方
-                if abort_on_config_error:
-                    logger.error("AI 节点 %s 配置异常，中断容灾: %s", provider.id, e)
-                    raise
-                logger.warning("AI 节点 %s 配置异常，跳过: %s", provider.id, e)
-                errors.append(f"{provider.id}: config error")
             except Exception as e:
-                logger.warning(
-                    "AI 节点 %s 临时服务故障，进入下一候选: %s", provider.id, e
-                )
-                errors.append(f"{provider.id}: {str(e)}")
+                if abort_on_config_error and isinstance(e, ValueError):
+                    raise
+                failures.append((provider, e))
+                errors.append(f"{provider.id}: {ai_failure_code(e)}")
             finally:
                 telemetry.observe(
                     Latency.AI, (time.monotonic() - started_attempt) * 1000
                 )
 
         raise AIAllProvidersFailedError(
-            f"全部 AI 提供方均调用失败: {'; '.join(errors)}"
+            f"全部 AI 提供方均调用失败: {'; '.join(errors)}",
+            failures=tuple(failures),
         )
 
 

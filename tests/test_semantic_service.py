@@ -86,3 +86,24 @@ async def test_semantic_service_deadline_exceeded():
     d = await service.evaluate(req, deadline=time.monotonic() - 1, run_id="run_1")
     assert d.status == "budget_exceeded"
     assert d.reason_code == "DEADLINE_EXCEEDED"
+
+
+@pytest.mark.asyncio
+async def test_semantic_service_deadline_includes_waiting_for_capacity():
+    client = MockJevClient(delay=0.0)
+    service = SemanticService(client, max_concurrency=1)
+    req = DecisionRequest(
+        kind="result",
+        scope="same",
+        state={},
+        choices={},
+        instructions="check",
+        request_key="k2",
+        config_revision="r1",
+    )
+    async with service._semaphore:
+        decision = await service.evaluate(
+            req, deadline=time.monotonic() + 0.05, run_id="queued"
+        )
+    assert decision.reason_code == "DEADLINE_EXCEEDED"
+    assert client.call_count == 0

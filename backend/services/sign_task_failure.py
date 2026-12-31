@@ -111,7 +111,15 @@ _CATEGORY_RULES: tuple[tuple[FailureCategory, tuple[str, ...]], ...] = (
     ),
     (
         FailureCategory.AI_TIMEOUT,
-        ("ai timeout", "vision timeout", "openai timeout", "ai 超时", "识图超时"),
+        (
+            "ai timeout",
+            "vision timeout",
+            "openai timeout",
+            "ai 超时",
+            "识图超时",
+            "ai_timeout",
+            "ai_budget_exhausted",
+        ),
     ),
     (
         FailureCategory.AI_ERROR,
@@ -315,7 +323,17 @@ def classify_failure(
         if kw in err_lower:
             return FailureCategory.TASK_LOOP_EXCEEDED
 
-    blob = f"{error_str}\n{output or ''}".strip().lower()
+    # 成功响应和中间尝试不能替代最终失败原因，例如主节点超时、备用成功后按钮消失。
+    diagnostic_lines = [
+        line.partition(" | attempts=")[0]
+        for line in (output or "").splitlines()
+        if not line.lstrip().startswith(("AI 请求 |", "AI 响应 |"))
+    ]
+    blob = (
+        "\n".join([error_str.partition(" | attempts=")[0], *diagnostic_lines])
+        .strip()
+        .lower()
+    )
     if not blob:
         return FailureCategory.UNKNOWN if success is False else FailureCategory.NONE
 

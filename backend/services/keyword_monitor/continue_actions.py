@@ -47,6 +47,7 @@ from backend.services.keyword_monitor.rules import (
     _resolve_action_delay,
 )
 from backend.utils.account_locks import get_account_lock
+from tg_signer.ai_call import ai_attempt_summary, ai_failure_code, capture_ai_attempts
 from tg_signer.compat import (
     Message,
     collect_clickable_buttons,
@@ -675,10 +676,11 @@ async def _run_ai_call(
     )
     _start = time.monotonic()
     try:
-        answer = (await ai_call() or "").strip()
+        with capture_ai_attempts() as attempts:
+            answer = (await ai_call() or "").strip()
         _elapsed = (time.monotonic() - _start) * 1000
         logger.debug(
-            "关键词监听 AI 响应 | chat=%s | %s",
+            "关键词监听 AI 响应 | chat=%s | %s | %s",
             target_chat_id,
             safe_ai_result_meta(
                 method=method,
@@ -686,18 +688,20 @@ async def _run_ai_call(
                 elapsed_ms=_elapsed,
                 **result_meta(answer),
             ),
+            ai_attempt_summary(attempts),
         )
     except Exception as exc:
         _elapsed = (time.monotonic() - _start) * 1000
         logger.error(
-            "关键词监听 AI 调用失败 | chat=%s | method=%s elapsed_ms=%.0f error=%s: %s",
+            "关键词监听 AI 调用失败 | chat=%s | method=%s elapsed_ms=%.0f error=%s reason=%s | %s",
             target_chat_id,
             method,
             _elapsed,
             type(exc).__name__,
-            safe_text_preview(exc, 200),
+            ai_failure_code(exc),
+            ai_attempt_summary(attempts),
         )
-        raise TerminalAIActionError(f"{error_label}: {type(exc).__name__}") from exc
+        raise TerminalAIActionError(f"{error_label}: {ai_failure_code(exc)}") from exc
     if not answer:
         return None
     return answer

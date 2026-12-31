@@ -347,6 +347,18 @@ class DecisionEngine:
         # 4. 逐层执行决策
         last_jev_decision: Decision | None = None
         for tier in tiers:
+            remaining = (
+                timeout_seconds - (time.monotonic() - started)
+                if timeout_seconds is not None
+                else None
+            )
+            if (
+                tier in (DecisionTier.L1_JEV, DecisionTier.L2_LLM)
+                and remaining is not None
+                and remaining <= 0
+            ):
+                fallback_chain.append("DEADLINE_EXCEEDED")
+                break
             if tier == DecisionTier.L0_RULE:
                 match = self.rule_engine.evaluate(inp)
                 if match is not None:
@@ -389,7 +401,7 @@ class DecisionEngine:
 
             elif tier == DecisionTier.L1_JEV:
                 jev_decision = await self.jev_engine.evaluate(
-                    inp, timeout_seconds=timeout_seconds
+                    inp, timeout_seconds=remaining
                 )
                 last_jev_decision = jev_decision
                 if (
@@ -454,7 +466,7 @@ class DecisionEngine:
 
             elif tier == DecisionTier.L2_LLM:
                 llm_res = await self.llm_provider.evaluate(
-                    inp, timeout_seconds=timeout_seconds
+                    inp, timeout_seconds=remaining
                 )
                 fallback_chain.extend(f"L2:{item}" for item in llm_res.fallback_chain)
                 if llm_res.ok and llm_res.confidence >= inp.min_confidence:

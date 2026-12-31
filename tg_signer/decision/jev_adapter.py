@@ -100,7 +100,7 @@ class JEVSemanticEngine:
         timeout = (
             self.default_timeout
             if timeout_seconds is None
-            else max(0.2, float(timeout_seconds))
+            else max(0.0, float(timeout_seconds))
         )
         deadline = time.monotonic() + timeout
         req = inp.to_jev_request()

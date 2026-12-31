@@ -18,6 +18,12 @@ from unicodedata import category, normalize
 import httpx
 from filelock import FileLock
 
+from tg_signer.ai_call import (
+    ai_attempt_summary,
+    ai_failure_code,
+    bounded_ai_action,
+    capture_ai_attempts,
+)
 from tg_signer.ai_failover import AIProviderConfigError
 from tg_signer.ai_tools import (
     GroupReplyOutputError,
@@ -34,7 +40,6 @@ from tg_signer.core.gateway.runtime import (
 )
 from tg_signer.core.kurigram_compat import managed_rpc_scope, private_rpc_scope
 from tg_signer.core.operation_receipts import ReplaySideEffectBlockedError
-from tg_signer.utils import read_positive_float_env
 
 logger = logging.getLogger(__name__)
 
@@ -786,16 +791,16 @@ async def run_ai_group_reply(
         for idx, item in enumerate(candidates, 1)
     ]
     try:
-        timeout = read_positive_float_env("SIGN_TASK_AI_ACTION_TIMEOUT", 60.0, 10.0)
-        choice = await asyncio.wait_for(
-            ai_tools.choose_group_reply(
+        with capture_ai_attempts() as attempts:
+            choice = await bounded_ai_action(ai_tools.choose_group_reply)(
                 [item.prompt_text for item in candidate_infos],
                 (sanitize_text(requirement) or None) if requirement else None,
-            ),
-            timeout=timeout,
-        )
+            )
     except Exception as exc:
-        reason = f"{_describe_ai_failure(exc)} | 异常类型={type(exc).__name__} 候选消息数={count}"
+        reason = (
+            f"{_describe_ai_failure(exc)} | 异常类型={type(exc).__name__}"
+            f" 候选消息数={count} reason={ai_failure_code(exc)} | {ai_attempt_summary(attempts)}"
+        )
         logger.warning(
             "AI 群聊回复调用失败 | reason=%s exc_type=%s",
             reason,

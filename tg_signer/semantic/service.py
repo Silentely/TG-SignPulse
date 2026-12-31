@@ -118,9 +118,18 @@ class SemanticService:
 
         self._consume_call(run_id)
 
-        try:
+        async def query() -> Decision:
             async with self._semaphore:
-                decision = await self.client.query_choice(request, deadline=deadline)
+                return await self.client.query_choice(request, deadline=deadline)
+
+        try:
+            decision = await asyncio.wait_for(
+                query(), timeout=max(0.0, deadline - time.monotonic())
+            )
+        except asyncio.TimeoutError:
+            decision = Decision(
+                status="budget_exceeded", reason_code="DEADLINE_EXCEEDED"
+            )
         except asyncio.CancelledError:
             raise
         except Exception as exc:

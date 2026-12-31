@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -81,6 +82,69 @@ def _make_input(**overrides: Any) -> DecisionInput:
     }
     base.update(overrides)
     return DecisionInput(**base)
+
+
+@pytest.mark.asyncio
+async def test_jev_and_llm_share_the_decision_deadline(monkeypatch):
+    from tg_signer.decision import engine as engine_module
+
+    now = 0.0
+    monkeypatch.setattr(engine_module, "time", SimpleNamespace(monotonic=lambda: now))
+    jev = JEVSemanticEngine(SystemOneAdapter(client=_FakeJevClient([])))
+    registry = ProviderRegistry()
+    registry.register(
+        ProviderSpec(
+            id="fallback", model="model", api_key="key", base_url="https://example.test"
+        )
+    )
+    times = []
+
+    async def evaluate_jev(inp, *, timeout_seconds):
+        nonlocal now
+        times.append(timeout_seconds)
+        now += 4
+        return Decision(status="escalate")
+
+    async def transport(spec, payload, timeout):
+        times.append(timeout)
+        return {
+            "choices": [
+                {"message": {"content": '{"selected":"success","confidence":1}'}}
+            ]
+        }
+
+    monkeypatch.setattr(jev, "evaluate", evaluate_jev)
+    engine = DecisionEngine(
+        jev_engine=jev,
+        provider_registry=registry,
+        llm_provider=LLMDecisionProvider(registry, transport=transport),
+    )
+    result = await engine.decide(_make_input(allow_cache=False), timeout_seconds=5)
+    assert result.tier == DecisionTier.L2_LLM
+    assert times[0] == 5
+    assert 0 < times[1] <= 1
+
+
+@pytest.mark.asyncio
+async def test_llm_queue_timeout_does_not_contact_provider_or_trip_breaker():
+    registry = ProviderRegistry()
+    provider = ProviderSpec(
+        id="busy",
+        model="model",
+        api_key="key",
+        base_url="https://example.test",
+        max_concurrency=1,
+    )
+    registry.register(provider)
+
+    async def transport(*args):
+        pytest.fail("provider request bypassed its semaphore")
+
+    llm = LLMDecisionProvider(registry, transport=transport)
+    async with registry.get_semaphore(provider.id):
+        result = await llm.evaluate(_make_input(), timeout_seconds=0.05)
+    assert result.fallback_chain[0] == "busy:LLM_QUEUE_TIMEOUT"
+    assert llm.budget_tracker.metrics.total_calls == 0
 
 
 @pytest.mark.asyncio

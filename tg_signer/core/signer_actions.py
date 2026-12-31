@@ -15,6 +15,7 @@ from typing import Any, Optional, Union
 
 from croniter import croniter
 
+from tg_signer.ai_call import ai_attempt_summary, ai_failure_code, capture_ai_attempts
 from tg_signer.compat import (
     InlineKeyboardMarkup,
     Message,
@@ -471,17 +472,26 @@ class SignerActionsMixin:
             f"AI 请求 | {safe_ai_request_meta(method=method, model=model, **request_meta)}"
         )
         _start = time.monotonic()
+        attempts: list[str] = []
         try:
             if interactive_debug.get():
                 from tg_signer.core.operation_receipts import mark_operation_attempted
 
                 mark_operation_attempted()
-            result = await ai_call()
+            with capture_ai_attempts() as attempts:
+                result = await ai_call()
+        except asyncio.CancelledError:
+            self.log(
+                f"AI 调用中断 | method={method} reason=AI_CANCELLED | {ai_attempt_summary(attempts)}",
+                level="WARNING",
+            )
+            raise
         except Exception as exc:
             _elapsed = (time.monotonic() - _start) * 1000
             self.log(
                 f"AI 调用失败 | method={method} model={model} elapsed_ms={_elapsed:.0f}"
-                f" error={type(exc).__name__}: {safe_text_preview(exc, 200)}",
+                f" error={type(exc).__name__} reason={ai_failure_code(exc)}"
+                f" | {ai_attempt_summary(attempts)}",
                 level="ERROR",
             )
             raise
@@ -493,6 +503,7 @@ class SignerActionsMixin:
         )
         self.log(
             f"AI 响应 | {safe_ai_result_meta(method=method, model=model, elapsed_ms=_elapsed, **_meta)}"
+            f" | {ai_attempt_summary(attempts)}"
         )
         # 空结果检查：result_empty_check 是接收结果的可调用对象（如 lambda r: (r or "").strip()），
         # 返回值为空（falsy）即视为空结果，原实现误写为 not result_empty_check 导致恒不触发

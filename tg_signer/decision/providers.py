@@ -308,6 +308,8 @@ class LLMDecisionProvider:
         self._transport = transport
 
     def _build_payload(self, spec: ProviderSpec, inp: DecisionInput) -> dict[str, Any]:
+        from tg_signer.ai_tools import prefers_max_completion_tokens
+
         safe_state_json = json.dumps(
             inp.state, ensure_ascii=False, sort_keys=True, default=str
         )
@@ -342,14 +344,21 @@ class LLMDecisionProvider:
         else:
             user_content = user_text
 
+        completion_tokens = spec.capability.provider_type in {
+            "openai",
+            "openai_compatible",
+            "openai_responses",
+        } and prefers_max_completion_tokens(spec.model)
         payload: dict[str, Any] = {
             "model": spec.model,
-            "temperature": 0.0,
+            "max_completion_tokens" if completion_tokens else "max_tokens": 512,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_content},
             ],
         }
+        if not completion_tokens:
+            payload["temperature"] = 0.0
         if spec.capability.supports_json_schema:
             payload["response_format"] = {"type": "json_object"}
         return payload
@@ -368,12 +377,39 @@ class LLMDecisionProvider:
             timeout=timeout,
         )
 
+    async def _invoke_with_capacity(
+        self, spec: ProviderSpec, payload: dict[str, Any], deadline: float
+    ) -> dict[str, Any] | None:
+        sem = self.registry.get_semaphore(spec.id)
+        admitted = False
+
+        async def invoke() -> dict[str, Any] | None:
+            nonlocal admitted
+            async with sem:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                admitted = True
+                return await self._invoke_provider(spec, payload, remaining)
+
+        try:
+            return await asyncio.wait_for(invoke(), timeout=deadline - time.monotonic())
+        except asyncio.TimeoutError:
+            if admitted:
+                raise
+            return None
+
     async def evaluate(
         self,
         inp: DecisionInput,
         *,
         timeout_seconds: float | None = None,
     ) -> LLMDecisionResult:
+        deadline = time.monotonic() + (
+            self.budget_tracker.budget.timeout_seconds
+            if timeout_seconds is None
+            else timeout_seconds
+        )
         budget_err = self.budget_tracker.check_budget()
         if budget_err:
             return LLMDecisionResult(ok=False, reason_code=budget_err)
@@ -394,6 +430,12 @@ class LLMDecisionProvider:
         last_reason = "ALL_PROVIDERS_FAILED"
 
         for idx, spec in enumerate(candidates):
+            started = time.monotonic()
+            remaining = deadline - started
+            if remaining <= 0:
+                last_reason = "DEADLINE_EXCEEDED"
+                fallback_chain.append(last_reason)
+                break
             lease = spec.breaker.acquire()
             if not lease.allowed:
                 fallback_chain.append(f"{spec.id}:breaker_open")
@@ -402,19 +444,17 @@ class LLMDecisionProvider:
             if idx > 0:
                 self.budget_tracker.metrics.fallback_count += 1
 
-            timeout = min(
-                spec.timeout_seconds,
-                timeout_seconds
-                if timeout_seconds is not None
-                else self.budget_tracker.budget.timeout_seconds,
-            )
-            payload = self._build_payload(spec, inp)
-            started = time.monotonic()
-            sem = self.registry.get_semaphore(spec.id)
-
             try:
-                async with sem:
-                    raw_resp = await self._invoke_provider(spec, payload, timeout)
+                raw_resp = await self._invoke_with_capacity(
+                    spec,
+                    self._build_payload(spec, inp),
+                    started + min(spec.timeout_seconds, remaining),
+                )
+                if raw_resp is None:
+                    lease.release()
+                    last_reason = "LLM_QUEUE_TIMEOUT"
+                    fallback_chain.append(f"{spec.id}:{last_reason}")
+                    continue
                 content = _extract_assistant_content(raw_resp)
                 selected, confidence, structured = validate_structured_decision(
                     content,
