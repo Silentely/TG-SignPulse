@@ -148,6 +148,8 @@ async def my_handler(ctx: PluginContext) -> bool:
 | **`reactive`（监听响应）** | 验证码秒答、Bot 挑战问题应答、表情表态 | 收到目标会话推送的新消息时触发；若未及时收到，超时前会自动从最近历史消息中回退重试 | 返回 `True` 表示命中并应答完毕，流程推进到下一步；返回 `False` 表示非目标消息，继续等待下条消息 |
 | **`active`（主动执行）** | 主动发起请求、调用外部 API / Webhook、本地状态统计、前置模拟 | 任务流水线调度到该动作时立即调用一次 | 返回 `True` / 非 False 表示执行成功；返回 `False` 表示执行失败 |
 
+无权限的 Context v2 `reactive` 插件可在注册时声明 `output_contract="reply_classification"`，按 `{"handled": true, "outputs": {"reply_classification": "success"}}` 返回分类（可选值 `success` / `already_handled` / `retry` / `unknown`）。宿主会校验结果并禁止该插件调用宿主 RPC；工作流可用 `vars.reply_classification` 或 `steps.<节点 ID>.reply_classification` 读取分类。
+
 ### 3. `PluginContext` 运行时 API
 
 插件函数的唯一入参为 `ctx: PluginContext`，提供以下完整上下文能力：
@@ -191,7 +193,7 @@ async def my_handler(ctx: PluginContext) -> bool:
 
 ## 官方开箱预置插件库
 
-TG-SignPulse 官方预置了 6 个经过严格单测与实战验证的生产级标准插件（位于 `plugins/` 目录）：
+TG-SignPulse 官方预置了 7 个经过严格单测与实战验证的生产级标准插件（位于 `plugins/` 目录）：
 
 1. **`math_solver`**（纯文本计算题秒答插件）：
    - **运行模式**：`reactive`
@@ -222,7 +224,12 @@ TG-SignPulse 官方预置了 6 个经过严格单测与实战验证的生产级�
      - `button_keywords`：内联按钮模糊匹配词（逗号分隔）；
      - `track_stats`：是否记录签到统计（默认 `true`，仅在成功点击按钮时累计）。
 
-5. **`webhook_pusher`**（主动型 HTTP Webhook 通知推送插件）：
+5. **`reply_classifier`**（回复状态分类插件）：
+   - **运行模式**：`reactive`
+   - **适用场景**：读取触发回复的文本或描述，在本地输出 `success`、`already_handled`、`retry` 或 `unknown`，供 PulseFlow 条件节点分流。
+   - **输出契约**：返回 `{"handled": true, "outputs": {"reply_classification": "success"}}`。在 PulseFlow 中可用 `vars.reply_classification` 或 `steps.<节点 ID>.reply_classification` 读取，请为 `unknown` 配置默认分支。
+
+6. **`webhook_pusher`**（主动型 HTTP Webhook 通知推送插件）：
    - **运行模式**：`active`
    - **适用场景**：任务调度执行时，主动将打卡事件、会话信息与时间戳通过 JSON 格式 POST 到外部 Webhook（支持自建 API、Discord、企业微信、飞书等）。
    - **参数配置**：
@@ -230,7 +237,7 @@ TG-SignPulse 官方预置了 6 个经过严格单测与实战验证的生产级�
      - `auth_token`：可选，HTTP Bearer 鉴权 Token；
      - `custom_message`：可选，附加自定义推送说明文本。
 
-6. **`stock_sniper`**（商店 Bot 补货监控与自动抢购助手）：
+7. **`stock_sniper`**（商店 Bot 补货监控与自动抢购助手）：
    - **运行模式**：`reactive`
    - **适用场景**：配合定时巡检（如 Cron 每 1~2 分钟），智能解析商店机器人内联键盘商品菜单，监控售罄标识（如 `Sold out`）。仅在缺货变为有货时触发报警，支持 Webhook / Bark 外部推送，并可选支持自动模拟点击抢购。
    - **参数配置**：

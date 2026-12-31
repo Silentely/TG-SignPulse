@@ -136,7 +136,8 @@ environment:
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| `AI_VISION_TIMEOUT` | `15` | AI 视觉请求超时秒数（最小 3） |
+| `AI_VISION_TIMEOUT` | `25` | 单次 AI 视觉请求超时秒数（最小 3），受动作剩余时间限制 |
+| `SIGN_TASK_AI_ACTION_TIMEOUT` | `60` | 一次 AI 动作的总时限（秒，最小 10），包含主备切换、参数降级和重试 |
 | `AI_VISION_RETRY_ATTEMPTS` | `2` | AI 视觉请求总尝试次数（含首次请求，最小 1） |
 | `AI_VISION_RETRY_DELAY` | `0.6` | 重试基础延迟秒数（线性递增：attempt × delay） |
 | `AI_VISION_MAX_TOKENS` | `512` | AI 视觉输出 token 预算（含思考 token，最小 16）；响应被截断（finish_reason=length）时自动翻倍重试（封顶 4096） |
@@ -230,15 +231,17 @@ environment:
 ```json
 {
   "enabled": true,
+  "drift_enabled": false,
   "mode": "official",
   "base_url": "https://api.typesafe.ai/v1",
   "model": "jev-1.13.0",
   "api_key": "<Fernet加密的密文>",
-  "timeout_seconds": 10.0
+  "timeout_seconds": 8.0
 }
 ```
 
 - `enabled`：是否在打卡中启用 SystemOne 语义决策。
+- `drift_enabled`：是否保存脱敏按钮标签以生成可供回放审核的按钮规则建议，默认关闭。
 - `mode`：运行模式，`official`（官方托管服务）或 `custom`（自定义端点）。
 - `base_url`：语义决策服务端点。
 - `model`：默认模型 `jev-1.13.0`。
