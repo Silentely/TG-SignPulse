@@ -48,7 +48,7 @@ def test_semantic_phase3_full_lifecycle(tmp_path: Path):
                 "chat_id": 99901,
                 "actions": [
                     {
-                        "type": "button",
+                        "action": 3,
                         "text": "签到打卡",
                         "reply_success_patterns": ["打卡成功"],
                     }
@@ -150,6 +150,18 @@ def test_semantic_phase3_full_lifecycle(tmp_path: Path):
 
     # 5. 还原配置并由当前基线版本原子采纳建议
     (task_dir / "config.json").write_text(json.dumps(initial_config), encoding="utf-8")
+    assert client.post(f"/api/semantic/suggestions/{sug_id}/apply").status_code == 422
+    replay_id = store.append(
+        {
+            "scope": "user_a:checkin:99901:0:1",
+            "config_revision": base_rev,
+            "kind": "button",
+            "state": {"target": "签到打卡"},
+            "selected": "b0_0",
+            "button_replay": [{"ref": "b0_0", "text": "每日福利", "selectable": True}],
+        }
+    )
+    store.label(replay_id, scope="user_a:checkin", label="correct")
     apply_resp = client.post(f"/api/semantic/suggestions/{sug_id}/apply")
     assert apply_resp.status_code == 200
     data = apply_resp.json()

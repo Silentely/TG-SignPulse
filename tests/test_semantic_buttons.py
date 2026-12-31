@@ -1,4 +1,8 @@
+from types import SimpleNamespace
+
 from tg_signer.semantic.buttons import (
+    build_button_replay_evidence,
+    build_button_snapshot,
     button_snapshot_revision,
     extract_clickable_button_candidates,
     is_dangerous_button,
@@ -39,6 +43,20 @@ def test_button_revision_changes_on_tampering():
 def test_is_dangerous_button():
     assert is_dangerous_button("确认支付 $100")
     assert is_dangerous_button("授权登录并绑定")
+
+
+def test_replay_evidence_keeps_nonselectable_labels_but_rejects_private_samples():
+    buttons = [
+        DummyBtn("领奖", callback_data="private-callback"),
+        DummyBtn("查看领奖说明", url="https://example.com"),
+    ]
+    message = SimpleNamespace(reply_markup=SimpleNamespace(inline_keyboard=[buttons]))
+    assert build_button_replay_evidence(message, build_button_snapshot(message)) == [
+        {"ref": "b0_0", "text": "领奖", "selectable": True},
+        {"ref": "b0_1", "text": "查看领奖说明", "selectable": False},
+    ]
+    buttons.append(DummyBtn("token=secret-data", callback_data="ok"))
+    assert build_button_replay_evidence(message, build_button_snapshot(message)) == []
     assert is_dangerous_button("删除所有数据")
     assert not is_dangerous_button("今日签到")
     assert not is_dangerous_button("领取")

@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from tg_signer.semantic.security import redact_sensitive_text
+
 DANGEROUS_PATTERNS = [
     re.compile(r"支付|pay|purchase|checkout|buy", re.IGNORECASE),
     re.compile(r"充值|recharge|topup|deposit", re.IGNORECASE),
@@ -192,3 +194,28 @@ def resolve_button(
             return row[target_cand.column]
 
     return None
+
+
+def build_button_replay_evidence(
+    message: Any, snapshot: ButtonSnapshot
+) -> list[dict[str, Any]]:
+    """Retain a complete, safe label-only sample, or discard the whole keyboard."""
+    markup = getattr(message, "reply_markup", None)
+    rows = getattr(markup, "inline_keyboard", None) or []
+    allowed = {candidate.ref for candidate in snapshot.candidates}
+    evidence = []
+    for row_index, row in enumerate(rows):
+        for col_index, button in enumerate(row):
+            title = getattr(button, "text", "") or ""
+            if not title:
+                continue
+            if (
+                len(evidence) == 32
+                or len(title) > 120
+                or redact_sensitive_text(title) != title
+                or re.search(r"https?://|t\.me/|[\w.+-]+@[\w.-]+|\d{7,}", title, re.I)
+            ):
+                return []
+            ref = f"b{row_index}_{col_index}"
+            evidence.append({"ref": ref, "text": title, "selectable": ref in allowed})
+    return evidence

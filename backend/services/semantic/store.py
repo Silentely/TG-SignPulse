@@ -169,6 +169,26 @@ class SemanticStore:
 
         return self._mutate(_do_label)
 
+    def list_button_replay_observations(
+        self, *, scope: str, revision: str, target: str
+    ) -> list[dict[str, Any]]:
+        def read(data: dict[str, Any]) -> list[dict[str, Any]]:
+            rows = []
+            for item in reversed(data["observations"]):
+                if (
+                    item.get("kind") == "button"
+                    and _scope_matches(item.get("scope"), scope)
+                    and item.get("config_revision") == revision
+                    and (item.get("state") or {}).get("target") == target
+                    and item.get("button_replay")
+                ):
+                    rows.append({**item, "human_label": data["labels"].get(item["id"])})
+                    if len(rows) == 12:
+                        break
+            return rows
+
+        return self._read_only(read)
+
     def claim_monitor_key(
         self, key: str, *, kind: str, now: float | None = None
     ) -> bool:
@@ -251,6 +271,8 @@ class SemanticStore:
         def _do_save(data: dict[str, Any]) -> str:
             s_list = data.get("suggestions", [])
             s_id = suggestion.get("id") or str(uuid.uuid4())
+            if any(item.get("id") == s_id for item in s_list):
+                return s_id
             record = dict(suggestion)
             record["id"] = s_id
             record.setdefault("status", "pending")

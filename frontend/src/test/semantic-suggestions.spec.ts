@@ -33,6 +33,7 @@ describe('TaskRuleSuggestionsPanel', () => {
 
   it('renders suggestions and handles apply flow', async () => {
     vi.spyOn(semanticApi, 'listRuleSuggestions').mockResolvedValue(dummySuggestions)
+    vi.spyOn(semanticApi, 'previewRuleSuggestion').mockResolvedValue({ status: 'ready', samples: [] })
     const applySpy = vi.spyOn(semanticApi, 'applyRuleSuggestion').mockResolvedValue({
       status: 'applied',
       suggestion_id: 'sug-1',
@@ -56,6 +57,11 @@ describe('TaskRuleSuggestionsPanel', () => {
     // 点击采纳
     const applyBtn = wrapper.findAll('button').find((b) => b.text().includes('采纳并更新') || b.text().includes('Accept'))
     expect(applyBtn).toBeDefined()
+    expect(applyBtn!.attributes('disabled')).toBeDefined()
+    const replayBtn = wrapper.findAll('button').find((b) => b.text().includes('回放对比') || b.text().includes('Compare replay'))
+    await replayBtn!.trigger('click')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(applyBtn!.attributes('disabled')).toBeUndefined()
     await applyBtn!.trigger('click')
 
     expect(applySpy).toHaveBeenCalledWith('sug-1', {
@@ -68,6 +74,7 @@ describe('TaskRuleSuggestionsPanel', () => {
 
   it('handles 409 conflict and shows warning message', async () => {
     vi.spyOn(semanticApi, 'listRuleSuggestions').mockResolvedValue(dummySuggestions)
+    vi.spyOn(semanticApi, 'previewRuleSuggestion').mockResolvedValue({ status: 'ready', samples: [] })
     vi.spyOn(semanticApi, 'applyRuleSuggestion').mockRejectedValue({
       status: 409,
       message: 'SEMANTIC_CONFIG_CHANGED: 任务配置已被修改',
@@ -81,6 +88,9 @@ describe('TaskRuleSuggestionsPanel', () => {
       global: { plugins: [i18n] },
     })
 
+    await new Promise((r) => setTimeout(r, 20))
+    const replayBtn = wrapper.findAll('button').find((b) => b.text().includes('回放对比') || b.text().includes('Compare replay'))
+    await replayBtn!.trigger('click')
     await new Promise((r) => setTimeout(r, 20))
     const applyBtn = wrapper.findAll('button').find((b) => b.text().includes('采纳并更新') || b.text().includes('Accept'))
     await applyBtn!.trigger('click')

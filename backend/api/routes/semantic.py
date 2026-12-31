@@ -253,17 +253,7 @@ def dismiss_suggestion(
         raise HTTPException(status_code=403, detail=str(e))
 
 
-@router.post("/suggestions/{id}/apply")
-def apply_suggestion(
-    id: str,
-    background_tasks: BackgroundTasks,
-    body: dict[str, Any] | None = Body(default=None),
-    store: SemanticStore = Depends(get_semantic_store),
-    sign_task_service: Any = Depends(get_sign_task_service),
-    current_user: Any = Depends(get_current_user),
-):
-    from backend.services.task_config_io import TaskConfigConflict
-
+def _pending_suggestion(store: SemanticStore, id: str) -> dict[str, Any]:
     suggestion = store.get_suggestion(id)
     if not suggestion:
         raise HTTPException(status_code=404, detail="SUGGESTION_NOT_FOUND")
@@ -273,11 +263,12 @@ def apply_suggestion(
             status_code=400,
             detail=f"SUGGESTION_NOT_PENDING: 建议当前状态为 {suggestion.get('status')}，不可重复应用",
         )
+    return suggestion
 
-    payload = body or {}
-    base_revision = suggestion.get("base_revision") or ""
-    patch = suggestion.get("patch") or {}
 
+def _suggestion_target(
+    suggestion: dict[str, Any], payload: dict[str, Any]
+) -> tuple[str, str]:
     expected_acc = suggestion.get("account_name") or ""
     expected_task = suggestion.get("task_name") or ""
     if not expected_acc or not expected_task:
@@ -303,6 +294,85 @@ def apply_suggestion(
     task_name = expected_task
     if not account_name or not task_name:
         raise HTTPException(status_code=422, detail="MISSING_TARGET_TASK")
+    return account_name, task_name
+
+
+def _replay_suggestion(
+    suggestion: dict[str, Any],
+    account: str,
+    task: str,
+    store: SemanticStore,
+    service: Any,
+) -> dict[str, Any]:
+    from backend.services.semantic.button_replay import (
+        read_task_for_replay,
+        replay_scope,
+        verify_button_suggestion,
+    )
+    from tg_signer.semantic.models import config_revision
+
+    if suggestion.get("kind") != "button_label":
+        raise HTTPException(status_code=422, detail="SEMANTIC_REPLAY_UNSUPPORTED_KIND")
+    try:
+        config = read_task_for_replay(service, account, task)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="TASK_CONFIG_NOT_FOUND") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="INVALID_TARGET_TASK") from exc
+    revision = suggestion.get("base_revision")
+    if not revision or config_revision(config) != revision:
+        raise HTTPException(status_code=409, detail="SEMANTIC_CONFIG_CHANGED")
+    try:
+        patch = suggestion["patch"]
+        scope = replay_scope(config, patch["path"], account, task)
+        observations = store.list_button_replay_observations(
+            scope=scope, revision=revision, target=patch["old"]
+        )
+        return verify_button_suggestion(config, suggestion, observations)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="INVALID_BUTTON_REPLAY") from exc
+
+
+@router.get("/suggestions/{id}/replay")
+def preview_suggestion_replay(
+    id: str,
+    account_name: str = Query(""),
+    task_name: str = Query(""),
+    store: SemanticStore = Depends(get_semantic_store),
+    sign_task_service: Any = Depends(get_sign_task_service),
+    _: Any = Depends(get_current_user),
+):
+    suggestion = _pending_suggestion(store, id)
+    account, task = _suggestion_target(
+        suggestion, {"account_name": account_name, "task_name": task_name}
+    )
+    return _replay_suggestion(suggestion, account, task, store, sign_task_service)
+
+
+@router.post("/suggestions/{id}/apply")
+def apply_suggestion(
+    id: str,
+    background_tasks: BackgroundTasks,
+    body: dict[str, Any] | None = Body(default=None),
+    store: SemanticStore = Depends(get_semantic_store),
+    sign_task_service: Any = Depends(get_sign_task_service),
+    current_user: Any = Depends(get_current_user),
+):
+    from backend.services.task_config_io import TaskConfigConflict
+
+    suggestion = _pending_suggestion(store, id)
+    account_name, task_name = _suggestion_target(suggestion, body or {})
+    base_revision = suggestion.get("base_revision") or ""
+    patch = suggestion.get("patch") or {}
+    if suggestion.get("kind") == "button_label":
+        replay = _replay_suggestion(
+            suggestion, account_name, task_name, store, sign_task_service
+        )
+        if replay["status"] != "ready":
+            raise HTTPException(status_code=422, detail="SEMANTIC_REPLAY_REQUIRED")
+    running = getattr(sign_task_service, "is_task_running", None)
+    if running and running(task_name, account_name):
+        raise HTTPException(status_code=409, detail="TASK_CURRENTLY_RUNNING")
 
     username = (
         current_user.get("username", "user")

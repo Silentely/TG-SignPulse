@@ -160,7 +160,11 @@ class SignerActionsMixin:
             _resolve_task_name,
             resolve_current_config_revision,
         )
-        from tg_signer.semantic.buttons import build_button_snapshot, resolve_button
+        from tg_signer.semantic.buttons import (
+            build_button_replay_evidence,
+            build_button_snapshot,
+            resolve_button,
+        )
         from tg_signer.semantic.models import DecisionRequest
         from tg_signer.semantic.policy import accept_decision
         from tg_signer.semantic.runtime_port import get_registered_semantic_runtime
@@ -206,7 +210,7 @@ class SignerActionsMixin:
                 cache.clear()
             req = DecisionRequest(
                 kind="button",
-                scope=f"{getattr(self, '_account', '')}:{task_name}:{snapshot.chat_id}:{snapshot.thread_id}:{snapshot.message_id}",
+                scope=f"{getattr(self, '_account', '')}:{task_name}:{snapshot.chat_id}:{snapshot.thread_id or 0}:{snapshot.message_id}",
                 state={
                     "goal": goal,
                     "target": action.text,
@@ -231,24 +235,38 @@ class SignerActionsMixin:
             decision = await service.evaluate(
                 req, deadline=time.monotonic() + 10.0, run_id=run_id
             )
-            if not interactive_debug.get():
-                runtime.record_observation(
-                    req, decision, rule_result="unmatched", run_id=run_id
-                )
-            self.log(f"[JEV 按钮] 判断返回：{semantic_decision_summary(decision)}")
-            if not accept_decision(
+            accepted = accept_decision(
                 decision,
                 min_probability=float(policy.get("min_probability", 0.98)),
                 min_margin=float(policy.get("min_margin", 0.30)),
                 abstain=frozenset({"none", "unknown"}),
-            ):
+            )
+            button = (
+                resolve_button(snapshot, message, decision.selected)
+                if accepted
+                else None
+            )
+            if not interactive_debug.get():
+                runtime.record_observation(
+                    req,
+                    decision,
+                    rule_result="unmatched",
+                    run_id=run_id,
+                    button_replay=(
+                        build_button_replay_evidence(message, snapshot)
+                        if not accepted or button is not None
+                        else None
+                    ),
+                    accepted_button=button is not None,
+                )
+            self.log(f"[JEV 按钮] 判断返回：{semantic_decision_summary(decision)}")
+            if not accepted:
                 if decision.status == "ok":
                     cache[cache_key] = None
                 self.log(
                     "[JEV 按钮] 未采纳：结果不确定或未达到阈值，继续等待", level="INFO"
                 )
                 return None
-            button = resolve_button(snapshot, message, decision.selected)
             if button is not None:
                 cache[cache_key] = decision.selected
                 self.log(

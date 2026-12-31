@@ -85,7 +85,7 @@ def test_sign_task_crud_apply_semantic_patch(tmp_path: Path):
         "chats": [
             {
                 "chat_id": 1001,
-                "actions": [{"type": "button", "text": "签到"}],
+                "actions": [{"action": 3, "text": "签到"}],
             }
         ],
     }
@@ -128,7 +128,7 @@ def test_api_apply_suggestion_flow(tmp_path: Path):
         "chats": [
             {
                 "chat_id": 1001,
-                "actions": [{"type": "button", "text": "签到"}],
+                "actions": [{"action": 3, "text": "签到"}],
             }
         ],
     }
@@ -160,7 +160,46 @@ def test_api_apply_suggestion_flow(tmp_path: Path):
         }
     )
 
-    # 应用建议
+    replay_url = f"/api/semantic/suggestions/{s_id}/replay"
+    assert client.get(replay_url).json() == {"status": "needs_review", "samples": []}
+    assert client.post(f"/api/semantic/suggestions/{s_id}/apply").status_code == 422
+    assert client.get(replay_url, params={"account_name": "other"}).status_code == 400
+
+    def record_button_sample(
+        message_id: int, label: str, *, scope: str | None = None, rev: str = base_rev
+    ):
+        observation_id = store.append(
+            {
+                "kind": "button",
+                "scope": scope or f"acc1:daily:1001:0:{message_id}",
+                "config_revision": rev,
+                "state": {"target": "签到", "text": "SECRET_BODY"},
+                "selected": "b0_0",
+                "button_replay": [
+                    {"ref": "b0_0", "text": "领奖", "selectable": True},
+                    {"ref": "b0_1", "text": "查看积分", "selectable": True},
+                ],
+            }
+        )
+        store.label(observation_id, scope="acc1:daily", label=label)
+        return observation_id
+
+    positive_id = record_button_sample(1, "correct")
+    record_button_sample(2, "none", scope="acc1:daily:1002:0:2")
+    record_button_sample(3, "none", rev="previous")
+    negative_id = record_button_sample(4, "none")
+    report = client.get(replay_url).json()
+    assert report["status"] == "failed"
+    assert {s["id"] for s in report["samples"]} == {positive_id, negative_id}
+    assert "SECRET_BODY" not in json.dumps(report)
+    assert client.post(f"/api/semantic/suggestions/{s_id}/apply").status_code == 422
+    store.label(negative_id, scope="acc1:daily", label="correct")
+    report = client.get(replay_url).json()
+    assert report["status"] == "ready"
+    assert report["samples"][0]["old_matches"] == []
+    assert report["samples"][0]["new_matches"] == ["b0_0"]
+
+    # 应用建议时复核样本及任务版本。
     resp = client.post(f"/api/semantic/suggestions/{s_id}/apply")
     assert resp.status_code == 200, resp.text
     data = resp.json()
@@ -194,3 +233,59 @@ def test_api_apply_suggestion_flow(tmp_path: Path):
     resp_conflict = client.post(f"/api/semantic/suggestions/{s_conflict_id}/apply")
     assert resp_conflict.status_code == 409
     assert "SEMANTIC_CONFIG_CHANGED" in resp_conflict.json()["detail"]
+
+
+def test_production_button_observation_creates_one_scoped_suggestion(
+    tmp_path: Path, monkeypatch
+):
+    from backend.services import sign_tasks
+    from backend.services.semantic.runtime import SemanticRuntime
+    from tg_signer.semantic.models import Decision, DecisionRequest
+
+    runtime = SemanticRuntime(tmp_path)
+    runtime.config_store.save_patch({"drift_enabled": True})
+    service = DummySignTaskService(tmp_path / "signs")
+    task_file = service.resolve_task_config_path(account_name="acc1", task_name="daily")
+    task_file.parent.mkdir(parents=True)
+    config = {"chats": [{"chat_id": 1001, "actions": [{"action": 3, "text": "领取"}]}]}
+    task_file.write_text(json.dumps(config), encoding="utf-8")
+    monkeypatch.setattr(sign_tasks, "get_sign_task_service", lambda: service)
+    revision = config_revision(config)
+    evidence = [{"ref": "b0_0", "text": "签到", "selectable": True}]
+    for message_id in (1, 2):
+        runtime.record_observation(
+            DecisionRequest(
+                "button",
+                f"acc1:daily:1001:0:{message_id}",
+                {"target": "领取"},
+                {"b0_0": "签到"},
+                "",
+                str(message_id),
+                revision,
+            ),
+            Decision(status="ok", selected="b0_0", confidence=0.99),
+            run_id=str(message_id),
+            button_replay=evidence,
+            accepted_button=True,
+        )
+    suggestions = runtime.semantic_store.list_suggestions(scope="acc1:daily")
+    assert len(suggestions) == 1
+    assert suggestions[0]["patch"]["value"] == "签到"
+    assert (
+        len(
+            runtime.semantic_store.list_button_replay_observations(
+                scope="acc1:daily:1001:0", revision=revision, target="领取"
+            )
+        )
+        == 2
+    )
+
+
+def test_read_task_for_replay_maps_missing_task_to_not_found():
+    from types import SimpleNamespace
+
+    from backend.services.semantic.button_replay import read_task_for_replay
+
+    service = SimpleNamespace(resolve_task_config_path=lambda **_: None)
+    with pytest.raises(FileNotFoundError, match="TASK_CONFIG_NOT_FOUND"):
+        read_task_for_replay(service, "acc1", "daily")

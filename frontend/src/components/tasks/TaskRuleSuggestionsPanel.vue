@@ -6,7 +6,10 @@ import {
   listRuleSuggestions,
   applyRuleSuggestion,
   dismissRuleSuggestion,
+  labelSemanticObservation,
+  previewRuleSuggestion,
   type RuleSuggestion,
+  type RuleSuggestionReplay,
 } from '../../lib/api/semantic'
 import { useI18n } from '../../composables/useI18n'
 import { getErrorMessage, type ApiError } from '../../lib/types'
@@ -54,9 +57,11 @@ const suggestions = ref<RuleSuggestion[]>([])
 const loading = ref(false)
 const actionLoading = ref<Record<string, boolean>>({})
 const errorMsg = ref('')
+const replays = ref<Record<string, RuleSuggestionReplay>>({})
 
 const fetchSuggestions = async () => {
   if (!props.taskName) return
+  replays.value = {}
   loading.value = true
   errorMsg.value = ''
   try {
@@ -74,6 +79,7 @@ const fetchSuggestions = async () => {
 }
 
 const handleApply = async (s: RuleSuggestion) => {
+  if (s.kind === 'button_label' && replays.value[s.id]?.status !== 'ready') return
   actionLoading.value[s.id] = true
   errorMsg.value = ''
   try {
@@ -86,15 +92,44 @@ const handleApply = async (s: RuleSuggestion) => {
   } catch (err: unknown) {
     const status = err && typeof err === 'object' && 'status' in err ? (err as ApiError).status : undefined
     const msg = getErrorMessage(err, '')
-    if (status === 409 || msg.includes('SEMANTIC_CONFIG_CHANGED')) {
+    if (msg.includes('TASK_CURRENTLY_RUNNING')) {
+      errorMsg.value = t('ruleSuggestions.running')
+    } else if (status === 409 || msg.includes('SEMANTIC_CONFIG_CHANGED')) {
       errorMsg.value = t('ruleSuggestions.errorConflict')
     } else {
-      errorMsg.value = msg || t('ruleSuggestions.applyFailed')
+      errorMsg.value = msg.includes('SEMANTIC_REPLAY_REQUIRED')
+        ? t('ruleSuggestions.replayNeedsReview')
+        : msg || t('ruleSuggestions.applyFailed')
     }
   } finally {
     actionLoading.value[s.id] = false
   }
 }
+
+const loadReplay = async (s: RuleSuggestion, sampleId?: string, label?: 'correct' | 'incorrect' | 'none') => {
+  const accountName = props.accountName
+  const taskName = props.taskName
+  actionLoading.value[s.id] = true
+  errorMsg.value = ''
+  try {
+    if (sampleId && label) {
+      await labelSemanticObservation(sampleId, { account_name: accountName, task_name: taskName, label })
+    }
+    const replay = await previewRuleSuggestion(s.id, accountName, taskName)
+    if (props.accountName === accountName && props.taskName === taskName) {
+      replays.value[s.id] = replay
+    }
+  } catch (err: unknown) {
+    delete replays.value[s.id]
+    const msg = getErrorMessage(err, t('ruleSuggestions.replayFailed'))
+    errorMsg.value = msg.includes('SEMANTIC_CONFIG_CHANGED') ? t('ruleSuggestions.errorConflict') : msg
+  } finally {
+    actionLoading.value[s.id] = false
+  }
+}
+
+const matchedLabels = (sample: RuleSuggestionReplay['samples'][number], refs: string[]) =>
+  sample.buttons.filter((button) => refs.includes(button.ref)).map((button) => button.text).join(' · ') || '—'
 
 const handleDismiss = async (s: RuleSuggestion) => {
   actionLoading.value[s.id] = true
@@ -218,8 +253,45 @@ onMounted(() => {
           </div>
         </div>
 
+        <div v-if="replays[s.id]" class="space-y-2 rounded border border-[var(--sp-border)] p-2 text-xs">
+          <p role="status">{{ t(replays[s.id].status === 'ready'
+            ? 'ruleSuggestions.replayReady'
+            : replays[s.id].status === 'failed'
+              ? 'ruleSuggestions.replayBlocked'
+              : 'ruleSuggestions.replayNeedsReview') }}</p>
+          <p v-if="replays[s.id].samples.length === 0" class="text-[var(--sp-text-muted)]">
+            {{ t('ruleSuggestions.replayEmpty') }}
+          </p>
+          <div v-for="sample in replays[s.id].samples" :key="sample.id" class="space-y-1 border-t border-[var(--sp-border)] pt-2">
+            <p class="break-words">{{ t('ruleSuggestions.replayButtons') }} {{ sample.buttons.map((button) => button.text).join(' · ') }}</p>
+            <dl class="grid grid-cols-2 gap-1 break-words">
+              <dt>{{ t('ruleSuggestions.currentConfig') }}</dt><dd>{{ matchedLabels(sample, sample.old_matches) }}</dd>
+              <dt>{{ t('ruleSuggestions.suggestedValue') }}</dt><dd>{{ matchedLabels(sample, sample.new_matches) }}</dd>
+              <dt>{{ t('ruleSuggestions.replaySelected') }}</dt><dd>{{ matchedLabels(sample, [sample.selected]) }}</dd>
+            </dl>
+            <div class="flex flex-wrap gap-1.5" :aria-label="t('ruleSuggestions.replayReview')">
+              <button
+                v-for="label in (['correct', 'incorrect', 'none'] as const)"
+                :key="label"
+                type="button"
+                class="ui-btn-secondary !px-2 !py-1 !text-xs"
+                :aria-pressed="sample.label === label"
+                :disabled="actionLoading[s.id] || (label !== 'none' && !sample.buttons.some((button) => button.ref === sample.selected && button.selectable))"
+                @click="loadReplay(s, sample.id, label)"
+              >{{ t(`ruleSuggestions.replayLabel.${label}`) }}</button>
+            </div>
+          </div>
+        </div>
+
         <!-- 操作按钮 -->
-        <div class="flex items-center justify-end gap-2 pt-0.5">
+        <div class="flex flex-wrap items-center justify-end gap-2 pt-0.5">
+          <button
+            v-if="s.kind === 'button_label'"
+            type="button"
+            class="ui-btn-secondary !py-1 !px-2.5 !text-xs"
+            :disabled="actionLoading[s.id]"
+            @click="loadReplay(s)"
+          >{{ t('ruleSuggestions.replay') }}</button>
           <button
             type="button"
             class="ui-btn-secondary !py-1 !px-2.5 !text-xs inline-flex items-center gap-1"
@@ -232,7 +304,7 @@ onMounted(() => {
           <button
             type="button"
             class="ui-btn-primary !py-1 !px-2.5 !text-xs inline-flex items-center gap-1 font-medium shadow-none"
-            :disabled="actionLoading[s.id]"
+            :disabled="actionLoading[s.id] || (s.kind === 'button_label' && replays[s.id]?.status !== 'ready')"
             @click="handleApply(s)"
           >
             <Check class="w-3 h-3" />

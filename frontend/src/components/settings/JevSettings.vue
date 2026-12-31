@@ -37,6 +37,7 @@ const showAdvanced = ref(false)
 
 interface JevFormState {
   enabled: boolean
+  drift_enabled: boolean
   mode: 'official' | 'custom'
   base_url: string
   model: string
@@ -48,6 +49,7 @@ interface JevFormState {
 
 const form = ref<JevFormState>({
   enabled: true,
+  drift_enabled: false,
   mode: 'official',
   base_url: 'https://api.typesafe.ai/v1',
   model: 'jev-1.13.0',
@@ -62,6 +64,7 @@ const baselineSnap = ref<string | null>(null)
 const currentSnap = computed(() =>
   JSON.stringify({
     enabled: form.value.enabled,
+    drift_enabled: form.value.drift_enabled,
     mode: form.value.mode,
     base_url: form.value.base_url,
     model: form.value.model,
@@ -111,6 +114,7 @@ const loadConfig = async () => {
   try {
     const data: SemanticConfig = await getSemanticConfig()
     form.value.enabled = Boolean(data.enabled)
+    form.value.drift_enabled = Boolean(data.drift_enabled)
     form.value.mode = data.mode || (data.base_url && data.base_url !== 'https://api.typesafe.ai/v1' ? 'custom' : 'official')
     form.value.base_url = data.base_url || 'https://api.typesafe.ai/v1'
     form.value.model = data.model || (form.value.mode === 'official' ? 'jev-1.13.0' : 'jev')
@@ -133,6 +137,7 @@ const handleSave = async (showSuccessToast = true): Promise<boolean> => {
     const isOfficial = form.value.mode === 'official'
     const patch: Partial<SemanticConfig> & { api_key?: string } = {
       enabled: form.value.enabled,
+      drift_enabled: form.value.drift_enabled,
       mode: form.value.mode,
       base_url: isOfficial ? 'https://api.typesafe.ai/v1' : form.value.base_url.trim(),
       model: form.value.model.trim() || (isOfficial ? 'jev-1.13.0' : 'jev'),
@@ -248,6 +253,24 @@ defineExpose({
         >
           <span class="ui-switch-knob" />
         </button>
+      </div>
+
+      <div class="flex items-center justify-between gap-3">
+        <div>
+          <label for="jev-drift-switch" class="ui-label">{{ t('ruleSuggestions.enableReplay') }}</label>
+          <p id="jev-drift-desc" class="text-xs text-[var(--sp-text-muted)]">{{ t('ruleSuggestions.enableReplayHint') }}</p>
+        </div>
+        <button
+          id="jev-drift-switch"
+          type="button"
+          class="ui-switch shrink-0"
+          role="switch"
+          :aria-label="t('ruleSuggestions.enableReplay')"
+          :aria-checked="form.drift_enabled"
+          aria-describedby="jev-drift-desc"
+          :class="form.drift_enabled ? 'ui-switch-on' : ''"
+          @click="form.drift_enabled = !form.drift_enabled"
+        ><span class="ui-switch-knob" /></button>
       </div>
 
       <!-- 1. 模式单选：官方接口（默认） / 自定义接口 -->

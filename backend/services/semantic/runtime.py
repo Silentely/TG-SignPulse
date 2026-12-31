@@ -139,6 +139,8 @@ class SemanticRuntime:
         *,
         rule_result: str = "",
         run_id: str = "",
+        button_replay: list[dict[str, Any]] | None = None,
+        accepted_button: bool = False,
     ) -> None:
         now_ts = time.time()
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -167,7 +169,50 @@ class SemanticRuntime:
             "observed_at": now_iso,
             "state": request.state,
         }
+        replay_enabled = bool(button_replay) and self.config_store.load().drift_enabled
+        if replay_enabled:
+            row["button_replay"] = button_replay
         self.semantic_store.append(row)
+        if replay_enabled and accepted_button:
+            from backend.services.semantic.button_replay import (
+                propose_button_replacement,
+                read_task_for_replay,
+            )
+            from backend.services.sign_tasks import get_sign_task_service
+
+            selected = next(
+                (
+                    button["text"]
+                    for button in button_replay or ()
+                    if button["ref"] == decision.selected and button["selectable"]
+                ),
+                None,
+            )
+            if not selected:
+                return
+            try:
+                account, task, _ = request.scope.split(":", 2)
+                config = read_task_for_replay(get_sign_task_service(), account, task)
+                suggestion = propose_button_replacement(
+                    config,
+                    scope=request.scope,
+                    revision=request.config_revision,
+                    old=request.state["target"],
+                    new=selected,
+                )
+                if suggestion:
+                    self.semantic_store.save_suggestion(
+                        {**suggestion, "confidence": decision.confidence}
+                    )
+            except (
+                FileNotFoundError,
+                OSError,
+                ValueError,
+                TypeError,
+                KeyError,
+                AttributeError,
+            ):
+                logger.debug("当前 JEV 按钮观测无法定位当前版本的任务动作")
 
     def is_current(
         self,

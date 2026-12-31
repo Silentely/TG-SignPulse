@@ -45,6 +45,7 @@ class ProviderSpec:
     max_concurrency: int = 4
     priority: int = 100
     enabled: bool = True
+    allow_private: bool = False
     breaker: CircuitBreaker = field(
         default_factory=lambda: CircuitBreaker(
             failure_threshold=3, recovery_timeout=60.0
@@ -59,6 +60,7 @@ class ProviderSpec:
             model=self.model,
             timeout=self.timeout_seconds,
             provider_type=self.capability.provider_type,
+            allow_private=self.allow_private,
         )
 
 

@@ -89,6 +89,19 @@ export interface RuleSuggestion {
   applied_by?: string
 }
 
+export interface RuleSuggestionReplay {
+  status: 'ready' | 'needs_review' | 'failed'
+  samples: {
+    id: string
+    buttons: { ref: string; text: string; selectable: boolean }[]
+    selected: string
+    label: 'correct' | 'incorrect' | 'none' | null
+    old_matches: string[]
+    new_matches: string[]
+    status: 'passed' | 'failed' | 'needs_review' | 'unchanged'
+  }[]
+}
+
 export interface SemanticTestResult {
   success: boolean
   status: string
@@ -150,6 +163,11 @@ export const applyRuleSuggestion = (id: string, body?: { account_name?: string; 
     method: 'POST',
     body: JSON.stringify(body || {}),
   }, token)
+
+export const previewRuleSuggestion = (id: string, account: string, task: string) => {
+  const query = new URLSearchParams({ account_name: account, task_name: task })
+  return request<RuleSuggestionReplay>(`/semantic/suggestions/${encodeURIComponent(id)}/replay?${query.toString()}`)
+}
 
 export const dismissRuleSuggestion = (id: string, body?: { account_name?: string; task_name?: string }, token?: string) =>
   request<{ status: string; id: string }>(`/semantic/suggestions/${encodeURIComponent(id)}/dismiss`, {
