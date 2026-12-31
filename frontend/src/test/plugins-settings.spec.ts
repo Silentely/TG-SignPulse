@@ -1464,6 +1464,32 @@ describe('PluginsSettings.vue 插件管理组件', () => {
     })
   })
 
+  it('回复分类预设可输入样本并显示宿主校验后的标签', async () => {
+    vi.spyOn(pluginsApi, 'getPlugins').mockResolvedValue([{
+      name: 'reply_classifier', mode: 'reactive', description: '回复分类', enabled: true, builtin: true,
+    }])
+    const testPlugin = vi.spyOn(pluginsApi, 'testPlugin').mockResolvedValue({
+      name: 'reply_classifier', success: true, handled: true, duration_ms: 10,
+      outputs: { reply_classification: 'already_handled' },
+    })
+    const wrapper = mount(PluginsSettings, { global: { plugins: [i18n] } })
+    const button = (label: string) => Array.from(document.body.querySelectorAll('button'))
+      .find((item) => item.textContent?.trim() === label)
+    await vi.waitFor(() => expect(wrapper.text()).toContain('reply_classifier'))
+    await wrapper.findAll('button').find((item) => item.text().includes('调试'))!.trigger('click')
+    await vi.waitFor(() => expect(button('回复分类样例')).toBeDefined())
+    button('回复分类样例')!.click()
+    button('执行测试')!.click()
+    await vi.waitFor(() => {
+      expect(testPlugin).toHaveBeenCalledWith('reply_classifier', expect.objectContaining({
+        text: '今日已经签到，无需重复操作。',
+      }), 'mock-token')
+      expect(document.body.textContent).toContain('已校验的结构化输出')
+      expect(document.body.textContent).toContain('already_handled')
+    })
+    wrapper.unmount()
+  })
+
   it('源码编辑器安全体检展示安全评分、风险等级与权限越界提示', async () => {
     const mockPlugin: any = {
       name: 'audit_test_plug',

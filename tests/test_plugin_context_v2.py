@@ -111,6 +111,59 @@ def test_typed_outputs_are_json_bounded_and_cannot_forge_host_evidence():
             plugin_runtime.adapt_plugin_result(invalid, identity=identity())
 
 
+def test_reply_classification_contract_checks_label_and_confirmation():
+    raw = {"handled": True, "outputs": {"reply_classification": "success"}}
+    result = plugin_runtime.adapt_plugin_result(
+        raw, identity=identity(), output_contract="reply_classification"
+    )
+    assert result.outputs == {"reply_classification": "success"}
+    assert result.outcome == "unknown"
+    for invalid in (
+        {**raw, "outputs": {"reply_classification": "approved"}},
+        {**raw, "outputs": {"reply_classification": ["success"]}},
+        {**raw, "outcome": "confirmed"},
+        {**raw, "evidence": [{"event_id": "42", "event_revision": "edited-2"}]},
+        {**raw, "handled": False},
+        {"handled": True},
+        True,
+    ):
+        with pytest.raises(
+            ValueError, match="PLUGIN_RESULT_INVALID: reply_classification"
+        ):
+            plugin_runtime.adapt_plugin_result(
+                invalid, identity=identity(), output_contract="reply_classification"
+            )
+
+
+def test_classifier_cannot_invoke_host_api_and_legacy_outputs_stay_compatible():
+    from tg_signer.core.plugin_host import PluginProcessHost
+
+    ctx = plugins.PluginContext(app=None, chat_id=123, plugin_name="demo")
+    host = PluginProcessHost("demo", ctx)
+    host._output_contract = "reply_classification"
+    with pytest.raises(
+        plugins.PluginPermissionDeniedError, match="PLUGIN_CAPABILITY_DENIED"
+    ):
+        host._check_rpc_grant("send_message", {})
+    raw = {"handled": True, "outputs": {"reply_classification": "custom-label"}}
+    assert plugin_runtime.adapt_plugin_result(raw).outputs == raw["outputs"]
+
+
+@pytest.mark.parametrize(
+    "settings", [{"permissions": ["message_write"]}, {"isolation_mode": "in_process"}]
+)
+def test_read_only_classifier_rejects_privileged_registration(
+    isolated_plugin_registry, settings
+):
+    with pytest.raises(ValueError, match="PLUGIN_OUTPUT_CONTRACT_INVALID"):
+        plugins.PluginRegistry.register(
+            "write_classifier",
+            context_version=2,
+            output_contract="reply_classification",
+            **settings,
+        )(lambda ctx: None)
+
+
 def test_worker_proxy_keeps_host_identity_and_explicit_storage_scope():
     from tg_signer.core.plugin_worker import ProxyPluginContext
 
@@ -222,6 +275,7 @@ def test_builtin_plugins_declare_context_v2_and_permissions():
         "keyword_reactor": {"message_read", "reactions", "message_write"},
         "math_solver": {"message_read", "message_write"},
         "regex_reply": {"message_read", "message_write"},
+        "reply_classifier": set(),
         "stock_sniper": {"message_read", "buttons", "storage", "network"},
         "webhook_pusher": {"network"},
     }

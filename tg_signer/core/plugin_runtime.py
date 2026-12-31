@@ -154,9 +154,12 @@ class PluginResult:
 
 
 MAX_PLUGIN_RESULT_BYTES = 32768
+REPLY_CLASSIFICATIONS = frozenset({"success", "already_handled", "retry", "unknown"})
 
 
-def adapt_plugin_result(value: Any, *, identity=None) -> PluginResult:
+def adapt_plugin_result(
+    value: Any, *, identity=None, output_contract=None
+) -> PluginResult:
     """Validate plugin claims; handled is control flow, never host confirmation.
 
     Evidence may reference the current host event/revision only. Plugins cannot
@@ -211,6 +214,17 @@ def adapt_plugin_result(value: Any, *, identity=None) -> PluginResult:
             raise ValueError("PLUGIN_RESULT_INVALID: handled/outcome")
         if not isinstance(outputs, dict) or not isinstance(evidence, list):
             raise ValueError("PLUGIN_RESULT_INVALID: outputs/evidence")
+        if output_contract == "reply_classification":
+            classification = outputs.get("reply_classification")
+            abstained = not handled and not outputs
+            classified = (
+                handled
+                and type(classification) is str
+                and classification in REPLY_CLASSIFICATIONS
+                and set(outputs) == {"reply_classification"}
+            )
+            if outcome != "unknown" or evidence or not (abstained or classified):
+                raise ValueError("PLUGIN_RESULT_INVALID: reply_classification")
         for ref in evidence:
             if (
                 not isinstance(ref, dict)
@@ -228,6 +242,8 @@ def adapt_plugin_result(value: Any, *, identity=None) -> PluginResult:
             outputs=outputs,
             evidence=evidence,
         )
+    if output_contract == "reply_classification":
+        raise ValueError("PLUGIN_RESULT_INVALID: reply_classification")
     return PluginResult(return_value=value, handled=bool(value), outcome="unknown")
 
 

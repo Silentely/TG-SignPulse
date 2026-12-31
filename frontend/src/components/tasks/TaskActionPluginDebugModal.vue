@@ -6,6 +6,7 @@ import { ref, watch } from 'vue'
 import { Play, CheckCircle2, AlertCircle, RefreshCw, Clock } from '@lucide/vue'
 import Modal from '../Modal.vue'
 import PluginParamsSchemaForm from '../plugins/PluginParamsSchemaForm.vue'
+import PluginStructuredResult from '../plugins/PluginStructuredResult.vue'
 import type { TaskActionItem } from '../../lib/types'
 import { getLocalizedErrorMessage } from '../../lib/types'
 import { testPlugin, type PluginInfo, type PluginTestResponse } from '../../lib/api'
@@ -154,6 +155,8 @@ const runActionPluginTest = async () => {
             <span>{{ debugResult.duration_ms }} ms</span>
           </div>
         </div>
+
+        <PluginStructuredResult v-if="debugResult.success" :outputs="debugResult.outputs" />
 
         <div v-if="debugResult.reply_text" class="p-2 bg-[var(--sp-surface)] rounded border border-[var(--sp-border)]">
           <span class="text-[10px] text-[var(--sp-text-muted)] block mb-0.5">{{ t('settings.pluginsReplyOutput') }}</span>

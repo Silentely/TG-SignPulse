@@ -710,7 +710,11 @@ async def run_worker_loop(
             res = await asyncio.to_thread(meta.handler, ctx)
         from tg_signer.core.plugin_runtime import adapt_plugin_result
 
-        validated = adapt_plugin_result(res, identity=ctx.identity)
+        validated = adapt_plugin_result(
+            res,
+            identity=ctx.identity,
+            output_contract=getattr(meta, "output_contract", None),
+        )
         send_payload_sync(
             {"type": "return", "success": True, "result": validated.return_value}
         )

@@ -951,6 +951,30 @@ class PluginMeta:
     context_version: int = 1
     plugin_api: Optional[str] = None
     min_app_version: Optional[str] = None
+    output_contract: Literal["reply_classification"] | None = None
+
+
+def _validate_plugin_output_contract(
+    contract: str | None,
+    *,
+    mode: str,
+    permissions: list[str] | None,
+    context_version: int,
+    isolation_mode: str = "subprocess",
+) -> Literal["reply_classification"] | None:
+    if contract is None:
+        return None
+    if (
+        contract != "reply_classification"
+        or context_version != 2
+        or mode != "reactive"
+        or permissions
+        or isolation_mode != "subprocess"
+    ):
+        raise ValueError(
+            "PLUGIN_OUTPUT_CONTRACT_INVALID: reply classification requires a reactive v2 subprocess plugin without permissions"
+        )
+    return "reply_classification"
 
 
 @dataclass
@@ -1193,6 +1217,7 @@ class PluginRegistry:
         context_version: int = 1,
         plugin_api: Optional[str] = None,
         min_app_version: Optional[str] = None,
+        output_contract: Literal["reply_classification"] | None = None,
     ) -> Callable:
         def decorator(
             fn: Callable[[PluginContext], Any],
@@ -1248,6 +1273,13 @@ class PluginRegistry:
                 context_version=context_version,
                 plugin_api=plugin_api,
                 min_app_version=min_app_version,
+                output_contract=_validate_plugin_output_contract(
+                    output_contract,
+                    mode=mode,
+                    permissions=permissions,
+                    context_version=context_version,
+                    isolation_mode=isolation_mode,
+                ),
             )
             return fn
 
@@ -1714,6 +1746,12 @@ class PluginRegistry:
                         context_version=context_version,
                         plugin_api=plugin_api,
                         min_app_version=min_app_version,
+                        output_contract=_validate_plugin_output_contract(
+                            reg.get("output_contract"),
+                            mode=final_mode,
+                            permissions=final_permissions,
+                            context_version=context_version,
+                        ),
                     )
                     cls._plugins[meta_name] = meta
 

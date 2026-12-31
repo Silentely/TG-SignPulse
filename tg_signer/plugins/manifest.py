@@ -166,11 +166,16 @@ class PluginManifest:
         cls,
         meta: PluginMeta,
         *,
-        kind: PluginKind = PluginKind.ACTION,
+        kind: PluginKind | None = None,
         trust_level: PluginTrustLevel | None = None,
         timeout_seconds: float = 30.0,
     ) -> PluginManifest:
         """从现有 PluginMeta 构造标准 Manifest，保持现有插件 100% 向后兼容。"""
+        resolved_kind = kind or (
+            PluginKind.DECISION_PROVIDER
+            if meta.output_contract == "reply_classification"
+            else PluginKind.ACTION
+        )
         resolved_trust = trust_level
         if resolved_trust is None:
             if meta.builtin:
@@ -186,11 +191,11 @@ class PluginManifest:
         return cls(
             name=meta.name,
             version=meta.version or "1.0.0",
-            kind=kind,
+            kind=resolved_kind,
             api_version=api_ver,
             description=meta.description or "",
             author=meta.author or "",
-            capabilities=(kind.value,),
+            capabilities=(resolved_kind.value,),
             config_schema=tuple(meta.params_schema or ()),
             permissions=norm_perms,
             timeout_seconds=max(1.0, float(timeout_seconds)),

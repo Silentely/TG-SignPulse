@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -378,6 +379,108 @@ class DummySigner(SignerActionsMixin, SignerMatchersMixin):
 
     def _current_action_step_label(self):
         return "第 1 步"
+
+
+@pytest.mark.asyncio
+async def test_reply_classifier_is_consumed_by_workflow(plugin_host_timeout):
+    from tg_signer.core.flow_adapter import TelegramNodeExecutor
+    from tg_signer.core.flow_context import ScopedFlowContext
+    from tg_signer.core.flow_models import NodeStatus
+    from tg_signer.core.flow_normalizer import GraphNormalizer
+    from tg_signer.plugins.manifest import PluginKind, PluginManifest
+
+    PluginRegistry.load_all_configured_plugins()
+    meta = PluginRegistry.get("reply_classifier")
+    assert (
+        meta
+        and PluginManifest.from_plugin_meta(meta).kind == PluginKind.DECISION_PROVIDER
+    )
+
+    class ClassifierSigner(DummySigner):
+        _message_is_actionable_target = (
+            SignerMatchersMixin._message_is_actionable_target
+        )
+
+    signer = ClassifierSigner()
+    action = PluginAction(plugin_name="reply_classifier", timeout=plugin_host_timeout)
+    chat = SignChatV3(chat_id=123, actions=[action])
+    user_reply = SimpleNamespace(
+        id=1, chat_id=123, text="签到成功", from_user=SimpleNamespace(is_bot=False)
+    )
+    bot_reply = SimpleNamespace(
+        id=2,
+        chat_id=123,
+        text="今天已经签到",
+        from_user=SimpleNamespace(id=7, is_bot=True),
+    )
+    signer.context.chat_messages[123] = {1: user_reply, 2: bot_reply}
+
+    graph = GraphNormalizer.from_chat(chat)
+    flow = ScopedFlowContext()
+    flow.set_last_output("bot receipt")
+    outcome = await TelegramNodeExecutor(signer, chat, graph)(
+        graph.nodes["step_0"], flow
+    )
+    flow.record_step_outcome(outcome)
+
+    assert outcome.status == NodeStatus.SUCCESS
+    assert flow.eval_expression(
+        "steps.step_0.reply_classification == 'already_handled'"
+    )
+    assert flow.last_output == "bot receipt"
+    assert flow.operation_receipts[-1].state.value == "not_started"
+    signer.app.send_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reply_classifier_clears_stale_label_when_skipped(plugin_host_timeout):
+    from tg_signer.core.flow_adapter import TelegramNodeExecutor
+    from tg_signer.core.flow_context import ScopedFlowContext
+    from tg_signer.core.flow_models import NodeStatus
+    from tg_signer.core.flow_normalizer import GraphNormalizer
+
+    PluginRegistry.load_all_configured_plugins()
+    action = PluginAction(
+        plugin_name="reply_classifier",
+        timeout=plugin_host_timeout,
+        skip_if_matched="skip-me",
+    )
+    chat = SignChatV3(chat_id=123, actions=[action])
+    graph = GraphNormalizer.from_chat(chat)
+    flow = ScopedFlowContext()
+    flow.set_last_output("skip-me")
+    flow.vars["reply_classification"] = "success"
+    outcome = await TelegramNodeExecutor(DummySigner(), chat, graph)(
+        graph.nodes["step_0"], flow
+    )
+    assert outcome.status == NodeStatus.SKIPPED
+    assert "reply_classification" not in flow.vars
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("sample", "label"),
+    [
+        ("签到成功", "success"),
+        ("今日已经签到，无需重复操作。", "already_handled"),
+        ("请求失败，请稍后重试", "retry"),
+        ("请先验证才能签到成功", "unknown"),
+    ],
+)
+async def test_reply_classifier_debug_sample_returns_structured_output(
+    sample, label, plugin_host_timeout
+):
+    from backend.schemas.plugins import PluginTestRequest
+    from backend.services.plugins import get_plugin_service
+
+    PluginRegistry.load_all_configured_plugins()
+    result = await get_plugin_service().test_run_plugin(
+        "reply_classifier", PluginTestRequest(text=sample, timeout=plugin_host_timeout)
+    )
+    assert result.success, result.error
+    assert result.outputs == {"reply_classification": label}
+    assert result.outcome == "unknown"
+    assert result.sent_messages == []
 
 
 @pytest.mark.asyncio

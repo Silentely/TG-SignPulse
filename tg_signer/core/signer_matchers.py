@@ -551,6 +551,11 @@ class SignerMatchersMixin:
         """
         if message is None:
             return False
+        if isinstance(action, PluginAction):
+            plugin = PluginRegistry.get(action.plugin_name)
+            if getattr(plugin, "output_contract", None) == "reply_classification":
+                from_user = getattr(message, "from_user", None)
+                return from_user is None or bool(getattr(from_user, "is_bot", False))
         if self._message_has_terminal_success_text(message):
             if not isinstance(action, ClickKeyboardByTextAction):
                 return False

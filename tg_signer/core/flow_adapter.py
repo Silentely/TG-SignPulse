@@ -34,6 +34,7 @@ from tg_signer.core.flow_models import (
     StepOutcome,
 )
 from tg_signer.core.join_chat import JoinChatError, JoinChatResult, JoinChatStatus
+from tg_signer.core.plugins import PluginRegistry
 from tg_signer.core.template import (
     render_template,
     render_template_recursive,
@@ -275,6 +276,17 @@ class TelegramNodeExecutor:
     ) -> StepOutcome:
         raw_act = self.materialize_action(node)
 
+        classifier_action = (
+            isinstance(raw_act, PluginAction)
+            and getattr(
+                PluginRegistry.get(raw_act.plugin_name), "output_contract", None
+            )
+            == "reply_classification"
+        )
+        if classifier_action:
+            # Skip, failure and retries must never reuse a previous reply label.
+            context.vars.pop("reply_classification", None)
+
         # 1. 检查 skip_if_matched 条件跳过
         skip_pat = getattr(raw_act, "skip_if_matched", None)
         if isinstance(raw_act, dict) and skip_pat is None:
@@ -429,22 +441,62 @@ class TelegramNodeExecutor:
 
         self.compat.set_current_action_context(step_idx, total_nodes, exec_action)
 
-        try:
-            import time as _t
+        runner_context = getattr(self.runner, "context", None)
 
-            runner_context = getattr(self.runner, "context", None)
-            if runner_context is not None:
-                runner_context._action_already_satisfied = False
-            context.system.pop("last_private_text_send", None)
-            context.system["last_action_started_at"] = _t.time()
-            next_action = self.compat.resolve_next_action(node)
-            step_timeout = getattr(node, "timeout_seconds", None)
-            res = await self._runner_wait_for(
+        async def run_action():
+            if classifier_action and runner_context is not None:
+                runner_context.last_plugin_result = None
+            return await self._runner_wait_for(
                 self.chat,
                 exec_action,
                 step_timeout=step_timeout,
                 next_action=next_action,
             )
+
+        def successful_outcome(text: str, matched: bool) -> StepOutcome:
+            extracted_vars = {}
+            if classifier_action:
+                from tg_signer.core.plugin_runtime import (
+                    REPLY_CLASSIFICATIONS,
+                    PluginResult,
+                )
+
+                result = getattr(runner_context, "last_plugin_result", None)
+                if not isinstance(result, PluginResult) or not result.handled:
+                    raise ValueError(
+                        "PLUGIN_RESULT_INVALID: missing reply classification"
+                    )
+                classification = (
+                    result.outputs.get("reply_classification")
+                    if isinstance(result.outputs, dict)
+                    else None
+                )
+                if (
+                    type(classification) is not str
+                    or classification not in REPLY_CLASSIFICATIONS
+                ):
+                    raise ValueError("PLUGIN_RESULT_INVALID: reply classification")
+                extracted_vars["reply_classification"] = classification
+            return StepOutcome(
+                node_id=node.id,
+                status=NodeStatus.SUCCESS,
+                matched_terminal=matched,
+                output_text=text,
+                extracted_vars=extracted_vars,
+                updates_last_output=not classifier_action,
+                callback_answer=self.compat.get_last_callback_answer(),
+            )
+
+        step_timeout = getattr(node, "timeout_seconds", None)
+        next_action = self.compat.resolve_next_action(node)
+        try:
+            import time as _t
+
+            if runner_context is not None:
+                runner_context._action_already_satisfied = False
+            context.system.pop("last_private_text_send", None)
+            context.system["last_action_started_at"] = _t.time()
+            res = await run_action()
             if isinstance(res, JoinChatResult):
                 joined = res.status == JoinChatStatus.JOINED
                 self._log(res.text, level="INFO" if joined else "WARNING")
@@ -465,7 +517,10 @@ class TelegramNodeExecutor:
                 runner_context._action_already_satisfied = False
             elif res is not False:
                 # 群聊回复的跳过也是 True，只有发送回调会标记实际副作用。
-                if not isinstance(exec_action, AiGroupReplyAction):
+                if (
+                    not isinstance(exec_action, AiGroupReplyAction)
+                    and not classifier_action
+                ):
                     self.compat.mark_side_effect_started()
                 msg_id = getattr(res, "id", None)
                 if msg_id:
@@ -534,13 +589,7 @@ class TelegramNodeExecutor:
                 )
 
             self._log(f"步骤 [{node.id}] 执行完成（成功）", level="INFO")
-            return StepOutcome(
-                node_id=node.id,
-                status=NodeStatus.SUCCESS,
-                matched_terminal=matched_term,
-                output_text=output_text,
-                callback_answer=self.compat.get_last_callback_answer(),
-            )
+            return successful_outcome(output_text, matched_term)
         except Exception as exc:
             if not self._allow_retries or isinstance(exec_action, JoinChatAction):
                 raise
@@ -575,13 +624,8 @@ class TelegramNodeExecutor:
                     )
                     await asyncio.sleep(flood_sec + 1)
                     try:
-                        res = await self._runner_wait_for(
-                            self.chat,
-                            exec_action,
-                            step_timeout=step_timeout,
-                            next_action=next_action,
-                        )
-                        if res is not False:
+                        res = await run_action()
+                        if res is not False and not classifier_action:
                             self.compat.mark_side_effect_started()
                         matched_term = self.compat.consume_stop_signal()
                         output_text = self.compat.output_text(
@@ -589,12 +633,7 @@ class TelegramNodeExecutor:
                         )
                         if res is not False:
                             self._log(f"步骤 {node.id} FloodWait 休眠后重试执行成功")
-                            return StepOutcome(
-                                node_id=node.id,
-                                status=NodeStatus.SUCCESS,
-                                matched_terminal=matched_term,
-                                output_text=output_text,
-                            )
+                            return successful_outcome(output_text, matched_term)
                     except Exception as retry_exc:
                         exc = retry_exc
             elif not retry_blocked:
@@ -620,13 +659,8 @@ class TelegramNodeExecutor:
                         )
                         await asyncio.sleep(1.0)
                         try:
-                            res = await self._runner_wait_for(
-                                self.chat,
-                                exec_action,
-                                step_timeout=step_timeout,
-                                next_action=next_action,
-                            )
-                            if res is not False:
+                            res = await run_action()
+                            if res is not False and not classifier_action:
                                 self.compat.mark_side_effect_started()
                             matched_term = self.compat.consume_stop_signal()
                             output_text = self.compat.output_text(
@@ -636,12 +670,7 @@ class TelegramNodeExecutor:
                                 self._log(
                                     f"步骤 [{node.id}] 执行完成（成功）", level="INFO"
                                 )
-                                return StepOutcome(
-                                    node_id=node.id,
-                                    status=NodeStatus.SUCCESS,
-                                    matched_terminal=matched_term,
-                                    output_text=output_text,
-                                )
+                                return successful_outcome(output_text, matched_term)
                         except Exception as retry_exc:
                             exc = retry_exc
 

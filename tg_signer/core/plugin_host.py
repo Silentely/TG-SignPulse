@@ -259,6 +259,7 @@ class PluginProcessHost:
         self.trigger_type = trigger_type
         self.process: Optional[asyncio.subprocess.Process] = None
         self.process_terminated_by_kill = False
+        self._output_contract = None
         if not getattr(self.ctx, "plugin_name", None):
             self.ctx.plugin_name = plugin_name
 
@@ -278,6 +279,10 @@ class PluginProcessHost:
         These grants constrain host operations, not arbitrary Python filesystem
         or network access inside the subprocess (which is not an OS sandbox).
         """
+        if self._output_contract == "reply_classification":
+            raise PluginPermissionDeniedError(
+                "PLUGIN_CAPABILITY_DENIED: reply classifier cannot call host RPC"
+            )
         meta = PluginRegistry.get(self.plugin_name)
         source_path = getattr(meta, "source_path", None) if meta else None
         if is_whitelisted_legacy_plugin(source_path, self.plugin_name):
@@ -385,6 +390,7 @@ class PluginProcessHost:
             raise PluginError(f"Plugin '{self.plugin_name}' is not loaded")
         if not PluginRegistry.is_enabled(self.plugin_name):
             raise PluginError(f"Plugin '{self.plugin_name}' is disabled")
+        self._output_contract = getattr(meta, "output_contract", None)
         self.ctx.params = resolve_plugin_params(meta, getattr(self.ctx, "params", {}))
         self.ctx.context_version = getattr(meta, "context_version", 1)
         source_path = meta.source_path if meta else None
@@ -731,6 +737,7 @@ class PluginProcessHost:
                                             identity=getattr(
                                                 self.ctx, "identity", None
                                             ),
+                                            output_contract=self._output_contract,
                                         )
                                         result_future.set_result(validated.return_value)
                                     except ValueError as exc:

@@ -77,6 +77,12 @@ TG-SignPulse 随包提供了丰富的开箱即用官方插件，用户可在前�
   - **模式**：`reactive`
   - **参数**：`button_keywords`（打卡按钮模糊匹配词），`track_stats`（是否记录签到统计）。
 
+- **[`reply_classifier`](./reply_classifier/main.py)**：
+  读取触发回复的文本或描述，在本地输出 `success`、`already_handled`、`retry` 或 `unknown`。它使用 `reactive` 模式，无需参数或额外权限。
+  - 在调试台选择「回复分类样例」，可看到 `outputs.reply_classification` 的校验结果。
+  - 在 PulseFlow 中添加「自定义插件」动作后，条件节点可以用 `vars.reply_classification == 'success'` 分流，也可以通过 `steps.<节点 ID>.reply_classification` 读取指定步骤的结果。请给 `unknown` 配置默认分支。
+  - 自定义分类插件可在注册时声明 `output_contract="reply_classification"`，按 `{"handled": true, "outputs": {"reply_classification": "success"}}` 格式返回。该契约适用于无权限的 v2 响应式插件。宿主会校验标签，再由工作流配置决定后续动作。
+
 - **[`webhook_pusher`](./webhook_pusher/main.py)**：
   主动执行型 Webhook 通知插件。在打卡任务动作中主动向外部系统（如自建 Serverless、企业微信机器人、Discord 或个人通知中转站）推送 HTTP POST JSON 事件，支持 Bearer Token 鉴权与个性化消息定制。
   - **模式**：`active`

@@ -21,6 +21,7 @@ import {
 } from '@lucide/vue'
 import Modal from '../Modal.vue'
 import PluginParamsSchemaForm from './PluginParamsSchemaForm.vue'
+import PluginStructuredResult from './PluginStructuredResult.vue'
 import PluginWorkspaceTabs from './PluginWorkspaceTabs.vue'
 import { useI18n } from '../../composables/useI18n'
 import { usePluginsCenterContext } from '../../composables/usePluginsCenter'
@@ -149,6 +150,14 @@ const handleParamUpdate = (name: string, val: unknown) => {
                 @click="testInputText = '/hello'"
               >
                 {{ t('settings.pluginsPresetGreeting') }}
+              </button>
+              <button
+                v-if="currentTestPlugin.name === 'reply_classifier'"
+                type="button"
+                class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] hover:opacity-80 transition-colors cursor-pointer"
+                @click="testInputText = t('settings.pluginsReplyClassificationSample')"
+              >
+                {{ t('settings.pluginsReplyClassificationPreset') }}
               </button>
             </div>
           </div>
@@ -362,6 +371,8 @@ const handleParamUpdate = (name: string, val: unknown) => {
             {{ testResult.traceback }}
           </div>
         </div>
+
+        <PluginStructuredResult v-if="testResult.success" :outputs="testResult.outputs" />
 
         <!-- 回复文本 -->
         <div v-if="testResult.reply_text !== undefined && testResult.reply_text !== null" class="p-2 bg-[var(--sp-surface)] rounded border border-[var(--sp-border)]">
