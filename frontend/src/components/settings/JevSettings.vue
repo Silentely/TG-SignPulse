@@ -255,10 +255,10 @@ defineExpose({
         </button>
       </div>
 
-      <div class="flex items-center justify-between gap-3">
+      <div class="p-3.5 bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] rounded-[var(--sp-radius-sm)] flex items-center justify-between gap-3">
         <div>
-          <label for="jev-drift-switch" class="ui-label">{{ t('ruleSuggestions.enableReplay') }}</label>
-          <p id="jev-drift-desc" class="text-xs text-[var(--sp-text-muted)]">{{ t('ruleSuggestions.enableReplayHint') }}</p>
+          <label for="jev-drift-switch" class="text-xs font-medium text-[var(--sp-text)] block">{{ t('ruleSuggestions.enableReplay') }}</label>
+          <p id="jev-drift-desc" class="text-[11px] text-[var(--sp-text-muted)] mt-0.5 leading-relaxed">{{ t('ruleSuggestions.enableReplayHint') }}</p>
         </div>
         <button
           id="jev-drift-switch"
@@ -284,7 +284,7 @@ defineExpose({
               value="official"
               :checked="form.mode === 'official'"
               @change="setMode('official')"
-              class="text-[var(--sp-primary)] focus:ring-[var(--sp-primary)]"
+              class="ui-radio"
             />
             <span>{{ t('settings.jevModeOfficial') }}</span>
           </label>
@@ -295,7 +295,7 @@ defineExpose({
               value="custom"
               :checked="form.mode === 'custom'"
               @change="setMode('custom')"
-              class="text-[var(--sp-primary)] focus:ring-[var(--sp-primary)]"
+              class="ui-radio"
             />
             <span>{{ t('settings.jevModeCustom') }}</span>
           </label>

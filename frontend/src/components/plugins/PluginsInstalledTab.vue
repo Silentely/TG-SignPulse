@@ -70,7 +70,7 @@ const {
             <div class="flex items-center gap-2 flex-wrap">
               <span class="font-bold text-[var(--sp-text)] font-sans">{{ err.plugin_name }}</span>
               <span
-                class="px-1.5 py-0.2 rounded text-[10px]"
+                class="px-1.5 py-0.5 rounded text-[10px]"
                 :class="err.error_type === 'missing_dependency' ? 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)]' : 'bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)]'"
               >
                 {{ err.error_type === 'missing_dependency' ? t('settings.pluginsDiagMissingDep') : (err.error_type === 'syntax_error' ? t('settings.pluginsDiagSyntaxErr') : t('settings.pluginsDiagLoadErr')) }}
@@ -127,7 +127,7 @@ const {
 
         <select
           v-model="sortBy"
-          aria-label="排序方式"
+          :aria-label="t('settings.pluginsSortLabel')"
           class="ui-select !h-8 !text-xs !pl-2.5 !pr-8 !py-0 !w-36 shrink-0"
         >
           <option value="default">{{ t('settings.pluginsSortDefault') }}</option>
@@ -207,7 +207,7 @@ const {
           >
             <AlertTriangle class="w-3.5 h-3.5 shrink-0" />
             <span>{{ t('settings.pluginsFilterTabIssue') }}</span>
-            <span class="px-1 py-0.2 rounded-full text-[10px] bg-[var(--sp-danger)] text-[var(--sp-accent-fg)] font-bold leading-tight">
+            <span class="px-1 py-0.5 rounded-full text-[10px] font-mono sp-tabular bg-[var(--sp-danger)] text-[var(--sp-accent-fg)] font-bold leading-tight">
               {{ issuePluginsCount }}
             </span>
           </button>
@@ -250,14 +250,14 @@ const {
           v-for="cat in availableCategories"
           :key="cat.key"
           type="button"
-          class="px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-all border"
+          class="px-2.5 py-0.5 rounded-full text-[11px] transition-all border"
           :class="filterCategory === cat.key
             ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-fg)] border-[var(--sp-accent)] font-semibold'
-            : 'bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] border-transparent hover:border-[var(--sp-border-strong)]'"
+            : 'bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] border-transparent font-medium hover:border-[var(--sp-border-strong)]'"
           @click="filterCategory = cat.key"
         >
           <span>{{ cat.label }}</span>
-          <span v-if="cat.count !== undefined" class="ml-1 opacity-80 font-mono text-[10px]">
+          <span v-if="cat.count !== undefined" class="ml-1 opacity-80 font-mono sp-tabular text-[10px]">
             {{ cat.count }}
           </span>
         </button>

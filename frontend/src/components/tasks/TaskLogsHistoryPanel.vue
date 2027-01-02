@@ -76,10 +76,10 @@ const extractPluginFromLog = (log: SignTaskHistoryItem): { pluginName?: string; 
   </div>
 
   <!-- Loading / empty -->
-  <div v-if="loading && logs.length === 0 && realtimeLogs.length === 0" class="animate-pulse space-y-2 !py-4" role="status" :aria-label="t('common.loading')">
+  <div v-if="loading && logs.length === 0 && realtimeLogs.length === 0" class="space-y-2 !py-4" role="status" :aria-label="t('common.loading')">
     <div v-for="i in 3" :key="i" class="flex items-center gap-3 px-2 py-2">
-      <span class="h-3 w-24 shrink-0 rounded bg-[var(--sp-surface-muted)]" />
-      <span class="h-3 flex-1 min-w-0 rounded bg-[var(--sp-surface-muted)]" />
+      <span class="ui-skeleton h-3 w-24 shrink-0" />
+      <span class="ui-skeleton h-3 flex-1 min-w-0" />
     </div>
   </div>
 
@@ -106,7 +106,7 @@ const extractPluginFromLog = (log: SignTaskHistoryItem): { pluginName?: string; 
             {{ log.success ? t('taskLogs.success') : t('taskLogs.failed') }}
           </span>
         </span>
-        <span class="text-xs text-[var(--sp-text-muted)] font-mono shrink-0">{{ formatDate(log.time || log.created_at || '') }}</span>
+        <span class="text-xs text-[var(--sp-text-muted)] font-mono sp-tabular shrink-0">{{ formatDate(log.time || log.created_at || '') }}</span>
       </div>
 
       <p v-if="outcomeDetail(log)" class="mt-2 whitespace-pre-wrap break-words text-sm" :class="log.success ? 'text-[var(--sp-text-secondary)]' : 'text-[var(--sp-danger-text)]'">

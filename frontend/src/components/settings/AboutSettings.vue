@@ -95,16 +95,16 @@ const formatEngineSource = (source?: string) => {
         <!-- 版本与构建信息 (7项) -->
         <div
           v-if="appVersion"
-          class="p-3 border border-[var(--sp-border)] rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)] text-xs space-y-1.5 font-mono"
+          class="p-3.5 border border-[var(--sp-border)] rounded-[var(--sp-radius)] bg-[var(--sp-surface-muted)] text-xs space-y-1.5 font-mono"
         >
-          <div class="font-medium font-sans text-[var(--sp-text-secondary)] mb-1">{{ t('settings.versionBuildTitle') }}</div>
+          <div class="font-medium font-sans text-[var(--sp-text)] mb-1">{{ t('settings.versionBuildTitle') }}</div>
           <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.appName') }}:</span>
-            <span class="ml-1 text-[var(--sp-text)] font-semibold font-medium">{{ appVersion.app_name || 'TG-SignPulse' }}</span>
+            <span class="ml-1 text-[var(--sp-text)] font-semibold">{{ appVersion.app_name || 'TG-SignPulse' }}</span>
           </div>
           <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.currentVersion') }}:</span>
-            <span class="ml-1 text-[var(--sp-text)] font-semibold font-medium">v{{ appVersion.version }}</span>
+            <span class="ml-1 text-[var(--sp-text)] font-semibold sp-tabular">v{{ appVersion.version }}</span>
           </div>
           <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.osPlatform') }}:</span>
@@ -120,7 +120,7 @@ const formatEngineSource = (source?: string) => {
           </div>
           <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.buildTime') }}:</span>
-            <span class="ml-1">{{ appVersion.build_time ? formatDateTime(appVersion.build_time) : t('settings.unknownValue') }}</span>
+            <span class="ml-1 sp-tabular">{{ appVersion.build_time ? formatDateTime(appVersion.build_time) : t('settings.unknownValue') }}</span>
           </div>
           <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.pythonRuntime') }}:</span>
@@ -141,7 +141,7 @@ const formatEngineSource = (source?: string) => {
           </div>
           <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.uptime') }}:</span>
-            <span class="ml-1 font-medium text-[var(--sp-text)]">{{ formatUptime(runtimeStatus.uptime_seconds) }}</span>
+            <span class="ml-1 font-mono sp-tabular font-medium text-[var(--sp-text)]">{{ formatUptime(runtimeStatus.uptime_seconds) }}</span>
           </div>
           <div class="text-[var(--sp-text-secondary)]">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.schedulerRole') }}:</span>
@@ -163,10 +163,10 @@ const formatEngineSource = (source?: string) => {
           </div>
           <div class="text-[var(--sp-text-secondary)] flex items-center gap-1.5 flex-wrap">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.memoryRss') }}:</span>
-            <span class="ml-1 font-medium" :class="memoryStats?.stats?.in_alert ? 'text-[var(--sp-danger-text)] font-semibold' : 'text-[var(--sp-text-secondary)]'">
+            <span class="ml-1 font-mono sp-tabular" :class="memoryStats?.stats?.in_alert ? 'text-[var(--sp-danger-text)] font-semibold' : 'text-[var(--sp-text-secondary)] font-medium'">
               {{ formatMemoryRss() }}
             </span>
-            <span v-if="memoryStats?.stats?.threshold_mb" class="text-[10px] text-[var(--sp-text-muted)]">
+            <span v-if="memoryStats?.stats?.threshold_mb" class="text-[10px] font-mono sp-tabular text-[var(--sp-text-muted)]">
               ({{ t('settings.memoryThreshold') }} {{ memoryStats.stats.threshold_mb }} MB)
             </span>
             <span v-if="memoryStats?.stats?.in_alert" class="ui-badge ui-badge-error !text-[10px]">
@@ -181,7 +181,7 @@ const formatEngineSource = (source?: string) => {
           </div>
           <div class="text-[var(--sp-text-secondary)] flex items-center gap-1.5 flex-wrap">
             <span class="text-[var(--sp-text-muted)]">{{ t('settings.executionEngine') }}:</span>
-            <span class="inline-flex items-center gap-1 font-medium font-sans" :class="runtimeStatus.execution_engine === 'v4' ? 'text-[var(--sp-info-text)] font-semibold' : 'text-[var(--sp-text-secondary)]'">
+            <span class="inline-flex items-center gap-1 font-sans" :class="runtimeStatus.execution_engine === 'v4' ? 'text-[var(--sp-info-text)] font-semibold' : 'text-[var(--sp-text-secondary)] font-medium'">
               <span class="w-1.5 h-1.5 rounded-full" :class="runtimeStatus.execution_engine === 'v4' ? 'bg-[var(--sp-accent)]' : 'bg-[var(--sp-text-muted)]'"></span>
               {{ runtimeStatus.execution_engine_name || (runtimeStatus.execution_engine === 'v4' ? 'PulseFlow (v4)' : 'Classic (v3)') }}
               <span class="text-[10px] text-[var(--sp-text-muted)] font-normal">({{ formatEngineSource(runtimeStatus.execution_engine_source) }})</span>

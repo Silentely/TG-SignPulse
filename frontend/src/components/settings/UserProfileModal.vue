@@ -386,8 +386,8 @@ onUnmounted(() => {
         role="tab"
         :disabled="passkeyPanel?.busy"
         :aria-selected="activeTab === 'username'"
-        class="text-sm font-medium transition-colors whitespace-nowrap px-2.5 pb-2.5 border-b-2 -mb-px"
-        :class="activeTab === 'username' ? 'border-[var(--sp-accent)] text-[var(--sp-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+        class="text-sm transition-colors whitespace-nowrap px-2.5 pb-2.5 border-b-2 -mb-px"
+        :class="activeTab === 'username' ? 'border-[var(--sp-accent)] text-[var(--sp-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] font-medium hover:text-[var(--sp-text)]'"
       >{{ t('profile.changeUsername') }}</button>
       <button 
         @click="activeTab = 'password'; error = ''; successMessage = ''"
@@ -395,8 +395,8 @@ onUnmounted(() => {
         role="tab"
         :disabled="passkeyPanel?.busy"
         :aria-selected="activeTab === 'password'"
-        class="text-sm font-medium transition-colors whitespace-nowrap px-2.5 pb-2.5 border-b-2 -mb-px"
-        :class="activeTab === 'password' ? 'border-[var(--sp-accent)] text-[var(--sp-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+        class="text-sm transition-colors whitespace-nowrap px-2.5 pb-2.5 border-b-2 -mb-px"
+        :class="activeTab === 'password' ? 'border-[var(--sp-accent)] text-[var(--sp-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] font-medium hover:text-[var(--sp-text)]'"
       >{{ t('profile.changePassword') }}</button>
       <button 
         @click="activeTab = 'totp'; error = ''; successMessage = ''"
@@ -404,8 +404,8 @@ onUnmounted(() => {
         role="tab"
         :disabled="passkeyPanel?.busy"
         :aria-selected="activeTab === 'totp'"
-        class="text-sm font-medium transition-colors whitespace-nowrap px-2.5 pb-2.5 border-b-2 -mb-px"
-        :class="activeTab === 'totp' ? 'border-[var(--sp-accent)] text-[var(--sp-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+        class="text-sm transition-colors whitespace-nowrap px-2.5 pb-2.5 border-b-2 -mb-px"
+        :class="activeTab === 'totp' ? 'border-[var(--sp-accent)] text-[var(--sp-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] font-medium hover:text-[var(--sp-text)]'"
       >{{ t('profile.totp') }}</button>
       <button
         type="button"
@@ -414,8 +414,8 @@ onUnmounted(() => {
         aria-controls="profile-passkey-panel"
         :disabled="busy"
         :aria-selected="activeTab === 'passkeys'"
-        class="text-sm font-medium transition-colors whitespace-nowrap px-2.5 pb-2.5 border-b-2 -mb-px"
-        :class="activeTab === 'passkeys' ? 'border-[var(--sp-accent)] text-[var(--sp-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+        class="text-sm transition-colors whitespace-nowrap px-2.5 pb-2.5 border-b-2 -mb-px"
+        :class="activeTab === 'passkeys' ? 'border-[var(--sp-accent)] text-[var(--sp-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] font-medium hover:text-[var(--sp-text)]'"
         @click="activeTab = 'passkeys'; error = ''; successMessage = ''"
       >{{ t('profile.passkeys.tab') }}</button>
     </div>

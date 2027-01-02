@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import {
   Archive,
   BookOpen,
@@ -12,6 +13,7 @@ import {
 } from '@lucide/vue'
 import { providePluginsCenter } from '../../composables/usePluginsCenter'
 import { useI18n } from '../../composables/useI18n'
+import { useSlidingIndicator } from '../../composables/useSlidingIndicator'
 import PluginCloneModal from './PluginCloneModal.vue'
 import PluginCreateModal from './PluginCreateModal.vue'
 import PluginDevGuideModal from './PluginDevGuideModal.vue'
@@ -24,7 +26,8 @@ import PluginsMarketTab from './PluginsMarketTab.vue'
 import PluginStorageModal from './PluginStorageModal.vue'
 import PluginTestModal from './PluginTestModal.vue'
 
-const { t } = useI18n()
+const { locale, t } = useI18n()
+const tabsNavRef = ref<HTMLElement | null>(null)
 const {
   activeTab,
   plugins,
@@ -54,6 +57,11 @@ const {
 const setFileInputRef = (el: unknown) => {
   fileInputRef.value = el instanceof HTMLInputElement ? el : null
 }
+
+const { setIndicatorRef: setTabsIndicatorRef, indicatorStyle: tabsIndicatorStyle } = useSlidingIndicator(
+  tabsNavRef,
+  () => [activeTab.value, locale.value, plugins.value.length, marketCatalog.value.length],
+)
 </script>
 
 <template>
@@ -66,7 +74,7 @@ const setFileInputRef = (el: unknown) => {
       <div class="flex items-center gap-2 flex-wrap shrink-0">
         <button
           type="button"
-          class="ui-btn-secondary shrink-0 !px-3 !py-1 !text-xs inline-flex items-center gap-1.5 text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)]"
+          class="ui-btn-secondary shrink-0 !px-2.5 !py-1.5 !text-xs inline-flex items-center gap-1.5 text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)]"
           :disabled="exportingManifest"
           :title="t('settings.pluginsExportManifest')"
           @click="handleExportManifest"
@@ -77,22 +85,22 @@ const setFileInputRef = (el: unknown) => {
         </button>
         <button
           type="button"
-          class="ui-btn-secondary shrink-0 !px-3 !py-1 !text-xs inline-flex items-center gap-1.5 text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)]"
+          class="ui-btn-secondary shrink-0 !px-2.5 !py-1.5 !text-xs inline-flex items-center gap-1.5 text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)]"
           :disabled="exportingAll"
           @click="handleExportAll"
         >
           <RefreshCw v-if="exportingAll" class="w-3.5 h-3.5 animate-spin" />
-          <Archive v-else class="w-3.5 h-3.5 text-[var(--sp-warning)]" />
+          <Archive v-else class="w-3.5 h-3.5" />
           {{ exportingAll ? t('common.loading') : t('settings.pluginsExportAll') }}
         </button>
         <button
           type="button"
-          class="ui-btn-secondary shrink-0 !px-3 !py-1 !text-xs inline-flex items-center gap-1.5 text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)]"
+          class="ui-btn-secondary shrink-0 !px-2.5 !py-1.5 !text-xs inline-flex items-center gap-1.5 text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)]"
           :disabled="uploadingPlugin"
           @click="triggerUploadPlugin"
         >
           <RefreshCw v-if="uploadingPlugin" class="w-3.5 h-3.5 animate-spin" />
-          <Upload v-else class="w-3.5 h-3.5 text-[var(--sp-link)]" />
+          <Upload v-else class="w-3.5 h-3.5" />
           {{ uploadingPlugin ? t('settings.pluginsReloading') : t('settings.pluginsUpload') }}
         </button>
         <input
@@ -104,7 +112,7 @@ const setFileInputRef = (el: unknown) => {
         />
         <button
           type="button"
-          class="ui-btn-primary shrink-0 !px-3 !py-1 !text-xs inline-flex items-center gap-1.5"
+          class="ui-btn-primary shrink-0 !px-2.5 !py-1.5 !text-xs inline-flex items-center gap-1.5"
           @click="openCreateModal"
         >
           <Plus class="w-3.5 h-3.5" />
@@ -112,15 +120,15 @@ const setFileInputRef = (el: unknown) => {
         </button>
         <button
           type="button"
-          class="ui-btn-secondary shrink-0 !px-3 !py-1 !text-xs inline-flex items-center gap-1.5 text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)]"
+          class="ui-btn-secondary shrink-0 !px-2.5 !py-1.5 !text-xs inline-flex items-center gap-1.5 text-[var(--sp-text-secondary)] hover:text-[var(--sp-text)]"
           @click="isDevGuideOpen = true"
         >
-          <BookOpen class="w-3.5 h-3.5 text-[var(--sp-link)]" />
+          <BookOpen class="w-3.5 h-3.5" />
           {{ t('settings.pluginsDevGuideBtn') }}
         </button>
         <button
           type="button"
-          class="ui-btn-secondary shrink-0 !px-3 !py-1 !text-xs inline-flex items-center gap-1.5"
+          class="ui-btn-secondary shrink-0 !px-2.5 !py-1.5 !text-xs inline-flex items-center gap-1.5"
           :disabled="reloadLoading || loading"
           @click="handleReload"
         >
@@ -160,34 +168,42 @@ const setFileInputRef = (el: unknown) => {
     </div>
 
     <!-- 顶部主标签页切换：已安装插件 / 插件市场 -->
-    <div class="flex items-center gap-2 border-b border-[var(--sp-border)] mb-5">
+    <div ref="tabsNavRef" class="relative flex items-center gap-2 border-b border-[var(--sp-border)] mb-5">
+      <span
+        :ref="setTabsIndicatorRef"
+        aria-hidden="true"
+        class="pointer-events-none absolute bottom-0 left-0 h-0.5 bg-[var(--sp-accent)]"
+        :style="tabsIndicatorStyle"
+      />
       <button
         type="button"
-        class="pb-2.5 px-3 text-xs font-medium border-b-2 flex items-center gap-2 transition-colors"
+        :data-slide-active="activeTab === 'installed' ? 'true' : undefined"
+        class="relative z-[1] pb-2.5 px-3 text-xs border-b-2 border-transparent flex items-center gap-2 transition-colors cursor-pointer"
         :class="activeTab === 'installed'
-          ? 'border-[var(--sp-accent)] text-[var(--sp-accent-text)] font-semibold'
-          : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+          ? 'text-[var(--sp-accent-text)] font-semibold'
+          : 'text-[var(--sp-text-muted)] font-medium hover:text-[var(--sp-text)]'"
         @click="activeTab = 'installed'"
       >
         <Puzzle class="w-3.5 h-3.5" />
         {{ t('settings.pluginsTabInstalled') }}
-        <span class="ml-1 px-1.5 py-0.2 text-[10px] rounded-full bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] font-mono">
+        <span class="ml-1 px-1.5 py-0.5 text-[10px] rounded-full bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] font-mono sp-tabular">
           {{ plugins.length }}
         </span>
       </button>
       <button
         type="button"
-        class="pb-2.5 px-3 text-xs font-medium border-b-2 flex items-center gap-2 transition-colors"
+        :data-slide-active="activeTab === 'market' ? 'true' : undefined"
+        class="relative z-[1] pb-2.5 px-3 text-xs border-b-2 border-transparent flex items-center gap-2 transition-colors cursor-pointer"
         :class="activeTab === 'market'
-          ? 'border-[var(--sp-accent)] text-[var(--sp-accent-text)] font-semibold'
-          : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+          ? 'text-[var(--sp-accent-text)] font-semibold'
+          : 'text-[var(--sp-text-muted)] font-medium hover:text-[var(--sp-text)]'"
         @click="switchTab('market')"
       >
         <Store class="w-3.5 h-3.5" />
         {{ t('settings.pluginsTabMarket') }}
         <span
           v-if="marketCatalog.length > 0"
-          class="ml-1 px-1.5 py-0.2 text-[10px] rounded-full bg-[var(--sp-accent-soft)] text-[var(--sp-accent-text)] font-medium font-mono"
+          class="ml-1 px-1.5 py-0.5 text-[10px] rounded-full bg-[var(--sp-accent-soft)] text-[var(--sp-accent-text)] font-medium font-mono sp-tabular"
         >
           {{ marketCatalog.length }}
         </span>

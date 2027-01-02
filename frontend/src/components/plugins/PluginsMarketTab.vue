@@ -82,6 +82,8 @@ const {
             type="button"
             class="ui-btn-primary !px-2 !py-1 !text-xs"
             :disabled="isSavingSource"
+            :title="t('common.save')"
+            :aria-label="t('common.save')"
             @click="handleSourceChange"
           >
             <Save class="w-3 h-3" />
@@ -261,16 +263,19 @@ const {
                 <h3 class="font-medium text-xs text-[var(--sp-text)] truncate" :title="p.name">
                   {{ p.name }}
                 </h3>
-                <div class="flex items-center gap-1.5 text-[10px] text-[var(--sp-text-muted)]">
+                <div
+                  class="flex items-center flex-wrap text-[10px] text-[var(--sp-text-muted)]"
+                  :class="p.status === 'upgradable' ? 'gap-x-2 gap-y-0.5' : 'gap-x-1.5 gap-y-0.5'"
+                >
                   <span
                     v-if="p.status === 'upgradable'"
-                    class="font-mono text-[var(--sp-warning-text)] font-semibold"
+                    class="font-mono sp-tabular whitespace-nowrap text-[var(--sp-warning-text)] font-semibold"
                     :title="`v${p.installed_version} → v${p.version}`"
                   >
                     v{{ p.installed_version }} → v{{ p.version }}
                   </span>
-                  <span v-else class="font-mono">v{{ p.version }}</span>
-                  <span>·</span>
+                  <span v-else class="font-mono sp-tabular whitespace-nowrap">v{{ p.version }}</span>
+                  <span v-if="p.status !== 'upgradable'" aria-hidden="true">·</span>
                   <span class="truncate max-w-[8rem]">{{ p.author }}</span>
                 </div>
               </div>
@@ -280,7 +285,7 @@ const {
             <span
               v-if="p.status === 'upgradable'"
               class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)] border border-[var(--sp-warning)]/30 flex items-center gap-1"
-              :title="`可升级至 v${p.version}`"
+              :title="t('settings.marketStatusUpgradableTooltip', { version: p.version })"
             >
               <Sparkles class="w-3 h-3" />
               {{ t('settings.marketStatusUpgradable') }} (v{{ p.version }})

@@ -51,9 +51,9 @@ const onFileChange = (e: Event) => {
 <template>
   <div class="space-y-5">
     <!-- 完整数据归档直接下载 -->
-    <div class="p-4 bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.015] border border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] space-y-3">
+    <div class="p-4 bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] space-y-3">
       <div>
-        <h3 class="text-sm font-medium text-[var(--sp-text)] font-semibold flex items-center gap-1.5">
+        <h3 class="text-sm text-[var(--sp-text)] font-semibold flex items-center gap-1.5">
           <Archive class="w-4 h-4 text-[var(--sp-accent)]" />
           {{ t('settings.fullArchiveDownloadTitle') }}
         </h3>
@@ -94,9 +94,9 @@ const onFileChange = (e: Event) => {
     </div>
 
     <!-- 轻量配置 JSON 迁移 -->
-    <div class="p-4 bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.015] border border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] space-y-3">
+    <div class="p-4 bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] space-y-3">
       <div>
-        <h3 class="text-sm font-medium text-[var(--sp-text)] font-semibold flex items-center gap-1.5">
+        <h3 class="text-sm text-[var(--sp-text)] font-semibold flex items-center gap-1.5">
           <FileJson class="w-4 h-4 text-[var(--sp-warning)]" />
           {{ t('settings.configMigrateTitle') }}
         </h3>

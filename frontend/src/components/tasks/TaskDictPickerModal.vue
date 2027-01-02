@@ -148,7 +148,7 @@ function insert() {
               name="dictionary"
               type="radio"
               :value="item.name"
-              class="mt-0.5 shrink-0 accent-[var(--sp-accent)] cursor-pointer"
+              class="mt-0.5 shrink-0 ui-radio"
             />
             <span class="min-w-0 flex-1 space-y-0.5">
               <span class="flex flex-wrap items-center gap-1.5">
@@ -175,7 +175,7 @@ function insert() {
               name="dictionary"
               type="radio"
               :value="preset.name"
-              class="mt-0.5 shrink-0 accent-[var(--sp-accent)] cursor-pointer"
+              class="mt-0.5 shrink-0 ui-radio"
             />
             <span class="min-w-0 flex-1 space-y-0.5">
               <span class="flex flex-wrap items-center gap-1.5">
@@ -202,7 +202,7 @@ function insert() {
               name="selection-mode"
               type="radio"
               :value="option"
-              class="accent-[var(--sp-accent)] cursor-pointer"
+              class="ui-radio"
             />
             <span>{{ t('taskForm.' + option) }}</span>
           </label>

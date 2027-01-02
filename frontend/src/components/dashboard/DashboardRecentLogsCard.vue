@@ -118,7 +118,7 @@ const failureCategoryLabel = (cat?: string) => mapFailureCategoryLabel(cat, t)
           @keydown.enter="selectedLog = log"
           @keydown.space.prevent="selectedLog = log"
         >
-          <span class="font-mono text-[var(--sp-text-muted)] shrink-0 w-[140px] text-[11px] truncate" :title="formatTime(log.created_at)">{{ log.time }}</span>
+          <span class="font-mono sp-tabular text-[var(--sp-text-muted)] shrink-0 w-[140px] text-[11px] truncate" :title="formatTime(log.created_at)">{{ log.time }}</span>
           <span class="text-[var(--sp-text)] shrink-0 w-24 truncate font-medium">{{ log.account }}</span>
           <span class="text-[var(--sp-text-secondary)] shrink-0 w-28 truncate">{{ log.task }}</span>
           <span
@@ -180,7 +180,7 @@ const failureCategoryLabel = (cat?: string) => mapFailureCategoryLabel(cat, t)
       <div class="grid grid-cols-2 gap-3 text-xs bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)] rounded-[var(--sp-radius)] p-3">
         <div class="space-y-0.5">
           <div class="text-[var(--sp-text-muted)]">{{ t('logs.time') }}</div>
-          <div class="text-[var(--sp-text)] font-mono">{{ formatTime(selectedLog.created_at) || selectedLog.time }}</div>
+          <div class="text-[var(--sp-text)] font-mono sp-tabular">{{ formatTime(selectedLog.created_at) || selectedLog.time }}</div>
         </div>
         <div class="space-y-0.5">
           <div class="text-[var(--sp-text-muted)]">{{ t('logs.account') }}</div>

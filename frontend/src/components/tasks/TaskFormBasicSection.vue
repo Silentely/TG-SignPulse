@@ -156,12 +156,12 @@ defineExpose({ syncTagsFromInput, validate })
       </div>
 
       <div class="space-y-1.5 md:col-span-2">
-        <label class="ui-label-strong" for="task-form-tags">{{ t('taskForm.tags') || '分类标签' }}</label>
+        <label class="ui-label-strong" for="task-form-tags">{{ t('taskForm.tags') }}</label>
         <div class="flex items-center gap-2">
           <input
             id="task-form-tags"
             v-model="tagsInput"
-            :placeholder="t('taskForm.tagsPlaceholder') || '输入标签后按回车或逗号添加（如：签到, 抽奖, daily）'"
+            :placeholder="t('taskForm.tagsPlaceholder')"
             class="ui-input !h-9 !text-xs"
             @keydown="handleTagsKeydown"
             @blur="syncTagsFromInput"
@@ -171,7 +171,7 @@ defineExpose({ syncTagsFromInput, validate })
             class="ui-btn-secondary !h-9 !px-3 !text-xs shrink-0 cursor-pointer"
             @click="syncTagsFromInput"
           >
-            {{ t('common.add') || '添加' }}
+            {{ t('common.add') }}
           </button>
         </div>
         <p v-if="tagsError" class="text-[10px] text-[var(--sp-danger-text)]" role="alert">{{ tagsError }}</p>
@@ -185,6 +185,7 @@ defineExpose({ syncTagsFromInput, validate })
             <button
               type="button"
               class="hover:text-[var(--sp-danger-text)] font-bold ml-0.5 cursor-pointer"
+              :aria-label="t('common.delete')"
               @click="removeTag(idx)"
             >&times;</button>
           </span>

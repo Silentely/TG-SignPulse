@@ -106,7 +106,7 @@ const applyWebdavPreset = (preset: WebdavPreset) => {
 <template>
   <div class="space-y-5">
     <!-- 状态指示条 -->
-    <div v-if="backupStatus" class="p-3 bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.02] border border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] text-xs space-y-1.5">
+    <div v-if="backupStatus" class="p-3 bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] text-xs space-y-1.5">
       <div class="flex flex-wrap items-center justify-between gap-2 text-[var(--sp-text-secondary)]">
         <span class="font-mono flex items-center gap-1.5 truncate">
           <HardDrive class="w-3.5 h-3.5 text-[var(--sp-text-muted)] shrink-0" />
@@ -130,7 +130,7 @@ const applyWebdavPreset = (preset: WebdavPreset) => {
     <!-- WebDAV 配置区块 -->
     <div class="space-y-4">
       <div>
-        <h3 class="text-sm font-medium text-[var(--sp-text)] font-semibold">{{ t('settings.fullBackup') }}</h3>
+        <h3 class="text-sm text-[var(--sp-text)] font-semibold">{{ t('settings.fullBackup') }}</h3>
         <p class="text-xs text-[var(--sp-text-muted)] mt-0.5 leading-relaxed">{{ t('settings.fullBackupDesc') }}</p>
       </div>
 
@@ -222,7 +222,7 @@ const applyWebdavPreset = (preset: WebdavPreset) => {
         >
       </div>
 
-      <div class="flex items-center justify-between p-3 rounded-[var(--sp-radius-lg)] bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.02] border border-[var(--sp-border)]">
+      <div class="flex items-center justify-between p-3 rounded-[var(--sp-radius-lg)] bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)]">
         <div class="space-y-0.5">
           <label class="text-xs font-medium text-[var(--sp-text-secondary)] block">
             {{ t('settings.webdavSkipSslVerify') }}
@@ -245,7 +245,7 @@ const applyWebdavPreset = (preset: WebdavPreset) => {
         </button>
       </div>
 
-      <div class="flex items-center justify-between p-3 rounded-[var(--sp-radius-lg)] bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.02] border border-[var(--sp-border)]">
+      <div class="flex items-center justify-between p-3 rounded-[var(--sp-radius-lg)] bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)]">
         <div class="space-y-0.5">
           <label class="text-xs font-medium text-[var(--sp-text-secondary)] block">
             {{ t('settings.webdavAllowPrivate') }}
@@ -301,12 +301,12 @@ const applyWebdavPreset = (preset: WebdavPreset) => {
           <li
             v-for="f in remoteFiles"
             :key="f.name + (f.mtime || '')"
-            class="flex items-center justify-between gap-2 p-2 rounded-[var(--sp-radius-lg)] bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.02] border border-[var(--sp-border)] hover:bg-[var(--sp-surface-muted)] transition-colors"
+            class="flex items-center justify-between gap-2 p-2 rounded-[var(--sp-radius-lg)] bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)] hover:bg-[var(--sp-surface-muted)] transition-colors"
           >
             <div class="flex items-center gap-2 min-w-0">
               <Archive class="w-3.5 h-3.5 text-[var(--sp-accent)] shrink-0" />
               <span class="font-mono text-xs text-[var(--sp-text-secondary)] truncate">{{ f.name }}</span>
-              <span v-if="f.size_bytes != null" class="text-[10px] px-1.5 py-0.2 rounded bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] shrink-0">
+              <span v-if="f.size_bytes != null" class="text-[10px] font-mono sp-tabular px-1.5 py-0.5 rounded bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] shrink-0">
                 {{ formatBytes(f.size_bytes) }}
               </span>
               <span v-if="f.mtime" class="text-[10px] text-[var(--sp-text-muted)] hidden sm:inline shrink-0">· {{ f.mtime }}</span>

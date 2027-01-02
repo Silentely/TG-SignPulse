@@ -45,7 +45,7 @@ const {
           {{ marketReadmePlugin.description }}
         </p>
         <div class="flex items-center gap-3 text-[11px] text-[var(--sp-text-muted)] flex-wrap">
-          <span>{{ t('common.author') || '作者' }}: {{ marketReadmePlugin.author }}</span>
+          <span>{{ t('common.author') }}: {{ marketReadmePlugin.author }}</span>
           <span v-if="marketReadmePlugin.min_app_version">{{ t('settings.marketMinAppVersion', { v: marketReadmePlugin.min_app_version }) }}</span>
           <span v-if="marketReadmePlugin.updated_at">{{ t('settings.marketUpdatedAt', { d: marketReadmePlugin.updated_at }) }}</span>
           <a
@@ -71,7 +71,7 @@ const {
         v-else
         class="p-4 bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] text-xs text-[var(--sp-text-muted)] italic text-center"
       >
-        {{ t('settings.noMarketReadme') || '暂无文档说明' }}
+        {{ t('settings.noMarketReadme') }}
       </div>
 
       <!-- 参数配置规范提示 -->

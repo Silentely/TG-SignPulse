@@ -89,7 +89,7 @@ const logKey = (log: DashboardLog) =>
           </span>
           <span class="truncate font-medium text-[var(--sp-text)]" :title="log.task">{{ log.task || '-' }}</span>
           <span class="text-[var(--sp-text-muted)] truncate shrink-0 max-w-[5rem]" :title="log.account">{{ log.account || '-' }}</span>
-          <span class="ml-auto text-[10px] text-[var(--sp-text-muted)] font-mono shrink-0">{{ log.time }}</span>
+          <span class="ml-auto text-[10px] text-[var(--sp-text-muted)] font-mono sp-tabular shrink-0">{{ log.time }}</span>
         </button>
       </div>
     </div>

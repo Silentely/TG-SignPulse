@@ -273,18 +273,20 @@ onUnmounted(() => {
                   type="button"
                   class="ui-btn-secondary !px-2 !py-1 !text-[11px] cursor-pointer"
                   :title="t('flow.zoomOut')"
+                  :aria-label="t('flow.zoomOut')"
                   :disabled="zoom <= MIN_ZOOM"
                   @click="zoomOut"
                 >
                   <ZoomOut class="w-3.5 h-3.5" />
                 </button>
-                <span class="text-[11px] font-mono text-[var(--sp-text-muted)] min-w-[3rem] text-center">
+                <span class="text-[11px] font-mono sp-tabular text-[var(--sp-text-muted)] min-w-[3rem] text-center">
                   {{ Math.round(zoom * 100) }}%
                 </span>
                 <button
                   type="button"
                   class="ui-btn-secondary !px-2 !py-1 !text-[11px] cursor-pointer"
                   :title="t('flow.zoomIn')"
+                  :aria-label="t('flow.zoomIn')"
                   :disabled="zoom >= MAX_ZOOM"
                   @click="zoomIn"
                 >
@@ -294,6 +296,7 @@ onUnmounted(() => {
                   type="button"
                   class="ui-btn-secondary !px-2 !py-1 !text-[11px] cursor-pointer"
                   :title="t('flow.zoomReset')"
+                  :aria-label="t('flow.zoomReset')"
                   @click="resetZoom"
                 >
                   <RotateCcw class="w-3.5 h-3.5" />

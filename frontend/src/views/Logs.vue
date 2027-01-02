@@ -5,6 +5,7 @@ import { Trash2, RefreshCw, Download, CheckCircle2, XCircle, AlertTriangle, Exte
 import { useI18n } from '../composables/useI18n'
 import { useLogsPage } from '../composables/useLogsPage'
 import { useSearchShortcut } from '../composables/useSearchShortcut'
+import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 import Modal from '../components/Modal.vue'
 import CustomSelect from '../components/CustomSelect.vue'
 import DatePicker from '../components/DatePicker.vue'
@@ -15,9 +16,10 @@ import PageRetry from '../components/PageRetry.vue'
 import TaskRuleSuggestionsPanel from '../components/tasks/TaskRuleSuggestionsPanel.vue'
 import OpsDiagnosticsModal from '../components/ops/OpsDiagnosticsModal.vue'
 
-const { t } = useI18n()
+const { locale, t } = useI18n()
 const router = useRouter()
 const searchInputRef = ref<HTMLInputElement | null>(null)
+const tabsNavRef = ref<HTMLElement | null>(null)
 useSearchShortcut(searchInputRef)
 
 const opsDiagnosticsOpen = ref(false)
@@ -87,25 +89,38 @@ const {
   clearCategoryFilter,
   clearFilters,
 } = useLogsPage()
+
+const { setIndicatorRef: setTabsIndicatorRef, indicatorStyle: tabsIndicatorStyle } = useSlidingIndicator(
+  tabsNavRef,
+  () => [activeTab.value, locale.value],
+)
 </script>
 
 <template>
   <div class="flex flex-col h-full max-w-7xl mx-auto">
     <!-- Tabs + actions -->
     <div class="flex items-end justify-between gap-4 mb-4 border-b border-[var(--sp-border)]">
-      <div class="flex gap-1 sm:gap-6">
+      <div ref="tabsNavRef" class="relative flex gap-1 sm:gap-6">
+        <span
+          :ref="setTabsIndicatorRef"
+          aria-hidden="true"
+          class="pointer-events-none absolute bottom-0 left-0 h-0.5 bg-[var(--sp-accent)]"
+          :style="tabsIndicatorStyle"
+        />
         <button
           type="button"
-          class="px-1 pb-2.5 text-sm font-medium transition-colors border-b-2 cursor-pointer"
-          :class="activeTab === 'tasks' ? 'border-[var(--sp-accent)] text-[var(--sp-text)]' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+          :data-slide-active="activeTab === 'tasks' ? 'true' : undefined"
+          class="relative z-[1] px-1 pb-2.5 text-sm transition-colors border-b-2 border-transparent cursor-pointer"
+          :class="activeTab === 'tasks' ? 'text-[var(--sp-text)] font-semibold' : 'text-[var(--sp-text-muted)] font-medium hover:text-[var(--sp-text)]'"
           @click="activeTab = 'tasks'"
         >
           {{ t('logs.taskLogs') }}
         </button>
         <button
           type="button"
-          class="px-1 pb-2.5 text-sm font-medium transition-colors border-b-2 cursor-pointer"
-          :class="activeTab === 'login' ? 'border-[var(--sp-accent)] text-[var(--sp-text)]' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+          :data-slide-active="activeTab === 'login' ? 'true' : undefined"
+          class="relative z-[1] px-1 pb-2.5 text-sm transition-colors border-b-2 border-transparent cursor-pointer"
+          :class="activeTab === 'login' ? 'text-[var(--sp-text)] font-semibold' : 'text-[var(--sp-text-muted)] font-medium hover:text-[var(--sp-text)]'"
           @click="activeTab = 'login'"
         >
           {{ t('logs.auditLogs') }}
@@ -160,7 +175,7 @@ const {
     <div class="ui-card p-3 mb-5 space-y-2.5">
       <div
         class="grid gap-3"
-        :class="activeTab === 'tasks' ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-1 sm:grid-cols-2'"
+        :class="activeTab === 'tasks' ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5' : 'grid-cols-1 sm:max-w-xs'"
       >
         <template v-if="activeTab === 'tasks'">
           <input
@@ -168,7 +183,7 @@ const {
             v-model="filterTask"
             type="text"
             :placeholder="t('logs.taskName')"
-            class="ui-input"
+            class="ui-input !h-[2.375rem]"
             :aria-label="t('logs.taskName')"
           >
           <CustomSelect v-model="filterAccount" :options="accountOptions" :ariaLabel="t('logs.colAccount')" />
@@ -177,43 +192,45 @@ const {
         </template>
         <DatePicker v-model="filterDate" />
       </div>
-      <!-- 激活筛选 chip：失败分类 / 状态 / 账号 / 任务名 / 日期 可一键清 -->
+      <!-- 激活筛选 chip：任务日志全维度 / 登录审计日期可一键清除 -->
       <div
-        v-if="activeTab === 'tasks' && (filterCategory || filterTask.trim() || filterStatus || filterAccount || filterDate)"
+        v-if="(activeTab === 'tasks' && (filterCategory || filterTask.trim() || filterStatus || filterAccount || filterDate)) || (activeTab === 'login' && filterDate)"
         class="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-[var(--sp-border)]"
       >
-        <FilterChip
-          v-if="filterAccount"
-          tone="sky"
-          truncate
-          :title="t('common.clearFilters')"
-          @clear="clearAccountFilter"
-        >
-          {{ t('logs.colAccount') }}: {{ filterAccount }}
-        </FilterChip>
-        <FilterChip
-          v-if="filterCategory"
-          tone="amber"
-          @clear="clearCategoryFilter"
-        >
-          {{ failureCategoryLabel(filterCategory) || filterCategory }}
-        </FilterChip>
-        <FilterChip
-          v-if="filterStatus"
-          :tone="filterStatus === 'success' ? 'emerald' : 'rose'"
-          @clear="filterStatus = ''"
-        >
-          {{ filterStatus === 'success' ? t('logs.success') : t('logs.failed') }}
-        </FilterChip>
-        <FilterChip
-          v-if="filterTask.trim()"
-          tone="sky"
-          truncate
-          :title="t('common.clearFilters')"
-          @clear="clearTaskFilter"
-        >
-          {{ t('logs.colTask') }}: {{ filterTask.trim() }}
-        </FilterChip>
+        <template v-if="activeTab === 'tasks'">
+          <FilterChip
+            v-if="filterAccount"
+            tone="sky"
+            truncate
+            :title="t('common.clearFilters')"
+            @clear="clearAccountFilter"
+          >
+            {{ t('logs.colAccount') }}: {{ filterAccount }}
+          </FilterChip>
+          <FilterChip
+            v-if="filterCategory"
+            tone="amber"
+            @clear="clearCategoryFilter"
+          >
+            {{ failureCategoryLabel(filterCategory) || filterCategory }}
+          </FilterChip>
+          <FilterChip
+            v-if="filterStatus"
+            :tone="filterStatus === 'success' ? 'emerald' : 'rose'"
+            @clear="filterStatus = ''"
+          >
+            {{ filterStatus === 'success' ? t('logs.success') : t('logs.failed') }}
+          </FilterChip>
+          <FilterChip
+            v-if="filterTask.trim()"
+            tone="sky"
+            truncate
+            :title="t('common.clearFilters')"
+            @clear="clearTaskFilter"
+          >
+            {{ t('logs.colTask') }}: {{ filterTask.trim() }}
+          </FilterChip>
+        </template>
         <FilterChip
           v-if="filterDate"
           tone="gray"
@@ -227,13 +244,13 @@ const {
 
     <!-- Logs List -->
     <div class="ui-card p-3 sm:p-5 flex-1 min-h-[500px] overflow-y-auto">
-      <div v-if="pageLoading" class="animate-pulse space-y-2" role="status" :aria-label="t('common.loading')">
+      <div v-if="pageLoading" class="space-y-2" role="status" :aria-label="t('common.loading')">
         <div v-for="i in 6" :key="i" class="flex items-center gap-3 px-2.5 py-3">
-          <span class="h-3 w-[140px] shrink-0 rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)]" />
-          <span class="h-3 w-24 shrink-0 rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)]" />
-          <span class="h-3 w-28 shrink-0 rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)]" />
-          <span class="h-4 w-12 shrink-0 rounded-full bg-[var(--sp-surface-muted)]" />
-          <span class="h-3 flex-1 min-w-0 rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)]" />
+          <span class="ui-skeleton h-3 w-[140px] shrink-0" />
+          <span class="ui-skeleton h-3 w-24 shrink-0" />
+          <span class="ui-skeleton h-3 w-28 shrink-0" />
+          <span class="ui-skeleton h-4 w-12 shrink-0 !rounded-full" />
+          <span class="ui-skeleton h-3 flex-1 min-w-0" />
         </div>
       </div>
 
@@ -263,7 +280,7 @@ const {
         <div v-else class="overflow-x-auto">
           <div class="min-w-[640px]">
             <!-- header -->
-            <div class="ui-table-head hidden sm:flex">
+            <div class="ui-table-head flex">
               <span class="w-[140px] shrink-0">{{ t('logs.colTime') }}</span>
               <span class="w-24 shrink-0">{{ t('logs.colAccount') }}</span>
               <span class="w-28 shrink-0">{{ t('logs.colTask') }}</span>
@@ -282,7 +299,7 @@ const {
               @keydown.enter="openLogDetail(log)"
               @keydown.space.prevent="openLogDetail(log)"
             >
-              <span class="font-mono text-[var(--sp-text-muted)] shrink-0 w-[140px] text-[11px]">{{ log.time }}</span>
+              <span class="font-mono sp-tabular text-[var(--sp-text-muted)] shrink-0 w-[140px] text-[11px]">{{ log.time }}</span>
               <span class="text-[var(--sp-text)] shrink-0 w-24 truncate font-medium">{{ log.account }}</span>
               <span class="text-[var(--sp-text-secondary)] shrink-0 w-28 truncate">{{ log.task }}</span>
               <span
@@ -309,7 +326,7 @@ const {
               </span>
               <span
                 v-if="log.flow_line_count > 0"
-                class="hidden sm:inline shrink-0 text-[10px] text-[var(--sp-text-muted)] font-mono"
+                class="hidden sm:inline shrink-0 text-[10px] text-[var(--sp-text-muted)] font-mono sp-tabular"
               >
                 {{ log.flow_line_count }}{{ t('logs.linesSuffix') }}
               </span>
@@ -322,12 +339,21 @@ const {
       <!-- Login audit -->
       <div v-else class="text-xs space-y-0.5">
         <div v-if="loginLogs.length === 0" class="ui-empty !py-12">
-          <p class="ui-empty-title !text-[var(--sp-text-muted)] font-normal">{{ t('logs.emptyLogin') }}</p>
-          <p class="ui-empty-desc">{{ t('logs.emptyLoginHint') }}</p>
+          <FilterEmptyState
+            v-if="filterDate"
+            :title="t('common.filterNoResults')"
+            :hint="t('common.filterNoResultsHint')"
+            :action-text="t('common.clearAllFilters')"
+            @action="filterDate = ''"
+          />
+          <template v-else>
+            <p class="ui-empty-title !text-[var(--sp-text-muted)] font-normal">{{ t('logs.emptyLogin') }}</p>
+            <p class="ui-empty-desc">{{ t('logs.emptyLoginHint') }}</p>
+          </template>
         </div>
         <div v-else class="overflow-x-auto">
           <div class="min-w-[640px]">
-            <div class="ui-table-head hidden sm:flex">
+            <div class="ui-table-head flex">
               <span class="w-[140px] shrink-0">{{ t('logs.colTime') }}</span>
               <span class="w-24 shrink-0">{{ t('logs.colUser') }}</span>
               <span class="w-32 shrink-0">{{ t('logs.colIp') }}</span>
@@ -340,9 +366,9 @@ const {
               :key="log.id"
               class="ui-list-row flex items-center gap-3 px-2.5 py-2.5 rounded-[var(--sp-radius-sm)]"
             >
-              <span class="font-mono text-[var(--sp-text-muted)] shrink-0 w-[140px] text-[11px]">{{ log.time }}</span>
+              <span class="font-mono sp-tabular text-[var(--sp-text-muted)] shrink-0 w-[140px] text-[11px]">{{ log.time }}</span>
               <span class="text-[var(--sp-text)] shrink-0 w-24 truncate font-medium">{{ log.username }}</span>
-              <span class="text-[var(--sp-text-muted)] shrink-0 w-32 truncate font-mono text-[11px]">{{ log.ip }}</span>
+              <span class="text-[var(--sp-text-muted)] shrink-0 w-32 truncate font-mono sp-tabular text-[11px]">{{ log.ip }}</span>
               <span
                 class="ui-badge shrink-0"
                 :class="log.status === 'success' ? 'ui-badge-success' : 'ui-badge-error'"
@@ -393,7 +419,7 @@ const {
         <div class="grid grid-cols-2 gap-3 text-xs bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] rounded-[var(--sp-radius)] p-3">
           <div class="space-y-0.5">
             <div class="text-[var(--sp-text-muted)]">{{ t('logs.time') }}</div>
-            <div class="text-[var(--sp-text)] font-mono">{{ selectedLog.time }}</div>
+            <div class="text-[var(--sp-text)] font-mono sp-tabular">{{ selectedLog.time }}</div>
           </div>
           <div class="space-y-0.5">
             <div class="text-[var(--sp-text-muted)]">{{ t('logs.account') }}</div>

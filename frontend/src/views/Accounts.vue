@@ -355,7 +355,7 @@ const goTasks = (name: string) => {
 </script>
 
 <template>
-  <div class="relative min-h-[80vh]">
+  <div class="relative min-h-[80vh] max-w-7xl mx-auto">
     <!-- Page Loading skeleton -->
     <div v-if="pageLoading" class="space-y-4" aria-busy="true">
       <div class="ui-card p-3 flex justify-between">

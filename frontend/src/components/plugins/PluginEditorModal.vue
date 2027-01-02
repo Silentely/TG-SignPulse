@@ -102,6 +102,7 @@ const setSourceEditorRef = (el: unknown) => {
           type="button"
           class="ui-btn-secondary !py-1 !px-2 !text-xs inline-flex items-center gap-1"
           :title="isEditorFullscreen ? t('settings.pluginsEditorExitFullscreen') : t('settings.pluginsEditorFullscreen')"
+          :aria-label="isEditorFullscreen ? t('settings.pluginsEditorExitFullscreen') : t('settings.pluginsEditorFullscreen')"
           @click="isEditorFullscreen = !isEditorFullscreen"
         >
           <Minimize2 v-if="isEditorFullscreen" class="w-3.5 h-3.5" />
@@ -322,7 +323,7 @@ const setSourceEditorRef = (el: unknown) => {
             >
               <div class="flex items-start gap-1.5 min-w-0 flex-1">
                 <span
-                  class="px-1 py-0.2 rounded text-[9.5px] font-bold uppercase shrink-0"
+                  class="px-1 py-0.5 rounded text-[9.5px] font-bold uppercase shrink-0"
                   :class="warn.severity === 'high' || warn.severity === 'critical' ? 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)]' : 'bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)]'"
                 >
                   {{ warn.severity }}

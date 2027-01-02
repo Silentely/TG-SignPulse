@@ -40,7 +40,7 @@ const {
     <div class="space-y-3.5 text-xs">
       <!-- 头部统计与操作 -->
       <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--sp-border)] flex-wrap">
-        <div class="flex items-center gap-2 text-[11px] font-mono">
+        <div class="flex items-center gap-2 text-[11px] font-mono sp-tabular">
           <span class="px-2 py-0.5 rounded bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)]">
             {{ t('settings.pluginsStorageTotalRecords', { count: storageData?.total_records ?? 0 }) }}
           </span>
@@ -95,12 +95,12 @@ const {
         >
           <span class="truncate max-w-[160px]">{{ ns.namespace }}</span>
           <span
-            class="text-[9px] px-1 py-0.2 rounded"
+            class="text-[9px] px-1 py-0.5 rounded"
             :class="ns.is_test ? 'bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)]' : 'bg-[var(--sp-success-soft)] text-[var(--sp-success-text)]'"
           >
             {{ ns.is_test ? t('settings.pluginsStorageIsTest') : t('settings.pluginsStorageIsProd') }}
           </span>
-          <span class="opacity-75 text-[10px]">({{ ns.records.length }})</span>
+          <span class="opacity-75 text-[10px] sp-tabular">({{ ns.records.length }})</span>
         </button>
       </div>
 
@@ -126,12 +126,12 @@ const {
           <div class="flex items-center justify-between gap-2 flex-wrap text-[11px]">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="font-mono font-bold text-[var(--sp-text)]">{{ item.record.key }}</span>
-              <span class="text-[10px] font-mono px-1.5 py-0.2 rounded bg-[var(--sp-surface-muted)] text-[var(--sp-text-muted)]">
+              <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--sp-surface-muted)] text-[var(--sp-text-muted)]">
                 {{ item.namespace }}
               </span>
               <span
                 v-if="item.is_test"
-                class="text-[9px] px-1 py-0.2 rounded bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)] font-medium"
+                class="text-[9px] px-1 py-0.5 rounded bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)] font-medium"
               >
                 {{ t('settings.pluginsStorageIsTest') }}
               </span>
@@ -139,23 +139,25 @@ const {
 
             <div class="flex items-center gap-2">
               <span
-                class="text-[10px] font-mono px-1.5 py-0.2 rounded"
+                class="text-[10px] font-mono sp-tabular px-1.5 py-0.5 rounded"
                 :class="item.record.expires_at ? 'bg-[var(--sp-warning-soft)] text-[var(--sp-warning-text)] border border-[var(--sp-warning)]/30' : 'bg-[var(--sp-surface-muted)] text-[var(--sp-text-muted)]'"
               >
                 {{ item.record.expires_at ? `TTL: ${Math.round(item.record.ttl_remaining ?? 0)}s` : t('settings.pluginsStoragePermanent') }}
               </span>
               <button
                 type="button"
-                class="text-[var(--sp-text-muted)] hover:text-[var(--sp-info-text)] transition-colors p-0.5"
+                class="text-[var(--sp-text-muted)] hover:text-[var(--sp-info-text)] transition-colors p-0.5 cursor-pointer"
                 :title="t('common.copy')"
+                :aria-label="t('common.copy')"
                 @click="copyStorageValue(item.record.value)"
               >
                 <Copy class="w-3 h-3" />
               </button>
               <button
                 type="button"
-                class="text-[var(--sp-text-muted)] hover:text-[var(--sp-danger-text)] transition-colors p-0.5"
+                class="text-[var(--sp-text-muted)] hover:text-[var(--sp-danger-text)] transition-colors p-0.5 cursor-pointer"
                 :title="t('settings.pluginsStorageDeleteKey')"
+                :aria-label="t('settings.pluginsStorageDeleteKey')"
                 @click="handleDeleteStorageKey(item.namespace, item.record.key)"
               >
                 <Trash2 class="w-3 h-3" />

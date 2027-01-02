@@ -77,11 +77,11 @@ const emit = defineEmits<{
     </button>
   </div>
 
-  <div v-if="hitsLoading" class="animate-pulse space-y-2 !py-4" role="status" :aria-label="t('common.loading')">
+  <div v-if="hitsLoading" class="space-y-2 !py-4" role="status" :aria-label="t('common.loading')">
     <div v-for="i in 4" :key="i" class="flex items-center gap-3 px-2 py-2">
-      <span class="h-3 w-32 shrink-0 rounded bg-[var(--sp-surface-muted)]" />
-      <span class="h-3 w-20 shrink-0 rounded bg-[var(--sp-surface-muted)]" />
-      <span class="h-3 flex-1 min-w-0 rounded bg-[var(--sp-surface-muted)]" />
+      <span class="ui-skeleton h-3 w-32 shrink-0" />
+      <span class="ui-skeleton h-3 w-20 shrink-0" />
+      <span class="ui-skeleton h-3 flex-1 min-w-0" />
     </div>
   </div>
   <div v-else-if="hitsView === 'list' && hitRecords.length === 0" class="ui-empty !py-10">
@@ -99,7 +99,7 @@ const emit = defineEmits<{
     >
       <div class="flex items-center justify-between gap-2">
         <span class="font-mono text-[var(--sp-accent-text)] truncate">{{ hit.keyword || '-' }}</span>
-        <span class="text-[var(--sp-text-muted)] font-mono shrink-0">{{ formatDate(hit.time) }}</span>
+        <span class="text-[var(--sp-text-muted)] font-mono sp-tabular shrink-0">{{ formatDate(hit.time) }}</span>
       </div>
       <div class="text-[var(--sp-text-secondary)] truncate">
         {{ hit.chat_title || hit.chat_id || '-' }}
@@ -127,7 +127,7 @@ const emit = defineEmits<{
       >
         <span v-if="hitsLoadingMore" class="ui-spinner !w-3 !h-3 !border-2 mr-1" />
         {{ t('taskLogs.hitsLoadMore') }}
-        <span class="font-mono opacity-70 ml-1">({{ hitRecords.length }}/{{ hitTotal }})</span>
+        <span class="font-mono sp-tabular opacity-70 ml-1">({{ hitRecords.length }}/{{ hitTotal }})</span>
       </button>
     </div>
   </div>
@@ -140,7 +140,7 @@ const emit = defineEmits<{
     >
       <div class="flex items-center justify-between gap-2 text-xs">
         <span class="font-medium text-[var(--sp-text)] truncate">{{ group.label }}</span>
-        <span class="ui-badge ui-badge-neutral !text-[11px] font-mono">{{ group.count }}</span>
+        <span class="ui-badge ui-badge-neutral !text-[11px] font-mono sp-tabular">{{ group.count }}</span>
       </div>
       <div class="space-y-1.5 border-t border-[var(--sp-border)] pt-2">
         <div
@@ -152,7 +152,7 @@ const emit = defineEmits<{
             <span class="font-mono text-[var(--sp-accent-text)]">{{ hit.keyword || '-' }}</span>
             <span class="text-[var(--sp-text-muted)] ml-1 truncate">{{ hit.message_text || '' }}</span>
           </div>
-          <span class="text-[var(--sp-text-muted)] font-mono shrink-0">{{ formatDate(hit.time) }}</span>
+          <span class="text-[var(--sp-text-muted)] font-mono sp-tabular shrink-0">{{ formatDate(hit.time) }}</span>
         </div>
       </div>
     </div>

@@ -188,6 +188,7 @@ onMounted(() => {
           class="ui-icon-btn !w-6 !h-6 text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]"
           :disabled="loading"
           :title="t('ruleSuggestions.refresh')"
+          :aria-label="t('ruleSuggestions.refresh')"
           @click="fetchSuggestions"
         >
           <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': loading }" />
@@ -198,7 +199,7 @@ onMounted(() => {
     <!-- 错误或冲突提示 -->
     <div
       v-if="errorMsg"
-      class="flex items-start gap-2 p-2.5 rounded bg-[var(--sp-danger-soft)] border border-[var(--sp-danger)]/30 text-[var(--sp-danger-text)] text-xs"
+      class="flex items-start gap-2 p-2.5 rounded-[var(--sp-radius)] bg-[var(--sp-danger-soft)] border border-[var(--sp-danger)]/30 text-[var(--sp-danger-text)] text-xs"
     >
       <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5 text-[var(--sp-danger-text)]" />
       <span class="flex-1">{{ errorMsg }}</span>
@@ -218,11 +219,11 @@ onMounted(() => {
       <div
         v-for="s in suggestions"
         :key="s.id"
-        class="p-2.5 rounded bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)] flex flex-col gap-2"
+        class="p-2.5 rounded-[var(--sp-radius)] bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)] flex flex-col gap-2"
       >
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-1.5">
-            <span class="text-xs px-1.5 py-0.5 rounded bg-[var(--sp-surface-muted)] text-[var(--sp-text)] font-mono border border-[var(--sp-border)]">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="text-xs px-1.5 py-0.5 rounded-[var(--sp-radius-sm)] bg-[var(--sp-surface-muted)] text-[var(--sp-text)] font-mono border border-[var(--sp-border)] shrink-0">
               {{ s.kind }}
             </span>
             <span class="text-xs text-[var(--sp-text-secondary)] font-mono truncate max-w-[200px]" :title="s.patch.path">
@@ -231,14 +232,14 @@ onMounted(() => {
           </div>
           <span
             v-if="s.confidence"
-            class="text-[11px] text-[var(--sp-text-muted)] font-medium"
+            class="text-[11px] font-mono sp-tabular text-[var(--sp-text-muted)] font-medium shrink-0"
           >
             {{ t('ruleSuggestions.confidence') }} {{ (s.confidence * 100).toFixed(0) }}%
           </span>
         </div>
 
         <!-- 差异对比 -->
-        <div class="grid grid-cols-2 gap-2 text-xs font-mono bg-[var(--sp-surface)] p-2 rounded border border-[var(--sp-border)]">
+        <div class="grid grid-cols-2 gap-2 text-xs font-mono bg-[var(--sp-surface)] p-2 rounded-[var(--sp-radius-sm)] border border-[var(--sp-border)]">
           <div class="overflow-hidden">
             <div class="text-[10px] text-[var(--sp-text-muted)] mb-0.5 uppercase tracking-wider">{{ t('ruleSuggestions.currentConfig') }}</div>
             <div class="text-[var(--sp-danger-text)] truncate" :title="String(s.patch.old)">
@@ -253,8 +254,16 @@ onMounted(() => {
           </div>
         </div>
 
-        <div v-if="replays[s.id]" class="space-y-2 rounded border border-[var(--sp-border)] p-2 text-xs">
-          <p role="status">{{ t(replays[s.id].status === 'ready'
+        <div v-if="replays[s.id]" class="space-y-2 rounded-[var(--sp-radius)] border border-[var(--sp-border)] bg-[var(--sp-surface)] p-2.5 text-xs">
+          <p
+            role="status"
+            class="ui-badge !w-full !justify-start !py-1.5 !px-2.5 !whitespace-normal"
+            :class="replays[s.id].status === 'ready'
+              ? 'ui-badge-success'
+              : replays[s.id].status === 'failed'
+                ? 'ui-badge-error'
+                : 'ui-badge-warn'"
+          >{{ t(replays[s.id].status === 'ready'
             ? 'ruleSuggestions.replayReady'
             : replays[s.id].status === 'failed'
               ? 'ruleSuggestions.replayBlocked'
@@ -262,12 +271,12 @@ onMounted(() => {
           <p v-if="replays[s.id].samples.length === 0" class="text-[var(--sp-text-muted)]">
             {{ t('ruleSuggestions.replayEmpty') }}
           </p>
-          <div v-for="sample in replays[s.id].samples" :key="sample.id" class="space-y-1 border-t border-[var(--sp-border)] pt-2">
-            <p class="break-words">{{ t('ruleSuggestions.replayButtons') }} {{ sample.buttons.map((button) => button.text).join(' · ') }}</p>
-            <dl class="grid grid-cols-2 gap-1 break-words">
-              <dt>{{ t('ruleSuggestions.currentConfig') }}</dt><dd>{{ matchedLabels(sample, sample.old_matches) }}</dd>
-              <dt>{{ t('ruleSuggestions.suggestedValue') }}</dt><dd>{{ matchedLabels(sample, sample.new_matches) }}</dd>
-              <dt>{{ t('ruleSuggestions.replaySelected') }}</dt><dd>{{ matchedLabels(sample, [sample.selected]) }}</dd>
+          <div v-for="sample in replays[s.id].samples" :key="sample.id" class="space-y-1.5 border-t border-[var(--sp-border-subtle)] pt-2">
+            <p class="break-words text-[var(--sp-text-secondary)]">{{ t('ruleSuggestions.replayButtons') }} {{ sample.buttons.map((button) => button.text).join(' · ') }}</p>
+            <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px] break-words">
+              <dt class="text-[var(--sp-text-muted)] font-medium">{{ t('ruleSuggestions.currentConfig') }}</dt><dd class="font-mono text-[var(--sp-text)]">{{ matchedLabels(sample, sample.old_matches) }}</dd>
+              <dt class="text-[var(--sp-text-muted)] font-medium">{{ t('ruleSuggestions.suggestedValue') }}</dt><dd class="font-mono text-[var(--sp-text)]">{{ matchedLabels(sample, sample.new_matches) }}</dd>
+              <dt class="text-[var(--sp-text-muted)] font-medium">{{ t('ruleSuggestions.replaySelected') }}</dt><dd class="font-mono text-[var(--sp-text)]">{{ matchedLabels(sample, [sample.selected]) }}</dd>
             </dl>
             <div class="flex flex-wrap gap-1.5" :aria-label="t('ruleSuggestions.replayReview')">
               <button
@@ -275,6 +284,13 @@ onMounted(() => {
                 :key="label"
                 type="button"
                 class="ui-btn-secondary !px-2 !py-1 !text-xs"
+                :class="sample.label === label
+                  ? (label === 'correct'
+                    ? '!bg-[var(--sp-success-soft)] !text-[var(--sp-success-text)] !border-[var(--sp-success)]/45 font-medium'
+                    : label === 'incorrect'
+                      ? '!bg-[var(--sp-danger-soft)] !text-[var(--sp-danger-text)] !border-[var(--sp-danger)]/45 font-medium'
+                      : '!bg-[var(--sp-accent-soft)] !text-[var(--sp-accent-text)] !border-[var(--sp-accent)]/45 font-medium')
+                  : ''"
                 :aria-pressed="sample.label === label"
                 :disabled="actionLoading[s.id] || (label !== 'none' && !sample.buttons.some((button) => button.ref === sample.selected && button.selectable))"
                 @click="loadReplay(s, sample.id, label)"

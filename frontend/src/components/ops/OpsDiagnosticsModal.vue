@@ -95,7 +95,7 @@ watch(
             <span>{{ t('logs.opsHealthAudit') }}</span>
             <span
               v-if="auditResult"
-              class="ui-badge text-xs font-mono"
+              class="ui-badge text-xs font-mono sp-tabular"
               :class="auditResult.score >= 80 ? 'ui-badge-success' : auditResult.score >= 60 ? 'ui-badge-warn' : 'ui-badge-error'"
             >
               {{ auditResult.score }}/100
@@ -112,8 +112,11 @@ watch(
           </button>
         </div>
 
-        <div v-if="auditLoading && !auditResult" class="text-xs text-[var(--sp-text-muted)] py-4 text-center">
-          {{ t('common.loading') }}
+        <div v-if="auditLoading && !auditResult" class="space-y-2 py-2" role="status" :aria-label="t('common.loading')">
+          <div v-for="i in 3" :key="i" class="p-2.5 rounded-[var(--sp-radius-sm)] border border-[var(--sp-border-subtle)] bg-[var(--sp-surface-subtle)] space-y-2">
+            <div class="ui-skeleton h-3.5 w-32" />
+            <div class="ui-skeleton h-3 w-full" />
+          </div>
         </div>
         <div v-else-if="auditResult" class="space-y-2">
           <div
@@ -121,9 +124,9 @@ watch(
             :key="item.id"
             class="flex items-start gap-2.5 p-2.5 rounded-[var(--sp-radius-sm)] border border-[var(--sp-border-subtle)] bg-[var(--sp-surface-muted)]"
           >
-            <CheckCircle2 v-if="item.status === 'ok'" class="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-            <AlertTriangle v-else-if="item.status === 'warn'" class="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-            <XCircle v-else class="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+            <CheckCircle2 v-if="item.status === 'ok'" class="w-4 h-4 text-[var(--sp-success)] shrink-0 mt-0.5" />
+            <AlertTriangle v-else-if="item.status === 'warn'" class="w-4 h-4 text-[var(--sp-warning)] shrink-0 mt-0.5" />
+            <XCircle v-else class="w-4 h-4 text-[var(--sp-danger)] shrink-0 mt-0.5" />
             <div class="min-w-0 flex-1 space-y-0.5">
               <div class="font-medium text-xs text-[var(--sp-text)]">{{ item.title }}</div>
               <div class="text-xs text-[var(--sp-text-secondary)] break-words">{{ item.detail }}</div>
@@ -179,7 +182,7 @@ watch(
         >
           <div class="flex items-center justify-between gap-2">
             <span class="font-medium text-[var(--sp-text)]">{{ t('logs.opsAiRootCause') }}</span>
-            <span class="ui-badge ui-badge-info font-mono text-[10px]">
+            <span class="ui-badge ui-badge-info font-mono sp-tabular text-[10px]">
               {{ aiResult.confidence }} · {{ aiResult.sanitized_context_bytes }}B
             </span>
           </div>

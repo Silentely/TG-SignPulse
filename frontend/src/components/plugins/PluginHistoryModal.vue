@@ -91,13 +91,13 @@ const toggleSummary = (idx: number) => {
           <div class="flex items-center justify-between gap-2 flex-wrap text-[11px] font-mono">
             <div class="flex items-center gap-2">
               <span
-                class="px-1.5 py-0.2 rounded text-[10px] font-medium"
+                class="px-1.5 py-0.5 rounded text-[10px] font-medium"
                 :class="rec.success ? 'bg-[var(--sp-success-soft)] text-[var(--sp-success-text)]' : 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)]'"
               >
                 {{ rec.success ? t('common.success') : t('common.failed') }}
               </span>
-              <span class="text-[var(--sp-text-muted)]">{{ rec.timestamp }}</span>
-              <span class="text-[var(--sp-text-muted)]">({{ rec.duration_ms }} ms)</span>
+              <span class="text-[var(--sp-text-muted)] sp-tabular">{{ rec.timestamp }}</span>
+              <span class="text-[var(--sp-text-muted)] sp-tabular">({{ rec.duration_ms }} ms)</span>
             </div>
             <span class="text-[var(--sp-text-muted)] text-[10px]">
               {{ triggerTypeLabel(rec.trigger_type) }}

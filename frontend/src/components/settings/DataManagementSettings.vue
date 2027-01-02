@@ -12,6 +12,7 @@ import {
   HelpCircle,
 } from '@lucide/vue'
 import { useI18n } from '../../composables/useI18n'
+import { useSlidingIndicator } from '../../composables/useSlidingIndicator'
 import { parseNumberInputValue, type SettingsFormState } from '../../lib/settings-form'
 import type { BackupStatus, RemoteBackupFile, BackupArchiveOptions } from '../../lib/api'
 import DataWebdavPanel from './DataWebdavPanel.vue'
@@ -55,7 +56,7 @@ const emit = defineEmits<{
   (e: 'save-advanced'): void
 }>()
 
-const { t } = useI18n()
+const { locale, t } = useI18n()
 
 /** 完整备份归档的格式与可选自定义加密密码（由父组件转发给 API） */
 const archiveFormat = ref<'auto' | 'tar.gz' | 'spbak'>('auto')
@@ -67,6 +68,11 @@ const archiveOptions = (): BackupArchiveOptions => ({
 
 // 顶级 Tab 控制
 const activeTab = ref<'remote' | 'auto' | 'migrate'>('remote')
+const tabsNavRef = ref<HTMLElement | null>(null)
+const { setIndicatorRef: setTabsIndicatorRef, indicatorStyle: tabsIndicatorStyle } = useSlidingIndicator(
+  tabsNavRef,
+  () => [activeTab.value, locale.value],
+)
 
 // 恢复指引弹窗
 const showRestoreModal = ref(false)
@@ -108,11 +114,18 @@ const onArchiveImport = (file: File) => {
     </div>
 
     <!-- Navigation Tabs -->
-    <div class="flex border-b border-[var(--sp-border)] mb-5 gap-6 text-xs font-medium">
+    <div ref="tabsNavRef" class="relative flex border-b border-[var(--sp-border)] mb-5 gap-6 text-xs font-medium">
+      <span
+        :ref="setTabsIndicatorRef"
+        aria-hidden="true"
+        class="pointer-events-none absolute bottom-0 left-0 h-0.5 bg-[var(--sp-accent)]"
+        :style="tabsIndicatorStyle"
+      />
       <button
         type="button"
-        class="pb-2.5 flex items-center gap-1.5 border-b-2 transition-colors"
-        :class="activeTab === 'remote' ? 'border-[var(--sp-accent)] text-[var(--sp-accent-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+        :data-slide-active="activeTab === 'remote' ? 'true' : undefined"
+        class="relative z-[1] pb-2.5 flex items-center gap-1.5 border-b-2 border-transparent transition-colors cursor-pointer"
+        :class="activeTab === 'remote' ? 'text-[var(--sp-accent-text)] font-semibold' : 'text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
         @click="activeTab = 'remote'"
       >
         <Cloud class="w-3.5 h-3.5" />
@@ -120,8 +133,9 @@ const onArchiveImport = (file: File) => {
       </button>
       <button
         type="button"
-        class="pb-2.5 flex items-center gap-1.5 border-b-2 transition-colors"
-        :class="activeTab === 'auto' ? 'border-[var(--sp-accent)] text-[var(--sp-accent-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+        :data-slide-active="activeTab === 'auto' ? 'true' : undefined"
+        class="relative z-[1] pb-2.5 flex items-center gap-1.5 border-b-2 border-transparent transition-colors cursor-pointer"
+        :class="activeTab === 'auto' ? 'text-[var(--sp-accent-text)] font-semibold' : 'text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
         @click="activeTab = 'auto'"
       >
         <Clock class="w-3.5 h-3.5" />
@@ -129,8 +143,9 @@ const onArchiveImport = (file: File) => {
       </button>
       <button
         type="button"
-        class="pb-2.5 flex items-center gap-1.5 border-b-2 transition-colors"
-        :class="activeTab === 'migrate' ? 'border-[var(--sp-accent)] text-[var(--sp-accent-text)] font-semibold' : 'border-transparent text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
+        :data-slide-active="activeTab === 'migrate' ? 'true' : undefined"
+        class="relative z-[1] pb-2.5 flex items-center gap-1.5 border-b-2 border-transparent transition-colors cursor-pointer"
+        :class="activeTab === 'migrate' ? 'text-[var(--sp-accent-text)] font-semibold' : 'text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]'"
         @click="activeTab = 'migrate'"
       >
         <FileJson class="w-3.5 h-3.5" />
@@ -164,7 +179,7 @@ const onArchiveImport = (file: File) => {
 
     <!-- TAB 2: 定时与生命周期 -->
     <div v-show="activeTab === 'auto'" class="space-y-4">
-      <div class="p-4 bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.015] border border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] space-y-4">
+      <div class="p-4 bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)] rounded-[var(--sp-radius-lg)] space-y-4">
         <div class="flex items-center justify-between gap-3">
           <div>
             <label class="text-xs font-medium text-[var(--sp-text-secondary)] block" for="settings-auto-backup-switch">{{ t('settings.autoBackup') }}</label>
@@ -237,7 +252,7 @@ const onArchiveImport = (file: File) => {
           <div
             v-for="b in backupStatus.local_auto_backups"
             :key="b.name"
-            class="flex items-center justify-between p-2 rounded bg-[var(--sp-surface-subtle)] bg-[var(--sp-surface)]/[0.02] border border-[var(--sp-border)] text-xs font-mono"
+            class="flex items-center justify-between p-2 rounded bg-[var(--sp-surface-subtle)] border border-[var(--sp-border)] text-xs font-mono"
           >
             <span class="truncate">{{ b.name }}</span>
             <span class="text-[var(--sp-text-muted)] text-[11px] shrink-0">{{ b.size_human }}</span>

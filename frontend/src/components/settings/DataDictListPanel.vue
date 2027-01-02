@@ -97,11 +97,11 @@ const usageOf = (name: string): number | null => {
             </span>
             <span
               v-else-if="stats"
-              class="px-2 py-0.5 text-[11px] rounded-full bg-[var(--sp-surface-muted)] text-[var(--sp-text-muted)] border border-[var(--sp-border)]"
+              class="ui-badge ui-badge-neutral"
             >
               {{ t('settings.dataDictUsageNever') }}
             </span>
-            <span v-if="dict.updated_at" class="text-[10px] text-[var(--sp-text-muted)]">
+            <span v-if="dict.updated_at" class="text-[10px] font-mono sp-tabular text-[var(--sp-text-muted)]">
               {{ dict.updated_at.replace('T', ' ').slice(0, 19) }}
             </span>
           </div>
@@ -118,6 +118,7 @@ const usageOf = (name: string): number | null => {
             type="button"
             class="ui-btn-secondary !p-1.5 !text-xs text-[var(--sp-text-secondary)] hover:text-[var(--sp-info-text)]"
             :title="t('settings.dataDictSample')"
+            :aria-label="t('settings.dataDictSample')"
             @click="emit('sample', dict.name)"
           >
             <Sparkles class="w-3.5 h-3.5" />
@@ -126,6 +127,7 @@ const usageOf = (name: string): number | null => {
             type="button"
             class="ui-btn-secondary !p-1.5 !text-xs text-[var(--sp-text-secondary)] hover:text-[var(--sp-success-text)]"
             :title="t('settings.dataDictEdit')"
+            :aria-label="t('settings.dataDictEdit')"
             @click="emit('edit', dict.name)"
           >
             <Edit2 class="w-3.5 h-3.5" />
@@ -134,6 +136,7 @@ const usageOf = (name: string): number | null => {
             type="button"
             class="ui-btn-secondary !p-1.5 !text-xs text-[var(--sp-danger-text)] hover:bg-[var(--sp-danger-soft)] hover:border-[var(--sp-danger)]/40"
             :title="t('tasks.delete')"
+            :aria-label="t('tasks.delete')"
             @click="emit('delete', dict.name)"
           >
             <Trash2 class="w-3.5 h-3.5" />

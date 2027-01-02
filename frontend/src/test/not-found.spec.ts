@@ -62,7 +62,7 @@ describe('NotFound.vue 404 页面', () => {
     expect(githubBtn.exists()).toBe(true)
     await githubBtn.trigger('click')
 
-    expect(openSpy).toHaveBeenCalledWith('https://github.com/Silentely/TG-SignPulse', '_blank')
+    expect(openSpy).toHaveBeenCalledWith('https://github.com/Silentely/TG-SignPulse', '_blank', 'noopener,noreferrer')
     openSpy.mockRestore()
   })
 

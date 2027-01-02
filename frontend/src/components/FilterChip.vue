@@ -29,6 +29,6 @@ const emit = defineEmits<{
     @click="emit('clear')"
   >
     <span :class="truncate ? 'truncate' : ''"><slot /></span>
-    <X class="w-3 h-3 shrink-0 opacity-75" />
+    <X class="w-3 h-3 shrink-0 opacity-75" aria-hidden="true" />
   </button>
 </template>

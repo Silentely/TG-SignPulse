@@ -72,7 +72,7 @@ const {
         </span>
         <span
           v-if="plugin.version"
-          class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] border border-[var(--sp-border)]"
+          class="px-1.5 py-0.5 rounded text-[10px] font-mono sp-tabular bg-[var(--sp-surface-muted)] text-[var(--sp-text-secondary)] border border-[var(--sp-border)]"
         >
           v{{ plugin.version }}
         </span>
@@ -106,7 +106,7 @@ const {
         </span>
         <span
           v-if="plugin.updated_at"
-          class="text-[10px] text-[var(--sp-text-muted)] font-mono"
+          class="text-[10px] text-[var(--sp-text-muted)] font-mono sp-tabular"
         >
           {{ plugin.updated_at }}
         </span>
@@ -161,29 +161,30 @@ const {
         class="mt-2 pt-1.5 border-t border-[var(--sp-border)] flex flex-col gap-1.5"
       >
         <div class="flex items-center flex-wrap gap-2 text-[11px]">
-          <span class="inline-flex items-center gap-1 font-mono text-[var(--sp-text-secondary)] bg-[var(--sp-surface-muted)] px-1.5 py-0.5 rounded">
+          <span class="inline-flex items-center gap-1 font-mono sp-tabular text-[var(--sp-text-secondary)] bg-[var(--sp-surface-muted)] px-1.5 py-0.5 rounded">
             <Activity class="w-3 h-3 text-[var(--sp-link)]" />
             {{ t('settings.pluginsMetricsRuns', { n: plugin.metrics.run_count }) }}
           </span>
           <span
-            class="inline-flex items-center gap-1 font-mono px-1.5 py-0.5 rounded font-medium border"
+            class="inline-flex items-center gap-1 font-mono sp-tabular px-1.5 py-0.5 rounded font-medium border"
             :class="plugin.metrics.success_rate >= 95
               ? 'bg-[var(--sp-success-soft)] text-[var(--sp-success-text)] border-[var(--sp-success)]/30'
               : 'bg-[var(--sp-danger-soft)] text-[var(--sp-danger-text)] border-[var(--sp-danger)]/30'"
           >
             {{ t('settings.pluginsMetricsSuccess', { rate: plugin.metrics.success_rate }) }}
           </span>
-          <span class="inline-flex items-center gap-1 font-mono text-[var(--sp-text-secondary)] bg-[var(--sp-surface-muted)] px-1.5 py-0.5 rounded">
+          <span class="inline-flex items-center gap-1 font-mono sp-tabular text-[var(--sp-text-secondary)] bg-[var(--sp-surface-muted)] px-1.5 py-0.5 rounded">
             <Clock class="w-3 h-3 text-[var(--sp-warning)]" />
             {{ t('settings.pluginsMetricsAvg', { ms: plugin.metrics.avg_duration_ms }) }}
           </span>
-          <span v-if="plugin.metrics.last_run_at" class="text-[10px] text-[var(--sp-text-muted)] font-mono">
+          <span v-if="plugin.metrics.last_run_at" class="text-[10px] text-[var(--sp-text-muted)] font-mono sp-tabular">
             {{ t('settings.pluginsMetricsLastRun', { time: plugin.metrics.last_run_at.slice(11, 19) }) }}
           </span>
           <button
             type="button"
-            class="ml-auto text-[var(--sp-text-muted)] hover:text-[var(--sp-danger-text)] transition-colors p-0.5"
+            class="ml-auto text-[var(--sp-text-muted)] hover:text-[var(--sp-danger-text)] transition-colors p-0.5 cursor-pointer"
             :title="t('settings.pluginsMetricsReset')"
+            :aria-label="t('settings.pluginsMetricsReset')"
             :disabled="resettingMetricsPlugin === plugin.name"
             @click.stop="handleResetMetrics(plugin)"
           >
@@ -194,7 +195,7 @@ const {
         <div
           v-if="plugin.metrics.run_count > 0"
           class="w-full bg-[var(--sp-danger-soft)] rounded-full h-1 overflow-hidden flex"
-          :title="`成功: ${plugin.metrics.success_count} / 失败: ${plugin.metrics.failure_count}`"
+          :title="t('settings.pluginsMetricsBarTitle', { success: plugin.metrics.success_count, failure: plugin.metrics.failure_count })"
         >
           <div
             class="bg-[var(--sp-success)] h-full transition-all duration-300"
@@ -279,6 +280,7 @@ const {
           type="button"
           class="ui-btn-secondary !py-1 !px-2 !text-xs inline-flex items-center gap-1 text-[var(--sp-text-muted)] hover:text-[var(--sp-text)]"
           :title="t('settings.pluginsCardMoreActions')"
+          :aria-label="t('settings.pluginsCardMoreActions')"
           @click.stop="toggleMoreDropdown(plugin.name)"
         >
           <MoreHorizontal class="w-3.5 h-3.5" />
@@ -286,7 +288,7 @@ const {
 
         <div
           v-show="activeMoreDropdownPlugin === plugin.name"
-          class="absolute right-0 top-full mt-1 w-36 bg-[var(--sp-surface-elevated)] border border-[var(--sp-border-strong)] rounded-[var(--sp-radius-lg)] shadow-lg py-1 z-30 text-xs flex flex-col"
+          class="ui-dropdown absolute right-0 top-full mt-1 w-36 z-30 text-xs flex flex-col"
         >
           <!-- 调用历史 -->
           <button

@@ -57,7 +57,7 @@ const { t } = useI18n()
           v-model="nextTaskOnSuccess"
           type="text"
           class="ui-input"
-          placeholder="任务名称（同账号下）"
+          :placeholder="t('taskForm.nextTaskOnSuccessPlaceholder')"
         />
         <p class="text-[10px] text-[var(--sp-text-muted)] mt-1 leading-relaxed">{{ t('taskForm.nextTaskOnSuccessHint') }}</p>
       </div>

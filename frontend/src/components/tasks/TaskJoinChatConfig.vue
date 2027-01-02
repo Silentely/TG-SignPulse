@@ -64,7 +64,7 @@ async function copyExample() {
             type="radio"
             :name="joinChatId"
             :checked="!reply"
-            class="accent-[var(--sp-accent)]"
+            class="ui-radio"
             @change="setAutomatic(false)"
           />
           {{ t('taskForm.joinChatModeManual') }}
@@ -75,7 +75,7 @@ async function copyExample() {
             :name="joinChatId"
             :checked="Boolean(reply)"
             :disabled="!allowAutomatic"
-            class="accent-[var(--sp-accent)]"
+            class="ui-radio"
             @change="setAutomatic(true)"
           />
           {{ t('taskForm.joinChatModeAutomatic') }}
@@ -226,7 +226,7 @@ async function copyExample() {
         <div class="flex flex-wrap items-center gap-2">
           <span>{{ t('taskForm.joinChatExample') }}</span>
           <code class="rounded bg-[var(--sp-surface-muted)] px-2 py-1">{{ DEFAULT_JOIN_COMMAND }}</code>
-          <button type="button" class="ui-btn ui-btn-secondary !px-2 !py-1 !text-xs" @click="copyExample">
+          <button type="button" class="ui-btn-secondary !px-2 !py-1 !text-xs" @click="copyExample">
             {{ t('taskForm.joinChatCopyExample') }}
           </button>
           <span role="status" class="text-[var(--sp-text-muted)]">{{ copyStatus }}</span>

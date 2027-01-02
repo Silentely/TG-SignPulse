@@ -30,6 +30,13 @@ textarea,
   touch-action: manipulation;
 }
 
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+}
+
 /* 页面底色：由语义 Canvas/BG 直接提供 */
 body {
   background-color: var(--sp-bg);

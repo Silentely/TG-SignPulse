@@ -3,6 +3,7 @@ import { computed, watchEffect } from 'vue'
 import { useRouter } from 'vue-router'
 import { FileQuestion, ArrowLeft, RotateCcw, Globe, Moon, Sun } from '@lucide/vue'
 import Github from '../components/icons/GithubIcon.vue'
+import SignPulseMark from '../components/icons/SignPulseMark.vue'
 import { useAuthStore } from '../stores/auth'
 import { useI18n } from '../composables/useI18n'
 import { useTheme } from '../composables/useTheme'
@@ -39,18 +40,23 @@ const handleGoBack = () => {
 }
 
 const openGithub = () => {
-  window.open('https://github.com/Silentely/TG-SignPulse', '_blank')
+  window.open('https://github.com/Silentely/TG-SignPulse', '_blank', 'noopener,noreferrer')
 }
 </script>
 
 <template>
-  <main class="min-h-screen flex flex-col items-center justify-center font-sans px-4 py-10" role="main">
+  <main class="min-h-screen flex flex-col items-center justify-center bg-[var(--sp-bg)] sp-dot-grid text-[var(--sp-text)] font-sans px-4 py-10" role="main">
     <div class="w-full max-w-sm ui-card shadow-[var(--sp-shadow-md)] px-8 py-10 text-center">
-      <div class="w-14 h-14 bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] mx-auto flex items-center justify-center text-[var(--sp-text-muted)] mb-6 rounded-full">
-        <FileQuestion class="w-7 h-7 stroke-[1.5]" />
+      <div class="flex items-center justify-center gap-2 mb-6">
+        <SignPulseMark size="md" />
+        <span class="font-mono font-semibold text-sm tracking-wide text-[var(--sp-text)]">TG-SignPulse</span>
       </div>
 
-      <div class="text-5xl font-mono font-bold text-[var(--sp-text)] tracking-wider mb-2">404</div>
+      <div class="w-12 h-12 bg-[var(--sp-surface-muted)] border border-[var(--sp-border)] mx-auto flex items-center justify-center text-[var(--sp-text-muted)] mb-4 rounded-[var(--sp-radius-md)]">
+        <FileQuestion class="w-6 h-6 stroke-[1.5]" />
+      </div>
+
+      <div class="text-5xl font-mono font-bold sp-tabular text-[var(--sp-text)] tracking-wider mb-2">404</div>
       <h1 class="text-base font-medium text-[var(--sp-text)] mb-2">{{ t('notFound.title') }}</h1>
       <p class="text-xs text-[var(--sp-text-muted)] mb-8 leading-relaxed">{{ t('notFound.desc') }}</p>
 

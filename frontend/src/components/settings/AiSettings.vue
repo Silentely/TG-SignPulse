@@ -288,7 +288,7 @@ const removeFallbackProvider = (index: number) => {
             type="checkbox"
             :checked="!!aiModelValue.allow_private_endpoints"
             @change="onAllowPrivateChange"
-            class="rounded border-[var(--sp-border)]"
+            class="ui-checkbox"
           >
           <span>{{ t('settings.aiAllowPrivateEndpoints') }}</span>
         </label>
@@ -479,7 +479,7 @@ const removeFallbackProvider = (index: number) => {
                 type="checkbox"
                 :checked="!!replyAi.allow_private_endpoints"
                 @change="updateReplyAi({ allow_private_endpoints: ($event.target as HTMLInputElement).checked })"
-                class="rounded border-[var(--sp-border)]"
+                class="ui-checkbox"
               >
               <span>{{ t('settings.aiAllowPrivateEndpoints') }}</span>
             </label>

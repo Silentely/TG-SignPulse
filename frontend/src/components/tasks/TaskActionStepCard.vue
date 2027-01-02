@@ -392,6 +392,7 @@ const hasActiveAdvancedOptions = computed(() =>
           class="p-1.5 text-[var(--sp-text-muted)] hover:text-[var(--sp-info-text)] hover:bg-[var(--sp-info-soft)] rounded-sm transition-colors cursor-pointer"
           :class="{ '!text-[var(--sp-info-text)] bg-[var(--sp-info-soft)]': hasActiveAdvancedOptions }"
           :title="expandedAdvanced ? t('taskForm.collapseOptions') : t('taskForm.advancedActionOptions')"
+          :aria-label="expandedAdvanced ? t('taskForm.collapseOptions') : t('taskForm.advancedActionOptions')"
           @click="expandedAdvanced = !expandedAdvanced"
         >
           <SlidersHorizontal class="w-3.5 h-3.5" />
